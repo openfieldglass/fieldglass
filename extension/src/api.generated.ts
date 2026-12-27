@@ -988,26 +988,33 @@ export type ApiError =
   /**
    * The operation is defined but this message's family does not support it —
    * a grid with no geometry asked to warp, a spectral field asked to probe —
-   * or the read is too large to make at once, at a size the file states
-   * (#2508): a whole NetCDF variable past the reader's memory budget, a
-   * slice, a region or a Zarr chunk of more values than one field may
-   * hold, or a compressed NetCDF-4 chunk that holds more values than one
-   * field may, or is stored as or decodes to more than one chunk may; or a
-   * zstd chunk whose frame states a larger window than a chunk of its size
-   * may keep. It is also an HDF5 file that
-   * lists more than one listing holds: more objects, more links in one
-   * group, or more bytes of path-qualified names; or a classic NetCDF
-   * header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
-   * this reader holds, which a damaged file can state too; or an HDF5 file
-   * whose objects share a dense attribute or link store or a local heap,
-   * which libhdf5 reads and this reader refuses; or a slice across, or a
-   * line holding, an axis of length 0, or a field with no cells, which has
-   * nothing to draw (#1425).
+   * or there is nothing to draw: a slice across, or a line holding, an axis
+   * of length 0, or a field with no cells (#1425).
    *
-   * It is also a section the file stores validly in a way this build does
-   * not read: a packing template, a compression filter, a datatype or a
-   * layout version it does not decode (#1061). Those were `decode` before
-   * 0.7.0. A section that is damaged is still `decode`.
+   * It is also a read too large to make at once, at a size the file
+   * states. A damaged file can state such a size too, so this code does not
+   * say the file is valid (#2508). The sizes include a whole NetCDF
+   * variable past the reader's memory budget; a slice, a region or a Zarr
+   * chunk of more values than one field may hold; a compressed NetCDF-4
+   * chunk that holds more values than one field may, or is stored as or
+   * decodes to more than one chunk may; a zstd chunk whose frame states a
+   * larger window than a chunk of its size may keep; a classic NetCDF
+   * header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr
+   * shard index past a size this reader holds; and a GRIB grid of more
+   * points than this reader decodes in one field (#2556).
+   *
+   * It is also an HDF5 file that lists more than one listing holds: more
+   * objects, more links in one group, or more bytes of path-qualified
+   * names; or one whose objects share a dense attribute or link store or a
+   * local heap, which libhdf5 reads and this reader refuses.
+   *
+   * It is also a section stored in a way this build does not read, such as
+   * a packing template, a compression filter or codec, a datatype or a
+   * layout version it does not decode (#1061); or a code value this
+   * build's tables do not define and the file's may, one in a range left
+   * to local use or one the edition of the tables this build knows
+   * reserves. Those were `decode` before 0.7.0. A section that is damaged
+   * is still `decode`.
    */
   | {
     code: "unsupported";
@@ -1020,6 +1027,16 @@ export type ApiError =
      * operation the session refused itself.
      */
     location: ErrorLocation;
+    /**
+     * The `id` of the rule this refusal cites, to
+     * look up in `rules`, or `null` when it cites none,
+     * as most do: they say this build falls short, not that the file
+     * broke a rule. A reader limit that a validator also reports as a
+     * finding, such as a GRIB2 grid past its point cap, cites that
+     * finding's rule, so a host can tell the two are one refusal
+     * (#2573).
+     */
+    rule: string | null;
   }
   /**
    * The call belongs to the other addressing mode: a message index asked of

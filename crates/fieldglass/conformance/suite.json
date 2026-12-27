@@ -14961,7 +14961,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -15016,7 +15017,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -15076,7 +15078,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -15131,7 +15134,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -15191,7 +15195,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -21666,7 +21671,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -21721,7 +21727,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -21781,7 +21788,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -21836,7 +21844,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -21896,7 +21905,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -22119,7 +22129,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -22174,7 +22185,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -22389,7 +22401,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -22448,7 +22461,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -28764,7 +28778,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -28822,7 +28837,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -29052,7 +29068,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -29114,7 +29131,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -30895,7 +30913,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -30952,7 +30971,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -31177,7 +31197,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -31238,7 +31259,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -49016,7 +49038,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -49073,6 +49096,62 @@
           },
           "rangeRefusal": null,
           "rule": "grib2.bitmap.length"
+        }
+      }
+    },
+    {
+      "id": "grib2_rule/unsupported/decode",
+      "fixture": "fieldglass-grib2/tests/validator_fixtures/point_limit.grib2",
+      "op": "decode",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "error": {
+          "code": "unsupported",
+          "hasHelp": false,
+          "hasMessage": true,
+          "location": {
+            "byteOffset": 37,
+            "fieldInMessage": null,
+            "messageIndex": 0,
+            "section": 3,
+            "template": null,
+            "variable": null
+          },
+          "rangeRefusal": null,
+          "rule": "fieldglass.grib2.point-limit"
         }
       }
     },
@@ -52425,7 +52504,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -52722,7 +52802,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -52929,7 +53010,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -53040,7 +53122,8 @@
             "template": "5.4",
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -53207,7 +53290,8 @@
             "template": "5.0",
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -53318,7 +53402,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -53373,7 +53458,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -54606,7 +54692,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -57722,7 +57809,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -57784,7 +57872,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -57846,7 +57935,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -57908,7 +57998,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -58388,7 +58479,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -58465,7 +58557,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -59945,7 +60038,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -61900,7 +61994,8 @@
             "template": null,
             "variable": "bz"
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -62483,7 +62578,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -63551,7 +63647,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
@@ -66478,7 +66575,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },

@@ -458,6 +458,9 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     // A GRIB2 field whose bitmap is short of its grid: `decode`, with the
     // rule its check enforces in `rule` (#2004).
     "grib2_rule/0/decode",
+    // A GRIB2 grid past the point cap: `unsupported`, with the reader limit
+    // the validator reports it under in `rule` (#2573).
+    "grib2_rule/unsupported/decode",
     // A HEALPix message whose placement is refused: two damaged (`decode`)
     // and one this build does not place (`unsupported`) (#2119).
     "healpix_refused/0/decode",

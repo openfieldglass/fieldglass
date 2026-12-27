@@ -80,6 +80,38 @@ fn a_grib2_grid_past_the_cap_is_a_limit_not_damage() {
     assert_eq!(f.location().section, Some(3));
 }
 
+/// A session's refusal of a GRIB2 grid past the cap names the validator's
+/// finding for it (#2573): the error's `rule` is `point-limit`, on the wire
+/// as in Rust, and its location is the finding's, so a host can tell the two
+/// are one refusal. `Finding::refused` still makes no finding of it: only
+/// the validator reports a reader limit. GRIB1 has no rule table, so its
+/// refusal names none.
+#[test]
+fn a_grib2_refusal_past_the_cap_names_the_validators_finding() {
+    for bytes in [
+        grib2(10_000, 10_000, 100_000_000, 0, 255),
+        healpix(2366, 67_175_472, 0),
+    ] {
+        let err = refusal(bytes.clone());
+        assert_eq!(err.code(), "unsupported", "{}", err.message());
+        assert_eq!(err.rule(), Some("fieldglass.grib2.point-limit"));
+        let wire = serde_json::to_value(err.clone().in_javascript()).expect("serialize");
+        assert_eq!(wire["rule"], "fieldglass.grib2.point-limit", "{wire}");
+        assert!(fieldglass::Finding::refused(&err).is_none());
+
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        let [f] = found.as_slice() else {
+            panic!("{found:#?}");
+        };
+        assert_eq!(Some(f.rule()), err.rule());
+        assert_eq!(err.location(), Some(f.location()), "{found:#?}");
+    }
+
+    let grib1 = refusal(grib1(65_535, 65_535, 0, false));
+    assert_eq!(grib1.code(), "unsupported", "{}", grib1.message());
+    assert_eq!(grib1.rule(), None);
+}
+
 /// Past the cap, a GRIB2 grid whose own sections disagree with its count is
 /// damaged, and the validator says which rule it breaks: §3's count against
 /// its `Ni` × `Nj`, a bit map of fewer bits than points, and a §7 of fewer

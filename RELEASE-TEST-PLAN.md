@@ -2621,6 +2621,12 @@ findings. What no test judges is how the editor shows the values.
   reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
   disagreeing count is `decode`, and exactly 67,108,864 points pass.
 
+- **#2573, an `unsupported` error names the rule it cites.** The editor
+  doesn't show an error's rule. `a_grib2_refusal_past_the_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) holds a session's refusal
+  of a grid past the cap to the validator's finding, and the conformance case
+  `grib2_rule/unsupported/decode` holds both hosts to the same `rule`.
+
 - **#2578, a version 1 or 2 HDF5 layout message with a class those versions
   lack.** No sample in this plan is damaged this way, as no writer makes one.
   `an_hdf5_layout_class_follows_its_message_version`

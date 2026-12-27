@@ -1523,7 +1523,7 @@ fn every_wire_type_round_trips_through_json() {
         "ReportTime",
         r#"{"year":null,"yearOfCentury":26,"month":12,"day":11,"hour":6,"minute":30,"second":null}"#,
     );
-    let refusal = r#"{"error":{"code":"unsupported","detail":"element 0 63 250 is in no table","location":{"byteOffset":null,"fieldInMessage":null,"messageIndex":0,"section":null,"template":null,"variable":null}},"descriptor":63250}"#;
+    let refusal = r#"{"error":{"code":"unsupported","detail":"element 0 63 250 is in no table","location":{"byteOffset":null,"fieldInMessage":null,"messageIndex":0,"section":null,"template":null,"variable":null},"rule":null},"descriptor":63250}"#;
     round_trip::<ReportRefusal>("ReportRefusal", refusal);
     round_trip::<ReportMessage>(
         "ReportMessage",

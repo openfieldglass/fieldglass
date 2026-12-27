@@ -284,7 +284,10 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   cites `fieldglass.grib2.point-limit`, a reader limit, and the validator
   reports it as that rule's `refused` finding, in the error's words, so a
   validation names the field it did not check. A session's `unsupported`
-  error carries no rule, so `Finding::refused` builds no finding from it.
+  error carries the same `rule` key as a `decode` one (#2573), so a host
+  can tell the error and the finding are one refusal. `Finding::refused`
+  still builds no finding from it: only the validator reports a reader
+  limit.
 
 ### 6. Collect, don't stop
 
