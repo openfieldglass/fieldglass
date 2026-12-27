@@ -342,6 +342,43 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
     }
   });
 
+  test("a time axis with gaps names a written record by its date and a gap by its place, PNG and CSV (#2559)", async () => {
+    // `time` has 5 records and its coordinate was written for 2 (#2433).
+    const file = fixture(
+      path.join(extensionPath(), "..", "crates", "fieldglass-netcdf", "tests", "fixtures", "netcdf4_unlimited_longer_variable.nc"),
+    );
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const b = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "b");
+    assert.ok(b, "the fixture has b");
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: b.index }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      const ids = exportButtons(await panel.drive([]), "the NetCDF panel");
+      const names: Array<{ png: string; csv: string }> = [];
+      for (const index of [0, 1, 2]) {
+        const ready = index === 0 ? panel.sent.find(drawn) : await stepTime(panel, index);
+        const { calls } = await withDialogs(undefined, () => click(panel, ids.csv), (s) => s.calls.length > 0);
+        const asked = calls[0].defaultUri;
+        assert.ok(asked, "the CSV dialog suggests a file");
+        names.push({ png: ready.defaultPngName, csv: path.basename(asked.fsPath) });
+      }
+      const stem = "netcdf4_unlimited_longer_variable_b_time-";
+      assert.deepStrictEqual(names, [
+        { png: stem + "2000-01-01.png", csv: stem + "2000-01-01.csv" },
+        { png: stem + "2000-01-01-0600.png", csv: stem + "2000-01-01-0600.csv" },
+        // A gap has no value: its place, as an axis with no coordinates.
+        { png: stem + "index-2.png", csv: stem + "index-2.csv" },
+      ]);
+      for (const n of names) assert.ok(!/\u2013/.test(n.png + n.csv), `no dash: ${JSON.stringify(n)}`);
+    } finally {
+      panel.dispose();
+      editor.close();
+    }
+  });
+
   test("a Zarr panel has both buttons in one row, and its CSV dialog starts in the store", async () => {
     const p = await provider();
     const store = fixture(path.join(ZARR_STORES(), "cf_v2"));
