@@ -2847,6 +2847,41 @@ metadata checksum after all read attempts" and reads every control whole.
   `fa_control` and `ea_control` whole. Before #2518 it read every one, the
   changed fields included.
 
+## Paged chunk-index blocks (`hdf5_paged_fixed_array.h5`, `hdf5_paged_extensible_array.h5`)
+
+Written by `tools/build_hdf5_paged_chunk_array_fixtures.py` with h5py 3.16.0
+(libhdf5 2.0.0), `libver="latest"`, under a 4 GB memory cap (#2531). Both
+are reproducible byte for byte. libhdf5 stores a Fixed Array data block as
+pages once it holds more than 1024 entries, and an Extensible Array data
+block named by a secondary block the same way once it holds more than 1024
+elements; a dataset cannot change that page size. Each dataset is int32 in
+one-element chunks with fill value -1, so a page costs little, and each
+leaves at least one page unwritten, whose page-init bit is clear. The builder
+reads every dataset back with h5py and checks it against the values below.
+`crates/fieldglass-netcdf/tests/hdf5_paged_chunk_arrays.rs` reads them.
+
+- `hdf5_paged_fixed_array.h5` (45,514 bytes): `v`, (30, 70) in chunks of
+  (1, 1), 2,100 entries in three pages of 1024, 1024 and 52 (`FADB` at
+  4096, bitmap `0xa0`). Chunks 0 to 1023 and 2048 to 2099 hold their linear
+  index; page 1 is not written and reads as -1. `f`, (11, 100) the same way
+  through the shuffle filter, so each entry carries a size and a filter
+  mask: 1,100 entries in pages of 1024 and 76 (`FADB` at 23187, bitmap
+  `0x40`). Only page 1 is written, with 10000 plus the linear index.
+- `hdf5_paged_extensible_array.h5` (80,114 bytes): `e`, (135156,) with an
+  unlimited dimension. With libhdf5's defaults for a dataset, super block 13
+  is the first whose data blocks are paged: 64 data blocks of 2048
+  elements, two pages each, from element 131,060. Elements 0 to 39,
+  131060 + 1024 + [0, 5) and 131060 + 2048 + [0, 5) hold their index; the
+  rest read as -1. Its secondary block (`EASB` at 4096) has the bitmap
+  `0x60`: data block 0's page 1 and data block 1's page 0, the bits of the
+  data blocks packed one after another. `ef`, (133108,) the same way
+  through the shuffle filter, through data block 0 of super block 13.
+  Elements 0 to 39 and 131060 + 1024 + [0, 5) hold 10000 plus their index
+  (`EASB` at 38526, bitmap `0x40`).
+
+Before #2531 Fieldglass listed all four datasets and refused every read
+("... is paged, which is not decoded yet").
+
 ## A B-tree of large nodes (`hdf5_btree_v2_wide_count.h5`)
 
 Written by `tools/build_hdf5_btree_v2_wide_count_fixture.py` with h5py
