@@ -4513,15 +4513,15 @@ fn diff(path: &str, expected: &Value, observed: &Value, tol: Tolerance, out: &mu
     let at = if path.is_empty() { "$" } else { path };
     match (expected, observed) {
         (Value::Object(a), Value::Object(b)) => {
-            let missing: Vec<&str> = a
+            let missing: Vec<String> = a
                 .keys()
                 .filter(|k| !b.contains_key(*k))
-                .map(String::as_str)
+                .map(|k| fieldglass_core::quoted(k))
                 .collect();
-            let extra: Vec<&str> = b
+            let extra: Vec<String> = b
                 .keys()
                 .filter(|k| !a.contains_key(*k))
-                .map(String::as_str)
+                .map(|k| fieldglass_core::quoted(k))
                 .collect();
             if !missing.is_empty() {
                 out.push(format!("{at}: missing keys {}", missing.join(", ")));

@@ -187,8 +187,8 @@ fn read<S: ByteSource + ?Sized>(
         || columns.start > columns.end
     {
         return Err(malformed(format!(
-            "rows from {} up to {} and columns from {} up to {} are not inside its \
-             {height} x {width}",
+            "rows from {} up to, not including, {} and columns from {} up to, not \
+             including, {} are not inside its {height} × {width}",
             rows.start, rows.end, columns.start, columns.end
         )));
     }
@@ -311,5 +311,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A region past the mask is refused in words, not as two `Range`s.
+    #[test]
+    fn a_region_outside_the_mask_is_refused_in_words() {
+        let bytes: &[u8] = include_bytes!("../tests/fixtures/mask_internal_f32.tif");
+        let tiff = crate::Tiff::read(&bytes).expect("the fixture parses");
+        let at = tiff.images()[0].mask().expect("an internal mask");
+        let mask = &tiff.ifds()[at];
+        let (height, width) = (mask.height(), mask.width());
+        let err = super::read(mask, &bytes, 0, &(0..height + 1), &(0..1)).unwrap_err();
+        let said = err.to_string();
+        assert!(
+            said.contains(&format!(
+                "rows from 0 up to, not including, {} and columns from 0 up to, not \
+                 including, 1 are not inside its {height} × {width}",
+                height + 1
+            )),
+            "{said}"
+        );
     }
 }

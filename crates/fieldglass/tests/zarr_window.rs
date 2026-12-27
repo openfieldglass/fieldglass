@@ -873,6 +873,14 @@ fn a_request_that_does_not_describe_a_window_is_refused() {
         "invalid_option",
         "a NaN edge",
     );
+    let err = session
+        .plan_window(&request(t2m, [40.0, 0.0, 0.0, 90.0], 0))
+        .expect_err("latitudes upside down");
+    assert!(
+        err.message()
+            .ends_with("(latitude 40 to 0, longitude 0 to 90) is not one"),
+        "{err}"
+    );
     refused(
         request(99, good, 0),
         "no_such_message",

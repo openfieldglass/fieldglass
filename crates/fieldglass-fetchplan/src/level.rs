@@ -140,40 +140,60 @@ impl schemars::JsonSchema for StatedOrNull {
 }
 
 impl LevelSpec {
-    /// The level in words for a message, such as `height above ground 2`.
-    /// Wording, not a format to parse back.
+    /// The level in words for a message, such as `2 m above ground` or
+    /// `500 hPa`. Wording, not a format to parse back.
     #[doc(hidden)]
     #[must_use]
     pub fn words(&self) -> String {
-        let surface = match &self.surface {
-            Surface::Surface => "surface",
-            Surface::MeanSeaLevel => "mean sea level",
-            Surface::Isobaric => "isobaric level",
-            Surface::PressureAboveGround => "pressure above ground",
-            Surface::HeightAboveGround => "height above ground",
-            Surface::HeightAboveMeanSeaLevel => "height above mean sea level",
-            Surface::DepthBelowLand => "depth below land surface",
-            Surface::SoilLevel => "soil level",
-            Surface::HybridLevel => "hybrid level",
-            Surface::SigmaLevel => "sigma level",
-            Surface::PotentialTemperature => "isentropic level",
-            Surface::IsothermZero => "0 °C isotherm",
-            Surface::Isothermal => "isothermal level",
-            Surface::EntireAtmosphere => "entire atmosphere",
-            Surface::CloudTop => "cloud top",
-            Surface::CloudBase => "cloud base",
-            Surface::CloudCeiling => "cloud ceiling",
-            Surface::Tropopause => "tropopause",
-            Surface::MaxWind => "maximum wind level",
-            Surface::TopOfAtmosphere => "top of atmosphere",
-            Surface::PlanetaryBoundaryLayer => "planetary boundary layer",
-            Surface::Named(name) => name,
+        // Before the value, and after it, when there is one.
+        let (before, after) = match &self.surface {
+            // The surface is the value; a sidecar writes one anyway.
+            Surface::IsothermZero => return "0 °C isotherm".to_string(),
+            Surface::Isobaric => ("", "hPa"),
+            Surface::PressureAboveGround => ("", "hPa above ground"),
+            Surface::HeightAboveGround => ("", "m above ground"),
+            Surface::HeightAboveMeanSeaLevel => ("", "m above mean sea level"),
+            Surface::DepthBelowLand => ("", "m below ground"),
+            Surface::PotentialTemperature => ("", "K isentropic level"),
+            Surface::Isothermal => ("", "K isothermal level"),
+            Surface::SoilLevel => ("soil level", ""),
+            Surface::HybridLevel => ("hybrid level", ""),
+            Surface::SigmaLevel => ("sigma level", ""),
+            Surface::Surface => ("surface", ""),
+            Surface::MeanSeaLevel => ("mean sea level", ""),
+            Surface::EntireAtmosphere => ("entire atmosphere", ""),
+            Surface::CloudTop => ("cloud top", ""),
+            Surface::CloudBase => ("cloud base", ""),
+            Surface::CloudCeiling => ("cloud ceiling", ""),
+            Surface::Tropopause => ("tropopause", ""),
+            Surface::MaxWind => ("maximum wind level", ""),
+            Surface::TopOfAtmosphere => ("top of atmosphere", ""),
+            Surface::PlanetaryBoundaryLayer => ("planetary boundary layer", ""),
+            Surface::Named(name) => (name.as_str(), ""),
         };
-        match (self.value, self.value2) {
-            (Some(first), Some(second)) => format!("{surface} {first} to {second}"),
-            (Some(only), None) | (None, Some(only)) => format!("{surface} {only}"),
-            (None, None) => surface.to_string(),
-        }
+        let value = match (self.value, self.value2) {
+            (Some(first), Some(second)) => format!("{first} to {second}"),
+            (Some(only), None) | (None, Some(only)) => only.to_string(),
+            // No value to carry the unit: name the surface.
+            (None, None) => {
+                return match &self.surface {
+                    Surface::Isobaric => "isobaric level",
+                    Surface::PressureAboveGround => "pressure above ground",
+                    Surface::HeightAboveGround => "height above ground",
+                    Surface::HeightAboveMeanSeaLevel => "height above mean sea level",
+                    Surface::DepthBelowLand => "depth below ground",
+                    Surface::PotentialTemperature => "isentropic level",
+                    Surface::Isothermal => "isothermal level",
+                    _ => before,
+                }
+                .to_string();
+            }
+        };
+        [before, &value, after]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// A named surface with no value.
@@ -362,20 +382,27 @@ fn split_number(s: &str) -> Option<(f64, &str)> {
 mod tests {
     use super::*;
 
-    /// The single-valued families, from strings taken verbatim out of the
-    /// committed NCEP sidecars.
-    /// A level a refusal quotes reads in words, not as the Rust struct.
+    /// A level a refusal quotes reads in words with its unit, not as the Rust
+    /// struct.
     #[test]
     fn a_level_reads_in_words() {
         let cases = [
             (
                 LevelSpec::at(Surface::HeightAboveGround, 2.0),
-                "height above ground 2",
+                "2 m above ground",
             ),
+            (LevelSpec::at(Surface::Isobaric, 500.0), "500 hPa"),
             (
                 LevelSpec::between(Surface::PressureAboveGround, 30.0, 0.0),
-                "pressure above ground 30 to 0",
+                "30 to 0 hPa above ground",
             ),
+            (
+                LevelSpec::at(Surface::Isothermal, 263.0),
+                "263 K isothermal level",
+            ),
+            (LevelSpec::at(Surface::IsothermZero, 0.0), "0 °C isotherm"),
+            (LevelSpec::at(Surface::HybridLevel, 1.0), "hybrid level 1"),
+            (LevelSpec::named(Surface::Isobaric), "isobaric level"),
             (LevelSpec::named(Surface::MeanSeaLevel), "mean sea level"),
             (
                 LevelSpec::named(Surface::Named("low cloud layer".into())),
@@ -387,6 +414,8 @@ mod tests {
         }
     }
 
+    /// The single-valued families, from strings taken verbatim out of the
+    /// committed NCEP sidecars.
     #[test]
     fn the_numeric_families_parse_to_a_surface_and_a_value() {
         assert_eq!(

@@ -2785,9 +2785,10 @@ findings. What no test judges is how the editor shows the values.
 
 - **#2485, shapes, types and codecs in words in refusals.** Every one is the
   text of a refusal for a damaged or unusual file or request that no sample
-  in this plan makes. Tests in the format
-  crates and `crates/fieldglass/tests` (`icon_grid_netcdf.rs`,
-  `zarr_window.rs`, `display_field.rs`, `kerchunk_grib.rs`) assert the words.
+  in this plan makes. Tests in the format crates and in
+  `crates/fieldglass/tests` (`icon_grid_netcdf.rs`, `zarr_window.rs`,
+  `display_field.rs`, `kerchunk_grib.rs`) assert the words.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
   No committed sample is 12-bit, and the change is wording a test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each

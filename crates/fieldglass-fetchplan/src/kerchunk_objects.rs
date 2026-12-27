@@ -33,7 +33,9 @@ use std::collections::BTreeMap;
 
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteRange, ByteSource, ObjectSource, RangeOrigin, read_exact};
+use fieldglass_core::error::counted;
 
+use crate::error::FetchPlanError;
 use crate::kerchunk::KerchunkRefs;
 
 /// A reference document read through the objects it points into.
@@ -105,6 +107,9 @@ impl<S: ByteSource> KerchunkObjects<S> {
                 match item.range.http_range_header() {
                     Ok(Some(header)) => header,
                     Ok(None) => "the whole object".to_string(),
+                    Err(FetchPlanError::UnfetchableRange { offset, length }) => {
+                        format!("{} from offset {offset}", counted(length, "byte"))
+                    }
                     Err(e) => e.to_string(),
                 },
                 quoted(&item.key),
