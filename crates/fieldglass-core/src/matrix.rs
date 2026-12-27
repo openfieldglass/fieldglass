@@ -90,7 +90,7 @@ pub fn matrix_cell_count(expected_count: usize, datum: usize) -> Result<usize, F
 /// spreads its values with.
 ///
 /// Errors when the flattened field would exceed [`matrix_cell_count`]'s cap,
-/// before anything is allocated, and unless the lengths agree: `bitmap` has `expected_count` bits,
+/// before anything is allocated, and, checked first, unless the lengths agree: `bitmap` has `expected_count` bits,
 /// `secondary` has `datum` bits per present point, and `coded` has one value
 /// per set secondary bit. A shortfall means the declared bitmaps and the packed
 /// data disagree, and silently substituting `None` there would misreport a
@@ -102,7 +102,6 @@ pub fn expand_matrix(
     expected_count: usize,
     datum: usize,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
-    let cell_count = matrix_cell_count(expected_count, datum)?;
     let present_points = match bitmap {
         Some(b) if b.len() != expected_count => {
             return Err(FieldglassError::Parse(format!(
@@ -122,6 +121,9 @@ pub fn expand_matrix(
             counted(datum, "cell")
         )));
     }
+    // After the length checks, which are damage at any size and size
+    // nothing by the cells (#2572).
+    let cell_count = matrix_cell_count(expected_count, datum)?;
     let cells: Cow<'_, [bool]> = match bitmap {
         None => Cow::Borrowed(secondary),
         Some(b) => {
@@ -245,6 +247,18 @@ mod tests {
                 if m.contains("4294836225000 cells, more than the 67108864")),
             "got {err:?}"
         );
+    }
+
+    /// Bitmaps whose lengths disagree are damage at any size, so they are
+    /// named before the cap (#2572).
+    #[test]
+    fn expand_names_wrong_lengths_before_the_cap() {
+        let datum = usize::from(u16::MAX) * usize::from(u16::MAX);
+        let primary = vec![false; 1_000];
+        for (secondary, bitmap) in [(&[][..], &primary[..999]), (&[true][..], &primary[..])] {
+            let err = expand_matrix(secondary, Vec::new(), Some(bitmap), 1_000, datum).unwrap_err();
+            assert!(matches!(err, FieldglassError::Parse(_)), "got {err:?}");
+        }
     }
 
     /// The cap is inclusive: a field of exactly `MAX_FIELD_POINTS` cells is

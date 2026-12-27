@@ -1787,9 +1787,10 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// A field of more than [`MAX_FIELD_POINTS`](fieldglass_core::MAX_FIELD_POINTS)
     /// cells is refused as [`FieldglassError::UnsupportedSection`], a limit of
     /// this reader ([`matrix_cell_count`](fieldglass_core::matrix::matrix_cell_count))
-    /// citing `fieldglass.grib2.matrix-cell-limit`, unless §7 is too short
-    /// for the secondary bitmaps or the coded values §5 states, which is
-    /// [`FieldglassError::Parse`] at any size (#2572).
+    /// citing `fieldglass.grib2.matrix-cell-limit`, unless its sections
+    /// show damage, which is [`FieldglassError::Parse`] at any size and is
+    /// checked first: §7 too short for the secondary bitmaps, or for the
+    /// coded values §5 states, among others (#2572).
     pub fn decode_matrix_message(
         &self,
         message_index: usize,

@@ -1305,8 +1305,10 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// A field of more than [`MAX_GRID_POINTS`] cells is refused as
     /// [`FieldglassError::UnsupportedSection`], a limit of this reader
     /// ([`matrix_cell_count`](fieldglass_core::matrix::matrix_cell_count)),
-    /// unless its section is too short for the secondary bitmaps it states,
-    /// which is [`FieldglassError::Parse`] at any size (#2572).
+    /// unless its sections show damage, which is [`FieldglassError::Parse`]
+    /// at any size and is checked first: a bit map that is not one bit a
+    /// point, an N that disagrees with it, or secondary bitmaps longer than
+    /// the section, among others (#2572).
     pub fn decode_matrix_message(
         &self,
         message_index: usize,
@@ -3116,7 +3118,12 @@ mod matrix_bitmap_tests {
     #[test]
     fn the_matrix_cell_cap_is_inclusive() {
         let err = matrix(256, (1, 1), (512, 512), 8, 0, 0).unwrap_err();
-        assert!(matches!(&err, FieldglassError::Parse(_)), "{err:?}");
+        // The first coded value is read from no bytes: the cap was passed.
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "bit reader exhausted at offset 0 reading 8 bits"),
+            "{err:?}"
+        );
         let err = matrix(265, (1, 1), (157, 1613), 8, 0, 0).unwrap_err();
         assert!(
             matches!(&err, FieldglassError::UnsupportedSection(m)
