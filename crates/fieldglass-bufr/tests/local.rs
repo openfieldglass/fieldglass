@@ -1688,12 +1688,26 @@ fn refused_with_no_subsets(reader: &BufrReader, index: usize, wanted: &str) {
     }
 }
 
-/// The input the `scan` fuzz target found: a DX tables message of no subsets
-/// whose list ends inside a replication. It had no refusal.
+/// The bytes of the fuzz seed `dx_no_subsets.bufr`, under both
+/// `fuzz/corpus/scan` and `fuzz/corpus/decode`, as the `scan` target found
+/// and minimized them: a DX tables message of no subsets whose list ends
+/// inside a replication. They are held here because `fuzz/` is not in the
+/// published crate.
+#[rustfmt::skip]
+const DX_NO_SUBSETS_SEED: [u8; 76] = [
+    0x42, 0x55, 0x46, 0x52, 0x00, 0x00, 0x4C, 0x03, 0x00, 0x00, 0x12, 0x00,
+    0x03, 0x07, 0x00, 0x00, 0x0B, 0x01, 0x24, 0x01, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x00, 0x37, 0x37, 0x37,
+    0x37, 0x00, 0x00, 0x00, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x30, 0x37, 0x37, 0x00, 0xC0, 0x03, 0x7F, 0x40, 0x41, 0x00, 0x1F,
+    0x01, 0x00, 0x1E, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x37, 0x37, 0x37, 0x37,
+];
+
+/// The input the `scan` fuzz target found is refused. It had no refusal.
 #[test]
 fn the_dx_no_subsets_fuzz_seed_is_refused() {
-    let seed = include_bytes!("../fuzz/corpus/scan/dx_no_subsets.bufr");
-    let reader = BufrReader::from_bytes(seed.to_vec()).unwrap();
+    let reader = BufrReader::from_bytes(DX_NO_SUBSETS_SEED.to_vec()).unwrap();
     assert_eq!(reader.message_count(), 1);
     refused_with_no_subsets(
         &reader,
