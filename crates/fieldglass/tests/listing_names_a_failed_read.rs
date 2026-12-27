@@ -398,3 +398,121 @@ fn a_chunk_not_fetched_of_a_coordinate_no_placement_reads_is_named() {
         )
     );
 }
+
+/// A coordinate whose bytes were read but do not decode is the file's
+/// fault, not the source's, and is not named: `lat/c/0` holds 3 bytes where
+/// two float64 values take 16. `lon` holds 5000, no longitude, so the slice
+/// is placed, and placing it reads `lat` again and fails the same way. The
+/// list passes over both as before: no `not_placed` for `lat`, and nothing
+/// in `notes_not_read`.
+#[test]
+fn a_coordinate_that_does_not_decode_is_not_named() {
+    let mut objects = store_objects();
+    for (key, bytes) in &mut objects {
+        match key.as_str() {
+            "lat/c/0" => *bytes = vec![0, 0, 0],
+            "lon/c/1" => *bytes = f8(&[5000.0]),
+            _ => {}
+        }
+    }
+    let session =
+        Session::open_store(fieldglass::MemoryObjects::from_iter(objects)).expect("opens");
+    // The bytes are read, and fail as the file's.
+    let err = session.axis_values(0, 0).map(|a| a.coordinates);
+    assert!(!matches!(&err, Ok(Some(_))), "lat does not decode: {err:?}");
+    let t = only_t(&session);
+    assert!(
+        t.not_placed
+            .as_deref()
+            .is_some_and(|n| n.contains("\"lon\"")),
+        "the slice was placed for lon's values: {t:?}"
+    );
+    assert_eq!(t.notes_not_read, None, "{t:?}");
+}
+
+/// `lon` stored through a codec this build does not decode, with its first
+/// chunk never written. Reading that chunk's fill fails as the build's, not
+/// the source's, so the fill is left out of `coordinates_not_written` and
+/// nothing is named in `notes_not_read`.
+#[test]
+fn a_fill_read_this_build_refuses_is_not_named() {
+    let lon = String::from_utf8(v3("[2]", "[1]", "0.0", "[\"lon\"]"))
+        .expect("text")
+        .replace(
+            "\"codecs\":[{\"name\":\"bytes\",\"configuration\":{\"endian\":\"little\"}}]",
+            "\"codecs\":[{\"name\":\"bytes\",\"configuration\":{\"endian\":\"little\"}},\
+             {\"name\":\"numcodecs.bz2\",\"configuration\":{\"level\":1}}]",
+        );
+    let mut objects = store_objects();
+    for (key, bytes) in &mut objects {
+        if key == "lon/zarr.json" {
+            *bytes = lon.clone().into_bytes();
+        }
+    }
+    let session =
+        Session::open_store(fieldglass::MemoryObjects::from_iter(objects)).expect("opens");
+    assert!(
+        session.undecodable().iter().any(|u| u.name == "lon"),
+        "lon is undecodable: {:?}",
+        session.undecodable()
+    );
+    let t = only_t(&session);
+    assert_eq!(
+        t.coordinates_not_written.as_deref(),
+        Some("the store holds no \"lon/c/0\", so those values of \"lon\" are its fill value")
+    );
+    assert_eq!(t.notes_not_read, None, "{t:?}");
+}
+
+/// A source that answers one key with a refusal of its own, not a failure
+/// to serve it: a reference the source cannot resolve, as a kerchunk
+/// document's bad entry is.
+struct RefusesKey {
+    objects: fieldglass::MemoryObjects,
+    key: &'static str,
+}
+
+impl RefusesKey {
+    fn check(&self, key: &str) -> Result<(), FieldglassError> {
+        if key == self.key {
+            return Err(FieldglassError::Parse(format!("no reference for {key}")));
+        }
+        Ok(())
+    }
+}
+
+impl fieldglass::ObjectSource for RefusesKey {
+    fn get(&self, key: &str) -> Result<Option<std::borrow::Cow<'_, [u8]>>, FieldglassError> {
+        self.check(key)?;
+        self.objects.get(key)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        self.objects.list(prefix)
+    }
+
+    fn get_range(
+        &self,
+        key: &str,
+        range: fieldglass_core::bytes::ByteRange,
+    ) -> Result<Option<std::borrow::Cow<'_, [u8]>>, FieldglassError> {
+        self.check(key)?;
+        self.objects.get_range(key, range)
+    }
+}
+
+/// `lon/c/1` refused by the source as the file's, not failed: asking which
+/// chunks the store wrote fails, and so does reading `lon`'s values. Neither
+/// is a failure of the source, so nothing is named, and the clause about
+/// `lon/c/0` is left out as one that cannot be told.
+#[test]
+fn a_key_the_source_refuses_as_the_files_is_not_named() {
+    let session = Session::open_store(RefusesKey {
+        objects: fieldglass::MemoryObjects::from_iter(store_objects()),
+        key: "lon/c/1",
+    })
+    .expect("opens");
+    let t = only_t(&session);
+    assert_eq!(t.coordinates_not_written, None, "{t:?}");
+    assert_eq!(t.notes_not_read, None, "{t:?}");
+}

@@ -6567,9 +6567,9 @@ export interface VariableInfo {
    *
    * `placed_by_name`, `not_placed` and
    * `coordinates_not_written` read the variable's
-   * coordinates. When the source fails such a read, with a short
-   * read, a key it was never given, a cancel or an I/O error, the
-   * note that read was for may be missing, and this says so beside
+   * coordinates. When the source fails such a read, with an I/O
+   * error, a short read or a key it was never given, the note that
+   * read was for may be missing, and this says so beside
    * the variable: `"lat" was not read, so a note about it may be
    * missing: 1 key is not fetched: "lat/c/0"`, one clause per
    * coordinate, joined by `; `. A read that fails while the slice is
@@ -6578,11 +6578,15 @@ export interface VariableInfo {
    *
    * The listing itself does not fail for these. A Zarr host lists a
    * store before it fetches the coordinate chunks, so its first
-   * listing names them here; once it has fetched the variable's
-   * coordinate chunks (`Session::coordinate_chunks`,
-   * `coordinateChunks`) and lists again, they read. A coordinate
-   * whose bytes were read but do not decode is not named here. The
-   * reader's prose, for showing; it may be reworded.
+   * listing names the coordinates here, with the keys not fetched.
+   * Once the host has fetched the chunks of every coordinate named and
+   * lists again, they read. `Session::coordinate_chunks`
+   * (`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D
+   * pair the variable's `coordinates` attribute names, or WRF's
+   * `XLAT` and `XLONG`, which placing the slice can read, are not
+   * among them. A coordinate whose bytes were read but do not decode
+   * is not named here. The reader's prose, for showing; it may be
+   * reworded.
    */
   notesNotRead: string | null;
   /**

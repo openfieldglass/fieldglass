@@ -931,26 +931,26 @@ impl Arrays {
     /// told (#2337, #2522): [`Error::Canceled`], [`Error::ShortRead`],
     /// [`Error::NotFetched`], or [`Error::Decode`] for an I/O error.
     fn first_value(&self, chunk: &ChunkRef) -> Result<Option<Option<f64>>, Error> {
-        let Some(grid) = self
+        let Some(read) = self.first_read(chunk) else {
+            return Ok(None);
+        };
+        Ok(passed_over(read)?.map(|v| v.first().copied().flatten()))
+    }
+
+    /// The read behind [`Self::first_value`], as the source answers it, or
+    /// `None` when there is no first element to read.
+    fn first_read(&self, chunk: &ChunkRef) -> Option<Result<Vec<Option<f64>>, FieldglassError>> {
+        let grid = self
             .source
             .array(&chunk.array)
-            .and_then(|a| a.chunk_grid.as_ref())
-        else {
-            return Ok(None);
-        };
-        let (Some(&index), Some(&extent)) = (chunk.index.first(), grid.chunk_shape().first())
-        else {
-            return Ok(None);
-        };
-        let Some(at) = index.checked_mul(extent) else {
-            return Ok(None);
-        };
+            .and_then(|a| a.chunk_grid.as_ref())?;
+        let (&index, &extent) = (chunk.index.first()?, grid.chunk_shape().first()?);
+        let at = index.checked_mul(extent)?;
         let first = at..at.saturating_add(1);
-        Ok(passed_over(
+        Some(
             self.source
                 .read_region(&chunk.array, std::slice::from_ref(&first)),
-        )?
-        .map(|v| v.first().copied().flatten()))
+        )
     }
 
     /// [`VariableInfo::coordinates_not_written`](crate::VariableInfo::coordinates_not_written)
@@ -1018,14 +1018,19 @@ impl Arrays {
         // A read that fails because the file's bytes do not decode is a fill
         // that cannot be told, and says none. The source's failure says none
         // either, and is named.
-        let fill = match self.first_value(first) {
-            Ok(Some(Some(v))) if v.is_finite() => format!(", {}", super::short_number(v, 6)),
-            Ok(Some(Some(v))) => format!(", {v}"),
-            Ok(_) => String::new(),
-            Err(e) => {
-                unread.get_or_insert_with(|| e.message());
+        // Worded as the source's error, as every other clause of
+        // `notes_not_read` is, so one failure always reads the same.
+        let fill = match self.first_read(first) {
+            Some(Ok(v)) => match v.first().copied().flatten() {
+                Some(v) if v.is_finite() => format!(", {}", super::short_number(v, 6)),
+                Some(v) => format!(", {v}"),
+                None => String::new(),
+            },
+            Some(Err(e)) if e.is_source_failure() => {
+                unread.get_or_insert_with(|| e.to_string());
                 String::new()
             }
+            Some(Err(_)) | None => String::new(),
         };
         let note = format!(
             "the store holds no {}, so those values of {} are its fill value{fill}",
