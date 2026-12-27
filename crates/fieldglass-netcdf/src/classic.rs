@@ -349,8 +349,12 @@ pub struct ClassicVariable {
 
 impl ClassicVariable {
     /// Typed `_FillValue` (first element, widened to `f64`) when the variable
-    /// declares one. Value decode reports points equal to this as `None`,
-    /// matching how `libnetcdf` masks fills. Returns `None` when no
+    /// declares one, as stated. Value decode reports points equal to this as
+    /// `None`, matching how `libnetcdf` masks fills. On a variable read as
+    /// unsigned, by `_Unsigned = "true"` or as a `byte` whose valid range is
+    /// one of unsigned bytes, a value stated past the signed range, such as
+    /// 65535 on a `short` or 255 on a byte, masks the stored value whose
+    /// bits it is, -1, instead (#2550, #2596). Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
     /// netCDF default fill in its place, except for a one-byte type and a
     /// variable that states `_Unsigned = "true"` (#2550), and does so too

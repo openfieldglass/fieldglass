@@ -962,6 +962,12 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 /// `fill_value` ([`ArraySource::presents_attribute`]), masks nothing: it is
 /// written for every array, often as 0, a real longitude. `valid_range`,
 /// `valid_min` and `valid_max` are left to the callers that read them.
+///
+/// A sentinel stated as the unsigned value of a stored one, on an array
+/// read as unsigned, masks that stored value when the container's own rule
+/// ([`ArraySource::unpacking`]) takes it as a fill: a netCDF reader's does,
+/// for every entry, where its decode masks only the first `missing_value`
+/// (#2596).
 fn masked(
     source: &dyn ArraySource,
     entry: &Entry<'_>,
@@ -977,9 +983,35 @@ fn masked(
     if fill.is_empty() && missing.is_empty() {
         return Ok(values);
     }
+    let states = |v: f64| fill.contains(&v) || missing.contains(&v);
+    // A sentinel stated as the unsigned value of a stored one, such as 65535
+    // on an `_Unsigned` short or 255 on a netCDF byte read as unsigned by
+    // its range, is that stored value when the container's own rule reads
+    // it so (#2596): a netCDF reader repairs it, a Zarr store does not. The
+    // rule is asked for once, and only when such a value is met.
+    let view = UnsignedView::of_nug(
+        &entry.array.element_type,
+        &entry.array.attributes,
+        source.reads_byte_ranges_as_unsigned(),
+    );
+    let mut rule: Option<Option<CfUnpacking>> = None;
     for v in &mut values {
-        if v.is_some_and(|v| fill.contains(&v) || missing.contains(&v)) {
+        let Some(stored) = *v else {
+            continue;
+        };
+        if states(stored) {
             *v = None;
+            continue;
+        }
+        let unsigned = view.apply(stored);
+        if unsigned != stored && states(unsigned) {
+            let rule = rule.get_or_insert_with(|| {
+                let region: Vec<Range<u64>> = entry.dims.iter().map(|d| 0..d.length).collect();
+                source.unpacking(&entry.name, &region)
+            });
+            if rule.as_ref().is_some_and(|r| r.is_fill(stored)) {
+                *v = None;
+            }
         }
     }
     Ok(values)

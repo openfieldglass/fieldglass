@@ -2412,24 +2412,30 @@ fn nug_unsigned_range(attributes: &[Attribute]) -> bool {
     )
 }
 
-/// Whether a `byte` with no `_Unsigned` attribute and these bounds, each
-/// attribute's numbers as stated (empty when it is absent or not numeric),
-/// is read as unsigned bytes by
-/// [`CfUnpacking::from_nug_attributes`]: whether its valid range is one of
-/// unsigned bytes, a whole low end of 0 or more and a whole high end from
-/// 128 to 255 (#2570).
+/// Whether a `byte` with no `_Unsigned` attribute and these bounds is read
+/// as unsigned bytes by [`CfUnpacking::from_nug_attributes`] (#2570). Each
+/// argument is that attribute's numbers as stated, empty when it is absent
+/// or not numeric.
 ///
-/// The range is the one the rule reads: a `valid_range` of two or more,
-/// its first two ordered, when it is such a range, or when both its ends
-/// are bytes, in which case it is a signed range and this is `false`;
-/// otherwise a `valid_min` and a `valid_max` both stated. For a reader
-/// that compares the variable's values itself, such as a netCDF decode
-/// that masks a `_FillValue` before the rule runs, and so has to read them
-/// in the same view (#2596).
+/// The answer comes from the range the rule reads. A `valid_range` of two
+/// or more entries is read first, its first two ordered. When they are a
+/// range of unsigned bytes (a whole low end of 0 or more and a whole high
+/// end from 128 to 255) this is `true`, and when both are bytes it is a
+/// signed range and this is `false`. Otherwise, as when either is `NaN`
+/// or past a byte, the `valid_range` is not used, and this is whether a
+/// `valid_min` and a `valid_max`, both stated, are such a range.
+///
+/// It is for a reader that compares a variable's values itself before the
+/// rule runs, such as a netCDF decode masking a `_FillValue`, so that it
+/// reads them as the rule does (#2596).
 #[must_use]
 pub fn nug_unsigned_byte_range(valid_range: &[f64], valid_min: &[f64], valid_max: &[f64]) -> bool {
     let byte = |v: f64| v.fract() == 0.0 && (-128.0..=127.0).contains(&v);
-    if let [a, b, ..] = *valid_range {
+    // `min` and `max` drop a `NaN`, which would leave the other end as both.
+    if let [a, b, ..] = *valid_range
+        && !a.is_nan()
+        && !b.is_nan()
+    {
         let (low, high) = (a.min(b), a.max(b));
         if unsigned_byte_range(low, high) {
             return true;
@@ -4080,6 +4086,29 @@ mod tests {
         }
         let short = CfUnpacking::from_nug_attributes(&ElementType::Int(16), &full);
         assert_eq!(short.value(-1.0), None);
+    }
+
+    /// The range test the netCDF decode shares with the rule (#2596): a
+    /// `valid_range` with a `NaN` end is no range, so `valid_min` and
+    /// `valid_max` decide, as the rule reads them; and only its first two
+    /// entries are read.
+    #[test]
+    fn the_unsigned_byte_range_test_reads_the_range_the_rule_reads() {
+        let nan = f64::NAN;
+        assert!(nug_unsigned_byte_range(&[0.0, 255.0], &[], &[]));
+        assert!(!nug_unsigned_byte_range(&[nan, 200.0], &[], &[]));
+        assert!(!nug_unsigned_byte_range(&[200.0, nan], &[], &[]));
+        assert!(nug_unsigned_byte_range(&[nan, 200.0], &[0.0], &[255.0]));
+        assert!(!nug_unsigned_byte_range(&[0.0, 100.0], &[0.0], &[255.0]));
+        assert!(nug_unsigned_byte_range(&[0.0, 255.0, 7.0], &[], &[]));
+        assert!(!nug_unsigned_byte_range(&[0.0, 100.0, 255.0], &[], &[]));
+        assert!(!nug_unsigned_byte_range(&[255.0], &[], &[]));
+        // The rule agrees: with a `NaN` end and nothing else, signed.
+        let byte = ElementType::Int(8);
+        let attributes = [Attribute::numbers("valid_range", vec![nan, 200.0])];
+        let rule = CfUnpacking::from_nug_attributes(&byte, &attributes);
+        assert_eq!(rule.value(-1.0), Some(-1.0));
+        assert_eq!(rule.valid_range(), None);
     }
 
     #[test]

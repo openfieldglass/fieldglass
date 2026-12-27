@@ -22,7 +22,15 @@ writes as attributes of type `short`:
     byte stored as -1, -2, -3 and -4 with `scale_factor` 0.5,
     `add_offset` -90, a `valid_range` of 0 and 255 and a `missing_value`
     of 255, so its first cell is missing and the rest are 37 to 36
-    degrees north; `lon2` is a float, 20 and 21 degrees east.
+    degrees north; `lon2` is a float, 20 and 21 degrees east;
+  * `c3(y2, x2)`: a float on `lat3` and `lon2`. `lat3` is `lat2` with a
+    `missing_value` of 254 and 255. The decode masks only the first entry,
+    so placement has to read the second as the stored -1 itself;
+  * `cu(y2, x2)`: a float on `ulat` and `lon2`. `ulat` is an `_Unsigned`
+    short stored as -1, -2, -30536 and -30535 with `scale_factor` 0.001 and
+    an `int` `missing_value` of 65534 and 65535, so its first two cells are
+    missing and the rest are 35 and 35.001 degrees north (#2560's repair,
+    on a coordinate with two such entries).
 
 `netcdf_nug_byte_classic.nc` is a NETCDF3_CLASSIC file with those.
 `netcdf4_nug_byte.nc` is a NetCDF-4 file with the same variables, and
@@ -95,12 +103,37 @@ def variables(f: netCDF4.Dataset) -> None:
         },
         dims=("y2", "x2"),
     )
+    # Two unsigned sentinels on a byte latitude: the decode masks 254 only.
+    var(
+        "lat3",
+        [-1, -2, -3, -4],
+        {
+            "units": "degrees_north",
+            "scale_factor": np.float32(0.5),
+            "add_offset": np.float32(-90),
+            "valid_range": RANGE,
+            "missing_value": np.array([254, 255], "i2"),
+        },
+        dims=("y2", "x2"),
+    )
+    # The same on an `_Unsigned` short latitude.
+    ulat = f.createVariable("ulat", "i2", ("y2", "x2"))
+    ulat.set_auto_maskandscale(False)
+    ulat.setncattr("_Unsigned", "true")
+    ulat.setncattr("units", "degrees_north")
+    ulat.setncattr("scale_factor", np.float32(0.001))
+    ulat.setncattr("missing_value", np.array([65534, 65535], "i4"))
+    ulat[:] = np.array([[-1, -2], [-30536, -30535]], dtype="i2")
     lon2 = f.createVariable("lon2", "f4", ("y2", "x2"))
     lon2.setncattr("units", "degrees_east")
     lon2[:] = np.array([[20, 21], [20, 21]], dtype="f4")
     c = f.createVariable("c", "f4", ("y2", "x2"))
     c.setncattr("coordinates", "lat2 lon2")
     c[:] = np.arange(4, dtype="f4").reshape(2, 2)
+    for name, lat in [("c3", "lat3"), ("cu", "ulat")]:
+        v = f.createVariable(name, "f4", ("y2", "x2"))
+        v.setncattr("coordinates", f"{lat} lon2")
+        v[:] = np.arange(4, dtype="f4").reshape(2, 2)
 
 
 def main() -> int:

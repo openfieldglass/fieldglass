@@ -2641,7 +2641,8 @@ findings. What no test judges is how the editor shows the values.
   as unsigned by its valid range.** No sample in this plan has a byte with a
   valid range of unsigned bytes, and the editor does not show findings.
   `crates/fieldglass/tests/nug_byte_sentinel.rs` reads the raw and physical
-  values, a byte 2-D latitude's placement and the findings on
+  values, the placement of byte and `_Unsigned` 2-D latitudes with one and
+  two such sentinels, and the findings on
   `netcdf_nug_byte_classic.nc` and `netcdf4_nug_byte.nc`, against
   netCDF4-python, and `crates/fieldglass/tests/out_of_type_attributes.rs`
   a `short` `_FillValue` of 255 on a classic byte.

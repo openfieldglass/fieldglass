@@ -76,7 +76,8 @@ fn row(var: &str, attribute: &str, found: &str, used: &str) -> [String; 4] {
 }
 
 /// What both backings hold: `nb`, `nbm`, `nbu` and the grid `c` on the byte
-/// latitude `lat2`.
+/// latitude `lat2`, and the coordinates `lat3` and `ulat` with two
+/// unsigned sentinels each.
 fn check(name: &str, file: &[u8]) -> NetcdfArrays {
     let source = arrays(file);
     let (some, none) = (Some, None);
@@ -142,6 +143,20 @@ fn check(name: &str, file: &[u8]) -> NetcdfArrays {
     let lat2 = coordinate_plane(&source, "lat2").expect("placed");
     assert!(lat2[0].is_nan(), "{name}: {lat2:?}");
     assert_eq!(lat2[1..], [37.0, 36.5, 36.0], "{name}: lat2");
+    // Two unsigned sentinels on a coordinate: the decode masks the first,
+    // 254, and placement reads the second, 255, as the stored -1 itself,
+    // as the CF rule does. Before, -1 was placed at 37.5.
+    let lat3 = coordinate_plane(&source, "lat3").expect("placed");
+    assert!(lat3[0].is_nan() && lat3[1].is_nan(), "{name}: {lat3:?}");
+    assert_eq!(lat3[2..], [36.5, 36.0], "{name}: lat3");
+    // The same on an `_Unsigned` short (#2550): 65535 is -1, which was
+    // placed at 65.535 degrees north.
+    let ulat = coordinate_plane(&source, "ulat").expect("placed");
+    assert!(ulat[0].is_nan() && ulat[1].is_nan(), "{name}: {ulat:?}");
+    assert!(
+        (ulat[2] - 35.0).abs() < 1e-5 && (ulat[3] - 35.001).abs() < 1e-5,
+        "{name}: {ulat:?}"
+    );
     source
 }
 
@@ -152,6 +167,10 @@ fn common_repairs() -> Vec<[String; 4]> {
         row("nbm", "missing_value", "254", "-2"),
         row("nbm", "missing_value", "128", "-128"),
         row("lat2", "missing_value", "255", "-1"),
+        row("lat3", "missing_value", "254", "-2"),
+        row("lat3", "missing_value", "255", "-1"),
+        row("ulat", "missing_value", "65534", "-2"),
+        row("ulat", "missing_value", "65535", "-1"),
     ]
 }
 
@@ -198,7 +217,7 @@ fn a_classic_byte_read_as_unsigned_by_its_range_masks_an_unsigned_sentinel() {
         .into_iter()
         .filter(|f| f.rule() == "netcdf.attribute.unsigned-sentinel")
         .count();
-    assert_eq!(wire, 4);
+    assert_eq!(wire, 8);
 }
 
 #[test]

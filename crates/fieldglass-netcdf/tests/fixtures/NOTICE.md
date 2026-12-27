@@ -3344,7 +3344,11 @@ h5py 3.16.0, reproducible byte for byte. Each variable is a `byte` whose
 bounds and sentinels are `short` attributes, with the data written as
 stored. `nb`, `nbm` and `nbu` are on `x` (6 cells); `c(y2, x2)` is a float
 on the 2-D coordinates `lat2`, a byte with `scale_factor` 0.5 and
-`add_offset` -90, and `lon2`, a float. `netcdf_nug_byte_classic.nc` is
+`add_offset` -90, and `lon2`, a float. `c3` and `cu` sit on `lon2` and on
+`lat3`, which is `lat2` with a `missing_value` of 254 and 255, and on
+`ulat`, an `_Unsigned` short stored as -1, -2, -30536 and -30535 with
+`scale_factor` 0.001 and an `int` `missing_value` of 65534 and 65535.
+`netcdf_nug_byte_classic.nc` is
 NETCDF3_CLASSIC; `netcdf4_nug_byte.nc` is NetCDF-4 and adds `hnb`, which
 h5py writes into it afterwards with a `short` `_FillValue` of 255, which
 netCDF-C will not write.
@@ -3358,6 +3362,8 @@ nb     [-1, 0, 5, -128, 127, -2]         [-1, 0, 5, -128, 127, -2]  valid_range 
 nbm    [--, --, --, 0, 1, 2]             [-2, -128, -1, 0, 1, 2]    valid_min 0; valid_max 255; missing_value 254, 128, 300
 nbu    [-1, 0, 5, -128, 127, -2]         [-1, 0, 5, -128, 127, -2]  nb's, and _Unsigned "false"
 lat2   [[-90.5, -91], [-91.5, -92]]      [[-1, -2], [-3, -4]]       valid_range 0, 255; missing_value 255
+lat3   [[-90.5, -91], [-91.5, -92]]      [[-1, -2], [-3, -4]]       valid_range 0, 255; missing_value 254, 255
+ulat   [[65.535, 65.534], [35, 35.001]]  [[-1, -2], [-30536, -30535]]  _Unsigned "true"; missing_value int 65534, 65535
 NetCDF-4 only:
 hnb    [-1, 0, 5, -128, 127, -2]         [-1, 0, 5, -128, 127, -2]  valid_range 0, 255; _FillValue 255
 ```
@@ -3381,9 +3387,13 @@ nbu    [-1, 0, 5, -128, 127, -2]           [-1, 0, 5, -128, 127, -2]
 hnb    [--, 0, 5, -128, 127, -2]           [--, 0, 5, 128, 127, 254]
 ```
 
-and places `lat2` at [[--, 37], [36.5, 36]] degrees north. The raw decode
-masks the first `missing_value` entry only, as it does on any variable; the
-CF rule masks the rest. `nbm`'s 300 is no byte either way and masks
+and places `lat2` at [[--, 37], [36.5, 36]] degrees north, `lat3` at
+[[--, --], [36.5, 36]] and `ulat` at [[--, --], [35, 35.001]]. The raw
+decode masks the first `missing_value` entry only, as it does on any
+variable; the CF rule masks the rest, and so does placement, which reads a
+coordinate's every stated sentinel. `ulat` is #2550's repair: netCDF4-python
+ignores the `int` 65534 and 65535 on a short and places the stored -1 and
+-2 at 65.535 and 65.534 degrees. `nbm`'s 300 is no byte either way and masks
 nothing. Each repaired entry is a `netcdf.attribute.unsigned-sentinel`
 finding, and 300, and `nbu`'s 255s, which `_Unsigned` "false" leaves
 signed, are `cf.attribute.value-of-type` findings
