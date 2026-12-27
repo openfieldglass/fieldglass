@@ -95,9 +95,19 @@ impl SpectralCoefficients {
 /// only bound on the allocation — and that check is vacuous on the
 /// zero-bit-width (constant-field) path, where the declared layout needs no §7
 /// bits at all. A 112-byte message declaring `J = K = M = 10000` therefore
-/// sized a `Vec` at 763 MB, and `J = 65535` at 34 GB (#631).
+/// sized a `Vec` at 763 MB, and `J = 65535` at 34 GB (#631). Past the cap is
+/// a limit of this reader, [`FieldglassError::UnsupportedSection`] (#2607).
 fn triangular_value_count(t: u16) -> Result<usize, FieldglassError> {
     fieldglass_core::sht::coefficient_count(u32::from(t))
+}
+
+/// The values a triangular truncation `t` states, `(t + 1)·(t + 2)`, with no
+/// cap, so [`check_declared_size`] runs before [`triangular_value_count`]'s:
+/// a section too short for them is damage at any truncation (#2607). A
+/// `u16`'s count, and the bits it takes at any width, fit `u64`.
+fn stated_value_count(t: u16) -> u64 {
+    let t = u64::from(t);
+    (t + 1) * (t + 2)
 }
 
 /// Reject a truncation the section cannot possibly hold, before anything is
@@ -109,10 +119,11 @@ fn triangular_value_count(t: u16) -> Result<usize, FieldglassError> {
 /// Counting the bits the declared layout would need and comparing them against
 /// the bits actually present bounds every later allocation by the file itself —
 /// but only where the declared layout needs bits. A zero bit-width needs none,
-/// so [`triangular_value_count`]'s ceiling is what bounds that path.
+/// so [`triangular_value_count`]'s ceiling is what bounds that path. Checked
+/// before that ceiling, so a short section is damage at any truncation.
 fn check_declared_size(
-    available_bits: usize,
-    required_bits: usize,
+    available_bits: u64,
+    required_bits: u64,
     t: u16,
 ) -> Result<(), FieldglassError> {
     if required_bits > available_bits {
@@ -286,13 +297,13 @@ fn decode_simple(
     let data = bds
         .get(SPECTRAL_SIMPLE_DATA_OFFSET..)
         .ok_or_else(|| FieldglassError::Parse("spectral_simple BDS is truncated".to_string()))?;
-    let n_values = triangular_value_count(t)?;
     // values[0] comes from the header; the other (n_values - 1) are packed.
     check_declared_size(
-        data.len().saturating_mul(8),
-        (n_values - 1).saturating_mul(usize::from(header.bits_per_value)),
+        data.len() as u64 * 8,
+        (stated_value_count(t) - 1) * u64::from(header.bits_per_value),
         t,
     )?;
+    let n_values = triangular_value_count(t)?;
     let scaling = message_scaling(header, decimal_scale);
 
     let mut out = Vec::with_capacity(n_values);
@@ -348,20 +359,19 @@ fn decode_complex(
     // re-alignment. eccodes derives this offset the same way rather than read the
     // section's own `N` pointer, which it writes relative to the *message* — its
     // own source calls that out as wrong. Don't trust `N`.
+    // The declared truncation must fit the bytes actually present, or a hostile
+    // J would size the output before the short section is ever noticed; and
+    // before the cap, so a short section is damage at any truncation.
+    let stated_unpacked = stated_value_count(ks);
+    check_declared_size(
+        data.len() as u64 * 8,
+        stated_unpacked * u64::from(UNPACKED_BITS)
+            + (stated_value_count(t) - stated_unpacked) * u64::from(header.bits_per_value),
+        t,
+    )?;
     let n_values = triangular_value_count(t)?;
     let unpacked_values = triangular_value_count(ks)?;
     let unpacked_bytes = unpacked_values * (UNPACKED_BITS as usize / 8);
-    // The declared truncation must fit the bytes actually present, or a hostile
-    // J would size the output before the short section is ever noticed.
-    check_declared_size(
-        data.len().saturating_mul(8),
-        unpacked_bytes.saturating_mul(8).saturating_add(
-            n_values
-                .saturating_sub(unpacked_values)
-                .saturating_mul(usize::from(header.bits_per_value)),
-        ),
-        t,
-    )?;
     let packed_bytes = data.get(unpacked_bytes..).ok_or_else(|| {
         FieldglassError::Parse(format!(
             "spectral_complex BDS is too short for a {unpacked_bytes}-byte sub-truncation block"

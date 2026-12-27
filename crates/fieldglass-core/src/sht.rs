@@ -74,7 +74,11 @@
 //! # Limits
 //!
 //! A truncation comes from the file, so it is capped at [`MAX_TRUNCATION`],
-//! and the coefficient array at [`MAX_COEFFICIENTS`]. [`synthesis_work`] and
+//! and the coefficient array at [`MAX_COEFFICIENTS`]. Neither GRIB edition
+//! limits a truncation, so past either cap a field may be valid, and it is
+//! refused as a limit of this reader
+//! ([`FieldglassError::UnsupportedSection`]), not as damage (#2607).
+//! [`synthesis_work`] and
 //! [`synthesis_cells`] measure what a synthesis would cost, and
 //! [`MAX_MAP_SYNTHESIS_WORK`], [`MAX_MAP_SYNTHESIS_CELLS`],
 //! [`MAX_SYNTHESIS_WORK`] and [`MAX_SYNTHESIS_CELLS`] cap it before it runs.
@@ -118,8 +122,10 @@ use crate::global_grid::{GlobalGrid, SYNTHESIS_NI, SYNTHESIS_NJ};
 /// et al. (2013) — so 8192 is the smallest power of two above the real
 /// ceiling. (An earlier revision of this comment said `~T3999`, which is the
 /// 5 km configuration, not the highest one.) Below the cap the cost is the
-/// data's own; above it, no encoder has ever written a message, so the
-/// declaration is corruption or attack.
+/// data's own. No known encoder has written a message above it, but neither
+/// edition forbids one: GRIB1 states `J` in 16 bits and GRIB2 in 32. So a
+/// message past the cap may be valid, and [`coefficient_count`] refuses it
+/// as a limit of this reader, not as damage (#2607).
 ///
 /// # What the cap is worth
 ///
@@ -174,6 +180,12 @@ pub const MAX_TRUNCATION: u32 = 8_192;
 /// for all of them keeps a single number to reason about rather than one per
 /// packing template.
 ///
+/// GRIB2 states a bi-Fourier field's `N` and `M` in four octets each, so a
+/// field past this envelope may be valid too, and `fieldglass-grib2` refuses
+/// it as a limit of this reader
+/// ([`FieldglassError::UnsupportedSection`]), as [`coefficient_count`] does a
+/// truncation (#2607).
+///
 /// The limit may rise in a later release, never fall.
 pub const MAX_COEFFICIENTS: usize = (MAX_TRUNCATION as usize + 1) * (MAX_TRUNCATION as usize + 2);
 
@@ -189,13 +201,23 @@ pub const MAX_COEFFICIENTS: usize = (MAX_TRUNCATION as usize + 1) * (MAX_TRUNCAT
 ///
 /// # Errors
 ///
-/// [`FieldglassError::Parse`] when `t` exceeds [`MAX_TRUNCATION`], which is the
-/// same error every other size ceiling in the stack reports through, so a host
-/// sees one `code` for "this file declares more than this build will allocate".
+/// [`FieldglassError::UnsupportedSection`] when `t` exceeds
+/// [`MAX_TRUNCATION`]: a limit of this reader, as
+/// [`FieldglassError::too_many_points`]'s is, since neither GRIB edition
+/// limits a truncation. A damaged `J` reads the same as a large valid one,
+/// so the text says the file may be fine or may be damaged (#2607). The GRIB
+/// readers refuse as damage, before it, a truncation whose data section is
+/// too short for the coefficients it states.
 pub fn coefficient_count(truncation: u32) -> Result<usize, FieldglassError> {
     if truncation > MAX_TRUNCATION {
-        return Err(FieldglassError::Parse(format!(
-            "spectral truncation T={truncation} exceeds the cap of {MAX_TRUNCATION}"
+        // `(T+1)(T+2)` of a `u32` passes `u64` only at `u32::MAX`; `u128`
+        // holds every one.
+        let t = u128::from(truncation);
+        return Err(FieldglassError::UnsupportedSection(format!(
+            "spectral truncation T{truncation} has {} coefficient values, more than the \
+             {MAX_COEFFICIENTS} of T{MAX_TRUNCATION}, the finest this reader decodes. The file \
+             may be fine, or it may be damaged.",
+            (t + 1) * (t + 2)
         )));
     }
     let t = truncation as usize;
@@ -772,9 +794,10 @@ impl SpectralTruncation {
 ///
 /// # Errors
 ///
-/// [`FieldglassError::Parse`] when the truncation is past [`MAX_TRUNCATION`],
-/// when `coefficients` is not `(T+1)(T+2)` long, or when the truncation and the
-/// target grid together exceed [`MAX_SYNTHESIS_WORK`] or
+/// [`FieldglassError::UnsupportedSection`] when the truncation is past
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
+/// when `coefficients` is not `(T+1)(T+2)` long, or when the truncation and
+/// the target grid together exceed [`MAX_SYNTHESIS_WORK`] or
 /// [`MAX_SYNTHESIS_CELLS`].
 pub fn synthesize_spherical_harmonic(
     coefficients: &[f64],
@@ -806,9 +829,10 @@ pub fn synthesize_spherical_harmonic(
 ///
 /// # Errors
 ///
-/// [`FieldglassError::Parse`] when the truncation is past [`MAX_TRUNCATION`],
-/// when `coefficients` is not `(T+1)(T+2)` long, or when `L` and the target grid
-/// together exceed [`MAX_SYNTHESIS_WORK`] or [`MAX_SYNTHESIS_CELLS`].
+/// [`FieldglassError::UnsupportedSection`] when the truncation is past
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
+/// when `coefficients` is not `(T+1)(T+2)` long, or when `L` and the target
+/// grid together exceed [`MAX_SYNTHESIS_WORK`] or [`MAX_SYNTHESIS_CELLS`].
 pub fn synthesize_band_limited(
     coefficients: &[f64],
     truncation: u32,
@@ -836,8 +860,9 @@ pub fn synthesize_band_limited(
 ///
 /// # Errors
 ///
-/// [`FieldglassError::Parse`] when the truncation is past [`MAX_TRUNCATION`] or
-/// `coefficients` is not `(T+1)(T+2)` long.
+/// [`FieldglassError::UnsupportedSection`] when the truncation is past
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
+/// when `coefficients` is not `(T+1)(T+2)` long.
 pub fn synthesize_map(
     coefficients: &[f64],
     truncation: u32,
@@ -871,8 +896,9 @@ pub fn synthesize_map(
 ///
 /// # Errors
 ///
-/// [`FieldglassError::Parse`] when the truncation is past [`MAX_TRUNCATION`] or
-/// `coefficients` is not `(T+1)(T+2)` long.
+/// [`FieldglassError::UnsupportedSection`] when the truncation is past
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
+/// when `coefficients` is not `(T+1)(T+2)` long.
 pub fn evaluate_spherical_harmonic(
     coefficients: &[f64],
     truncation: u32,
@@ -1474,6 +1500,39 @@ mod tests {
         );
         assert!(coefficient_count(MAX_TRUNCATION + 1).is_err());
         assert!(coefficient_count(u32::MAX).is_err());
+    }
+
+    /// Past the cap is a limit of this reader, not damage: `unsupported`,
+    /// and the text counts the values and says the file may be either
+    /// (#2607). `u32::MAX`, whose count passes `u64`, is counted in full.
+    #[test]
+    fn a_truncation_past_the_cap_may_be_fine() {
+        let e = coefficient_count(MAX_TRUNCATION + 1).unwrap_err();
+        assert!(matches!(e, FieldglassError::UnsupportedSection(_)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            "unsupported: spectral truncation T8193 has 67149830 coefficient values, more \
+             than the 67133442 of T8192, the finest this reader decodes. The file may be \
+             fine, or it may be damaged."
+        );
+        let e = coefficient_count(u32::MAX).unwrap_err();
+        let t = u128::from(u32::MAX);
+        assert!(
+            e.to_string().contains(&format!(
+                "T{} has {} coefficient",
+                u32::MAX,
+                (t + 1) * (t + 2)
+            )),
+            "{e}"
+        );
+        // Every entry point refuses it the same way, before the length.
+        for e in [
+            synthesize_spherical_harmonic(&[], MAX_TRUNCATION + 1, &LATS, &LONS).unwrap_err(),
+            synthesize_map(&[], MAX_TRUNCATION + 1).unwrap_err(),
+            evaluate_spherical_harmonic(&[], MAX_TRUNCATION + 1, 0.0, 0.0).unwrap_err(),
+        ] {
+            assert!(matches!(e, FieldglassError::UnsupportedSection(_)), "{e:?}");
+        }
     }
 
     /// The cost budget's own axis: a truncation well inside the cap on a target

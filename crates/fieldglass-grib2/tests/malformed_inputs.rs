@@ -523,13 +523,47 @@ fn a_spectral_truncation_past_the_cap_is_refused_rather_than_allocated() {
         bytes.len()
     );
 
-    let reader = Grib2Reader::from_bytes(bytes).expect("the message still scans");
+    let reader = Grib2Reader::from_bytes(bytes.clone()).expect("the message still scans");
     let Err(err) = reader.decode_spectral_message(0) else {
         panic!("a truncation past the cap must be refused");
     };
+    // A limit of this reader, not damage: GRIB2 states `J` in 32 bits, and
+    // §7 holds what this message states (#2607). It cites its rule and is
+    // placed at §3, whose J, K and M size it: the fixture's §3 starts at 54,
+    // after a §2.
     assert!(
-        matches!(err.kind(), FieldglassError::Parse(m) if m.contains("exceeds the cap")),
-        "{err}"
+        matches!(err.kind(), FieldglassError::UnsupportedSection(m)
+            if m == "spectral truncation T10000 has 100030002 coefficient values, more \
+                     than the 67133442 of T8192, the finest this reader decodes. The file \
+                     may be fine, or it may be damaged."),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.rule().map(fieldglass_grib2::Rule::id),
+        Some("fieldglass.grib2.truncation-limit")
+    );
+    let at = err.location().expect("placed");
+    assert_eq!((at.section, at.byte_offset), (Some(3), Some(54)), "{at:?}");
+    assert_eq!(at.template.as_deref(), Some("3.50"), "{at:?}");
+}
+
+/// The truncation cap is inclusive: a constant T8192 field passes it and
+/// decodes all 67,133,442 values (537 MB); T8193 is the reader's limit.
+#[test]
+fn the_spectral_truncation_cap_is_inclusive() {
+    let reader = Grib2Reader::from_bytes(hostile_spectral(8_192)).expect("scans");
+    let coeffs = reader.decode_spectral_message(0).expect("at the cap");
+    assert_eq!(
+        coeffs.coefficients.len(),
+        fieldglass_core::sht::MAX_COEFFICIENTS
+    );
+    drop(coeffs);
+    let reader = Grib2Reader::from_bytes(hostile_spectral(8_193)).expect("scans");
+    let err = reader.decode_spectral_message(0).expect_err("past the cap");
+    assert!(
+        matches!(err.kind(), FieldglassError::UnsupportedSection(m)
+            if m.starts_with("spectral truncation T8193 has")),
+        "{err:?}"
     );
 }
 

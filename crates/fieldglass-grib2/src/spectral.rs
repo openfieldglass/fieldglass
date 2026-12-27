@@ -78,9 +78,21 @@ impl SpectralCoefficients {
 /// truncation. This crate had its own 200 M-value (~1.6 GB) envelope for that;
 /// it now takes core's, which is `(T+1)(T+2)` at `MAX_TRUNCATION` — 67,133,442
 /// values, 537 MB — so both GRIB editions and the transform itself refuse the
-/// same truncations (#631).
+/// same truncations (#631). Past it is a limit of this reader, citing
+/// `fieldglass.grib2.truncation-limit` (#2607).
 fn triangular_value_count(t: u32) -> Result<usize, FieldglassError> {
     fieldglass_core::sht::coefficient_count(t)
+        .map_err(|e| e.citing(&crate::rules::TRUNCATION_LIMIT))
+}
+
+/// The values a triangular truncation `t` states, `(t + 1)·(t + 2)`, with no
+/// cap, so §7 is checked against them before [`triangular_value_count`]'s:
+/// a §7 too short for them is damage at any truncation (#2607). In `u128`,
+/// which holds it for every `u32`, as it holds the bits it takes at any
+/// width.
+fn stated_value_count(t: u32) -> u128 {
+    let t = u128::from(t);
+    (t + 1) * (t + 2)
 }
 
 /// How many octets of §7 a `spectral_simple` decode of truncation `j` reads,
@@ -223,18 +235,16 @@ pub(crate) fn decode_spectral_simple(
         ));
     }
 
-    // Compute the coefficient count (checked + capped) BEFORE any allocation:
-    // `J` is attacker-controlled, so the multiply or a huge `Vec` must not
-    // panic or OOM. For a non-constant field, bound it more tightly still by
-    // the bits §7 actually holds, so a corrupt truncation can neither over-read
-    // nor over-allocate. The GRIB1 reader guards in this same order.
-    let n_values = triangular_value_count(j)?;
-    // values[0] is the out-of-band real part of (0, 0); the other
-    // (n_values - 1) are packed in §7.
-    let n_packed = n_values - 1;
+    // For a non-constant field, check the bits §7 holds against the values
+    // the truncation states first: a §7 too short for them is damage at any
+    // truncation, so it is named before the cap (#2607). Then the coefficient
+    // count (capped) BEFORE any allocation: `J` is attacker-controlled, so a
+    // huge `Vec` must not OOM. values[0] is the out-of-band real part of
+    // (0, 0); the other (n_values - 1) are packed in §7. The GRIB1 reader
+    // guards in this same order.
     if t.bits_per_value != 0 {
-        let available_bits = ds_payload.len().saturating_mul(8);
-        let required_bits = n_packed.saturating_mul(t.bits_per_value as usize);
+        let available_bits = ds_payload.len() as u128 * 8;
+        let required_bits = (stated_value_count(j) - 1) * u128::from(t.bits_per_value);
         if required_bits > available_bits {
             return Err(FieldglassError::Parse(format!(
                 "spectral_simple truncation T={j} needs {} but §7 holds only {available_bits}",
@@ -243,6 +253,8 @@ pub(crate) fn decode_spectral_simple(
             .citing(&crate::rules::DATA_VALUES));
         }
     }
+    let n_values = triangular_value_count(j)?;
+    let n_packed = n_values - 1;
 
     let scaling = packing_scaling(
         t.reference_value,
@@ -383,24 +395,43 @@ pub(crate) fn decode_spectral_complex(
         )));
     }
 
-    // Coefficient counts, checked + capped BEFORE any allocation or read so a
-    // hostile J/KS cannot overflow the multiply or size a huge `Vec`.
+    // §7 against what the truncation states first, in `u128` so no J or KS
+    // can overflow it: a §7 too short for the coefficients is damage at any
+    // truncation, so it is named before the cap (#2607). The unpacked block
+    // is (KS+1)(KS+2) IEEE 32-bit values; the packed real and imaginary parts
+    // follow it.
+    let stated_unpacked_bytes = stated_value_count(ks) * 4;
+    let available_bits = ds_payload.len() as u128 * 8;
+    if j == ks && (ds_payload.len() as u128) < stated_unpacked_bytes {
+        return Err(FieldglassError::Parse(format!(
+            "spectral_complex: §7 holds {counted_a} but the unpacked block needs \
+             {stated_unpacked_bytes}",
+            counted_a = counted(ds_payload.len(), "byte")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+    let required_bits = stated_unpacked_bytes * 8
+        + (stated_value_count(j) - stated_value_count(ks)) * u128::from(t.bits_per_value);
+    if j != ks && required_bits > available_bits {
+        return Err(FieldglassError::Parse(format!(
+            "spectral_complex truncation T={j}/KS={ks} needs {} but §7 holds only \
+             {available_bits}",
+            counted(required_bits, "bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+
+    // Coefficient counts, capped BEFORE any allocation or read so a hostile
+    // J cannot size a huge `Vec`. KS ≤ J, so its count is under the cap too.
     let n_values = triangular_value_count(j)?;
     let unpacked_values = triangular_value_count(ks)?; // (KS+1)(KS+2)
-    let unpacked_bytes = unpacked_values.saturating_mul(4); // IEEE 32-bit
+    let unpacked_bytes = unpacked_values * 4; // IEEE 32-bit, §7 holds them
     let d_inv = decimal_factor(t.decimal_scale_factor);
 
     // Edge case: the sub-truncation is the whole field — everything is unpacked
     // and multiplied by the decimal scale (eccodes' `pen_j == sub_j` branch).
     if j == ks {
-        let block = ds_payload.get(..unpacked_bytes).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "spectral_complex: §7 holds {counted_a} but the unpacked block needs \
-                 {unpacked_bytes}",
-                counted_a = counted(ds_payload.len(), "byte")
-            ))
-            .citing(&crate::rules::DATA_VALUES)
-        })?;
+        let block = &ds_payload[..unpacked_bytes];
         let coefficients = block
             .as_chunks::<4>()
             .0
@@ -416,20 +447,7 @@ pub(crate) fn decode_spectral_complex(
         });
     }
 
-    // Bit budget: the unpacked block plus the packed real+imag parts.
-    let packed_parts = n_values - unpacked_values;
-    let available_bits = ds_payload.len().saturating_mul(8);
-    let required_bits = unpacked_bytes
-        .saturating_mul(8)
-        .saturating_add(packed_parts.saturating_mul(t.bits_per_value as usize));
-    if required_bits > available_bits {
-        return Err(FieldglassError::Parse(format!(
-            "spectral_complex truncation T={j}/KS={ks} needs {} but §7 holds only \
-             {available_bits}",
-            counted(required_bits, "bit")
-        ))
-        .citing(&crate::rules::DATA_VALUES));
-    }
+    // §7 holds the unpacked block and the packed parts, checked above.
     let packed_bytes = &ds_payload[unpacked_bytes..];
 
     let scaling = packing_scaling(
@@ -550,23 +568,95 @@ impl BiFourierCoefficients {
 /// §3, so a hostile message can declare an enormous truncation; this caps the
 /// coefficient count (and therefore each factor, so the geometry arrays too)
 /// with the same [`fieldglass_core::sht::MAX_COEFFICIENTS`] envelope the
-/// spherical-harmonic path uses, computed with overflow checking BEFORE any
-/// allocation.
+/// spherical-harmonic path uses, BEFORE any allocation.
+///
+/// GRIB2 states `N` and `M` in four octets each, so a field past the envelope
+/// may be valid, and it is [`FieldglassError::UnsupportedSection`] citing
+/// `fieldglass.grib2.bifourier-limit`: a limit of this reader, whose text
+/// says the file may be fine or may be damaged (#2607). The decode refuses
+/// as damage, before it, a field whose sections can't hold what they state.
 fn bifourier_max_count(bif_i: u32, bif_j: u32) -> Result<usize, FieldglassError> {
-    let a = bif_i as u64 + 1;
-    let b = bif_j as u64 + 1;
-    a.checked_mul(b)
-        .and_then(|p| p.checked_mul(4))
-        .filter(|&n| n <= fieldglass_core::sht::MAX_COEFFICIENTS as u64)
-        // The envelope fits `usize` on a 32-bit target, so the cast cannot
-        // truncate. Same cap, same reasoning as `triangular_value_count`.
-        .map(|n| n as usize)
-        .ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "bi-Fourier truncation N={bif_i} M={bif_j} declares more than {} coefficients",
-                fieldglass_core::sht::MAX_COEFFICIENTS
-            ))
-        })
+    let rectangle = bifourier_rectangle(bif_i, bif_j);
+    if rectangle > fieldglass_core::sht::MAX_COEFFICIENTS as u128 {
+        return Err(FieldglassError::UnsupportedSection(format!(
+            "bi-Fourier truncation N={bif_i} M={bif_j} spans {rectangle} coefficients, \
+             4(N+1)(M+1), more than the {} this reader decodes in one field. The file may be \
+             fine, or it may be damaged.",
+            fieldglass_core::sht::MAX_COEFFICIENTS
+        ))
+        .citing(&crate::rules::BIFOURIER_LIMIT));
+    }
+    // The envelope fits `usize` on a 32-bit target, so the cast cannot
+    // truncate. Same cap, same reasoning as `triangular_value_count`.
+    Ok(rectangle as usize)
+}
+
+/// `4·(N+1)·(M+1)`, the coefficients of the rectangle truncation `N`, `M`,
+/// with no cap. In `u128`, which holds it for every pair of `u32`s.
+fn bifourier_rectangle(bif_i: u32, bif_j: u32) -> u128 {
+    4 * (u128::from(bif_i) + 1) * (u128::from(bif_j) + 1)
+}
+
+/// Refuses as damage, for a truncation past [`bifourier_max_count`]'s
+/// envelope, what its sections show without its layout, which is not built
+/// for it: a `number_of_values` §5 states that the truncation can't hold
+/// ([`bifourier_count_bounds`]), and a §7 of `payload_octets` that can't hold
+/// that many at the narrower of the packed width and the unpacked one
+/// (#2607). Under the envelope, the decode checks the count and §7 against
+/// the layout itself.
+fn bifourier_sections_hold(
+    t: &BiFourierPackingTemplate,
+    gds: &BiFourierTemplate,
+    number_of_values: usize,
+    unpacked_float_bytes: usize,
+    payload_octets: usize,
+) -> Result<(), FieldglassError> {
+    let stated = number_of_values as u128;
+    let (lower, upper) = bifourier_count_bounds(gds);
+    if !(lower..=upper).contains(&stated) {
+        let holds = if lower == upper {
+            counted(lower, "coefficient")
+        } else {
+            format!("{lower} to {upper} coefficients")
+        };
+        return Err(FieldglassError::Parse(format!(
+            "bifourier_complex: truncation reconstructs {holds} but §5 declares \
+             {number_of_values}"
+        )));
+    }
+    // Each coefficient is either unpacked, at `unpacked_float_bytes`, or
+    // packed at the bits per value, so §7 holds at least this many bits.
+    let narrowest = u128::from(t.bits_per_value).min(unpacked_float_bytes as u128 * 8);
+    let required_bits = stated * narrowest;
+    let available_bits = payload_octets as u128 * 8;
+    if required_bits > available_bits {
+        return Err(FieldglassError::Parse(format!(
+            "bifourier_complex: §5 declares {} of at least {} each, but §7 holds only \
+             {available_bits}",
+            counted(number_of_values, "coefficient"),
+            counted(narrowest, "bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+    Ok(())
+}
+
+/// The fewest and most coefficients a truncation of `gds`'s shape can hold,
+/// in O(1), for one whose count is not affordable to walk. Every shape fits
+/// in its rectangle, `4(N+1)(M+1)`, which a rectangle holds exactly. An
+/// ellipse, or a diamond with `M > 0`, holds row 0's `N+1` pairs and at least
+/// one pair in each of the `M` other rows ([`bifourier_limit`] is at least 0
+/// there), so at least `4(N+M+1)`. A diamond with `M = 0` holds none, its
+/// one row's limit being -1. A shape other than the three is not reached:
+/// [`check_truncation_type`] refuses it first.
+fn bifourier_count_bounds(gds: &BiFourierTemplate) -> (u128, u128) {
+    let rectangle = bifourier_rectangle(gds.bif_i, gds.bif_j);
+    let (n, m) = (u128::from(gds.bif_i), u128::from(gds.bif_j));
+    match gds.truncation_type {
+        TRUNC_RECTANGLE => (rectangle, rectangle),
+        TRUNC_DIAMOND if m == 0 => (0, 0),
+        _ => (4 * (n + m + 1), rectangle),
+    }
 }
 
 /// Refuse a bi-Fourier truncation shape that is not in `table`: Code Table
@@ -693,9 +783,25 @@ pub(crate) fn decode_bifourier(
             ));
         }
     };
+    // The shapes are classed against the message's tables edition first, so
+    // one the tables do not define is refused as they say whatever the
+    // truncation, and the counting below only ever meets one of the three
+    // they define.
+    check_truncation_type(gds.truncation_type, &BIFOURIER_TRUNCATION, tables)?;
+    check_truncation_type(t.sub_truncation_type, &BIFOURIER_SUB_TRUNCATION, tables)?;
     // Bound the attacker-controlled full truncation before allocating any
-    // geometry array or the coefficient buffer.
-    bifourier_max_count(gds.bif_i, gds.bif_j)?;
+    // geometry array or the coefficient buffer, once damage the sections
+    // show without the layout is refused (#2607).
+    if let Err(limit) = bifourier_max_count(gds.bif_i, gds.bif_j) {
+        bifourier_sections_hold(
+            t,
+            gds,
+            number_of_values,
+            unpacked_float_bytes,
+            ds_payload.len(),
+        )?;
+        return Err(limit);
+    }
 
     let bif_i = gds.bif_i as usize;
     let bif_j = gds.bif_j as usize;
@@ -707,12 +813,8 @@ pub(crate) fn decode_bifourier(
     let keepaxes = t.packing_mode_for_axes != 0;
 
     // size_bif must match §5. Count it before building any layout: a 145-byte
-    // message can declare a truncation whose layout is 134 MB (#849). The
-    // shape is classed against the message's tables edition first, so the
-    // counting below only ever meets one of the three it defines.
-    check_truncation_type(gds.truncation_type, &BIFOURIER_TRUNCATION, tables)?;
+    // message can declare a truncation whose layout is 134 MB (#849).
     let size_bif = bifourier_count(gds.truncation_type, bif_i, bif_j)?;
-    check_truncation_type(t.sub_truncation_type, &BIFOURIER_SUB_TRUNCATION, tables)?;
     if size_bif != number_of_values {
         return Err(FieldglassError::Parse(format!(
             "bifourier_complex: truncation reconstructs {} but §5 declares {number_of_values}",
@@ -1371,5 +1473,318 @@ mod tests {
         let mut part = bf_template(TRUNC_RECTANGLE, 0, 0, 1, 1);
         part.bits_per_value = 40;
         assert_unsupported(decode_bifourier(&ds, &part, &g, 36).expect_err("packed"));
+    }
+
+    /// The rule a refusal cites, and whether it is damage (`Parse`) rather
+    /// than a limit of this reader.
+    fn refusal(err: &FieldglassError) -> (Option<&'static str>, bool) {
+        (
+            err.rule().map(fieldglass_core::Rule::id),
+            matches!(err.kind(), FieldglassError::Parse(_)),
+        )
+    }
+
+    const TRUNCATION_LIMIT: (Option<&str>, bool) =
+        (Some("fieldglass.grib2.truncation-limit"), false);
+    const BIFOURIER_LIMIT: (Option<&str>, bool) = (Some("fieldglass.grib2.bifourier-limit"), false);
+    const SHORT: (Option<&str>, bool) = (Some("grib2.data.values"), true);
+
+    /// Past T8192, a spherical-harmonic field whose §7 holds the values its
+    /// truncation states is the reader's limit, citing its rule, and one
+    /// whose §7 does not is damage, found first (#2607). T10000 states
+    /// 100,030,002 values; packed one bit each after the (0, 0) real part,
+    /// they take 100,030,001 bits, 12,503,751 octets.
+    #[test]
+    fn a_simple_truncation_past_the_cap_is_a_limit_unless_section_7_is_short() {
+        let held = 100_030_001_usize.div_ceil(8);
+        let one_bit = template(0.0, 0, 0, 1, 0.0);
+        let constant = template(0.0, 0, 0, 0, 0.0);
+        let wide = template(0.0, 0, 0, 8, 0.0);
+        let t = 10_000;
+        for (case, got, want) in [
+            (
+                "constant, no §7",
+                decode_spectral_simple(&[], &constant, t, t, t),
+                TRUNCATION_LIMIT,
+            ),
+            (
+                "one bit each, held",
+                decode_spectral_simple(&vec![0; held], &one_bit, t, t, t),
+                TRUNCATION_LIMIT,
+            ),
+            (
+                "one bit each, an octet short",
+                decode_spectral_simple(&vec![0; held - 1], &one_bit, t, t, t),
+                SHORT,
+            ),
+            (
+                "the largest J, short",
+                decode_spectral_simple(&[0; 8], &wide, u32::MAX, u32::MAX, u32::MAX),
+                SHORT,
+            ),
+        ] {
+            let err = got.unwrap_err();
+            assert_eq!(refusal(&err), want, "{case}: {err:?}");
+        }
+        let err = decode_spectral_simple(&[], &constant, t, t, t).unwrap_err();
+        assert!(
+            matches!(err.kind(), FieldglassError::UnsupportedSection(m)
+                if m == "spectral truncation T10000 has 100030002 coefficient values, more \
+                         than the 67133442 of T8192, the finest this reader decodes. The \
+                         file may be fine, or it may be damaged."),
+            "{err:?}"
+        );
+        // Counted in full past `u64`, not saturated.
+        let err = decode_spectral_simple(&[0; 8], &wide, u32::MAX, u32::MAX, u32::MAX)
+            .unwrap_err()
+            .to_string();
+        let n = (u128::from(u32::MAX) + 1) * (u128::from(u32::MAX) + 2);
+        assert!(
+            err.contains(&format!("needs {} bits", (n - 1) * 8)),
+            "{err}"
+        );
+    }
+
+    /// The same for 5.51, whose §7 starts with the unpacked sub-truncation
+    /// block (#2607): T10000 with KS = 0 needs its two unpacked values, 8
+    /// octets, and no packed bits at width 0. A sub-truncation that is the
+    /// whole field needs its whole block, and KS past J is damage at any J.
+    #[test]
+    fn a_complex_truncation_past_the_cap_is_a_limit_unless_section_7_is_short() {
+        let t = 10_000;
+        let sub0 = complex_template(0.0, 0, 0, 0, 0, 0);
+        let whole = complex_template(0.0, 0, 0, 0, 0, 10_000);
+        for (case, got, want) in [
+            (
+                "unpacked block held",
+                decode_spectral_complex(&[0; 8], &sub0, t, t, t),
+                TRUNCATION_LIMIT,
+            ),
+            (
+                "unpacked block an octet short",
+                decode_spectral_complex(&[0; 7], &sub0, t, t, t),
+                SHORT,
+            ),
+            (
+                "packed bits short",
+                decode_spectral_complex(&[0; 8], &complex_template(0.0, 0, 0, 1, 0, 0), t, t, t),
+                SHORT,
+            ),
+            (
+                "the whole field unpacked, short",
+                decode_spectral_complex(&[0; 8], &whole, t, t, t),
+                SHORT,
+            ),
+        ] {
+            let err = got.unwrap_err();
+            assert_eq!(refusal(&err), want, "{case}: {err:?}");
+        }
+        let err = decode_spectral_complex(&[0; 8], &whole, t, t, t).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("§7 holds 8 bytes but the unpacked block needs 400120008"),
+            "{err}"
+        );
+        let err = decode_spectral_complex(&[0; 8], &complex_template(0.0, 0, 0, 0, 0, 9), 8, 8, 8)
+            .unwrap_err();
+        assert!(
+            matches!(err.kind(), FieldglassError::Parse(m) if m.contains("KS=9 exceeds")),
+            "{err:?}"
+        );
+    }
+
+    /// The truncation cap is inclusive: T8192 passes it, and a constant
+    /// field decodes all 67,133,442 values (537 MB); T8193 is refused as
+    /// the limit, before anything is allocated.
+    #[test]
+    fn the_truncation_cap_is_inclusive() {
+        let constant = template(0.0, 0, 0, 0, 0.0);
+        let max = fieldglass_core::sht::MAX_TRUNCATION;
+        let got = decode_spectral_simple(&[], &constant, max, max, max).expect("at the cap");
+        assert_eq!(
+            got.coefficients.len(),
+            fieldglass_core::sht::MAX_COEFFICIENTS
+        );
+        drop(got);
+        let err = decode_spectral_simple(&[], &constant, max + 1, max + 1, max + 1).unwrap_err();
+        assert_eq!(refusal(&err), TRUNCATION_LIMIT, "{err:?}");
+    }
+
+    /// The bi-Fourier cap is on the rectangle, `4(N+1)(M+1)`, and inclusive:
+    /// `N = 0, M = 16,783,359` is 67,133,440 coefficients, two under it, and
+    /// `M = 16,783,360` is 67,133,444, two past it. (No rectangle is exactly
+    /// 67,133,442, which is not a multiple of four.)
+    #[test]
+    fn the_bifourier_cap_is_inclusive() {
+        assert_eq!(
+            bifourier_max_count(0, 16_783_359).expect("under"),
+            67_133_440
+        );
+        let err = bifourier_max_count(0, 16_783_360).unwrap_err();
+        assert_eq!(refusal(&err), BIFOURIER_LIMIT, "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "unsupported: bi-Fourier truncation N=0 M=16783360 spans 67133444 coefficients, \
+             4(N+1)(M+1), more than the 67133442 this reader decodes in one field. The file \
+             may be fine, or it may be damaged."
+        );
+        // Counted in full past `u64`.
+        let err = bifourier_max_count(u32::MAX, u32::MAX)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("spans {} coefficients", 1_u128 << 66)),
+            "{err}"
+        );
+    }
+
+    /// Past the cap, a bi-Fourier field whose sections hold what they state
+    /// is the reader's limit, and one whose sections can't is damage, found
+    /// first (#2607): a §5 count the truncation can't hold (a rectangle's
+    /// exactly, an ellipse's or diamond's outside its bounds), a §7 too short
+    /// for §5's count at the narrower of the packed and the unpacked width,
+    /// or a truncation type its code table reserves.
+    #[test]
+    fn a_bifourier_field_past_the_cap_is_a_limit_unless_its_sections_are_short() {
+        let rect = 4 * 4097 * 4097; // N = M = 4096, 67,141,636
+        let big = bf_gds(4096, 4096, TRUNC_RECTANGLE);
+        let with = |precision: u8, bits: u8| {
+            let mut t = bf_template(TRUNC_RECTANGLE, 1, 0, 2, precision);
+            t.bits_per_value = bits;
+            t
+        };
+        let constant = with(1, 0);
+        // 12 bits a packed value, 32 an unpacked one: at least 12 each.
+        let packed = with(1, 12);
+        // N = M = 5000: a rectangle of 100,040,004, past the cap. An
+        // ellipse or diamond holds at least 4(N+M+1) = 40,004 of them.
+        let (least, most) = (40_004, 4 * 5001 * 5001);
+        let ellipse = bf_gds(5000, 5000, TRUNC_ELLIPSE);
+        let diamond = bf_gds(5000, 5000, TRUNC_DIAMOND);
+        // M = 0: a diamond of one row whose limit is -1, so no coefficient,
+        // past the cap by its rectangle, 4(N+1) = 67,133,444.
+        let flat = bf_gds(16_783_360, 0, TRUNC_DIAMOND);
+        for (case, got, want) in [
+            (
+                "rectangle, constant",
+                decode_bifourier(&[], &constant, &big, rect),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "rectangle, §5 disagrees",
+                decode_bifourier(&[], &constant, &big, rect - 4),
+                (None, true),
+            ),
+            (
+                "ellipse, the fewest held",
+                decode_bifourier(&vec![0; 60_006], &packed, &ellipse, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "ellipse, the fewest an octet short",
+                decode_bifourier(&vec![0; 60_005], &packed, &ellipse, least),
+                SHORT,
+            ),
+            (
+                "ellipse, fewer than its rows",
+                decode_bifourier(&vec![0; 60_006], &packed, &ellipse, least - 4),
+                (None, true),
+            ),
+            (
+                "ellipse, the whole rectangle",
+                decode_bifourier(&[], &constant, &ellipse, most),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "ellipse, past the rectangle",
+                decode_bifourier(&[], &constant, &ellipse, most + 4),
+                (None, true),
+            ),
+            (
+                "the largest ellipse, 100 coefficients",
+                decode_bifourier(
+                    &[0; 150],
+                    &packed,
+                    &bf_gds(u32::MAX, u32::MAX, TRUNC_ELLIPSE),
+                    100,
+                ),
+                (None, true),
+            ),
+            (
+                "diamond, the fewest held",
+                decode_bifourier(&[], &constant, &diamond, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "diamond, fewer than its rows",
+                decode_bifourier(&[], &constant, &diamond, least - 4),
+                (None, true),
+            ),
+            (
+                "flat diamond, none",
+                decode_bifourier(&[], &packed, &flat, 0),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "flat diamond, some",
+                decode_bifourier(&[0; 8], &packed, &flat, 4),
+                (None, true),
+            ),
+            (
+                "8-bit packing under 64-bit unpacked, held",
+                decode_bifourier(&vec![0; 40_004], &with(2, 8), &ellipse, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "24-bit packing under 32-bit unpacked, an octet short",
+                decode_bifourier(&vec![0; 120_011], &with(1, 24), &ellipse, least),
+                SHORT,
+            ),
+            (
+                "40-bit packing over 32-bit unpacked, held at 32",
+                decode_bifourier(&vec![0; 160_016], &with(1, 40), &ellipse, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "40-bit packing over 32-bit unpacked, an octet short",
+                decode_bifourier(&vec![0; 160_015], &with(1, 40), &ellipse, least),
+                SHORT,
+            ),
+            (
+                "a reserved sub-truncation type",
+                decode_bifourier(&[], &bf_template(42, 1, 0, 2, 1), &big, rect),
+                (Some("grib2.code-table.value"), true),
+            ),
+            (
+                "a reserved truncation type",
+                decode_bifourier(&[], &constant, &bf_gds(4096, 4096, 42), rect),
+                (Some("grib2.code-table.value"), true),
+            ),
+        ] {
+            let err = got.unwrap_err();
+            assert_eq!(refusal(&err), want, "{case}: {err:?}");
+        }
+        let err = decode_bifourier(&vec![0; 60_005], &packed, &ellipse, least).unwrap_err();
+        assert!(
+            err.to_string().contains(
+                "§5 declares 40004 coefficients of at least 12 bits each, but §7 holds only \
+                 480040"
+            ),
+            "{err}"
+        );
+        let err = decode_bifourier(&[], &constant, &big, rect - 4).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("truncation reconstructs 67141636 coefficients but §5 declares 67141632"),
+            "{err}"
+        );
+        let err = decode_bifourier(&[], &constant, &ellipse, most + 4).unwrap_err();
+        assert!(
+            err.to_string().contains(
+                "truncation reconstructs 40004 to 100040004 coefficients but §5 declares \
+                 100040008"
+            ),
+            "{err}"
+        );
     }
 }

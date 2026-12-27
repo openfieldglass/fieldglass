@@ -370,6 +370,16 @@ const SPECTRAL: &[u8] = include_bytes!("fixtures/spectral_simple_t63.grib1");
 /// constant-field encoding and needs no bits at all. The declared `J` is then
 /// the only thing sizing the output array (#631).
 fn hostile_spectral(t: u16) -> Vec<u8> {
+    spectral_message(SPECTRAL, t, 0, 1)
+}
+
+const SPECTRAL_COMPLEX: &[u8] = include_bytes!("fixtures/spectral_complex_t63.grib1");
+
+/// `fixture`, a spectral message, with a declared truncation of `t`, its BDS
+/// packing at `bits` bits a value and cut to its own headers and then `data`
+/// octets of zeros. [`hostile_spectral`] is the simple fixture at zero bits
+/// with the one pad octet it carries.
+fn spectral_message(fixture: &[u8], t: u16, bits: u8, data: usize) -> Vec<u8> {
     let u24 = |v: usize| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
     let len_at = |b: &[u8], at: usize| {
         ((b[at] as usize) << 16) | ((b[at + 1] as usize) << 8) | b[at + 2] as usize
@@ -378,16 +388,20 @@ fn hostile_spectral(t: u16) -> Vec<u8> {
     // §0 "GRIB" + total length (3) + edition (1); §1 PDS, then the GDS (this
     // fixture sets the section-2 flag and carries no bitmap), then the BDS.
     let pds_start = 8;
-    let gds_start = pds_start + len_at(SPECTRAL, pds_start);
-    let bds_start = gds_start + len_at(SPECTRAL, gds_start);
+    let gds_start = pds_start + len_at(fixture, pds_start);
+    let bds_start = gds_start + len_at(fixture, gds_start);
 
     // BDS octets 1-11 plus the 4-byte IBM float holding the real part of
-    // (0, 0), and one pad octet to keep the section length even.
-    let bds_len = 16;
-    let mut out = SPECTRAL[..bds_start].to_vec();
-    let mut bds = SPECTRAL[bds_start..bds_start + bds_len].to_vec();
+    // (0, 0) (simple), or the Laplacian P and JS, KS, MS (complex), then
+    // the data.
+    let complex = fixture[bds_start + 3] & 0x40 != 0;
+    let header = if complex { 18 } else { 15 };
+    let bds_len = header + data;
+    let mut out = fixture[..bds_start].to_vec();
+    let mut bds = fixture[bds_start..bds_start + header].to_vec();
+    bds.resize(bds_len, 0);
     bds[0..3].copy_from_slice(&u24(bds_len));
-    bds[10] = 0; // bitsPerValue = 0 — the constant-field path
+    bds[10] = bits; // bitsPerValue; 0 is the constant-field path
     out.extend_from_slice(&bds);
     out.extend_from_slice(b"7777");
 
@@ -416,9 +430,105 @@ fn a_spectral_truncation_past_the_cap_is_refused_rather_than_allocated() {
     let Err(err) = reader.decode_spectral_message(0) else {
         panic!("a truncation past the cap must be refused");
     };
+    // A limit of this reader, not damage: GRIB1 states `J` in 16 bits, and
+    // the BDS holds what this one states (#2607).
     assert!(
-        matches!(err.kind(), FieldglassError::Parse(m) if m.contains("exceeds the cap")),
-        "{err}"
+        matches!(err.kind(), FieldglassError::UnsupportedSection(m)
+            if m == "spectral truncation T10000 has 100030002 coefficient values, more \
+                     than the 67133442 of T8192, the finest this reader decodes. The file \
+                     may be fine, or it may be damaged."),
+        "{err:?}"
+    );
+}
+
+/// The refusal of the first spectral message of `bytes`, and whether it is
+/// damage (`Parse`) rather than the reader's limit (`UnsupportedSection`).
+fn spectral_refusal(bytes: Vec<u8>) -> (bool, String) {
+    let reader = Grib1Reader::from_bytes(bytes).expect("the message still scans");
+    let err = reader.decode_spectral_message(0).expect_err("refused");
+    match err.kind() {
+        FieldglassError::Parse(m) => (true, m.clone()),
+        FieldglassError::UnsupportedSection(m) => (false, m.clone()),
+        other => panic!("neither damage nor a limit: {other:?}"),
+    }
+}
+
+/// Past T8192, a spectral message whose BDS holds the coefficients its
+/// truncation states is the reader's limit, and one whose BDS does not is
+/// damage, found first (#2607). T10000 states 100,030,002 values; packed one
+/// bit each after the (0, 0) real part, they take 100,030,001 bits, 12,503,751
+/// octets. In complex packing the fixture's KS = 20 block of 462 IBM floats,
+/// 1,848 octets, comes first.
+#[test]
+fn a_spectral_truncation_past_the_cap_is_a_limit_unless_its_bds_is_short() {
+    let held = 100_030_001_usize.div_ceil(8);
+    for (case, bytes, damage) in [
+        (
+            "simple, one bit each, held",
+            spectral_message(SPECTRAL, 10_000, 1, held),
+            false,
+        ),
+        (
+            "simple, one bit each, an octet short",
+            spectral_message(SPECTRAL, 10_000, 1, held - 1),
+            true,
+        ),
+        (
+            "simple, the largest J, short",
+            spectral_message(SPECTRAL, u16::MAX, 8, 2),
+            true,
+        ),
+        (
+            "complex, unpacked block held",
+            spectral_message(SPECTRAL_COMPLEX, 10_000, 0, 1_848),
+            false,
+        ),
+        (
+            "complex, unpacked block an octet short",
+            spectral_message(SPECTRAL_COMPLEX, 10_000, 0, 1_847),
+            true,
+        ),
+        (
+            "complex, packed bits short",
+            spectral_message(SPECTRAL_COMPLEX, 10_000, 1, 1_848),
+            true,
+        ),
+    ] {
+        let (is_damage, words) = spectral_refusal(bytes);
+        assert_eq!(is_damage, damage, "{case}: {words}");
+        if damage {
+            assert!(words.contains("needs"), "{case}: {words}");
+        } else {
+            assert!(
+                words.ends_with("The file may be fine, or it may be damaged."),
+                "{case}: {words}"
+            );
+        }
+    }
+    // Counted in full, not saturated: 65,536 · 65,537 − 1 values of 8 bits.
+    let (_, words) = spectral_refusal(spectral_message(SPECTRAL, u16::MAX, 8, 2));
+    assert!(
+        words.contains(&format!("needs {} bits", (65_536_u64 * 65_537 - 1) * 8)),
+        "{words}"
+    );
+}
+
+/// The truncation cap is inclusive: a constant T8192 field passes it and
+/// decodes all 67,133,442 values (537 MB); T8193 is the reader's limit.
+#[test]
+fn the_spectral_truncation_cap_is_inclusive() {
+    let reader = Grib1Reader::from_bytes(hostile_spectral(8_192)).expect("scans");
+    let coeffs = reader.decode_spectral_message(0).expect("at the cap");
+    assert_eq!(
+        coeffs.coefficients.len(),
+        fieldglass_core::sht::MAX_COEFFICIENTS
+    );
+    drop(coeffs);
+    let (damage, words) = spectral_refusal(hostile_spectral(8_193));
+    assert!(!damage, "{words}");
+    assert!(
+        words.starts_with("spectral truncation T8193 has"),
+        "{words}"
     );
 }
 

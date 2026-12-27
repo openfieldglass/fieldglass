@@ -2673,6 +2673,17 @@ findings. What no test judges is how the editor shows the values.
   (`crates/fieldglass/tests/grid_point_limit.rs`) holds the converted
   error's `rule` and location to that finding.
 
+- **#2607, a GRIB spectral field past T8192 or a bi-Fourier field past
+  67,133,442 coefficients is a reader limit, and damage is found first.** No
+  sample in this plan is that fine, and no known producer writes one. The
+  tests rewrite the committed spectral and bi-Fourier fixtures in memory:
+  `a_spectral_field_past_the_truncation_cap_is_a_limit_not_damage` and
+  `a_bifourier_field_past_the_coefficient_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) check a session's
+  `unsupported` refusal and its rule against the validator's finding, and
+  `the_spectral_truncation_cap_is_inclusive` in both GRIB crates decodes
+  T8192 and refuses T8193.
+
 - **#2573, an `unsupported` error names the rule it cites.** The editor
   doesn't show an error's rule. `a_grib2_refusal_past_the_cap_names_the_validators_finding`
   (`crates/fieldglass/tests/grid_point_limit.rs`) holds a session's refusal

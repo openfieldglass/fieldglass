@@ -1329,6 +1329,132 @@ fn a_matrix_past_the_cell_cap_is_refused_at_section_5() {
     assert_eq!(found.len(), 1, "{found:#?}");
 }
 
+/// The sections of the one message in `bytes`, each by its number.
+fn sections_of(bytes: &[u8]) -> std::collections::HashMap<u8, std::ops::Range<usize>> {
+    let mut sections = std::collections::HashMap::new();
+    let mut at = 16;
+    while &bytes[at..at + 4] != b"7777" {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4")) as usize;
+        sections.insert(bytes[at + 4], at..at + len);
+        at += len;
+    }
+    sections
+}
+
+/// `fieldglass.grib2.truncation-limit` (#2607): `spectral_simple_t63.grib2`
+/// with §3.50's J, K and M (octets 15-26) set to 10000, §5's bits per value
+/// to 0, and §7 emptied. A constant field needs no data, so its sections
+/// hold all they state, and the refusal is the reader's limit, covering
+/// §3, whose truncation sizes it. With 8 bits a value, the empty §7 is
+/// damage instead, found first.
+#[test]
+fn a_truncation_past_the_cap_is_refused_at_section_3() {
+    let base = read("tests/fixtures/spectral_simple_t63.grib2");
+    let sections = sections_of(&base);
+    let (s3, s5, s7) = (&sections[&3], &sections[&5], &sections[&7]);
+    let build = |bits: u8| {
+        let mut file = base[..s7.start].to_vec();
+        for at in [14, 18, 22] {
+            file[s3.start + at..s3.start + at + 4].copy_from_slice(&10_000u32.to_be_bytes());
+        }
+        file[s5.start + 19] = bits;
+        file.extend_from_slice(&[0, 0, 0, 5, 7]); // an empty §7
+        file.extend_from_slice(&base[s7.end..]); // 7777
+        let total = file.len() as u64;
+        file[8..16].copy_from_slice(&total.to_be_bytes());
+        file
+    };
+
+    let found = Grib2Reader::validate(build(0)).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.truncation-limit");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.action(), ReaderAction::Refused);
+    assert_eq!(f.location().section, Some(3));
+    assert_eq!(range(f), (s3.start as u64, s3.len() as u64));
+    assert!(
+        f.message()
+            .ends_with("The file may be fine, or it may be damaged."),
+        "{}",
+        f.message()
+    );
+    // §3 and §5 still state T63's 4,160 values, which the message list
+    // names, and nothing else is refused.
+    assert!(
+        found.iter().all(|g| g.action() != ReaderAction::Refused
+            || g.rule().id() == "fieldglass.grib2.truncation-limit"),
+        "{found:#?}"
+    );
+
+    let found = Grib2Reader::validate(build(8)).expect("in memory");
+    let f = one(&found, "grib2.data.values");
+    assert_eq!(f.location().section, Some(7));
+    assert!(
+        !found
+            .iter()
+            .any(|g| g.rule().id() == "fieldglass.grib2.truncation-limit"),
+        "{found:#?}"
+    );
+}
+
+/// `fieldglass.grib2.bifourier-limit` (#2607): `bifourier_rectangle_keepaxes.grib2`,
+/// a 3 x 4 rectangle, with §3's N and M (octets 16-23) set to 4096, a
+/// rectangle of 67,141,636 coefficients, and §3's and §5's counts and §5's
+/// bits per value set to match it and 0. The coefficients past the
+/// unpacked subset take no bits, so §7 holds all they state, and the
+/// refusal is the reader's limit at §3. With §5 counting four fewer, the
+/// rectangle and §5 disagree, which is damage, found first.
+#[test]
+fn a_bifourier_field_past_the_cap_is_refused_at_section_3() {
+    let base = read("tests/fixtures/bifourier_rectangle_keepaxes.grib2");
+    let sections = sections_of(&base);
+    let (s3, s5) = (&sections[&3], &sections[&5]);
+    let rect: u32 = 4 * 4097 * 4097;
+    let build = |count: u32| {
+        let mut file = base.clone();
+        file[s3.start + 6..s3.start + 10].copy_from_slice(&rect.to_be_bytes());
+        file[s3.start + 15..s3.start + 19].copy_from_slice(&4096u32.to_be_bytes());
+        file[s3.start + 19..s3.start + 23].copy_from_slice(&4096u32.to_be_bytes());
+        file[s5.start + 5..s5.start + 9].copy_from_slice(&count.to_be_bytes());
+        file[s5.start + 19] = 0;
+        file
+    };
+
+    let found = Grib2Reader::validate(build(rect)).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.bifourier-limit");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.action(), ReaderAction::Refused);
+    assert_eq!(f.location().section, Some(3));
+    assert_eq!(range(f), (s3.start as u64, s3.len() as u64));
+    assert!(
+        f.message()
+            .starts_with("bi-Fourier truncation N=4096 M=4096 spans 67141636 coefficients"),
+        "{}",
+        f.message()
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|g| g.action() == ReaderAction::Refused)
+            .count(),
+        1,
+        "{found:#?}"
+    );
+
+    let found = Grib2Reader::validate(build(rect - 4)).expect("in memory");
+    assert!(
+        found.iter().any(|g| g.action() == ReaderAction::Refused
+            && g.message()
+                .contains("truncation reconstructs 67141636 coefficients")),
+        "{found:#?}"
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|g| g.rule().id() == "fieldglass.grib2.bifourier-limit"),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn a_template_value_that_is_no_grid_is_refused_at_section_3() {
     let found = validate("template_value");
@@ -1631,9 +1757,11 @@ fn a_canceled_validation_stops_between_fields() {
 #[test]
 fn every_rule_has_a_fixture() {
     let covered = [
+        "fieldglass.grib2.bifourier-limit",
         "fieldglass.grib2.matrix-cell-limit",
         "fieldglass.grib2.outside-message",
         "fieldglass.grib2.point-limit",
+        "fieldglass.grib2.truncation-limit",
         "fieldglass.grib2.validation-budget",
         "grib2.bitmap.length",
         "grib2.bitmap.previous",
