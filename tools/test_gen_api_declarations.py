@@ -457,7 +457,7 @@ class TheRepoItself(unittest.TestCase):
         fields = [line.strip() for line in body.splitlines() if line.startswith("  ") and ":" in line and not line.strip().startswith("*")]
         self.assertTrue(any("| null;" in f for f in fields), fields)
         # The optional keys are the ones added after MessageInfo shipped
-        # (#1552, #1850, #1840, #1684, #2062, #2103, #2328), and each is still `| null`, which
+        # (#1552, #1850, #1840, #1684, #2062, #2103, #2328, #2565), and each is still `| null`, which
         # is what a returned None is.
         optional = [f for f in fields if "?:" in f]
         self.assertEqual(
@@ -469,6 +469,7 @@ class TheRepoItself(unittest.TestCase):
                 "displayLevelType?: string | null;",
                 "fieldInMessage?: number | null;",
                 "gridTurned?: string | null;",
+                "levelCoordinate?: LevelCoordinate | null;",
                 "originatingCentreCode?: number | null;",
                 "placementRefusal?: string | null;",
                 "subCentreCode?: number | null;",

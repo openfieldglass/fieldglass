@@ -173,6 +173,25 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    attribute text and read budgets above, the shared-message budgets, and
    every cap in decisions 5 and 7.
 
+   The read path follows the same line (#2508). Its caps are all met at a
+   size the file states: a variable's or a region's values, a chunk's
+   decoded or stored size, a zstd frame's window, and the chunk B-tree's
+   nodes named and chunks or an array index's chunk grid. So
+   `VariableTooLarge`, `FieldTooLarge`, `ChunkTooLarge`,
+   `StoredChunkTooLarge` and `WindowTooLarge` say the file may be fine or
+   damaged, and the chunk index caps, which were parse errors, are
+   `ListingMayBeTooLarge`. Each index first runs the cheap checks that can
+   show damage, those not sized by the grid: a Fixed Array's entry count
+   must match its grid, its entries lie in the file and, past the cap, its
+   data block begin as one; an implicit index's chunks lie in the file; an
+   extensible array's grid fit the elements its header allows and its
+   index block be sound. Only then is the grid held to the cap, and the
+   refusal names the count the file states. The checks sized by the grid,
+   a Fixed Array data block's checksum and an extensible array's data and
+   secondary blocks, run after it. A cycle in a chunk B-tree cannot by itself drive the walk to the
+   visit cap: each node is read once, and a revisit at the wrong level is
+   refused as damage.
+
 5. **One metadata structure is read in at most 16 MiB** (#997). Claims stop a
    block being read twice; they do not bound one read. An object header's
    chunks, a fractal-heap object and a global-heap object are each read whole
@@ -446,6 +465,7 @@ is too large (#1016).
    | columns in a fractal heap's doubling table, a power of two | 1,024 | the format states it in two bytes, so up to 32,768 |
    | levels of indirect blocks in one fractal heap | 24 | a heap large enough nests deeper |
    | doubling-table entries in one fractal heap | 1,048,576 | a heap that large is valid |
+   | bytes of decoded or checksummed blocks in one fractal heap | 256 MiB | more than 4,096 of libhdf5's default 64 KiB blocks are valid; the shared-message heaps one listing reads share one such limit (#2584) |
    | B-tree nodes in one group's symbol table | 4,096 | a group with a small `K` needs more |
    | bytes in one link name | 64 KiB | the format puts no ceiling on a name |
    | attributes in one object | 1,048,576 | an object may hold more |

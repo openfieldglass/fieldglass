@@ -35,8 +35,9 @@ use crate::parse::ifd_location;
 
 /// The most bytes one strip or tile may decode to: 256 MiB, the NetCDF
 /// reader's limit on one HDF5 chunk. A block is decoded whole, so a larger
-/// one is refused before it is read; the file is not at fault. A block is
-/// also held to the most samples one field may hold
+/// one is refused before it is read, and the refusal says the file may be
+/// fine or damaged, as the block's size is one the file states (#2508). A
+/// block is also held to the most samples one field may hold
 /// ([`fieldglass_core::array::MAX_FIELD_POINTS`], 64 Mi), checked first, as
 /// [`ArrayError::FieldTooLarge`]. At 64 Mi samples of four bytes or fewer
 /// that comes before this limit, so only a block of 64-bit samples reaches

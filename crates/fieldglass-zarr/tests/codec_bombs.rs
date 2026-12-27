@@ -361,7 +361,8 @@ fn a_short_transposed_chunk_is_refused_before_its_buffer_is_zeroed() {
 /// a decoder may keep is now `max(chunk, 8 MiB)`, 8 MiB being the RFC's
 /// recommended minimum, so the frame is refused at its header and the decoder
 /// holds none of it. A frame may legally state a window larger than its
-/// content, so the refusal says the file is fine.
+/// content, and a damaged header states one just the same, so the refusal
+/// says the file may be fine or damaged (#2508).
 #[test]
 fn a_zstd_window_far_past_its_chunk_is_refused_before_the_decoder_holds_it() {
     use fieldglass_core::array::{ArrayError, ArraySource};
@@ -406,13 +407,21 @@ fn a_zstd_window_far_past_its_chunk_is_refused_before_the_decoder_holds_it() {
         );
         assert!(peak < 128 << 10, "held {peak} bytes at once");
         match result {
-            Err(FieldglassError::Array(ArrayError::WindowTooLarge {
-                codec: "zstd",
-                window,
-                limit,
-            })) => {
+            Err(
+                e @ FieldglassError::Array(ArrayError::WindowTooLarge {
+                    codec: "zstd",
+                    window,
+                    limit,
+                }),
+            ) => {
                 assert_eq!(window, 64 << 20);
                 assert_eq!(limit, 8 << 20);
+                assert!(
+                    e.to_string().ends_with(
+                        "for a chunk this size. The file may be fine, or it may be damaged."
+                    ),
+                    "{e}"
+                );
             }
             other => panic!("{region:?}: expected the window refused, got {other:?}"),
         }

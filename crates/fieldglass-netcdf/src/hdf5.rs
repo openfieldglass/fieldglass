@@ -2162,7 +2162,7 @@ mod declared_tests {
                 assert!(
                     matches!(
                         &err,
-                        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit })
+                        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit, .. })
                             if *w == what && *limit == MAX_METADATA_BYTES
                     ),
                     "{err:?}"
@@ -2410,10 +2410,11 @@ mod declared_tests {
     /// What `t` is said to lack when one of its dense attributes is past the
     /// heap-object cap: its name is in the message not read.
     fn one_attribute_past_the_cap() -> String {
-        let cap = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-            what: "bytes in one HDF5 heap object",
-            limit: MAX_METADATA_BYTES,
-        });
+        let cap = FieldglassError::Array(ArrayError::listing_may_be_too_large(
+            "bytes in one HDF5 heap object",
+            MAX_METADATA_BYTES,
+            None,
+        ));
         format!("an attribute not read: {cap}")
     }
 
@@ -3168,6 +3169,15 @@ mod declared_tests {
                     if *bytes == 1 << 31 && *limit == CHUNK_CEILING
             ),
             "{:?}",
+            refused[0]
+        );
+        // The sizes are damaged ones, which read the same as a large valid
+        // chunk, so the refusal does not call the file fine (#2508).
+        assert!(
+            refused[0]
+                .to_string()
+                .ends_with("one chunk may decode to. The file may be fine, or it may be damaged."),
+            "{}",
             refused[0]
         );
         assert!(

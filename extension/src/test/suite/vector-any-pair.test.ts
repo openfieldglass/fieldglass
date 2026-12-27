@@ -1353,6 +1353,38 @@ suite("Arrows from any u/v pair over any colored field (#1048)", function () {
     assert.deepStrictEqual(tmax.pair, ["8", "9"], "10 m at +24h");
   });
 
+  test("a GRIB1 map on an isobaric level in pascals starts on the nearest pressure level (#2565)", async () => {
+    // From `j_consecutive_latlon.grib1`: #0-#1 a u/v pair at 100 hPa, #2-#3
+    // at 600 hPa, #4 temperature at 500 hPa, all in pascals. Type 210 is
+    // pressure in pascals at ECMWF (98), and 126 is at NCEP (7), where 210
+    // is a cloud level. Rust places both from Code Table 3 at the center.
+    const at = (centre: number, table: number, parameter: number, levelType: number, pascals: number) => {
+      const out = Buffer.from(fixture("fieldglass-grib1", "j_consecutive_latlon.grib1"));
+      const pds = 8;
+      out[pds + 3] = table;
+      out[pds + 4] = centre;
+      out[pds + 8] = parameter;
+      out[pds + 9] = levelType;
+      out.writeUInt16BE(pascals, pds + 10);
+      return out;
+    };
+    // ECMWF's table 128: u 131, v 132, t 130. NCEP's table 2: UGRD 33,
+    // VGRD 34, TMP 11.
+    for (const [centre, table, [u, v, t], levelType] of [
+      [98, 128, [131, 132, 130], 210],
+      [7, 2, [33, 34, 11], 126],
+    ] as const) {
+      const bytes = Buffer.concat([
+        at(centre, table, u, levelType, 10000), at(centre, table, v, levelType, 10000),
+        at(centre, table, u, levelType, 60000), at(centre, table, v, levelType, 60000),
+        at(centre, table, t, levelType, 50000),
+      ]);
+      const near = await startsWith(bytes, 4);
+      assert.deepStrictEqual(near.pair, ["2", "3"], `type ${levelType} at center ${centre}: 600 hPa is 100 hPa away, 100 hPa 400`);
+      assert.match(near.note, /600 hPa/, `type ${levelType} at center ${centre}`);
+    }
+  });
+
   /** A GRIB2 message at fixed surface `type` (§4 octet 23), its value 0, and
    *  `second` as the layer's bottom (octets 29-34) when given. */
   function surface(msg: Buffer, type: number, second?: { type: number; value: number }): Buffer {

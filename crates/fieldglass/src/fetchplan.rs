@@ -2842,6 +2842,7 @@ mod tests {
             level_type: Some(format!("Surface type {}", first.0)),
             display_level: Some(first.2.to_string()),
             display_level_type: Some(format!("Surface type {}", first.0)),
+            level_coordinate: None,
             reference_time: "2026-09-04T00:00:00Z".into(),
             forecast: Some("analysis".into()),
             packing: Some("grid_simple".into()),
