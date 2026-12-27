@@ -994,8 +994,9 @@ impl Arrays {
     /// words of the source's failure when it may have left the clause out
     /// or without its fill value.
     fn coordinate_not_written(&self, var: &RenderableArray, d: usize) -> NotWrittenAnswer {
-        // Keys this store cannot name, such as more chunks than one plan
-        // holds, are the file's, and no read was made.
+        // Keys this store cannot name (an array it does not read, or more
+        // chunks than one plan holds) are found without a read, so no read
+        // failed.
         let Ok(Some(chunks)) = self.coordinate_refs(var, d) else {
             return (None, None);
         };

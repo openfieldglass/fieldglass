@@ -5272,8 +5272,9 @@ export interface VariableInfo {
    *
    * The listing itself does not fail for these. A Zarr host lists a
    * store before it fetches the coordinate chunks, so its first
-   * listing names them here; once it has fetched a plan's
-   * `coordinateChunks` and lists again, they read. A coordinate
+   * listing names them here; once it has fetched the variable's
+   * coordinate chunks (`Session::coordinate_chunks`,
+   * `coordinateChunks`) and lists again, they read. A coordinate
    * whose bytes were read but do not decode is not named here. The
    * reader's prose, for showing; it may be reworded.
    */
