@@ -1174,18 +1174,12 @@ impl<S: ByteSource> Grib2Reader<S> {
         // small file describing a 10^14-point rectangle, so it is held to
         // the cap here, where the shape is known, rather than at the
         // allocation.
-        let (shape, grid, stated, raster, raster_dims) = match msg.gds.template {
+        let (shape, stated, raster, raster_dims) = match msg.gds.template {
             GridTemplate::Healpix(t) => {
                 let npix = t.npix();
                 // No rows to alternate: HEALPix is one list of pixels, so the
                 // boustrophedonic undo below has nothing to act on.
-                (
-                    format!("HEALPix Nside {}", t.nside),
-                    format!("the HEALPix grid of Nside {}", t.nside),
-                    npix,
-                    npix,
-                    None,
-                )
+                (format!("HEALPix Nside {}", t.nside), npix, npix, None)
             }
             // A reduced grid stores `sum(PL)` points, not `Ni·Nj` — its rows
             // differ in width, so `dimensions()` reports the raster they expand
@@ -1196,10 +1190,8 @@ impl<S: ByteSource> Grib2Reader<S> {
             _ if list.is_some() => {
                 let list = list.expect("just matched");
                 let rows = msg.gds.points_per_row().map_or(0, <[u32]>::len);
-                let rows_n = counted(rows, "row");
                 (
-                    format!("reduced grid of {rows_n}"),
-                    format!("the raster a reduced grid of {rows_n} expands to"),
+                    format!("reduced grid of {}", counted(rows, "row")),
                     list.stored,
                     u64::from(list.width).saturating_mul(rows as u64),
                     None,
@@ -1219,7 +1211,6 @@ impl<S: ByteSource> Grib2Reader<S> {
                 let count = u64::from(ni) * u64::from(nj);
                 (
                     format!("grid dimensions {ni}×{nj}"),
-                    format!("the grid {ni}×{nj}"),
                     count,
                     count,
                     Some((ni, nj)),
@@ -1274,6 +1265,21 @@ impl<S: ByteSource> Grib2Reader<S> {
             .citing(rule));
         }
         if raster > MAX_GRID_POINTS as u64 {
+            // Named only here: a decode under the cap pays no allocation
+            // for the refusal's words.
+            let grid = match (msg.gds.template, raster_dims) {
+                (GridTemplate::Healpix(t), _) => {
+                    format!("the HEALPix grid of Nside {}", t.nside)
+                }
+                (_, Some((ni, nj))) => format!("the grid {ni}×{nj}"),
+                (_, None) => {
+                    let rows = msg.gds.points_per_row().map_or(0, <[u32]>::len);
+                    format!(
+                        "the raster a reduced grid of {} expands to",
+                        counted(rows, "row")
+                    )
+                }
+            };
             return Err(self.past_point_limit(msg, &grid, raster));
         }
         // At most `raster`, which is under the cap.
