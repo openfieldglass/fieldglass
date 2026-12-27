@@ -1284,8 +1284,10 @@ fn a_grid_past_the_point_cap_is_refused_and_not_repaired() {
 }
 
 /// `fieldglass.grib2.matrix-cell-limit` (#2572): `matrix_reshape_16x31.grib2`,
-/// a template 5.1 matrix of 1 x 2 values at each of 496 points, with NR and
-/// NC (§5 octets 26-29) 65535 and a §6 bit map setting no point. Built here,
+/// a template 5.1 matrix of 1 x 2 values at each of 496 points, with §5
+/// octets 26-29, where this reader reads NR and NC, set to 65535, and a §6
+/// bit map setting no point. (WMO's table puts NR and NC at octets 27-30,
+/// one later; that divergence is tracked apart from #2572.) Built here,
 /// not by the fixture script, because eccodes crashes on this template's
 /// matrix bit maps and so has no `grib_dump` to record. Its sections hold
 /// all they state, so the refusal is the reader's limit, covering §5, whose

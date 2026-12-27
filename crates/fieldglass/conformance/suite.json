@@ -74255,7 +74255,7 @@
             },
             {
               "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
-              "label": "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 26-29: NR and NC, the dimensions of the matrix of values at each grid point",
+              "label": "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 27-30: NR and NC, the dimensions of the matrix of values at each grid point",
               "url": "https://library.wmo.int/idurl/4/35625"
             }
           ],

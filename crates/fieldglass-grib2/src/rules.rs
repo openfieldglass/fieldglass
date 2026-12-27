@@ -68,7 +68,7 @@ const SECTION_5_COUNT: Reference = manual(
      values are specified in Section 7",
 );
 const TEMPLATE_5_1_MATRIX: Reference = manual(
-    "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 26-29: NR and NC, the \
+    "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 27-30: NR and NC, the \
      dimensions of the matrix of values at each grid point",
 );
 const SECTION_6: Reference =

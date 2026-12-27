@@ -3054,7 +3054,8 @@ mod matrix_bitmap_tests {
     /// first `present` of them present, each with an `nr` × `nc` matrix of
     /// `bits`-bit values, the secondary bitmaps every bit set and `short`
     /// bytes short, then `extra` bytes of coded values, decoded with N
-    /// stated as `n`.
+    /// stated as `n`. With `present` [`NO_BITMAP`], no BMS applies and
+    /// every point is present.
     fn matrix(
         points: usize,
         (present, n): (usize, u16),
@@ -3072,15 +3073,74 @@ mod matrix_bitmap_tests {
         bds[11..13].copy_from_slice(&n.to_be_bytes());
         bds[14..16].copy_from_slice(&nr.to_be_bytes());
         bds[16..18].copy_from_slice(&nc.to_be_bytes());
+        let (bitmap, present) = if present == NO_BITMAP {
+            (None, points)
+        } else {
+            let mut bitmap = vec![false; points];
+            bitmap[..present].fill(true);
+            (Some(bitmap), present)
+        };
         let sec_bytes = (present * usize::from(nr) * usize::from(nc)).div_ceil(8);
         bds.resize(bds.len() + sec_bytes - short, 0xFF);
         bds.resize(bds.len() + extra, 0);
         header.section_len = bds.len() as u32;
         header.bits_per_value = bits;
         bds[..3].copy_from_slice(&header.section_len.to_be_bytes()[1..]);
-        let mut bitmap = vec![false; points];
-        bitmap[..present].fill(true);
-        decode_matrix_of_values(&bds, &header, inputs.decimal_scale, Some(&bitmap), points)
+        decode_matrix_of_values(
+            &bds,
+            &header,
+            inputs.decimal_scale,
+            bitmap.as_deref(),
+            points,
+        )
+    }
+
+    /// For [`matrix`]: no BMS, every point present.
+    const NO_BITMAP: usize = usize::MAX;
+
+    /// Past the cell cap, the BMS-free path counts every point present
+    /// (#2572): 300 points of 512 x 512 need 9,830,400 bytes of secondary
+    /// bitmaps, and a byte fewer is damage. A count of bits that is no
+    /// whole number of bytes still needs its last byte: 265 points of
+    /// 157 x 1,613, one of them present, take 253,241 bits, 31,656 bytes,
+    /// and 31,655 is damage.
+    #[test]
+    fn a_matrix_past_the_cap_with_no_bit_map_is_checked_for_its_bitmaps() {
+        for (case, got, limit) in [
+            (
+                "no BMS, held",
+                matrix(300, (NO_BITMAP, 300), (512, 512), 8, 0, 0),
+                true,
+            ),
+            (
+                "no BMS, short",
+                matrix(300, (NO_BITMAP, 300), (512, 512), 8, 1, 0),
+                false,
+            ),
+            (
+                "odd bits, held",
+                matrix(265, (1, 1), (157, 1613), 8, 0, 0),
+                true,
+            ),
+            (
+                "odd bits, short",
+                matrix(265, (1, 1), (157, 1613), 8, 1, 0),
+                false,
+            ),
+        ] {
+            let err = got.unwrap_err();
+            if limit {
+                assert!(
+                    matches!(&err, FieldglassError::UnsupportedSection(_)),
+                    "{case}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m) if m.ends_with("overrun the section")),
+                    "{case}: {err:?}"
+                );
+            }
+        }
     }
 
     /// Past the cell cap, a matrix whose section holds its secondary

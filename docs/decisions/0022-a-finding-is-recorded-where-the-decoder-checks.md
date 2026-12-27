@@ -280,7 +280,7 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   rule.
 - Two `unsupported` refusals are still findings of the validator: a GRIB2
   grid past the 67,108,864 points this reader decodes in one field
-  (#2556), and a GRIB2 matrix of values past as many cells (#2572). Each
+  (#2556), and a GRIB2 matrix of values past 67,108,864 cells (#2572). Each
   was `decode` until then, though the file may be valid. They cite
   `fieldglass.grib2.point-limit` and `fieldglass.grib2.matrix-cell-limit`,
   reader limits, and the validator reports each as its rule's `refused`

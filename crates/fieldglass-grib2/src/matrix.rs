@@ -390,7 +390,8 @@ mod tests {
     /// `points` grid points, the first `present` of them present, each with
     /// an `nr` × `nc` matrix, §5 stating `coded` values of `bits` bits, and
     /// §7 holding the secondary bitmaps, every bit clear, then `extra`
-    /// bytes. A secondary bitmap of `short` bytes fewer.
+    /// bytes. A secondary bitmap of `short` bytes fewer. With `present`
+    /// [`NO_BITMAP`], no §6 bit map applies and every point is present.
     #[allow(clippy::too_many_arguments)]
     fn matrix(
         points: usize,
@@ -402,11 +403,56 @@ mod tests {
         extra: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let t = template(nr, nc, 0.0, 0, 0, bits, coded);
-        let mut bitmap = vec![false; points];
-        bitmap[..present].fill(true);
+        let (bitmap, present) = if present == NO_BITMAP {
+            (None, points)
+        } else {
+            let mut bitmap = vec![false; points];
+            bitmap[..present].fill(true);
+            (Some(bitmap), present)
+        };
         let sec_bytes = (present * usize::from(nr) * usize::from(nc)).div_ceil(8);
         let ds = vec![0u8; sec_bytes - short + extra];
-        decode_matrix_of_values(&ds, &t, Some(&bitmap), points)
+        decode_matrix_of_values(&ds, &t, bitmap.as_deref(), points)
+    }
+
+    /// For [`matrix`]: no §6 bit map, every point present.
+    const NO_BITMAP: usize = usize::MAX;
+
+    /// Past the cell cap, the bit-map-free path counts every point present
+    /// (#2572): 300 points of 512 x 512 need 9,830,400 bytes of secondary
+    /// bitmaps, and a byte fewer is damage. A count of bits that is no
+    /// whole number of bytes still needs its last byte: 265 points of
+    /// 157 x 1,613, one of them present, take 253,241 bits, 31,656 bytes,
+    /// and 31,655 is damage.
+    #[test]
+    fn a_matrix_past_the_cap_with_no_bit_map_is_checked_for_its_bitmaps() {
+        const LIMIT: (Option<&str>, bool) = (Some("fieldglass.grib2.matrix-cell-limit"), false);
+        const SHORT: (Option<&str>, bool) = (Some("grib2.data.values"), true);
+        for (case, got, want) in [
+            (
+                "no bit map, held",
+                matrix(300, NO_BITMAP, (512, 512), 0, 8, 0, 0),
+                LIMIT,
+            ),
+            (
+                "no bit map, short",
+                matrix(300, NO_BITMAP, (512, 512), 0, 8, 1, 0),
+                SHORT,
+            ),
+            (
+                "odd bits, held",
+                matrix(265, 1, (157, 1613), 0, 8, 0, 0),
+                LIMIT,
+            ),
+            (
+                "odd bits, short",
+                matrix(265, 1, (157, 1613), 0, 8, 1, 0),
+                SHORT,
+            ),
+        ] {
+            let err = got.unwrap_err();
+            assert_eq!(refusal(&err), want, "{case}: {err:?}");
+        }
     }
 
     /// A matrix past the cell cap whose sections hold what they state is
