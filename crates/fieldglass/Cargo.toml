@@ -282,6 +282,10 @@ name = "coordinates_not_written"
 required-features = ["zarr"]
 
 [[test]]
+name = "listing_names_a_failed_read"
+required-features = ["netcdf", "zarr"]
+
+[[test]]
 name = "cross_section_placement"
 required-features = ["netcdf"]
 

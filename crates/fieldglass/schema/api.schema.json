@@ -911,7 +911,7 @@
           "type": "object"
         },
         {
-          "description": "The operation is defined but this message's family does not support it —\na grid with no geometry asked to warp, a spectral field asked to probe —\nor the read is too large to make at once, at a size the file states\n(#2508): a whole NetCDF variable past the reader's memory budget, a\nslice, a region or a Zarr chunk of more values than one field may\nhold, or a compressed NetCDF-4 chunk that holds more values than one\nfield may, or is stored as or decodes to more than one chunk may; or a\nzstd chunk whose frame states a larger window than a chunk of its size\nmay keep. It is also an HDF5 file that\nlists more than one listing holds: more objects, more links in one\ngroup, or more bytes of path-qualified names; or a classic NetCDF\nheader, an HDF5 structure, a TIFF block list or a ZIP entry past a size\nthis reader holds, which a damaged file can state too; or an HDF5 file\nwhose objects share a dense attribute or link store or a local heap,\nwhich libhdf5 reads and this reader refuses; or a slice across, or a\nline holding, an axis of length 0, or a field with no cells, which has\nnothing to draw (#1425).\n\nIt is also a section the file stores validly in a way this build does\nnot read: a packing template, a compression filter, a datatype or a\nlayout version it does not decode (#1061). Those were `decode` before\n0.7.0. A section that is damaged is still `decode`.",
+          "description": "The operation is defined but this message's family does not support it —\na grid with no geometry asked to warp, a spectral field asked to probe —\nor there is nothing to draw: a slice across, or a line holding, an axis\nof length 0, or a field with no cells (#1425).\n\nIt is also a read too large to make at once, at a size the file\nstates. A damaged file can state such a size too, so this code does not\nsay the file is valid (#2508). The sizes include a whole NetCDF\nvariable past the reader's memory budget; a slice, a region or a Zarr\nchunk of more values than one field may hold; a compressed NetCDF-4\nchunk that holds more values than one field may, or is stored as or\ndecodes to more than one chunk may; a zstd chunk whose frame states a\nlarger window than a chunk of its size may keep; a classic NetCDF\nheader, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr\nshard index past a size this reader holds; and a GRIB grid of more\npoints than this reader decodes in one field (#2556).\n\nIt is also an HDF5 file that lists more than one listing holds: more\nobjects, more links in one group, or more bytes of path-qualified\nnames; or one whose objects share a dense attribute or link store or a\nlocal heap, which libhdf5 reads and this reader refuses.\n\nIt is also a section stored in a way this build does not read, such as\na packing template, a compression filter or codec, a datatype or a\nlayout version it does not decode (#1061); or a code value this\nbuild's tables do not define and the file's may, one in a range left\nto local use or one the edition of the tables this build knows\nreserves. Those were `decode` before 0.7.0. A section that is damaged\nis still `decode`.",
           "properties": {
             "code": {
               "const": "unsupported",
@@ -932,12 +932,21 @@
                 "variable": null
               },
               "description": "Where in the file, for a read a reader refused; empty for an\noperation the session refused itself."
+            },
+            "rule": {
+              "default": null,
+              "description": "The [`id`](crate::Rule::id) of the rule this refusal cites, to\nlook up in [`rules`](crate::rules), or `null` when it cites none,\nas most do. The ones that cite a rule are reader limits a\nvalidator reports under that rule when it reaches the field, such\nas a GRIB2 grid past its point cap, so a host can match the error\nto that finding (#2573). A validation its budget stopped before\nthe field has no such finding.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "code",
             "detail",
-            "location"
+            "location",
+            "rule"
           ],
           "type": "object"
         },
@@ -6735,6 +6744,13 @@
             "null"
           ]
         },
+        "notesNotRead": {
+          "description": "Which coordinates the notes above are read from could not be\nread, and why, or `None` when every one read (#2575).\n\n[`Self::placed_by_name`], [`Self::not_placed`] and\n[`Self::coordinates_not_written`] read the variable's\ncoordinates. When the source fails such a read, with an I/O\nerror, a short read or a key it was never given, the note that\nread was for may be missing, and this says so beside\nthe variable: `\"lat\" was not read, so a note about it may be\nmissing: 1 key is not fetched: \"lat/c/0\"`, one clause per\ncoordinate, joined by `; `. A read that fails while the slice is\nplaced, which names no one coordinate, is `the field's placement\nwas not worked out, so a note about it may be missing: …`.\n\nThe listing itself does not fail for these. A Zarr host lists a\nstore before it fetches the coordinate chunks, so its first\nlisting names the coordinates here, with the keys not fetched.\nOnce the host has fetched the chunks of every coordinate named and\nlists again, they read. `Session::coordinate_chunks`\n(`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D\npair the variable's `coordinates` attribute names, or WRF's\n`XLAT` and `XLONG`, which placing the slice can read, are not\namong them. A coordinate whose bytes were read but do not decode\nis not named here. The reader's prose, for showing; it may be\nreworded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "placedByName": {
           "description": "Which of the coordinates this variable is placed by are read as\nlatitude or longitude from their names alone, because the reader\nlost the attributes that would say, or `None` (#1687).\n\nA coordinate named `lat`, `lon`, `y`, `x` and a few more is read as\nlatitude or longitude when its `units`, `standard_name` and `axis`\nsay nothing, as in 0.6.0. A projected `x` in meters whose `units`\nand `standard_name` were lost is then drawn as longitude degrees,\nand this says so beside the variable:\n`\"x\" is read as longitude from its name alone: its attributes\n\"standard_name\", \"units\" were not read`, one such clause per\ncoordinate, joined by `; `. The coordinates are each axis's 1-D\ncoordinate array and the 2-D pair the variable's `coordinates`\nattribute names. The reader's prose, for showing; it may be\nreworded.\n\nValues no latitude or longitude can hold, such as `x` running\nfrom -2000 to 2000, place nothing, and when they leave the slice\nthe variable opens on unplaced, a 1-D axis's clause says so\n(#1719): `…were not read, and its values run from -2000 to 2000,\nmore than twice around the globe, so the field is not placed on\nthe map by it`. A latitude has to lie in -90 to 90, and a 1-D\nlongitude axis may run at most twice around the globe and stay\ninside -720 to 720.",
           "type": [
@@ -6805,6 +6821,7 @@
         "placedByName",
         "notPlaced",
         "coordinatesNotWritten",
+        "notesNotRead",
         "unreadable"
       ],
       "type": "object"

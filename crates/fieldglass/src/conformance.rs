@@ -1560,6 +1560,19 @@ pub fn cases() -> Vec<Case> {
             ..Args::default()
         },
     });
+    // A GRIB2 grid past the points one field may hold (#2556): `decode`
+    // refuses it as `unsupported`, and its `rule` names the reader limit
+    // `validate_grib2` reports it under, `fieldglass.grib2.point-limit`
+    // (#2573). Every other `unsupported` case records `rule: null`.
+    out.push(Case {
+        id: "grib2_rule/unsupported/decode".to_string(),
+        fixture: "fieldglass-grib2/tests/validator_fixtures/point_limit.grib2".to_string(),
+        op: Op::Decode,
+        args: Args {
+            dtype: Some(Dtype::Auto),
+            ..Args::default()
+        },
+    });
 
     let latlon = format!("{G2}regular_latlon_surface.grib2");
     // The range a render and a palette report (#1156), off the automatic

@@ -302,7 +302,10 @@ impl Finding {
     /// `None` for any other error: an `unsupported`, `short_read`
     /// or `not_fetched` one, or the caller's own, says the build, the
     /// transport or the call fell short, not that the file broke a rule; and
-    /// a `decode` error naming no rule has none to cite.
+    /// a `decode` error naming no rule has none to cite. That holds for an
+    /// `unsupported` error that names a rule too, a reader limit the
+    /// validator also reports (#2573): its [`Error::rule`] matches it to
+    /// that finding, which only the validator makes.
     ///
     /// For a GRIB2 file's refusal its location, byte offset included, is the
     /// one `validate_grib2` gives the same refusal's finding (#2286), and its

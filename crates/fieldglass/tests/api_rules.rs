@@ -1362,7 +1362,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<DimensionInfo>("DimensionInfo", r#"{"name":"time","length":12}"#);
     round_trip::<VariableInfo>(
         "VariableInfo",
-        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"},"trackingIssue":null}}"#,
+        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"notesNotRead":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"},"trackingIssue":null}}"#,
     );
     round_trip::<VectorOptions>(
         "VectorOptions",
@@ -1524,7 +1524,7 @@ fn every_wire_type_round_trips_through_json() {
         "ReportTime",
         r#"{"year":null,"yearOfCentury":26,"month":12,"day":11,"hour":6,"minute":30,"second":null}"#,
     );
-    let refusal = r#"{"error":{"code":"unsupported","detail":"element 0 63 250 is in no table","location":{"byteOffset":null,"fieldInMessage":null,"messageIndex":0,"section":null,"template":null,"variable":null}},"descriptor":63250}"#;
+    let refusal = r#"{"error":{"code":"unsupported","detail":"element 0 63 250 is in no table","location":{"byteOffset":null,"fieldInMessage":null,"messageIndex":0,"section":null,"template":null,"variable":null},"rule":null},"descriptor":63250}"#;
     round_trip::<ReportRefusal>("ReportRefusal", refusal);
     round_trip::<ReportMessage>(
         "ReportMessage",

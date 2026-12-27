@@ -787,26 +787,33 @@ export type ApiError =
   /**
    * The operation is defined but this message's family does not support it —
    * a grid with no geometry asked to warp, a spectral field asked to probe —
-   * or the read is too large to make at once, at a size the file states
-   * (#2508): a whole NetCDF variable past the reader's memory budget, a
-   * slice, a region or a Zarr chunk of more values than one field may
-   * hold, or a compressed NetCDF-4 chunk that holds more values than one
-   * field may, or is stored as or decodes to more than one chunk may; or a
-   * zstd chunk whose frame states a larger window than a chunk of its size
-   * may keep. It is also an HDF5 file that
-   * lists more than one listing holds: more objects, more links in one
-   * group, or more bytes of path-qualified names; or a classic NetCDF
-   * header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
-   * this reader holds, which a damaged file can state too; or an HDF5 file
-   * whose objects share a dense attribute or link store or a local heap,
-   * which libhdf5 reads and this reader refuses; or a slice across, or a
-   * line holding, an axis of length 0, or a field with no cells, which has
-   * nothing to draw (#1425).
+   * or there is nothing to draw: a slice across, or a line holding, an axis
+   * of length 0, or a field with no cells (#1425).
    *
-   * It is also a section the file stores validly in a way this build does
-   * not read: a packing template, a compression filter, a datatype or a
-   * layout version it does not decode (#1061). Those were `decode` before
-   * 0.7.0. A section that is damaged is still `decode`.
+   * It is also a read too large to make at once, at a size the file
+   * states. A damaged file can state such a size too, so this code does not
+   * say the file is valid (#2508). The sizes include a whole NetCDF
+   * variable past the reader's memory budget; a slice, a region or a Zarr
+   * chunk of more values than one field may hold; a compressed NetCDF-4
+   * chunk that holds more values than one field may, or is stored as or
+   * decodes to more than one chunk may; a zstd chunk whose frame states a
+   * larger window than a chunk of its size may keep; a classic NetCDF
+   * header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr
+   * shard index past a size this reader holds; and a GRIB grid of more
+   * points than this reader decodes in one field (#2556).
+   *
+   * It is also an HDF5 file that lists more than one listing holds: more
+   * objects, more links in one group, or more bytes of path-qualified
+   * names; or one whose objects share a dense attribute or link store or a
+   * local heap, which libhdf5 reads and this reader refuses.
+   *
+   * It is also a section stored in a way this build does not read, such as
+   * a packing template, a compression filter or codec, a datatype or a
+   * layout version it does not decode (#1061); or a code value this
+   * build's tables do not define and the file's may, one in a range left
+   * to local use or one the edition of the tables this build knows
+   * reserves. Those were `decode` before 0.7.0. A section that is damaged
+   * is still `decode`.
    */
   | {
     code: "unsupported";
@@ -819,6 +826,16 @@ export type ApiError =
      * operation the session refused itself.
      */
     location: ErrorLocation;
+    /**
+     * The `id` of the rule this refusal cites, to
+     * look up in `rules`, or `null` when it cites none,
+     * as most do. The ones that cite a rule are reader limits a
+     * validator reports under that rule when it reaches the field, such
+     * as a GRIB2 grid past its point cap, so a host can match the error
+     * to that finding (#2573). A validation its budget stopped before
+     * the field has no such finding.
+     */
+    rule: string | null;
   }
   /**
    * The call belongs to the other addressing mode: a message index asked of
@@ -5368,6 +5385,34 @@ export interface VariableInfo {
    * for showing; it may be reworded.
    */
   coordinatesNotWritten: string | null;
+  /**
+   * Which coordinates the notes above are read from could not be
+   * read, and why, or `None` when every one read (#2575).
+   *
+   * `placed_by_name`, `not_placed` and
+   * `coordinates_not_written` read the variable's
+   * coordinates. When the source fails such a read, with an I/O
+   * error, a short read or a key it was never given, the note that
+   * read was for may be missing, and this says so beside
+   * the variable: `"lat" was not read, so a note about it may be
+   * missing: 1 key is not fetched: "lat/c/0"`, one clause per
+   * coordinate, joined by `; `. A read that fails while the slice is
+   * placed, which names no one coordinate, is `the field's placement
+   * was not worked out, so a note about it may be missing: …`.
+   *
+   * The listing itself does not fail for these. A Zarr host lists a
+   * store before it fetches the coordinate chunks, so its first
+   * listing names the coordinates here, with the keys not fetched.
+   * Once the host has fetched the chunks of every coordinate named and
+   * lists again, they read. `Session::coordinate_chunks`
+   * (`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D
+   * pair the variable's `coordinates` attribute names, or WRF's
+   * `XLAT` and `XLONG`, which placing the slice can read, are not
+   * among them. A coordinate whose bytes were read but do not decode
+   * is not named here. The reader's prose, for showing; it may be
+   * reworded.
+   */
+  notesNotRead: string | null;
   /**
    * Why a read of this variable fails in this build, or `None` when
    * its storage is one this build decodes (#1136).

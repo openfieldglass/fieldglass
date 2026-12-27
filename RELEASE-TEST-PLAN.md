@@ -2637,6 +2637,12 @@ findings. What no test judges is how the editor shows the values.
   and on `h5py_default_fill.h5`, against netCDF4-python, and
   `crates/fieldglass-zarr/tests/out_of_type_attributes.rs` a Zarr v2 store.
 
+- **#2430, a BUFR tables message of no subsets whose descriptors don't
+  expand.** No sample in this plan is damaged this way, as no writer makes
+  one. `the_dx_no_subsets_fuzz_seed_is_refused`
+  (`crates/fieldglass-bufr/tests/local.rs`) reads the input the `scan` fuzz
+  target found.
+
 - **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
   is found first.** No sample in this plan has a grid that large, and one
   would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
@@ -2644,6 +2650,12 @@ findings. What no test judges is how the editor shows the values.
   session refuses them as `unsupported` in the hedged words, the validator
   reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
   disagreeing count is `decode`, and exactly 67,108,864 points pass.
+
+- **#2573, an `unsupported` error names the rule it cites.** The editor
+  doesn't show an error's rule. `a_grib2_refusal_past_the_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) holds a session's refusal
+  of a grid past the cap to the validator's finding, and the conformance case
+  `grib2_rule/unsupported/decode` holds both hosts to the same `rule`.
 
 - **#2578, a version 1 or 2 HDF5 layout message with a class those versions
   lack.** No sample in this plan is damaged this way, as no writer makes one.
@@ -2744,6 +2756,14 @@ findings. What no test judges is how the editor shows the values.
   Zarr store's axes and window refusal, and of attaching a grid to a
   session whose own file holds its coordinates, and opens a Zarr store whose
   coordinate chunk was never fetched.
+
+- **#2575, the variable list naming a coordinate it could not read.** No
+  sample in this plan fails a read on cue, and the extension opens a Zarr
+  store with every chunk in hand. `crates/fieldglass/tests/listing_names_a_failed_read.rs`
+  fails every read of listing a classic and a NetCDF-4 file and every get
+  of listing a Zarr store, in turn, and lists a store before and after its
+  coordinate chunks are fetched. `crates/fieldglass-wasm/tests/node/zarr.mjs`
+  checks the browser module hands `notesNotRead` on.
 
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
   sample in this plan fails a read on cue.

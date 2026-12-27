@@ -80,9 +80,14 @@ use fieldglass_core::{FieldglassError, GridGeometry};
 #[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 use super::wrong_addressing;
 use super::{
-    Arrays, DecodeOptions, Reader, Selection, Session, array_units, axes_past_any_degree,
-    build_field, passed_over, physical_region,
+    Arrays, DecodeOptions, NotesNotRead, Reader, Selection, Session, array_units,
+    axes_past_any_degree, build_field, passed_over, physical_region,
 };
+
+/// What [`Arrays::coordinates_not_written`] keeps of one coordinate: its
+/// clause, and the words of the source's failure to read what the clause
+/// needs, either of them `None`.
+pub(super) type NotWrittenAnswer = (Option<String>, Option<String>);
 #[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 use crate::api::Addressing;
 use crate::api::{Field, Scan};
@@ -926,26 +931,26 @@ impl Arrays {
     /// told (#2337, #2522): [`Error::Canceled`], [`Error::ShortRead`],
     /// [`Error::NotFetched`], or [`Error::Decode`] for an I/O error.
     fn first_value(&self, chunk: &ChunkRef) -> Result<Option<Option<f64>>, Error> {
-        let Some(grid) = self
+        let Some(read) = self.first_read(chunk) else {
+            return Ok(None);
+        };
+        Ok(passed_over(read)?.map(|v| v.first().copied().flatten()))
+    }
+
+    /// The read behind [`Self::first_value`], as the source answers it, or
+    /// `None` when there is no first element to read.
+    fn first_read(&self, chunk: &ChunkRef) -> Option<Result<Vec<Option<f64>>, FieldglassError>> {
+        let grid = self
             .source
             .array(&chunk.array)
-            .and_then(|a| a.chunk_grid.as_ref())
-        else {
-            return Ok(None);
-        };
-        let (Some(&index), Some(&extent)) = (chunk.index.first(), grid.chunk_shape().first())
-        else {
-            return Ok(None);
-        };
-        let Some(at) = index.checked_mul(extent) else {
-            return Ok(None);
-        };
+            .and_then(|a| a.chunk_grid.as_ref())?;
+        let (&index, &extent) = (chunk.index.first()?, grid.chunk_shape().first()?);
+        let at = index.checked_mul(extent)?;
         let first = at..at.saturating_add(1);
-        Ok(passed_over(
+        Some(
             self.source
                 .read_region(&chunk.array, std::slice::from_ref(&first)),
-        )?
-        .map(|v| v.first().copied().flatten()))
+        )
     }
 
     /// [`VariableInfo::coordinates_not_written`](crate::VariableInfo::coordinates_not_written)
@@ -953,16 +958,18 @@ impl Arrays {
     /// coordinate, the chunks of it the store holds no object for, among
     /// those its source was given, and the fill value they read as.
     ///
-    /// `asked` holds each coordinate's clause by axis name, so a listing asks
+    /// `asked` holds each coordinate's answer by axis name, so a listing asks
     /// the store about a coordinate once however many variables share it.
     /// Nothing is asked of a container not stored as keyed objects. A chunk
-    /// whose answer cannot be had says nothing, as a note is never a
-    /// refusal.
+    /// whose answer cannot be had leaves the clause out, as a note is never a
+    /// refusal, and when the source is why (a chunk it was not given, or one
+    /// it failed to read), the coordinate goes in `not_read` (#2575).
     pub(super) fn coordinates_not_written(
         &self,
         var: &RenderableArray,
         [y, x]: [usize; 2],
-        asked: &mut HashMap<String, Option<String>>,
+        asked: &mut HashMap<String, NotWrittenAnswer>,
+        not_read: &mut NotesNotRead,
     ) -> Option<String> {
         if !self.is_keyed() {
             return None;
@@ -972,32 +979,65 @@ impl Arrays {
             let Some(axis) = var.dims.get(d) else {
                 continue;
             };
-            let note = asked
+            let (note, unread) = asked
                 .entry(axis.name.clone())
                 .or_insert_with(|| self.coordinate_not_written(var, d));
             notes.extend(note.clone());
+            if let Some(why) = unread {
+                not_read.add(Some(&axis.name), why);
+            }
         }
         (!notes.is_empty()).then(|| notes.join("; "))
     }
 
-    /// One clause of [`Self::coordinates_not_written`]: axis `d`'s.
-    fn coordinate_not_written(&self, var: &RenderableArray, d: usize) -> Option<String> {
-        let chunks = self.coordinate_refs(var, d).ok()??;
-        let keys: Vec<&str> = chunks.iter().map(|c| c.key.as_str()).collect();
-        let unwritten = self.source.unwritten(&keys).ok()?;
-        let first = chunks.iter().find(|c| unwritten.contains(&c.key))?;
-        // The listing runs outside any cancel flag (#2337), so this read
-        // fails only as one that cannot be told, which says no fill.
-        let fill = match self.first_value(first).ok().flatten() {
-            Some(Some(v)) if v.is_finite() => format!(", {}", super::short_number(v, 6)),
-            Some(Some(v)) => format!(", {v}"),
-            _ => String::new(),
+    /// One clause of [`Self::coordinates_not_written`], axis `d`'s, and the
+    /// words of the source's failure when it may have left the clause out
+    /// or without its fill value.
+    fn coordinate_not_written(&self, var: &RenderableArray, d: usize) -> NotWrittenAnswer {
+        // Keys this store cannot name (an array it does not read, or more
+        // chunks than one plan holds) are found without a read, so no read
+        // failed.
+        let Ok(Some(chunks)) = self.coordinate_refs(var, d) else {
+            return (None, None);
         };
-        Some(format!(
+        let keys: Vec<&str> = chunks.iter().map(|c| c.key.as_str()).collect();
+        // A chunk the host has not fetched yet may be one the store never
+        // wrote: it is named once it is fetched and listed again, and until
+        // then the clause may be missing.
+        let unfetched = self.source.unfetched(&keys);
+        let mut unread =
+            (!unfetched.is_empty()).then(|| FieldglassError::not_fetched(unfetched).to_string());
+        let unwritten = match self.source.unwritten(&keys) {
+            Ok(unwritten) => unwritten,
+            Err(e) if e.is_source_failure() => return (None, Some(e.to_string())),
+            Err(_) => return (None, unread),
+        };
+        let Some(first) = chunks.iter().find(|c| unwritten.contains(&c.key)) else {
+            return (None, unread);
+        };
+        // A read that fails because the file's bytes do not decode is a fill
+        // that cannot be told, and says none. The source's failure says none
+        // either, and is named.
+        // Worded as the source's error, as every other clause of
+        // `notes_not_read` is, so one failure always reads the same.
+        let fill = match self.first_read(first) {
+            Some(Ok(v)) => match v.first().copied().flatten() {
+                Some(v) if v.is_finite() => format!(", {}", super::short_number(v, 6)),
+                Some(v) => format!(", {v}"),
+                None => String::new(),
+            },
+            Some(Err(e)) if e.is_source_failure() => {
+                unread.get_or_insert_with(|| e.to_string());
+                String::new()
+            }
+            Some(Err(_)) | None => String::new(),
+        };
+        let note = format!(
             "the store holds no {}, so those values of {} are its fill value{fill}",
             ticked(&unwritten),
             fieldglass_core::quoted(&first.array)
-        ))
+        );
+        (Some(note), unread)
     }
 
     /// What a refusal to window `var` adds about a horizontal axis whose 1-D
