@@ -3456,6 +3456,197 @@ mod tests {
         assert!(records.is_empty());
     }
 
+    /// A filtered Fixed Array of six 16-byte entries in pages of two (page
+    /// bits 1), its data block at 64: pages whose bit `bitmap` sets hold
+    /// entries at address 4096 + i; entry `i` of page `p` has filter mask
+    /// `1 << p`, the second of a page also bit 4. The others are left zero,
+    /// as libhdf5 leaves a page it never wrote.
+    fn fixed_array_paged(bitmap: u8) -> Vec<u8> {
+        let mut fa = b"FAHD".to_vec();
+        fa.extend_from_slice(&[0, 1, 16, 1]); // version, client, entry size, page bits
+        fa.extend_from_slice(&6u64.to_le_bytes());
+        fa.extend_from_slice(&64u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 1]);
+        fa.extend_from_slice(&0u64.to_le_bytes()); // header address
+        fa.push(bitmap);
+        let sum = object_header::checksum_lookup3(&fa[64..]);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..3u8 {
+            let start = fa.len();
+            for i in 0..2u64 {
+                let entry = u64::from(page) * 2 + i;
+                if bitmap & (0x80 >> page) != 0 {
+                    fa.extend_from_slice(&(4096 + entry).to_le_bytes());
+                    fa.extend_from_slice(&8u32.to_le_bytes()); // stored size
+                    let mask = (1u32 << page) | ((i as u32) << 4);
+                    fa.extend_from_slice(&mask.to_le_bytes());
+                } else {
+                    fa.extend_from_slice(&[0; 16]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&fa[start..]);
+            let sum = if bitmap & (0x80 >> page) != 0 { sum } else { 0 };
+            fa.extend_from_slice(&sum.to_le_bytes());
+        }
+        fa
+    }
+
+    /// The listing's filter probe reads a paged Fixed Array's first written
+    /// page, and only that page (#2531): the AND of its two chunks' masks,
+    /// which a second page would clear. A Fixed Array with no page written
+    /// holds no chunk to read.
+    #[test]
+    fn the_filter_probe_reads_a_paged_fixed_arrays_first_written_page() {
+        let chunked = ChunkedLayout {
+            chunk_dims: vec![1],
+            element_size: 4,
+            index: ChunkIndex::FixedArray(Some(0)),
+        };
+        let probe = Hdf5Probe::new(0, 8, 8);
+        // Pages 1 and 2 written: page 1's masks are 0b10 and 0b1_0010.
+        let fa = fixed_array_paged(0b0110_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b10)
+        );
+        // Pages 0 and 2.
+        let fa = fixed_array_paged(0b1010_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b1)
+        );
+        // Page 2 alone.
+        let fa = fixed_array_paged(0b0010_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b100)
+        );
+        let fa = fixed_array_paged(0);
+        assert_eq!(first_block_mask(&fa[..], &chunked, &probe).unwrap(), None);
+        // The read takes the same pages: 2 and 3, then 4 and 5.
+        let fa = fixed_array_paged(0b0110_0000);
+        let records = collect_fixed_array_chunks(&fa[..], 0, &[6], &[1], 4, 8, 8).unwrap();
+        let read: Vec<(u64, u32, Vec<u64>)> = records
+            .iter()
+            .map(|r| (r.address, r.filter_mask, r.offset.clone()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (4098, 0b10, vec![2]),
+                (4099, 0b1_0010, vec![3]),
+                (4100, 0b100, vec![4]),
+                (4101, 0b1_0100, vec![5]),
+            ]
+        );
+    }
+
+    /// A Fixed Array of exactly one page of entries is not paged: its data
+    /// block holds the entries itself (libhdf5 pages only past a page).
+    #[test]
+    fn a_fixed_array_of_one_pages_worth_is_not_paged() {
+        let mut fa = b"FAHD".to_vec();
+        fa.extend_from_slice(&[0, 0, 8, 1]); // version, client, entry size, page bits
+        fa.extend_from_slice(&2u64.to_le_bytes());
+        fa.extend_from_slice(&64u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 0]);
+        fa.extend_from_slice(&0u64.to_le_bytes()); // header address
+        fa.extend_from_slice(&5000u64.to_le_bytes());
+        fa.extend_from_slice(&5004u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa[64..]);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        let records = collect_fixed_array_chunks(&fa[..], 0, &[2], &[1], 4, 8, 8).unwrap();
+        let addresses: Vec<u64> = records.iter().map(|r| r.address).collect();
+        assert_eq!(addresses, [5000, 5004]);
+    }
+
+    /// An Extensible Array whose super block 0 is reached through a
+    /// secondary block (one data-block pointer per super block, so the index
+    /// block names no data block) with data blocks of 16 elements in pages
+    /// of 8. Its secondary block at 512 names one data block at 1024, whose
+    /// pages `bitmap` marks; page `p` holds elements at 8192 + 8p + i.
+    fn extensible_array_paged_secondary(bitmap: u8) -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        // version, client, element size, max-nelmts bits, index block
+        // elements, data block minimum, super block minimum, page bits
+        ea.extend_from_slice(&[0, 0, 8, 32, 4, 16, 1, 3]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        let sum = object_header::checksum_lookup3(&ea);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(128, 0);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        assert_eq!((geometry.nsblks_direct, geometry.ndblk_addrs), (0, 0));
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        for _ in 0..header.idx_blk_elmts {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        ea.extend_from_slice(&512u64.to_le_bytes()); // super block 0
+        for _ in 1..geometry.nsblk_addrs {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[128..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(512, 0);
+        ea.extend_from_slice(b"EASB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&[0; 4]); // block offset
+        ea.push(bitmap); // one data block of two pages: one byte
+        ea.extend_from_slice(&1024u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&ea[512..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(1024, 0);
+        ea.extend_from_slice(b"EADB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&[0; 4]); // block offset
+        let sum = object_header::checksum_lookup3(&ea[1024..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..2u64 {
+            let start = ea.len();
+            for i in 0..8u64 {
+                if bitmap & (0x80 >> page) != 0 {
+                    ea.extend_from_slice(&(8192 + 8 * page + i).to_le_bytes());
+                } else {
+                    ea.extend_from_slice(&[0; 8]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&ea[start..]);
+            ea.extend_from_slice(&sum.to_le_bytes());
+        }
+        ea
+    }
+
+    /// A paged data block in the first super block a secondary block names
+    /// reads its written pages, each at its place in the block, and leaves
+    /// the rest as fill (#2531).
+    #[test]
+    fn a_paged_data_block_in_the_first_secondary_super_block_reads() {
+        let first = |records: Vec<ChunkRecord>| -> Vec<(u64, u64)> {
+            records.iter().map(|r| (r.offset[0], r.address)).collect()
+        };
+        let ea = extensible_array_paged_secondary(0b0100_0000);
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[20], &[1], 4, 8, 8).unwrap();
+        let want: Vec<(u64, u64)> = (0..8).map(|i| (12 + i, 8200 + i)).collect();
+        assert_eq!(first(records), want, "page 1 alone");
+        // The array ends inside page 0: element 4 + 2 is the last.
+        let ea = extensible_array_paged_secondary(0b1100_0000);
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[7], &[1], 4, 8, 8).unwrap();
+        assert_eq!(first(records), [(4, 8192), (5, 8193), (6, 8194)]);
+    }
+
     /// Bit 0 of a page-init bitmap is the high bit of its first byte, and a
     /// bit past the bitmap is clear (libhdf5 `H5VM_bit_get`).
     #[test]
