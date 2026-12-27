@@ -1056,7 +1056,7 @@ fn link_info_links<S: ByteSource + ?Sized>(
     // The heap, the B-tree and any huge link are claimed in `file`, so groups
     // sharing one dense link store are refused rather than each listing all
     // of it (#921).
-    let heap = FractalHeap::parse(source, heap_addr, osize, lsize, file)?;
+    let mut heap = FractalHeap::parse(source, heap_addr, osize, lsize, file)?;
     // The format fixes a link record's layout: a 4-byte name hash or 8-byte
     // creation order, then the 7-byte fractal-heap ID (#895).
     let layout = |t: u8, size: usize| match (t, size) {

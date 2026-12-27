@@ -28,6 +28,7 @@ use super::source::{
     read_in_file, within_file,
 };
 use fieldglass_core::FieldglassError;
+use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::{ByteSource, checked_usize};
 
 /// What a second claim of a fractal heap or B-tree v2 header means: two
@@ -117,7 +118,7 @@ const MAX_FILTERED_DIRECT_BLOCK_SIZE: u64 = 1 << 26;
 /// direct blocks, decoded, and its checksummed ones, read whole (#2584). Each
 /// block is held to [`MAX_FILTERED_DIRECT_BLOCK_SIZE`] alone and the table to
 /// [`MAX_HEAP_TABLE_ENTRIES`], so without a sum a file of about 64 MiB of
-/// deflated zero blocks could hold 64 GiB while it opened.
+/// deflated zero blocks could hold 64 GiB as its blocks were read.
 ///
 /// The largest heap in the committed corpus holds 560 KiB
 /// (`hdf5_child_indirect.h5`), and a heap of a million links, as many as
@@ -591,21 +592,74 @@ struct DirectBlock {
     logical: u64,
     /// Block size in bytes (prefix included).
     size: u64,
-    /// Where this block's bytes live.
-    content: BlockContent,
+    /// File address of the block's `FHDB` signature, or of its stored bytes
+    /// in a filtered heap.
+    addr: u64,
+    /// Whether the block has been read and checked, and what that gave.
+    state: BlockState,
 }
 
-/// The bytes of a direct block: read in place from the file when the heap is
-/// unfiltered and keeps no checksums, or owned otherwise.
-enum BlockContent {
-    /// File address of the block's `FHDB` signature; objects are sliced straight
-    /// out of the file (zero-copy until the object itself is taken).
-    InFile(u64),
+/// A direct block before and after it is first read (#2546).
+///
+/// The parse places each block: it lies in the file, is within this
+/// reader's limits and, when it will be held, names bytes no other block
+/// does. It is read and checked when an object is first taken from it, and
+/// what that gives is kept, so each block is read and checked at most once
+/// and a block no object is taken from is not read at all. libhdf5 does the
+/// same: `H5HF__man_dblock_protect` loads a direct block through the
+/// metadata cache when an object in it is first wanted, and verifies its
+/// checksum then (`H5HF__cache_dblock_verify_chksum`).
+enum BlockState {
+    /// Placed and not yet read. A filtered heap's block keeps the stored
+    /// size and filter mask its parent states beside its address.
+    Unread {
+        filtered_size: u64,
+        filter_mask: u32,
+    },
+    /// Checked; objects are sliced straight out of the file at `addr`
+    /// (zero-copy until the object itself is taken). An unfiltered heap
+    /// without checksums.
+    InFile,
     /// The block image held in memory (size == the block's logical size):
     /// decompressed, for an I/O-filtered heap whose on-disk bytes are not the
     /// object bytes, or read whole and checked, for a checksummed one
     /// (#2518).
-    Decoded(Vec<u8>),
+    Held(Vec<u8>),
+    /// The refusal the block's bytes gave when it was read, given again to
+    /// every later object in it rather than read the block once an object.
+    Refused(Refusal),
+}
+
+/// A refusal that came from a structure's own bytes, kept to give again:
+/// damage, a version this build does not read, or one of this reader's
+/// limits. A failed read of the source (I/O, a short read, keys not fetched,
+/// a cancel) is not kept, so the next use tries the bytes again.
+/// [`FieldglassError`] is not `Clone`, so the refusal keeps what makes it.
+pub(crate) enum Refusal {
+    Parse(String),
+    Unsupported(String),
+    Array(ArrayError),
+}
+
+impl Refusal {
+    /// The refusal `err` is, if it is one to keep.
+    pub(crate) fn of(err: &FieldglassError) -> Option<Self> {
+        match err {
+            FieldglassError::Parse(m) => Some(Self::Parse(m.clone())),
+            FieldglassError::UnsupportedSection(m) => Some(Self::Unsupported(m.clone())),
+            FieldglassError::Array(e) => Some(Self::Array(e.clone())),
+            _ => None,
+        }
+    }
+
+    /// The refusal, again.
+    pub(crate) fn error(&self) -> FieldglassError {
+        match self {
+            Self::Parse(m) => FieldglassError::Parse(m.clone()),
+            Self::Unsupported(m) => FieldglassError::UnsupportedSection(m.clone()),
+            Self::Array(e) => FieldglassError::Array(e.clone()),
+        }
+    }
 }
 
 /// The I/O-filter state of a filtered fractal heap: the pipeline applied to
@@ -638,6 +692,12 @@ pub(crate) struct FractalHeap {
     /// Superblock sizes of offsets and lengths, which a huge ID is made of.
     osize: usize,
     lsize: usize,
+    /// The heap header's address, which each direct block points back to.
+    heap_addr: u64,
+    /// The header's flags say every direct block carries a checksum.
+    checksummed: bool,
+    /// The bytes of the blocks this heap holds, charged as each is read.
+    held: HeldBytes,
 }
 
 /// The objects one listing has read from a heap, so none is read twice
@@ -707,40 +767,17 @@ impl FractalHeap {
     /// huge-object B-tree in `file`, the file ranges the listing has read
     /// (#921): objects whose dense storage names one heap would otherwise
     /// each read all of it.
+    ///
+    /// The doubling table is walked and each direct block placed, which
+    /// claims in `file` every block the heap will hold, but no direct block
+    /// is read: each is read and checked when an object is first taken from
+    /// it (#2546, [`BlockState`]).
     pub(crate) fn parse<S: ByteSource + ?Sized>(
         source: &S,
         addr: u64,
         osize: u8,
         lsize: u8,
         file: &mut ClaimedRanges,
-    ) -> Result<Self, FieldglassError> {
-        Self::parse_charged(source, addr, osize, lsize, file, &mut HeldBytes::default())
-    }
-
-    /// [`Self::parse`], charging the blocks the heap holds to `held`, a
-    /// total it shares with other heaps kept beside it (#2584). A heap
-    /// that fails to parse holds nothing, and leaves `held` as it was.
-    pub(crate) fn parse_charged<S: ByteSource + ?Sized>(
-        source: &S,
-        addr: u64,
-        osize: u8,
-        lsize: u8,
-        file: &mut ClaimedRanges,
-        held: &mut HeldBytes,
-    ) -> Result<Self, FieldglassError> {
-        let mut charged = *held;
-        let heap = Self::parse_held(source, addr, osize, lsize, file, &mut charged)?;
-        *held = charged;
-        Ok(heap)
-    }
-
-    fn parse_held<S: ByteSource + ?Sized>(
-        source: &S,
-        addr: u64,
-        osize: u8,
-        lsize: u8,
-        file: &mut ClaimedRanges,
-        held: &mut HeldBytes,
     ) -> Result<Self, FieldglassError> {
         let o = osize as usize;
         let l = lsize as usize;
@@ -870,17 +907,12 @@ impl FractalHeap {
             let stored = filter
                 .as_ref()
                 .map_or((0, 0), |hf| (hf.root_filtered_size, hf.root_filter_mask));
-            let content = blocks_of.read(
+            vec![blocks_of.place(
                 source,
-                (&mut *file, &mut *held),
+                &mut *file,
                 (root_block_addr, 0, starting_block_size),
                 stored,
-            )?;
-            vec![DirectBlock {
-                logical: 0,
-                size: starting_block_size,
-                content,
-            }]
+            )?]
         } else {
             // Walk the doubling table from its root indirect block, descending
             // into child indirect blocks where the rows outgrow direct storage.
@@ -902,7 +934,7 @@ impl FractalHeap {
                 cur_rows,
                 0,
                 &mut entries_read,
-                (&mut blocks, &mut *file, &mut *held),
+                (&mut blocks, &mut *file),
             )?;
             if blocks.is_empty() {
                 return Err(FieldglassError::Parse(
@@ -947,6 +979,9 @@ impl FractalHeap {
             huge,
             osize: o,
             lsize: l,
+            heap_addr: addr,
+            checksummed,
+            held: HeldBytes::default(),
         })
     }
 
@@ -958,11 +993,33 @@ impl FractalHeap {
     ///
     /// `reads` is the listing's record of what it has read already; an object
     /// that overlaps one is refused (see [`HeapReads`]).
+    ///
+    /// A managed object's direct block is read and checked on the first
+    /// object taken from it, and kept (#2546). A block the heap holds is
+    /// charged then to the heap's own total of the bytes it holds
+    /// ([`MAX_HEAP_HELD_BYTES`]).
     pub(crate) fn object<S: ByteSource + ?Sized>(
-        &self,
+        &mut self,
         source: &S,
         id: &[u8],
         reads: &mut HeapReads,
+    ) -> Result<Vec<u8>, FieldglassError> {
+        let mut held = self.held;
+        let object = self.object_charged(source, id, reads, &mut held);
+        self.held = held;
+        object
+    }
+
+    /// [`Self::object`], charging a block the heap reads to hold to `held`,
+    /// a total it shares with other heaps kept beside it (#2584), in place
+    /// of the heap's own. A block that fails to read or check is not held,
+    /// and leaves `held` as it was.
+    pub(crate) fn object_charged<S: ByteSource + ?Sized>(
+        &mut self,
+        source: &S,
+        id: &[u8],
+        reads: &mut HeapReads,
+        held: &mut HeldBytes,
     ) -> Result<Vec<u8>, FieldglassError> {
         let id = id
             .get(..self.heap_id_len)
@@ -979,7 +1036,7 @@ impl FractalHeap {
             ));
         }
         match (id[0] >> 4) & 0x03 {
-            0 => self.managed_object(source, id, reads),
+            0 => self.managed_object(source, id, reads, held),
             1 => self.huge_object(source, id, reads),
             2 => tiny_object(id),
             other => Err(FieldglassError::Parse(format!(
@@ -999,7 +1056,7 @@ impl FractalHeap {
     /// is, so a corrupt record, a heap block past its cap or a second record
     /// naming the same object still ends the listing.
     pub(crate) fn object_within_cap<S: ByteSource + ?Sized>(
-        &self,
+        &mut self,
         source: &S,
         id: &[u8],
         reads: &mut HeapReads,
@@ -1011,7 +1068,7 @@ impl FractalHeap {
     /// past it met, as the `what` and `limit` of its `ListingMayBeTooLarge`, in
     /// place of `None`: for a listing that reports the item it skips (#1569).
     pub(crate) fn object_or_cap<S: ByteSource + ?Sized>(
-        &self,
+        &mut self,
         source: &S,
         id: &[u8],
         reads: &mut HeapReads,
@@ -1109,16 +1166,24 @@ impl FractalHeap {
     /// `flags(1) + offset(offset_bytes) + length(length_bytes)`; the caller,
     /// [`object`](Self::object), has checked its type and length.
     fn managed_object<S: ByteSource + ?Sized>(
-        &self,
+        &mut self,
         source: &S,
         id: &[u8],
         reads: &mut HeapReads,
+        held: &mut HeldBytes,
     ) -> Result<Vec<u8>, FieldglassError> {
         let offset = read_uint_le(id, 1, self.offset_bytes)?;
         let length = read_usize_le(id, 1 + self.offset_bytes, self.length_bytes)?;
+        let blocks_of = DirectBlocks {
+            heap_addr: self.heap_addr,
+            osize: self.osize,
+            offset_bytes: self.offset_bytes,
+            filter: self.filter.as_ref(),
+            checksummed: self.checksummed,
+        };
         let block = self
             .blocks
-            .iter()
+            .iter_mut()
             .find(|b| offset >= b.logical && offset - b.logical < b.size)
             .ok_or_else(|| FieldglassError::Parse("heap offset outside any direct block".into()))?;
         let within = offset - block.logical;
@@ -1140,15 +1205,18 @@ impl FractalHeap {
             .managed
             .claim(offset, length as u64, "managed heap object")?;
         check_heap_object(length as u64)?;
-        match &block.content {
-            BlockContent::InFile(file_addr) => {
-                let obj_addr = checked_add(*file_addr, within)?;
+        // Read and checked now, on the first object taken from it, and
+        // after the object's own checks, so an object refused by them costs
+        // its block no read (#2546).
+        match blocks_of.load(source, held, block)? {
+            Loaded::InFile(addr) => {
+                let obj_addr = checked_add(addr, within)?;
                 Ok(read_in_file(source, obj_addr, length, || {
                     FieldglassError::Parse("heap object runs past end of file".into())
                 })?
                 .into_owned())
             }
-            BlockContent::Decoded(image) => {
+            Loaded::Held(image) => {
                 // `within < size == image.len()`, so the start is in range —
                 // and bounded by an in-memory length, so it fits `usize` on a
                 // 32-bit target too. The object's length must still fit the
@@ -1280,28 +1348,112 @@ impl DirectBlocks<'_> {
         5 + self.osize + self.offset_bytes
     }
 
-    /// Read and check the direct block at `addr`, which the doubling table
-    /// names at `logical` with `size` bytes. `stored` is its filtered size
-    /// and mask, which a filtered heap states beside its address.
+    /// Place the direct block at `addr`, which the doubling table names at
+    /// `logical` with `size` bytes, without reading it (#2546). `stored` is
+    /// its filtered size and mask, which a filtered heap states beside its
+    /// address.
+    ///
+    /// What needs no read of the block is checked here: it lies in the file
+    /// and within this reader's limits, and a block the heap will hold,
+    /// filtered or checksummed, is claimed in `file`, so the blocks a heap
+    /// holds are distinct bytes of the file and two entries naming one block
+    /// are refused before either is read (#2403, #2518).
+    fn place<S: ByteSource + ?Sized>(
+        &self,
+        source: &S,
+        file: &mut ClaimedRanges,
+        (addr, logical, size): (u64, u64, u64),
+        (filtered_size, filter_mask): (u64, u32),
+    ) -> Result<DirectBlock, FieldglassError> {
+        if let Some(hf) = self.filter {
+            place_filtered_direct_block(file, source, addr, filtered_size, filter_mask, hf, size)?;
+        } else {
+            // In the file before past a limit, as a filtered block is (#1017).
+            block_fits_file(source, addr, size)?;
+            if self.checksummed {
+                if size > MAX_FILTERED_DIRECT_BLOCK_SIZE {
+                    return Err(past_limit(
+                        "bytes in one checksummed HDF5 heap block",
+                        MAX_FILTERED_DIRECT_BLOCK_SIZE,
+                    ));
+                }
+                file.claim(addr, size, "fractal-heap direct block")?;
+            }
+        }
+        Ok(DirectBlock {
+            logical,
+            size,
+            addr,
+            state: BlockState::Unread {
+                filtered_size,
+                filter_mask,
+            },
+        })
+    }
+
+    /// Read and check `block` if it has not been yet, and say where its
+    /// objects are.
     ///
     /// A checksummed block is read whole and checked before any object is
     /// taken from it, then kept, so its objects cost no read of their own
-    /// (#2518). An unfiltered block without a checksum stays in the file,
-    /// and each object is read from there. A block kept, decoded or whole,
-    /// is charged to `held` before it is read (#2584).
-    fn read<S: ByteSource + ?Sized>(
+    /// (#2518); a filtered block is read and decoded, then kept. Either is
+    /// charged to `held` before it is read, and the charge stands only if
+    /// it is kept (#2584). An unfiltered block without a checksum stays in
+    /// the file: its signature, back-pointer and offset are checked, and
+    /// each object is read from there.
+    ///
+    /// A refusal from the block's own bytes is kept and given again; a
+    /// failed read of the source leaves the block to be tried again.
+    fn load<'b, S: ByteSource + ?Sized>(
         &self,
         source: &S,
-        (file, held): (&mut ClaimedRanges, &mut HeldBytes),
-        (addr, logical, size): (u64, u64, u64),
-        (filtered_size, filter_mask): (u64, u32),
-    ) -> Result<BlockContent, FieldglassError> {
+        held: &mut HeldBytes,
+        block: &'b mut DirectBlock,
+    ) -> Result<Loaded<'b>, FieldglassError> {
+        if let BlockState::Unread {
+            filtered_size,
+            filter_mask,
+        } = block.state
+        {
+            let mut charged = *held;
+            match self.check(source, &mut charged, block, (filtered_size, filter_mask)) {
+                Ok(state) => {
+                    *held = charged;
+                    block.state = state;
+                }
+                Err(err) => {
+                    if let Some(refusal) = Refusal::of(&err) {
+                        block.state = BlockState::Refused(refusal);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        match &block.state {
+            BlockState::InFile => Ok(Loaded::InFile(block.addr)),
+            BlockState::Held(image) => Ok(Loaded::Held(image)),
+            BlockState::Refused(refusal) => Err(refusal.error()),
+            BlockState::Unread { .. } => Err(FieldglassError::Parse(
+                "fractal-heap direct block was not read".into(),
+            )),
+        }
+    }
+
+    /// Read and check the unread `block`: what [`Self::load`] keeps of it.
+    fn check<S: ByteSource + ?Sized>(
+        &self,
+        source: &S,
+        held: &mut HeldBytes,
+        block: &DirectBlock,
+        stored: (u64, u32),
+    ) -> Result<BlockState, FieldglassError> {
+        let (addr, logical, size) = (block.addr, block.logical, block.size);
         if let Some(hf) = self.filter {
-            return Ok(BlockContent::Decoded(decode_filtered_direct_block(
+            return Ok(BlockState::Held(decode_filtered_direct_block(
                 source,
-                (file, held),
+                held,
                 addr,
-                (filtered_size, filter_mask),
+                stored,
                 &hf.pipeline,
                 self,
                 logical,
@@ -1310,30 +1462,25 @@ impl DirectBlocks<'_> {
         }
         if !self.checksummed {
             validate_direct_block(source, addr, self, logical, Ok(()))?;
-            block_fits_file(source, addr, size)?;
-            return Ok(BlockContent::InFile(addr));
+            return Ok(BlockState::InFile);
         }
-        // In the file before past a limit, as a filtered block is (#1017);
-        // then claimed, so the blocks held at once are distinct bytes of the
-        // file: two entries naming one block are refused, not held twice.
-        block_fits_file(source, addr, size)?;
-        if size > MAX_FILTERED_DIRECT_BLOCK_SIZE {
-            return Err(past_limit(
-                "bytes in one checksummed HDF5 heap block",
-                MAX_FILTERED_DIRECT_BLOCK_SIZE,
-            ));
-        }
-        file.claim(addr, size, "fractal-heap direct block")?;
         held.charge(size)?;
-        // In range: checked against the 64 MiB cap above.
+        // In range: checked against the 64 MiB cap when it was placed.
         let mut image = read_in_file(source, addr, size as usize, || {
             FieldglassError::Parse("fractal-heap direct block runs past end of file".into())
         })?
         .into_owned();
         let checksum = verify_direct_block_checksum(&mut image, self.checksum_at());
         validate_direct_block(&image, 0, self, logical, checksum)?;
-        Ok(BlockContent::Decoded(image))
+        Ok(BlockState::Held(image))
     }
+}
+
+/// Where a read direct block's objects are: in the file from the block's
+/// address, or in the image the heap holds.
+enum Loaded<'b> {
+    InFile(u64),
+    Held(&'b [u8]),
 }
 
 /// Verify a direct block's checksum, which covers the whole block with its
@@ -1387,33 +1534,24 @@ fn validate_direct_block<S: ByteSource + ?Sized>(
     Ok(())
 }
 
-/// Read and decompress one I/O-filtered direct block. `filtered_size` is the
-/// block's on-disk byte count; reversing the pipeline (the heap's blocks are
-/// opaque byte streams, so element size is 1) yields the full block image, which
-/// must equal the block's `logical_size` and carry the `FHDB` signature and a
-/// back-pointer to the owning heap header — both checked here so a mis-decode
-/// surfaces as a clean error rather than feeding bad object bytes downstream.
-/// A checksummed heap's checksum covers the decoded image, not the stored
-/// bytes, as libhdf5 computes it.
+/// Place one I/O-filtered direct block of `logical_size` bytes, stored in
+/// `filtered_size` at `block_addr`, without reading it (#2546).
 ///
 /// The stored block is claimed in `file`, the file ranges the listing has
-/// read, before it is decoded (#2403). A valid heap stores each block once,
-/// so a second heap, or a second entry, naming it is refused before the
-/// decode rather than after: a listing leaves out the object whose heap that
-/// is and goes on, and would otherwise decode the block once per object.
-/// Its decoded size is then charged to `held`, the bytes the heap holds,
-/// before the stored block is read (#2584).
-#[allow(clippy::too_many_arguments)]
-fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
+/// read, here, before it is read or decoded (#2403). A valid heap stores
+/// each block once, so a second heap, or a second entry, naming it is
+/// refused before any decode rather than after: a listing leaves out the
+/// object whose heap that is and goes on, and would otherwise decode the
+/// block once per object.
+fn place_filtered_direct_block<S: ByteSource + ?Sized>(
+    file: &mut ClaimedRanges,
     source: &S,
-    (file, held): (&mut ClaimedRanges, &mut HeldBytes),
     block_addr: u64,
-    (filtered_size, filter_mask): (u64, u32),
-    pipeline: &FilterPipeline,
-    blocks_of: &DirectBlocks,
-    block_offset: u64,
+    filtered_size: u64,
+    filter_mask: u32,
+    hf: &HeapFilter,
     logical_size: u64,
-) -> Result<Vec<u8>, FieldglassError> {
+) -> Result<(), FieldglassError> {
     check_filtered_block(logical_size, MAX_FILTERED_DIRECT_BLOCK_SIZE)?;
     // The stored block lies in the file before its size meets the cap, so
     // one past the end of a buffer is corrupt, not too large (#1017), as an
@@ -1424,18 +1562,45 @@ fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
     // a block of the logical size: fletcher32's checksum, deflate's framing
     // (#1016). Both sizes stay `u64` to the cap, so a 32-bit target refuses a
     // size past it as too large, as a 64-bit one does, not as one that does
-    // not fit `usize` (#997). In range from here on.
+    // not fit `usize` (#997).
     check_filtered_block(
         filtered_size,
-        pipeline.stored_limit(filter_mask, logical_size, MAX_FILTERED_DIRECT_BLOCK_SIZE),
-    )?;
+        hf.pipeline
+            .stored_limit(filter_mask, logical_size, MAX_FILTERED_DIRECT_BLOCK_SIZE),
+    )
+}
+
+/// Read and decompress one I/O-filtered direct block, placed by
+/// [`place_filtered_direct_block`]. `filtered_size` is the block's on-disk
+/// byte count; reversing the pipeline (the heap's blocks are opaque byte
+/// streams, so element size is 1) yields the full block image, which must
+/// equal the block's `logical_size` and carry the `FHDB` signature and a
+/// back-pointer to the owning heap header — both checked here so a mis-decode
+/// surfaces as a clean error rather than feeding bad object bytes downstream.
+/// A checksummed heap's checksum covers the decoded image, not the stored
+/// bytes, as libhdf5 computes it.
+///
+/// Its decoded size is charged to `held`, the bytes the heap holds, before
+/// the stored block is read (#2584).
+#[allow(clippy::too_many_arguments)]
+fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
+    source: &S,
+    held: &mut HeldBytes,
+    block_addr: u64,
+    (filtered_size, filter_mask): (u64, u32),
+    pipeline: &FilterPipeline,
+    blocks_of: &DirectBlocks,
+    block_offset: u64,
+    logical_size: u64,
+) -> Result<Vec<u8>, FieldglassError> {
     held.charge(logical_size)?;
+    // In range: both sizes were checked against the 64 MiB cap when the
+    // block was placed.
     let filtered_size = usize::try_from(filtered_size)
         .map_err(|_| FieldglassError::Parse("implausible filtered direct block size".into()))?;
     let stored = read_in_file(source, block_addr, filtered_size, || {
         FieldglassError::Parse("filtered direct block runs past end of file".into())
     })?;
-    // In range: checked against the 64 MiB cap above.
     let expected = usize::try_from(logical_size)
         .map_err(|_| FieldglassError::Parse("implausible filtered direct block size".into()))?;
     let mut image = pipeline.reverse(stored.into_owned(), filter_mask, 1, expected)?;
@@ -1571,7 +1736,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
     nrows: usize,
     depth: usize,
     entries_read: &mut usize,
-    (blocks, file, held): (&mut Vec<DirectBlock>, &mut ClaimedRanges, &mut HeldBytes),
+    (blocks, file): (&mut Vec<DirectBlock>, &mut ClaimedRanges),
 ) -> Result<(), FieldglassError> {
     if depth > MAX_HEAP_INDIRECT_DEPTH {
         return Err(past_limit(
@@ -1651,17 +1816,12 @@ fn walk_indirect<S: ByteSource + ?Sized>(
             // heap's linear address space.
             if !is_undefined_address(entry_addr, osize as u8) {
                 if is_direct {
-                    let content = blocks_of.read(
+                    blocks.push(blocks_of.place(
                         source,
-                        (&mut *file, &mut *held),
+                        &mut *file,
                         (entry_addr, logical, size),
                         (filtered_size, filter_mask),
-                    )?;
-                    blocks.push(DirectBlock {
-                        logical,
-                        size,
-                        content,
-                    });
+                    )?);
                 } else {
                     // A child indirect block governs exactly this row's block
                     // size of the heap address space, starting at `logical`.
@@ -1675,7 +1835,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
                         child_rows,
                         depth + 1,
                         entries_read,
-                        (&mut *blocks, &mut *file, &mut *held),
+                        (&mut *blocks, &mut *file),
                     )?;
                 }
             }
@@ -2484,19 +2644,27 @@ mod tests {
     }
 
     /// Two table entries naming one direct block: the block states one heap
-    /// offset, so the entry at the other is refused rather than decoding the
-    /// block once per entry (#888).
+    /// offset, so an object taken through the entry at the other is refused
+    /// rather than read from the block at a second place (#888). The block
+    /// is checked when an object is first taken through each entry (#2546),
+    /// so the entry that agrees with the block still reads.
     #[test]
     fn a_direct_block_named_at_a_second_offset_is_refused() {
         let mut buf = frhp_indirect();
         put(&mut buf, 0x100 + 15 + 8, &BLOCK0_ADDR.to_le_bytes());
-        let err = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .err()
-            .expect("the second entry is at offset 64, the block says 0");
+        let mut heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("no direct block is read by the parse");
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        let err = heap
+            .object(&buf, &managed_id(64 + BLOCK_PREFIX as u64, 4), &mut reads)
+            .expect_err("the second entry is at offset 64, the block says 0");
         assert!(
             err.to_string().contains("direct block offset mismatch"),
             "{err}"
         );
+        heap.object(&buf, &managed_id(BLOCK_PREFIX as u64, 4), &mut reads)
+            .expect("the entry at offset 0 agrees with the block");
     }
 
     /// A managed object must end inside its direct block (#900): an
@@ -2507,7 +2675,7 @@ mod tests {
     fn a_managed_object_past_its_block_is_refused() {
         let buf = frhp_indirect();
         let source = fieldglass_core::testing::Recording::new(buf.as_slice());
-        let heap =
+        let mut heap =
             FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0u8];
         id.extend_from_slice(&(64u16 + BLOCK_PREFIX as u16).to_le_bytes());
@@ -2536,7 +2704,7 @@ mod tests {
     #[test]
     fn a_heap_id_version_above_zero_is_unsupported() {
         let buf = frhp_indirect();
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         for version in 1u8..=3 {
             let mut id = vec![version << 6];
@@ -2561,7 +2729,7 @@ mod tests {
     #[test]
     fn one_listing_reads_each_object_once() {
         let buf = frhp_indirect();
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = |offset: u16, len: u16| {
             let mut id = vec![0u8];
@@ -2592,7 +2760,7 @@ mod tests {
         // Huge objects are claimed by their range of the file.
         let mut buf = frhp_indirect();
         put(&mut buf, 5, &17u16.to_le_bytes());
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let huge = |addr: u64, len: u64| {
             let mut id = vec![0x10];
@@ -2629,7 +2797,7 @@ mod tests {
         let mut buf = frhp_indirect();
         put_undef(&mut buf, 132, 8); // root block address
         put(&mut buf, 140, &0u16.to_le_bytes()); // and no rows, as libhdf5 writes it
-        let heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+        let mut heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
             .expect("parses");
         let err = heap
             .object(
@@ -2659,7 +2827,7 @@ mod tests {
     #[test]
     fn a_tiny_object_is_read_from_its_heap_id() {
         let buf = frhp_indirect(); // heap ID length 5
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         assert_eq!(
             heap.object(
@@ -2682,7 +2850,7 @@ mod tests {
 
         let mut buf = frhp_indirect();
         put(&mut buf, 5, &20u16.to_le_bytes()); // an extended-form ID
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0x20, 2]; // length 0x002 + 1 = 3
         id.extend_from_slice(&[4, 5, 6]);
@@ -2705,7 +2873,7 @@ mod tests {
         let mut buf = frhp_indirect();
         put(&mut buf, 5, &17u16.to_le_bytes()); // flags + address + length
         put(&mut buf, 0x3F0, b"HUGE!");
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0x10];
         id.extend_from_slice(&0x3F0u64.to_le_bytes());
@@ -2736,7 +2904,7 @@ mod tests {
     #[test]
     fn an_indirect_huge_id_with_no_record_is_refused() {
         let buf = frhp_indirect(); // 5-byte IDs: a 4-byte key, no index
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let err = heap
             .object(
@@ -2756,7 +2924,7 @@ mod tests {
         let in_block = BLOCK_PREFIX; // first object slot after the block prefix
         put(&mut buf, BLOCK1_ADDR as usize + in_block, &payload);
 
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         // Heap offset = second block's logical start (64) + position within it.
         let offset = 64u64 + in_block as u64;
@@ -2845,7 +3013,7 @@ mod tests {
         put(&mut buf, CI_ROOT_DB as usize + BLOCK_PREFIX, &root_obj);
         put(&mut buf, CI_CHILD_DB as usize + BLOCK_PREFIX, &child_obj);
 
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = |logical: u64| {
             let offset = logical + BLOCK_PREFIX as u64;
@@ -2930,7 +3098,7 @@ mod tests {
             4,
             depth,
             &mut entries,
-            (&mut blocks, &mut claimed, &mut HeldBytes::default()),
+            (&mut blocks, &mut claimed),
         )
     }
 
@@ -3070,7 +3238,7 @@ mod tests {
         let on_disk = zlib(&image);
         let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
 
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = managed_id(BLOCK_PREFIX as u64, payload.len());
         assert_eq!(
@@ -3117,7 +3285,7 @@ mod tests {
         put(&mut buf, BLOCK0_ADDR as usize, &block0);
         put(&mut buf, BLOCK1_ADDR as usize, &block1);
 
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         // Second block's logical start (64) + position within it.
         let id = managed_id(64 + BLOCK_PREFIX as u64, payload.len());
@@ -3178,7 +3346,7 @@ mod tests {
         let image = fhdb_image(64, HEAP_ADDR, &payload);
         let buf = frhp_filtered_single(&image, image.len(), 0b1, &deflate_pipeline_body());
 
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = managed_id(BLOCK_PREFIX as u64, payload.len());
         assert_eq!(
@@ -3199,7 +3367,7 @@ mod tests {
             2u8, 1, /*id*/ 5, 0, /*flags*/ 0, 0, /*nvalues*/ 0, 0,
         ];
         let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &nbit);
-        assert!(FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).is_err());
+        assert!(parse_then_read(&buf, &managed_id(BLOCK_PREFIX as u64, 1)).is_err());
     }
 
     #[test]
@@ -3208,7 +3376,7 @@ mod tests {
         let on_disk = zlib(&fhdb_image(64, 0x9999, &[0x01]));
         let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
         assert!(matches!(
-            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()),
+            parse_then_read(&buf, &managed_id(BLOCK_PREFIX as u64, 1)),
             Err(FieldglassError::Parse(_))
         ));
     }
@@ -3219,7 +3387,7 @@ mod tests {
         let on_disk = zlib(&fhdb_image(32, HEAP_ADDR, &[0x01]));
         let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
         assert!(matches!(
-            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()),
+            parse_then_read(&buf, &managed_id(BLOCK_PREFIX as u64, 1)),
             Err(FieldglassError::Parse(_))
         ));
     }
@@ -3233,7 +3401,7 @@ mod tests {
         image.resize(1 << 20, 0);
         let on_disk = zlib(&image);
         let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
-        match FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()) {
+        match parse_then_read(&buf, &managed_id(BLOCK_PREFIX as u64, 1)) {
             Err(FieldglassError::Parse(m)) => {
                 assert!(m.contains("past the chunk's 64-byte length"), "{m}")
             }
@@ -3295,7 +3463,7 @@ mod tests {
         put(&mut buf, b + 5, &HEAP_ADDR.to_le_bytes());
         // Block offset (4 bytes) at b + 13 stays 0.
         let source = declared(&buf);
-        let heap =
+        let mut heap =
             FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = |len: u32| {
             let mut id = vec![0u8];
@@ -3346,14 +3514,37 @@ mod tests {
         assert!(longest(&source) <= 1 << 16, "read {}", longest(&source));
         let buf = heap(1 << 26);
         let source = Recording::new(Declared::new(buf.as_slice(), 1 << 40).with_ceiling(1 << 26));
-        let err = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .err()
-            .expect("the block of zeros is no direct block");
+        // Flags, then a 4-byte offset and length: the first object after
+        // the block's prefix and checksum.
+        let mut id = vec![0u8];
+        id.extend_from_slice(&21u32.to_le_bytes());
+        id.extend_from_slice(&4u32.to_le_bytes());
+        let err = parse_then_read(&source, &id).expect_err("the block of zeros is no direct block");
         assert!(
             matches!(&err, FieldglassError::Parse(m) if m.starts_with("expected signature")),
             "{err:?}"
         );
         assert_eq!(longest(&source), 1 << 26, "the block is read whole");
+
+        // An object past the heap-object cap is skipped before its block is
+        // read (#2546): its block is read only for an object it gives.
+        let source = Recording::new(Declared::new(buf.as_slice(), 1 << 40).with_ceiling(1 << 26));
+        let mut heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("the parse reads no block");
+        let mut id = vec![0u8];
+        id.extend_from_slice(&21u32.to_le_bytes());
+        id.extend_from_slice(&(32u32 << 20).to_le_bytes());
+        let got = heap.object_or_cap(
+            &source,
+            &id,
+            &mut HeapReads::new(&mut ClaimedRanges::default()),
+        );
+        assert!(
+            matches!(got, Ok(Err((HEAP_OBJECT_BYTES, _)))),
+            "{:?}",
+            got.map(|r| r.map(|o| o.len()))
+        );
+        assert!(longest(&source) <= 1 << 16, "read {}", longest(&source));
     }
 
     /// A huge object whose ID states its length directly is held to the cap
@@ -3364,7 +3555,7 @@ mod tests {
         let mut buf = frhp_indirect();
         put(&mut buf, 5, &17u16.to_le_bytes()); // flags + address + length
         let source = declared(&buf);
-        let heap =
+        let mut heap =
             FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0x10];
         id.extend_from_slice(&(1u64 << 30).to_le_bytes());
@@ -3444,9 +3635,8 @@ mod tests {
         };
         let buf = at_the_cap(cap + 4);
         let source = declared(&buf);
-        let err = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .err()
-            .expect("the declared source holds no block");
+        let err = parse_then_read(&source, &managed_id(BLOCK_PREFIX as u64, 1))
+            .expect_err("the declared source holds no block");
         assert!(
             !too_large(&err, "bytes in one filtered HDF5 heap block"),
             "{err:?}"
@@ -3478,7 +3668,7 @@ mod tests {
         // for a huge object's direct ID.
         put(&mut buf, 5, &29u16.to_le_bytes());
         let source = declared(&buf);
-        let heap =
+        let mut heap =
             FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let id = |stored: u64| {
             let mut id = vec![0x10];
@@ -3488,7 +3678,7 @@ mod tests {
             id.extend_from_slice(&cap.to_le_bytes());
             id
         };
-        let read = |stored: u64| {
+        let mut read = |stored: u64| {
             heap.object(
                 &source,
                 &id(stored),
@@ -3580,9 +3770,8 @@ mod tests {
                 target,
                 fail,
             };
-            FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-                .err()
-                .expect("the block's read fails")
+            parse_then_read(&source, &managed_id(BLOCK_PREFIX as u64, 1))
+                .expect_err("the block's read fails")
         };
         for (fail, kind) in source_failures() {
             let err = parse(fail);
@@ -3604,12 +3793,12 @@ mod tests {
     fn a_failed_read_of_a_huge_object_keeps_its_kind() {
         let mut buf = frhp_indirect();
         put(&mut buf, 5, &17u16.to_le_bytes());
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0x10];
         id.extend_from_slice(&0x3E0u64.to_le_bytes());
         id.extend_from_slice(&16u64.to_le_bytes());
-        let read = |fail| {
+        let mut read = |fail| {
             let source = FailsRange {
                 buf: &buf,
                 target: ByteRange::new(0x3E0, 16),
@@ -3642,12 +3831,12 @@ mod tests {
     #[test]
     fn a_failed_read_of_a_managed_object_keeps_its_kind() {
         let buf = frhp_indirect();
-        let heap =
+        let mut heap =
             FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
         let mut id = vec![0u8];
         id.extend_from_slice(&(64u16 + BLOCK_PREFIX as u16).to_le_bytes());
         id.extend_from_slice(&4u16.to_le_bytes());
-        let read = |fail| {
+        let mut read = |fail| {
             let source = FailsRange {
                 buf: &buf,
                 target: ByteRange::new(BLOCK1_ADDR + BLOCK_PREFIX as u64, 4),
@@ -3685,8 +3874,22 @@ mod tests {
         image[BLOCK_CHECKSUM..BLOCK_CHECKSUM + 4].copy_from_slice(&sum.to_le_bytes());
     }
 
+    /// Parse the heap at [`HEAP_ADDR`] in `source` and take the object `id`
+    /// from it, which reads the direct block it is in (#2546).
+    fn parse_then_read<S: ByteSource + ?Sized>(
+        source: &S,
+        id: &[u8],
+    ) -> Result<Vec<u8>, FieldglassError> {
+        let mut heap = FractalHeap::parse(source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())?;
+        heap.object(
+            source,
+            id,
+            &mut HeapReads::new(&mut ClaimedRanges::default()),
+        )
+    }
+
     /// The message of a parse error.
-    fn parse_message(r: Result<FractalHeap, FieldglassError>) -> String {
+    fn parse_message<T>(r: Result<T, FieldglassError>) -> String {
         match r {
             Err(FieldglassError::Parse(m)) => m,
             Err(e) => panic!("{e:?}"),
@@ -3695,8 +3898,9 @@ mod tests {
     }
 
     /// A heap whose flags say its direct blocks are checksummed has each one
-    /// checked, whole, when it is read, and its objects are then taken from
-    /// the block in hand, with no read of their own (#2518). A byte changed
+    /// checked, whole, when an object is first taken from it, and its
+    /// objects are then taken from the block in hand, with no read of their
+    /// own (#2518, #2546). The parse reads no direct block. A byte changed
     /// under the checksum is refused before the block is used; without the
     /// flag the same bytes are not checked.
     #[test]
@@ -3707,33 +3911,31 @@ mod tests {
         let at = BLOCK1_ADDR as usize + CHECKSUMMED_PREFIX;
         put(&mut buf, at, &payload);
         let source = Recording::new(buf.as_slice());
-        let heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+        let mut heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
             .expect("the sealed heap parses");
-        let reads = source.reads().len();
-        let id = managed_id(64 + CHECKSUMMED_PREFIX as u64, payload.len());
-        let got = heap
-            .object(
-                &source,
-                &id,
-                &mut HeapReads::new(&mut ClaimedRanges::default()),
-            )
-            .unwrap();
-        assert_eq!(got, payload);
-        assert_eq!(source.reads().len(), reads, "the object is not read again");
         assert!(
-            source
-                .reads()
-                .iter()
-                .any(|r| r.start == BLOCK1_ADDR && r.len == 64),
-            "the block is read whole: {:?}",
+            !read_any(&source.reads(), BLOCK0_ADDR, 0x200),
+            "the parse reads no direct block: {:?}",
             source.reads()
         );
+        let id = managed_id(64 + CHECKSUMMED_PREFIX as u64, payload.len());
+        let next = managed_id(64 + CHECKSUMMED_PREFIX as u64 + 4, 4);
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        assert_eq!(heap.object(&source, &id, &mut reads).unwrap(), payload);
+        let read = source.reads();
+        assert!(
+            read.iter().any(|r| r.start == BLOCK1_ADDR && r.len == 64),
+            "the block is read whole: {read:?}"
+        );
+        assert!(!read_any(&read, BLOCK0_ADDR, 64), "block 0 is not read");
+        assert_eq!(heap.object(&source, &next, &mut reads).unwrap(), [0; 4]);
+        assert_eq!(source.reads(), read, "a second object is not read again");
 
         // Changed without a new checksum.
         let mut stale = buf.clone();
         stale[at] = 0x00;
-        let parsed = FractalHeap::parse(&stale, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-        let m = parse_message(parsed);
+        let m = parse_message(parse_then_read(&stale, &id));
         assert!(
             m.starts_with("fractal heap direct block checksum mismatch"),
             "{m}"
@@ -3741,15 +3943,113 @@ mod tests {
         // The checksum's own bytes changed.
         let mut stale = buf.clone();
         stale[BLOCK0_ADDR as usize + BLOCK_CHECKSUM] ^= 1;
-        let parsed = FractalHeap::parse(&stale, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-        assert!(parse_message(parsed).contains("checksum mismatch"));
+        let in_block_0 = managed_id(CHECKSUMMED_PREFIX as u64, 4);
+        assert!(parse_message(parse_then_read(&stale, &in_block_0)).contains("checksum mismatch"));
 
         // Without the flag nothing in a direct block is checked.
         let mut unflagged = buf.clone();
         unflagged[at] = 0x00;
         put(&mut unflagged, 9, &[0x00]);
-        FractalHeap::parse(&unflagged, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .expect("a heap that keeps no direct-block checksums");
+        parse_then_read(&unflagged, &id).expect("a heap that keeps no direct-block checksums");
+    }
+
+    /// A damaged block no object is taken from refuses nothing: an object in
+    /// another block of the heap reads, and one in the damaged block is
+    /// refused (#2546). libhdf5 also checks a direct block only when it
+    /// loads it for an object (`H5HF__man_dblock_protect`). The refusal is
+    /// kept: a second object in the damaged block is given it again with no
+    /// read of its own, and the good block is not read again either.
+    #[test]
+    fn a_damaged_block_refuses_only_the_objects_in_it() {
+        let mut buf = frhp_indirect();
+        put(&mut buf, 9, &[0x02]);
+        put(&mut buf, BLOCK1_ADDR as usize + CHECKSUMMED_PREFIX, &[7; 4]);
+        // Block 0 changed under its checksum.
+        buf[BLOCK0_ADDR as usize + CHECKSUMMED_PREFIX] ^= 1;
+        let source = Recording::new(buf.as_slice());
+        let mut heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("no direct block is read by the parse");
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        let off_the_path = managed_id(64 + CHECKSUMMED_PREFIX as u64, 4);
+        assert_eq!(
+            heap.object(&source, &off_the_path, &mut reads).unwrap(),
+            [7; 4]
+        );
+        assert!(!read_any(&source.reads(), BLOCK0_ADDR, 64));
+        for at in [CHECKSUMMED_PREFIX, CHECKSUMMED_PREFIX + 4] {
+            let on_the_path = managed_id(at as u64, 4);
+            let m = parse_message(heap.object(&source, &on_the_path, &mut reads));
+            assert!(
+                m.starts_with("fractal heap direct block checksum mismatch"),
+                "{m}"
+            );
+        }
+        let block_reads = |reads: &[ByteRange], at: u64| {
+            reads
+                .iter()
+                .filter(|r| r.start == at && r.len == 64)
+                .count()
+        };
+        let reads = source.reads();
+        assert_eq!(block_reads(&reads, BLOCK0_ADDR), 1, "{reads:?}");
+        assert_eq!(block_reads(&reads, BLOCK1_ADDR), 1, "{reads:?}");
+        // The good block is held; the damaged one, refused, holds nothing.
+        assert_eq!(heap.held.bytes(), 64);
+
+        // The same in a heap that keeps no checksums, whose blocks are
+        // checked by their signature, back-pointer and offset.
+        let mut buf = frhp_indirect();
+        put(&mut buf, BLOCK1_ADDR as usize + BLOCK_PREFIX, &[7; 4]);
+        put(&mut buf, BLOCK0_ADDR as usize + 5, &0x9999u64.to_le_bytes());
+        let mut heap =
+            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        let off_the_path = managed_id(64 + BLOCK_PREFIX as u64, 4);
+        assert_eq!(
+            heap.object(&buf, &off_the_path, &mut reads).unwrap(),
+            [7; 4]
+        );
+        let on_the_path = managed_id(BLOCK_PREFIX as u64, 4);
+        assert_eq!(
+            parse_message(heap.object(&buf, &on_the_path, &mut reads)),
+            "fractal-heap direct block back-pointer mismatch"
+        );
+    }
+
+    /// A failed read of a block's source is not kept as the block's
+    /// refusal: the block is read again for the next object, and reads
+    /// then (#2546), as a shared heap is tried again (#2584).
+    #[test]
+    fn a_failed_read_of_a_block_is_tried_again() {
+        let mut buf = frhp_indirect();
+        put(&mut buf, 9, &[0x02]);
+        put(&mut buf, BLOCK1_ADDR as usize + CHECKSUMMED_PREFIX, &[7; 4]);
+        let mut heap =
+            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        let id = managed_id(64 + CHECKSUMMED_PREFIX as u64, 4);
+        let failing = FailsRange {
+            buf: &buf,
+            target: ByteRange::new(BLOCK1_ADDR, 64),
+            fail: || Err(FieldglassError::Canceled),
+        };
+        let err = heap
+            .object(
+                &failing,
+                &id,
+                &mut HeapReads::new(&mut ClaimedRanges::default()),
+            )
+            .expect_err("the block's read fails");
+        assert!(matches!(err, FieldglassError::Canceled), "{err:?}");
+        assert_eq!(heap.held.bytes(), 0, "a block not read is not held");
+        let got = heap.object(
+            &buf,
+            &id,
+            &mut HeapReads::new(&mut ClaimedRanges::default()),
+        );
+        assert_eq!(got.unwrap(), [7; 4]);
+        assert_eq!(heap.held.bytes(), 64);
     }
 
     /// The signature and version are checked before the checksum, whose
@@ -3759,15 +4059,8 @@ mod tests {
         let mut buf = frhp_indirect();
         put(&mut buf, 9, &[0x02]);
         let block = BLOCK1_ADDR as usize;
-        let parse = |file: &[u8]| {
-            parse_message(FractalHeap::parse(
-                file,
-                HEAP_ADDR,
-                8,
-                8,
-                &mut ClaimedRanges::default(),
-            ))
-        };
+        let id = managed_id(64 + CHECKSUMMED_PREFIX as u64, 4);
+        let parse = |file: &[u8]| parse_message(parse_then_read(file, &id));
         let mut file = buf.clone();
         file[block] = b'X';
         assert!(
@@ -3777,7 +4070,7 @@ mod tests {
         );
         let mut file = buf.clone();
         file[block + 4] = 0x80;
-        let version = FractalHeap::parse(&file, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
+        let version = parse_then_read(&file, &id);
         assert!(
             matches!(&version, Err(FieldglassError::UnsupportedSection(m)) if m.contains("version 128")),
             "{:?}",
@@ -3828,36 +4121,25 @@ mod tests {
         let mut image = fhdb_image(64, HEAP_ADDR, &[]);
         image[CHECKSUMMED_PREFIX..CHECKSUMMED_PREFIX + 4].copy_from_slice(&payload);
         seal_image(&mut image);
-        let heap_of = |image: &[u8], flags: u8| {
+        let id = managed_id(CHECKSUMMED_PREFIX as u64, payload.len());
+        let read_of = |image: &[u8], flags: u8| {
             let on_disk = zlib(image);
             let mut buf =
                 frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
             put(&mut buf, 9, &[flags]);
-            let heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-            (buf, heap)
+            parse_then_read(&buf, &id)
         };
-        let (buf, heap) = heap_of(&image, 0x02);
-        let id = managed_id(CHECKSUMMED_PREFIX as u64, payload.len());
-        let got = heap
-            .expect("the sealed block decodes")
-            .object(
-                &buf,
-                &id,
-                &mut HeapReads::new(&mut ClaimedRanges::default()),
-            )
-            .unwrap();
+        let got = read_of(&image, 0x02).expect("the sealed block decodes");
         assert_eq!(got, payload);
 
         let mut changed = image.clone();
         changed[CHECKSUMMED_PREFIX] = 0x00;
-        let m = parse_message(heap_of(&changed, 0x02).1);
+        let m = parse_message(read_of(&changed, 0x02));
         assert!(
             m.starts_with("fractal heap direct block checksum mismatch"),
             "{m}"
         );
-        heap_of(&changed, 0x00)
-            .1
-            .expect("a heap that keeps no direct-block checksums");
+        read_of(&changed, 0x00).expect("a heap that keeps no direct-block checksums");
     }
 
     /// A version-2 B-tree leaf or internal node whose checksum does not
@@ -3926,7 +4208,8 @@ mod tests {
         let stored = u32::from_le_bytes(buf[ib + end..ib + end + 4].try_into().unwrap());
         assert_eq!(stored, checksum_lookup3(&buf[ib..ib + end]));
         let object = |file: &[u8]| {
-            let heap = FractalHeap::parse(file, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())?;
+            let mut heap =
+                FractalHeap::parse(file, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())?;
             heap.object(
                 file,
                 &managed_id(64 + BLOCK_PREFIX as u64, 4),
@@ -3967,53 +4250,86 @@ mod tests {
         (buf, stored)
     }
 
+    /// Take from `heap` the object in each of its first `count` blocks, in
+    /// order, and give what each read returned.
+    fn one_object_a_block<S: ByteSource + ?Sized>(
+        heap: &mut FractalHeap,
+        source: &S,
+        count: u64,
+    ) -> Vec<Result<Vec<u8>, FieldglassError>> {
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        (0..count)
+            .map(|index| {
+                let id = held_heaps::object_id(index * held_heaps::BLOCK + 17, 4);
+                heap.object(source, &id, &mut reads)
+            })
+            .collect()
+    }
+
     /// A filtered heap whose blocks decode past the bytes this reader holds
-    /// of one heap is refused as past its limit, and the block that crosses
-    /// it is never read, so never decoded, nor any after it (#2584). Each
-    /// block is under the 64 MiB one block may decode to, and the file is
-    /// under 300 KiB. Sixteen blocks, exactly the limit, are read.
+    /// of one heap is refused as past its limit at the block that crosses
+    /// it, which is never read, so never decoded, nor any after it (#2584).
+    /// The parse reads no block, and each is charged when an object is
+    /// first taken from it (#2546). Each block is under the 64 MiB one block
+    /// may decode to, and the file is under 300 KiB. Sixteen blocks, exactly
+    /// the limit, are read. The refusal is kept, so the block that crossed
+    /// the limit is refused again with no read.
     #[test]
     fn a_filtered_heap_past_the_bytes_it_may_hold_is_refused() {
         let (buf, stored) = filtered_zero_blocks(18);
         assert!(buf.len() < 300 << 10, "{}", buf.len());
         let source = Recording::new(buf.as_slice());
-        let got = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-        assert!(
-            is_limit(&got, HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES),
-            "{:?}",
-            got.err()
-        );
+        let mut heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("the parse reads no block");
+        assert_eq!(heap.blocks.len(), 18);
+        for &(at, len) in &stored {
+            assert!(!read_any(&source.reads(), at, len), "{at}");
+        }
+        let got = one_object_a_block(&mut heap, &source, 18);
+        for (index, got) in got.iter().enumerate() {
+            match got {
+                Ok(object) if index < 16 => assert_eq!(object, &[0; 4]),
+                Err(err) if index >= 16 => assert_eq!(
+                    limit_of(err),
+                    Some((HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES)),
+                    "{err:?}"
+                ),
+                other => panic!("block {index}: {other:?}"),
+            }
+        }
+        assert_eq!(heap.held.bytes(), MAX_HEAP_HELD_BYTES);
         let reads = source.reads();
         for (index, &(at, len)) in stored.iter().enumerate() {
             assert_eq!(read_any(&reads, at, len), index < 16, "block {index}");
         }
-
-        let (buf, _) = filtered_zero_blocks(16);
-        let heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .expect("16 blocks are the limit");
-        assert_eq!(heap.blocks.len(), 16);
-        let id = held_heaps::object_id(15 * held_heaps::BLOCK + 17, 4);
-        let mut file = ClaimedRanges::default();
-        let got = heap.object(&buf, &id, &mut HeapReads::new(&mut file));
-        assert_eq!(got.unwrap(), [0; 4]);
+        let again = one_object_a_block(&mut heap, &source, 17);
+        assert!(again[16].is_err());
+        assert_eq!(source.reads(), reads, "no block is read twice");
     }
 
     /// The same for an unfiltered checksummed heap, whose blocks are read
     /// whole to check them (#2518) and kept: past the bytes this reader
-    /// holds of one heap it is refused, and the block that crosses the
-    /// limit is never read, nor any after it (#2584). Over a source read by
-    /// range the file's size bounds nothing. Sixteen blocks are read.
+    /// holds of one heap the block that crosses the limit is refused and
+    /// never read, nor any after it (#2584). Over a source read by range the
+    /// file's size bounds nothing. Sixteen blocks are read, each when an
+    /// object is first taken from it (#2546).
     #[test]
     fn a_checksummed_heap_past_the_bytes_it_may_hold_is_refused() {
         let source = Recording::new(Checksummed::new(18));
-        let got = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-        assert!(
-            is_limit(&got, HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES),
-            "{:?}",
-            got.err()
-        );
-        let reads = source.reads();
+        let mut heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("the parse reads no block");
         let block = held_heaps::BLOCK;
+        assert!(!read_any(&source.reads(), BLOCKS_AT, 18 * block));
+        let got = one_object_a_block(&mut heap, &source, 18);
+        for (index, got) in got.iter().enumerate() {
+            assert_eq!(
+                got.as_ref().map_err(limit_of).err(),
+                (index >= 16).then_some(Some((HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES))),
+                "block {index}"
+            );
+        }
+        let reads = source.reads();
         for index in 0..18 {
             let at = BLOCKS_AT + index * block;
             assert_eq!(
@@ -4022,11 +4338,27 @@ mod tests {
                 "block {index}: {reads:?}"
             );
         }
+    }
 
-        let source = Checksummed::new(16);
-        let heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .expect("16 blocks are the limit");
-        assert_eq!(heap.blocks.len(), 16);
+    /// A heap whose blocks pass the limit together holds only those an
+    /// object is taken from (#2546): two objects in the first and last of
+    /// eighteen 16 MiB blocks are both read, and the heap holds 32 MiB.
+    #[test]
+    fn a_heap_holds_only_the_blocks_read_from() {
+        let source = Recording::new(Checksummed::new(18));
+        let mut heap =
+            FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        let mut file = ClaimedRanges::default();
+        let mut reads = HeapReads::new(&mut file);
+        let block = held_heaps::BLOCK;
+        for index in [0, 17] {
+            // Past the block's prefix and checksum.
+            let id = held_heaps::object_id(index * block + 21, 4);
+            assert_eq!(heap.object(&source, &id, &mut reads).unwrap(), [0; 4]);
+        }
+        assert_eq!(heap.held.bytes(), 2 * block);
+        let read: u64 = source.reads().iter().map(|r| r.len).sum();
+        assert!(read < 2 * block + (64 << 10), "{read}");
     }
 
     /// A block that crosses the held-bytes limit and is also damaged, past
