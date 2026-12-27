@@ -177,8 +177,9 @@ fn a_failed_read_of_either_grids_coordinates_is_the_sources_error() {
 /// The coordinate values of every axis of every variable of the file
 /// `bytes`, each variable and axis by its position. The variables are listed
 /// from a session of their own, so the reads counted are the coordinates'
-/// alone: the listing reads coordinates for its notes too, and leaves a note
-/// out when one does not read, which this issue does not change.
+/// alone: the listing reads coordinates for its notes too, and names one
+/// that does not read in `notes_not_read` (#2575,
+/// `listing_names_a_failed_read.rs`).
 #[cfg(feature = "netcdf")]
 fn every_axis(bytes: &[u8]) -> impl Fn(&Session) -> Result<String, Error> {
     let axes: Vec<(u32, u32)> = Session::open(bytes.to_vec())

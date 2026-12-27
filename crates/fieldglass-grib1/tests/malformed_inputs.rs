@@ -113,15 +113,31 @@ fn oversized_grid_dimensions_rejected_by_cap() {
     buf[gds_off + 6..gds_off + 8].copy_from_slice(&0xFFFFu16.to_be_bytes());
     buf[gds_off + 8..gds_off + 10].copy_from_slice(&0xFFFFu16.to_be_bytes());
 
-    let reader = Grib1Reader::from_bytes(buf).expect("scan still succeeds");
+    let reader = Grib1Reader::from_bytes(buf.clone()).expect("scan still succeeds");
     let err = reader
         .decode_message_values(0)
         .expect_err("oversized dimensions must error");
+    // The fixture's BDS holds 12,825 16-bit values, far fewer than the grid
+    // now states, so it is damaged, which is found before the cap (#2556).
     let FieldglassError::Parse(msg) = err.kind() else {
         panic!("expected Parse error, got {err:?}");
     };
+    assert_eq!(msg, "BDS holds 12825 values but 4294836225 are required");
+
+    // As a constant field, nothing in it disagrees with the grid, which is
+    // then past the cap: the reader's limit.
+    let bds_off = gds_off
+        + u32::from_be_bytes([0, buf[gds_off], buf[gds_off + 1], buf[gds_off + 2]]) as usize;
+    buf[bds_off + 10] = 0;
+    let err = Grib1Reader::from_bytes(buf)
+        .expect("scan still succeeds")
+        .decode_message_values(0)
+        .expect_err("past the cap");
+    let FieldglassError::UnsupportedSection(msg) = err.kind() else {
+        panic!("expected the reader's limit, got {err:?}");
+    };
     assert!(
-        msg.contains("exceeds cap"),
+        msg.contains("the grid 65535×65535 has 4294836225 points, more than the 67108864"),
         "error should mention the grid-points cap, got: {msg}"
     );
 }
@@ -214,16 +230,12 @@ fn decode_grid_for_out_of_range_index_returns_error() {
 /// `fieldglass_core::MAX_FIELD_POINTS`, and what is checked is both the constant
 /// and the number the refusal prints, since a caller reads the message.
 ///
-/// **A field of exactly the cap is not refused, and that is argued rather than
-/// run.** The guard is `expected_count > CAP`, so naming `CAP` as the bound
-/// exceeded proves `CAP` itself passes it. Executing that half is not an option:
-/// this fixture's BDS is a *constant* field, so a message declaring 67,108,864
-/// points decodes successfully into 67,108,864 `Option<f64>` — a gigabyte —
-/// which is what the cap exists to stop happening at 200 M and not something to
-/// do once per format in the test suite. Every format has that path.
-///
-/// A reduced grid of uniform rows is what puts the fixture exactly one point
-/// over: `sum(PL)` is the count the cap measures, from a 4 KB `PL` list.
+/// A field of exactly the cap is not refused, and one of a point more is:
+/// `crates/fieldglass/tests/grid_point_limit.rs` runs both through a session,
+/// on a field whose 40-bit packing is refused before a value is filled in
+/// (#2556). Here a reduced grid of uniform rows, but for one a point wider,
+/// stores one point over the cap from a 4 KB `PL` list. Its rows widen to the
+/// widest, and that raster is what the cap measures and the refusal names.
 #[test]
 fn the_grid_cap_is_the_core_field_cap_to_the_point() {
     const CAP: usize = fieldglass_core::MAX_FIELD_POINTS;
@@ -247,10 +259,11 @@ fn the_grid_cap_is_the_core_field_cap_to_the_point() {
         .expect("the framing is well-formed");
     let err = reader
         .decode_message_values(0)
-        .expect_err("one point past the cap must be refused, not allocated");
+        .expect_err("past the cap must be refused, not allocated");
     let msg = err.to_string();
+    // The widest row, one point wider, widens every row: 32,769 × 2,048.
     assert!(
-        msg.contains(&(CAP + 1).to_string()) && msg.contains(&CAP.to_string()),
+        msg.contains(&(32_769 * ROWS).to_string()) && msg.contains(&CAP.to_string()),
         "the refusal must name the count and the cap: {msg}"
     );
 }
@@ -294,12 +307,16 @@ fn a_reduced_grid_whose_raster_exceeds_the_cap_is_refused_before_expansion() {
     let err = reader
         .decode_message_values(0)
         .expect_err("an over-cap raster must error, not allocate");
-    let FieldglassError::Parse(msg) = err.kind() else {
-        panic!("expected Parse error, got {err:?}");
+    // A limit of this reader, not damage (#2556).
+    let FieldglassError::UnsupportedSection(msg) = err.kind() else {
+        panic!("expected the reader's limit, got {err:?}");
     };
     assert!(
-        msg.contains("raster") && msg.contains("cap"),
-        "the error should name the raster cap, got: {msg}"
+        msg.contains(
+            "the raster a reduced grid of 4001 rows expands to, 65535×4001, has \
+             262205535 points"
+        ),
+        "the error should name the raster, got: {msg}"
     );
 }
 

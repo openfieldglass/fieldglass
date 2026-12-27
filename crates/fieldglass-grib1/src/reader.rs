@@ -661,6 +661,64 @@ impl<S: ByteSource> Grib1Reader<S> {
             .unwrap_or(Grib1MessageKind::Unsupported)
     }
 
+    /// The refusal of `msg`, whose grid, named `grid`, has `points` points,
+    /// past [`MAX_GRID_POINTS`], and stores `stored` of them (#2556).
+    ///
+    /// A grid this large can be valid, so it is the reader's limit,
+    /// [`FieldglassError::too_many_points`], unless its own sections are too
+    /// short for the points it stores, which no valid message is, whatever
+    /// its size. Those are refused as damage first, as the decode under the
+    /// cap refuses them: a bit-map of fewer bits than points, and with no
+    /// bit-map, a `grid_simple` section holding fewer values
+    /// ([`simple_values_held`]). An ECMWF area cut whose section holds just
+    /// the cut's points is still the refusal [`reworded_for_area_cut`] makes
+    /// of it. Only the sections' headers are read; a failure of the source
+    /// reading them is returned as it is.
+    fn past_point_limit(
+        &self,
+        msg: &Grib1Message,
+        gds: &GridDescription,
+        grid: &str,
+        points: u64,
+        stored: u64,
+    ) -> FieldglassError {
+        // Past `usize` only on a 32-bit platform, where no area cut is.
+        let count = usize::try_from(stored).unwrap_or(usize::MAX);
+        let (refused, at) = match msg.bms_range {
+            Some(bms) => {
+                let at = FieldglassErrorLocation::section(SECTION_BMS, bms.start)
+                    .in_message(msg.message_index);
+                let header = ByteRange::new(bms.start, bms.len.min(6));
+                let checked = self.prefetch_then_read(&[header]).and_then(|bytes| {
+                    match crate::bms::header_bits(&bytes)? {
+                        Some(held) if (held as u64) < stored => {
+                            Ok(Some((crate::bms::bitmap_short(held as u64, stored), held)))
+                        }
+                        _ => Ok(None),
+                    }
+                });
+                (checked, at)
+            }
+            None => {
+                let checked = self
+                    .bds_header_prefix(msg.message_index)
+                    .map(|(_, header)| match simple_values_held(&header) {
+                        Some(held) if (held as u64) < stored => Some((
+                            crate::packing::simple::values_short(held as u64, stored),
+                            held,
+                        )),
+                        _ => None,
+                    });
+                (checked, msg.data_location())
+            }
+        };
+        match refused {
+            Err(e) => e.at(at),
+            Ok(Some((e, held))) => reworded_for_area_cut(e, gds, count, Some(held)).at(at),
+            Ok(None) => FieldglassError::too_many_points(grid, points),
+        }
+    }
+
     /// Shared decode preamble for [`Self::decode_message_values`] and
     /// [`Self::decode_matrix_message`]: resolve the message, its grid
     /// dimensions and point count (overflow- and `MAX_GRID_POINTS`-checked),
@@ -699,30 +757,31 @@ impl<S: ByteSource> Grib1Reader<S> {
             }
             _ => FieldglassError::Parse("grid type has no declared dimensions".to_string()),
         })?;
-        // Reduced grids store sum(PL) points, not Ni·Nj; num_data_points folds
-        // both cases (and guards overflow via checked_mul for regular grids).
-        let expected_count = gds.num_data_points().ok_or_else(|| {
-            FieldglassError::Parse(format!("grid dimensions {ni}×{nj} overflow usize"))
-        })?;
-        if expected_count > MAX_GRID_POINTS {
-            return Err(FieldglassError::Parse(format!(
-                "grid {ni}×{nj} = {expected_count} points exceeds cap of {MAX_GRID_POINTS}"
-            )));
+        // Reduced grids store sum(PL) points, not Ni·Nj, as `num_data_points`
+        // counts them. For a reduced grid the two counts differ, and it is
+        // the raster — not the stored field — that a consumer allocates after
+        // row expansion. One wide row among a million narrow ones stores few
+        // points while describing a 10^14-point rectangle, so the shape
+        // `dimensions()` promises is capped as well. For a regular grid the
+        // two are one count. Both are counted in `u64`, where neither can
+        // overflow, so a count past `usize` on a 32-bit platform is past the
+        // cap like any other.
+        let raster = u64::from(ni) * u64::from(nj);
+        let stored = gds
+            .points_per_row()
+            .map_or(raster, |pl| pl.iter().map(|&n| u64::from(n)).sum::<u64>());
+        if stored.max(raster) > MAX_GRID_POINTS as u64 {
+            let grid = match gds.points_per_row() {
+                Some(pl) => format!(
+                    "the raster a reduced grid of {} expands to, {ni}×{nj},",
+                    counted(pl.len(), "row")
+                ),
+                None => format!("the grid {ni}×{nj}"),
+            };
+            return Err(self.past_point_limit(msg, gds, &grid, stored.max(raster), stored));
         }
-        // For a reduced grid the two counts differ, and it is the raster — not
-        // the stored field — that a consumer allocates after row expansion. One
-        // wide row among a million narrow ones passes the cap above on
-        // `sum(PL)` while describing a 10^14-point rectangle, so cap the shape
-        // `dimensions()` promises as well. (For a regular grid this is the
-        // check just made, again.)
-        let raster = (ni as usize)
-            .checked_mul(nj as usize)
-            .filter(|n| *n <= MAX_GRID_POINTS);
-        if raster.is_none() {
-            return Err(FieldglassError::Parse(format!(
-                "grid {ni}×{nj} expands to a raster exceeding the cap of {MAX_GRID_POINTS}"
-            )));
-        }
+        // Under the cap, so it fits.
+        let expected_count = stored as usize;
         // `runs` drives the boustrophedonic undo in second-order packing, so it
         // is the length of a *stored run*, not of a parallel. Under
         // j-consecutive scanning the stored run is a meridian of `Nj` points,

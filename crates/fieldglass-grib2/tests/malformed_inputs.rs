@@ -301,11 +301,13 @@ fn the_grid_cap_is_the_core_field_cap_to_the_point() {
     let err = reader
         .decode_message_values(0)
         .expect_err("one point past the cap must be refused, not allocated");
-    let FieldglassError::Parse(msg) = err.kind() else {
-        panic!("expected Parse error, got {err:?}");
+    // A limit of this reader, not damage: the artifact is a constant field,
+    // whose sections nothing past the cap contradicts (#2556).
+    let FieldglassError::UnsupportedSection(msg) = err.kind() else {
+        panic!("expected the reader's limit, got {err:?}");
     };
     assert!(
-        msg.contains("exceeds cap") && msg.contains(&CAP.to_string()),
+        msg.contains("more than the") && msg.contains(&CAP.to_string()),
         "the refusal must name the cap it enforces, not 200000000: {msg}"
     );
     assert!(
@@ -379,7 +381,14 @@ fn a_reduced_grid_whose_raster_exceeds_the_cap_is_refused_before_expansion() {
         "the stored field must pass the sum(PL) cap, or this proves nothing"
     );
 
-    let bytes = splice_reduced_gds(FIXTURE_REDUCED, &widths, stored);
+    let mut bytes = splice_reduced_gds(FIXTURE_REDUCED, &widths, stored);
+    // Its §7 holds 6,114 values, too few for the 69,535 points §3 now
+    // states, which is damage found before the cap (#2556). As a constant
+    // field (§5 octet 20, 0 bits a value) its sections agree with §3, and the
+    // raster is what is refused.
+    let s5 = section_start(&bytes, 5);
+    bytes[s5 + 5..s5 + 9].copy_from_slice(&stored.to_be_bytes());
+    bytes[s5 + 19] = 0;
     let reader = Grib2Reader::from_bytes(bytes).expect("the framing is well-formed");
     let gds = reader.messages()[0].gds();
     assert_eq!(
@@ -392,13 +401,22 @@ fn a_reduced_grid_whose_raster_exceeds_the_cap_is_refused_before_expansion() {
     let err = reader
         .decode_message_values(0)
         .expect_err("an over-cap raster must error, not allocate");
-    let FieldglassError::Parse(msg) = err.kind() else {
-        panic!("expected Parse error, got {err:?}");
+    let FieldglassError::UnsupportedSection(msg) = err.kind() else {
+        panic!("expected the reader's limit, got {err:?}");
     };
     assert!(
-        msg.contains("raster") && msg.contains("cap"),
-        "the error should name the raster cap, got: {msg}"
+        msg.contains("the raster a reduced grid of 4001 rows expands to has 262205535 points"),
+        "the error should name the raster, got: {msg}"
     );
+}
+
+/// Where the first section numbered `number` starts in a one-field message.
+fn section_start(message: &[u8], number: u8) -> usize {
+    let mut at = 16;
+    while message[at + 4] != number {
+        at += u32::from_be_bytes(message[at..at + 4].try_into().expect("4")) as usize;
+    }
+    at
 }
 
 const FIXTURE_REDUCED: &[u8] = include_bytes!("fixtures/reduced_gaussian_pressure_level.grib2");
