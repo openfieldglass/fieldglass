@@ -4136,6 +4136,20 @@ findings. What no test judges is how the editor shows the values.
   (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
   `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
 
+- **#2531, a paged Fixed or Extensible Array chunk index reads.** Open
+  `crates/fieldglass-netcdf/tests/fixtures/hdf5_paged_fixed_array.h5` and
+  draw `v`: rows 0 to 14 (to column 43) show a ramp from 0, the rows after
+  show the fill value -1 up to row 29 column 17, and the rest of row 29
+  shows 2048 to 2099. Before #2531 the draw failed with "is paged, which is
+  not decoded yet". `hdf5_paged_chunk_arrays.rs`
+  (`crates/fieldglass-netcdf/tests/`) reads all four datasets of the two
+  fixtures `tools/build_hdf5_paged_chunk_array_fixtures.py` writes as h5py
+  reads them (`a_paged_fixed_array_reads_as_h5py_reads_it`,
+  `a_paged_extensible_array_reads_as_h5py_reads_it`), reads no page never
+  written (`a_page_never_written_is_not_read`), and refuses a read when a
+  page it reads, or the block that holds the page bitmap, fails its
+  checksum (`every_page_read_is_checked_against_its_checksum`).
+
 - **#2545, a B-tree v2 record count is the leaf's width at every level.**
   No manual check: no sample has a B-tree whose leaf holds 256 or more
   records, which libhdf5's node sizes never write, so nothing the editor

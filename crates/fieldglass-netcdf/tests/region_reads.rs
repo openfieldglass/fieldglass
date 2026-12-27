@@ -267,6 +267,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_oversized_chunk.h5"),
     ),
     (
+        "hdf5_paged_extensible_array.h5",
+        include_bytes!("fixtures/hdf5_paged_extensible_array.h5"),
+    ),
+    (
+        "hdf5_paged_fixed_array.h5",
+        include_bytes!("fixtures/hdf5_paged_fixed_array.h5"),
+    ),
+    (
         "hdf5_phony_dims.h5",
         include_bytes!("fixtures/hdf5_phony_dims.h5"),
     ),
