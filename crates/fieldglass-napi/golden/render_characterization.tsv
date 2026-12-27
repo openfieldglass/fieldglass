@@ -1803,10 +1803,10 @@ netcdf/fill_only_at_field_cap.nc#t	meta	family=source ni=8192 nj=8192 reprojecta
 netcdf/fill_only_at_field_cap.nc#t	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/fill_only_at_field_cap.nc#t	render/source/nearest	ok w=8192 h=8192 opaque=0	df8c98f9b84e6e6d
 netcdf/fill_only_past_field_cap.nc	file	parsed=true fields=1	fc2e3f9795c31b44
-netcdf/fill_only_past_field_cap.nc#t	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "t")	f0f0f17a78793ccc
+netcdf/fill_only_past_field_cap.nc#t	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "t")	11bc44df16e9f229
 netcdf/fill_only_past_field_cap.nc#t	meta	family=source ni=10000 nj=10000 reprojectable=false supports=source_view	3130de22f3ed15a7
-netcdf/fill_only_past_field_cap.nc#t	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "t")	f0f0f17a78793ccc
-netcdf/fill_only_past_field_cap.nc#t	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "t")	f0f0f17a78793ccc
+netcdf/fill_only_past_field_cap.nc#t	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "t")	11bc44df16e9f229
+netcdf/fill_only_past_field_cap.nc#t	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "t")	11bc44df16e9f229
 netcdf/goes16_abi_cmip.nc	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/goes16_abi_cmip.nc#CMI	combine/a_minus_b/render/source/nearest	ok w=24 h=24 opaque=576	7ddb2ca0fd393cfe
 netcdf/goes16_abi_cmip.nc#CMI	meta	family=space_view ni=24 nj=24 reprojectable=true supports=bilinear,source_view	4938413ed20bb3e4
@@ -1899,22 +1899,22 @@ netcdf/hdf5_btree_k_sb2.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btreev2_multilevel.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_child_indirect.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_chunk_past_ceiling.h5	file	parsed=true fields=4	fc2e3c9795c3162b
-netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	combine/a_minus_b/render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "deflate_f#_bomb")	baa4c04652d0ea57
+netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	combine/a_minus_b/render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "deflate_f#_bomb")	f4d52ebe7e84e73e
 netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
-netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	render/equirectangular/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "deflate_f#_bomb")	baa4c04652d0ea57
-netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "deflate_f#_bomb")	baa4c04652d0ea57
+netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	render/equirectangular/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "deflate_f#_bomb")	f4d52ebe7e84e73e
+netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_bomb	render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "deflate_f#_bomb")	f4d52ebe7e84e73e
 netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_unwritten	combine/a_minus_b/render/source/nearest	ok w=4 h=4 opaque=16	c85d78f87223edf8
 netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_unwritten	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
 netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_unwritten	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_chunk_past_ceiling.h5#deflate_f8_unwritten	render/source/nearest	ok w=4 h=4 opaque=16	c85d78f87223edf8
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "zstd_f#_past_field_cap")	a46698a94c724342
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_field_cap")	aead0745ff5b7a59
 netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "zstd_f#_past_field_cap")	a46698a94c724342
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "zstd_f#_past_field_cap")	a46698a94c724342
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	combine/a_minus_b/render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "zstd_f#_past_ceiling")	068abc5fadc403ce
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_field_cap")	aead0745ff5b7a59
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f4_past_field_cap	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_field_cap")	aead0745ff5b7a59
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	combine/a_minus_b/render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_ceiling")	e5ca533d6ee9097d
 netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	render/equirectangular/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "zstd_f#_past_ceiling")	068abc5fadc403ce
-netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file itself is fine. (at variable "zstd_f#_past_ceiling")	068abc5fadc403ce
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	render/equirectangular/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_ceiling")	e5ca533d6ee9097d
+netcdf/hdf5_chunk_past_ceiling.h5#zstd_f8_past_ceiling	render/source/nearest	err: this variable is stored in chunks that decode to #.# MiB each, and a chunk is decoded whole: more than the #.# MiB one chunk may decode to. The file may be fine, or it may be damaged. (at variable "zstd_f#_past_ceiling")	e5ca533d6ee9097d
 netcdf/hdf5_codec_bombs.h5	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/hdf5_codec_bombs.h5#deflate_bomb	combine/a_minus_b/render/source/nearest	err: parse error: deflate chunk decompresses past the chunk's #-byte length (at variable "deflate_bomb")	9c8d47f66fc8ae21
 netcdf/hdf5_codec_bombs.h5#deflate_bomb	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
@@ -2027,10 +2027,10 @@ netcdf/hdf5_external_storage.h5#unwritten	render/equirectangular/nearest	err: un
 netcdf/hdf5_external_storage.h5#unwritten	render/source/nearest	err: unsupported: HDF# dataset values stored in external files are not read (at variable "unwritten")	9ef9ea86ed7480a0
 netcdf/hdf5_filtered_link_heap.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_fixed_array_huge_count.h5	file	parsed=true fields=1	fc2e3f9795c31b44
-netcdf/hdf5_fixed_array_huge_count.h5#v	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "v")	6620675af7b4ad80
+netcdf/hdf5_fixed_array_huge_count.h5#v	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "v")	8953aef935206dc9
 netcdf/hdf5_fixed_array_huge_count.h5#v	meta	family=source ni=131072 nj=131072 reprojectable=false supports=source_view	b28112ffb715b55d
-netcdf/hdf5_fixed_array_huge_count.h5#v	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "v")	6620675af7b4ad80
-netcdf/hdf5_fixed_array_huge_count.h5#v	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "v")	6620675af7b4ad80
+netcdf/hdf5_fixed_array_huge_count.h5#v	render/equirectangular/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "v")	8953aef935206dc9
+netcdf/hdf5_fixed_array_huge_count.h5#v	render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file may be fine, or it may be damaged. (at variable "v")	8953aef935206dc9
 netcdf/hdf5_fixed_point_precision.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_fletcher32.h5	file	parsed=true fields=5	fc2e3b9795c31478
 netcdf/hdf5_fletcher32.h5#f32_deflate	combine/a_minus_b/render/source/nearest	ok w=8 h=8 opaque=64	7143bcea0fd69304
@@ -2616,10 +2616,10 @@ netcdf/hdf5_zstd.h5#zstd_high	meta	family=source ni=8 nj=8 reprojectable=false s
 netcdf/hdf5_zstd.h5#zstd_high	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_zstd.h5#zstd_high	render/source/nearest	ok w=8 h=8 opaque=64	1ad2ce3f8a709449
 netcdf/hdf5_zstd_wide_window.h5	file	parsed=true fields=1	fc2e3f9795c31b44
-netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	combine/a_minus_b/render/source/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file itself is fine. (at variable "zstd_wide_window")	aa952a19d3fc32aa
+netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	combine/a_minus_b/render/source/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file may be fine, or it may be damaged. (at variable "zstd_wide_window")	4880583f342291e7
 netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	meta	family=source ni=64 nj=64 reprojectable=false supports=source_view	033734aeba3a8df9
-netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	render/equirectangular/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file itself is fine. (at variable "zstd_wide_window")	aa952a19d3fc32aa
-netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	render/source/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file itself is fine. (at variable "zstd_wide_window")	aa952a19d3fc32aa
+netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	render/equirectangular/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file may be fine, or it may be damaged. (at variable "zstd_wide_window")	4880583f342291e7
+netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	render/source/nearest	err: this variable's zstd chunks ask to keep #.# MiB of history while they decode, more than the #.# MiB this reader keeps for a chunk this size. The file may be fine, or it may be damaged. (at variable "zstd_wide_window")	4880583f342291e7
 netcdf/mirs_swath_n21.nc	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/mirs_swath_n21.nc#RR	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=0	0285790c11576b23
 netcdf/mirs_swath_n21.nc#RR	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e

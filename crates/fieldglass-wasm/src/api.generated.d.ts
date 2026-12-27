@@ -779,19 +779,21 @@ export type ApiError =
   /**
    * The operation is defined but this message's family does not support it —
    * a grid with no geometry asked to warp, a spectral field asked to probe —
-   * or the file is valid and the read is too large to make at once: a whole
-   * NetCDF variable past the reader's memory budget, a slice, a region or
-   * a Zarr chunk of more values than one field may hold, or a compressed
-   * NetCDF-4 chunk that holds more values than one field may, or is stored
-   * as or decodes to more than one chunk may; or an HDF5 file that lists
-   * more than one listing holds: more objects, more links in one group, or
-   * more bytes of path-qualified names; or a classic NetCDF header longer
-   * than one header may be; or an HDF5 file whose objects share a dense
-   * attribute or link store or a local heap, which libhdf5 reads and this
-   * reader refuses; or a zstd chunk whose frame states a larger window than
-   * a chunk of its size may keep; or a slice across, or a line holding, an
-   * axis of length 0, or a field with no cells, which has nothing to draw
-   * (#1425).
+   * or the read is too large to make at once, at a size the file states
+   * (#2508): a whole NetCDF variable past the reader's memory budget, a
+   * slice, a region or a Zarr chunk of more values than one field may
+   * hold, or a compressed NetCDF-4 chunk that holds more values than one
+   * field may, or is stored as or decodes to more than one chunk may; or a
+   * zstd chunk whose frame states a larger window than a chunk of its size
+   * may keep. It is also an HDF5 file that
+   * lists more than one listing holds: more objects, more links in one
+   * group, or more bytes of path-qualified names; or a classic NetCDF
+   * header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
+   * this reader holds, which a damaged file can state too; or an HDF5 file
+   * whose objects share a dense attribute or link store or a local heap,
+   * which libhdf5 reads and this reader refuses; or a slice across, or a
+   * line holding, an axis of length 0, or a field with no cells, which has
+   * nothing to draw (#1425).
    *
    * It is also a section the file stores validly in a way this build does
    * not read: a packing template, a compression filter, a datatype or a
@@ -2137,6 +2139,75 @@ export type LeftOutCause =
   };
 
 /**
+ * A GRIB message's level as one number on a vertical coordinate that
+ * level types of both editions share, so a host can order levels or find
+ * the nearest without reading Code Table 3 or 4.5 itself (#2565). Read by
+ * `MessageInfo::level_coordinate`.
+ *
+ * A host should keep a fallback for a `kind` it does not know, since a
+ * later release may add one.
+ */
+export type LevelCoordinate =
+  /**
+   * The ground or water surface: GRIB1 level type 1 or GRIB2 surface
+   * type 1. It has no value.
+   */
+  | {
+    kind: "ground";
+  }
+  /**
+   * Mean sea level: GRIB1 level type 102 or GRIB2 surface type 101. It
+   * has no value.
+   */
+  | {
+    kind: "mean_sea_level";
+  }
+  /**
+   * An isobaric level, in pascals: GRIB1 type 100 (stated in
+   * hectopascals), 126 at NCEP and 210 at every other center (both
+   * stated in pascals), or GRIB2 type 100.
+   */
+  | {
+    kind: "pressure";
+    /**
+     * The pressure in pascals, so 85000 for 850 hPa.
+     */
+    pascals: number;
+  }
+  /**
+   * A height above the ground, in meters: GRIB1 type 105, or 125
+   * (stated in centimeters), or GRIB2 type 103.
+   */
+  | {
+    kind: "height_above_ground";
+    /**
+     * The height in meters.
+     */
+    meters: number;
+  }
+  /**
+   * Any other level that states one value. Its value is for ordering
+   * levels of one type and carries no unit of its own. Compare it only
+   * with a level of the same edition, type and originating center,
+   * since a center's local codes mean other levels at another center.
+   */
+  | {
+    kind: "other";
+    /**
+     * The level type: GRIB1 PDS octet 10 (Code Table 3) or GRIB2 §4
+     * octet 23 (Code Table 4.5).
+     */
+    levelType: number;
+    /**
+     * The number `MessageInfo::level` writes, in the unit Code
+     * Table 3 or 4.5 states for the type, if it states one: `0.995`
+     * for a GRIB1 sigma level written 9950, and the value as written
+     * for a type no table names.
+     */
+    value: number;
+  };
+
+/**
  * One line through an array: its values along one axis, every other axis
  * held at an index (#172).
  *
@@ -3371,6 +3442,23 @@ export interface MessageInfo {
    */
   gridTurned?: string | null;
   /**
+   * The level as one number on a vertical coordinate, or as the
+   * ground or mean sea level, for ordering levels and finding the
+   * nearest one (#2565): see `LevelCoordinate`. It reads the level
+   * type from Code Table 3 as it applies at the message's center, or
+   * from Code Table 4.5, so GRIB1 type 210 is a pressure in pascals at ECMWF and a cloud
+   * level with no value at NCEP. `None` for a level with no number
+   * to place: a layer, a level type or value coded missing, a level
+   * type that takes no value other than the ground and mean sea
+   * level, and a GRIB2 product template that carries no surface. A
+   * GRIB2 second surface of the first's type with its value coded
+   * missing makes no layer (#2500), so the level is placed at its
+   * first surface; one of another type still makes a layer.
+   *
+   * Added in 0.7.0, as `display_level`.
+   */
+  levelCoordinate?: LevelCoordinate | null;
+  /**
    * The originating center's number in WMO Common Code Table C-11, as
    * the message writes it (GRIB2 §1 octets 6-7, GRIB1 PDS octet 5):
    * `98` is ECMWF, `7` NCEP.
@@ -3513,6 +3601,10 @@ export interface MessageListing {
    * As `MessageInfo::display_level_type`. Added in 0.7.0.
    */
   displayLevelType: string | null;
+  /**
+   * As `MessageInfo::level_coordinate`. Added in 0.7.0.
+   */
+  levelCoordinate: LevelCoordinate | null;
   /**
    * As `MessageInfo::reference_time`.
    */

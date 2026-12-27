@@ -731,6 +731,14 @@ fn a_compressed_block_stored_past_what_it_could_hold_is_refused_unread() {
         ),
         "{err:?}"
     );
+    // A 4 x 4 image cannot need 512 MiB, so the byte count is as likely
+    // damaged as large, and the refusal does not call the file fine (#2508).
+    assert_eq!(
+        err.kind().to_string(),
+        "this variable is stored in chunks of 512.0 MiB each, and a chunk is read \
+         whole: more than the 256.0 MiB one chunk may decode to. The file may be \
+         fine, or it may be damaged."
+    );
 }
 
 /// A one-strip image of `width` x `height` samples of `bits`-bit `format`,
@@ -767,6 +775,15 @@ fn a_block_larger_than_the_limits_is_refused_before_it_is_read() {
             })
         ),
         "{err:?}"
+    );
+    // The strip's size follows from the dimensions the IFD states, and the
+    // file stores one byte of it, so the refusal does not call the file fine
+    // (#2508).
+    assert!(
+        err.kind()
+            .to_string()
+            .ends_with("one chunk may decode to. The file may be fine, or it may be damaged."),
+        "{err}"
     );
     // One row fewer fits.
     let bytes = one_big_strip(8_192, 4_096, 64, 3);
