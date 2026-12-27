@@ -2625,6 +2625,12 @@ findings. What no test judges is how the editor shows the values.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2430, a BUFR tables message of no subsets whose descriptors don't
+  expand.** No sample in this plan is damaged this way, as no writer makes
+  one. `the_dx_no_subsets_fuzz_seed_is_refused`
+  (`crates/fieldglass-bufr/tests/local.rs`) reads the input the `scan` fuzz
+  target found.
+
 - **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
   is found first.** No sample in this plan has a grid that large, and one
   would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
