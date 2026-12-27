@@ -1860,6 +1860,11 @@ pub trait ArraySource {
     /// listing read a coordinate's or a variable's bounds and unsigned view
     /// themselves, and read them so too, as the container reads its data
     /// ([`CfUnpacking::for_container`]).
+    ///
+    /// A wrapper that forwards its reads to another source forwards this
+    /// too, as it does [`presents_attribute`](Self::presents_attribute):
+    /// left at the default, it reads a netCDF byte coordinate's range and
+    /// view otherwise than the source it wraps reads that byte's data.
     fn reads_byte_ranges_as_unsigned(&self) -> bool {
         false
     }

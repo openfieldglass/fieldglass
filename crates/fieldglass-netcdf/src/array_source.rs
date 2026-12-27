@@ -308,12 +308,6 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         findings
     }
 
-    /// The CF rule of the array's own attributes, as the default gives it,
-    /// except that a 64-bit integer variable's `_FillValue` and
-    /// `missing_value` are left out: [`read_region`](Self::read_region) has
-    /// masked them already, compared as integers, and the rule's `f64`
-    /// compare would also mask their neighbors (#2496). A variable that
-    /// states `_Unsigned = "true"` is read as unsigned by the rule (#2550).
     /// `true`: a netCDF variable's rule is
     /// [`CfUnpacking::from_nug_attributes`](crate::array::CfUnpacking::from_nug_attributes)
     /// (#2570).
@@ -321,6 +315,12 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         true
     }
 
+    /// The CF rule of the array's own attributes, as the default gives it,
+    /// except that a 64-bit integer variable's `_FillValue` and
+    /// `missing_value` are left out: [`read_region`](Self::read_region) has
+    /// masked them already, compared as integers, and the rule's `f64`
+    /// compare would also mask their neighbors (#2496). A variable that
+    /// states `_Unsigned = "true"` is read as unsigned by the rule (#2550).
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
         let _ = region;
         self.array(array).map(crate::geometry::cf_rule)
