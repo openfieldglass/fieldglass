@@ -389,10 +389,11 @@ fn reader(file: Vec<u8>) -> NetcdfReader<Vec<u8>> {
 
 /// The text budget's refusal, as a note names it.
 fn past_the_text_budget() -> String {
-    FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-        what: "bytes of HDF5 string attribute text in one listing",
-        limit: BUDGET as u64,
-    })
+    FieldglassError::Array(ArrayError::listing_may_be_too_large(
+        "bytes of HDF5 string attribute text in one listing",
+        BUDGET as u64,
+        None,
+    ))
     .to_string()
 }
 
@@ -1072,10 +1073,11 @@ fn a_variable_with_two_losses_names_each_with_its_reason() {
     assert!(kept.iter().any(|n| n == "temperature"), "{kept:?}");
     assert!(left_out.is_empty(), "{left_out:?}");
     let note = not_read(file, "temperature").expect("temperature names what it lacks");
-    let object = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-        what: "bytes in one HDF5 global-heap object",
-        limit: BUDGET as u64,
-    })
+    let object = FieldglassError::Array(ArrayError::listing_may_be_too_large(
+        "bytes in one HDF5 global-heap object",
+        BUDGET as u64,
+        None,
+    ))
     .to_string();
     assert_eq!(
         note,

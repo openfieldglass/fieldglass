@@ -1336,7 +1336,7 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit: 4096 })
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit: 4096, .. })
                     if *what == "B-tree nodes in one HDF5 group's symbol table"
             ),
             "{err:?}"
@@ -1364,7 +1364,7 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit, .. })
                     if *what == "bytes in one HDF5 link name" && *limit == MAX as u64
             ),
             "{err:?}"
