@@ -138,6 +138,36 @@ git fetch origin
 RELEASE_SHA=$(gh pr view N --json mergeCommit --jq .mergeCommit.oid)   # the prep merge commit
 ```
 
+Hold the merge queue from the moment you open the prep PR until the tag is
+pushed. The *CHANGELOG entry for shipped changes* check runs only on a pull
+request's own run, not in the merge group. A PR queued behind the prep PR
+passed the check while `[Unreleased]` still existed, merges cleanly onto the promoted
+CHANGELOG, and nothing checks it again, so its line lands under `## [X.Y.Z]`.
+Holding the queue means enqueueing nothing else and taking out whatever is
+already waiting. List the queue, then dequeue each entry (a PR still waiting on
+its checks is only armed for auto-merge, so `gh pr merge N --disable-auto`
+undoes that):
+
+```sh
+gh api graphql -f query='{repository(owner:"openfieldglass",name:"fieldglass"){mergeQueue(branch:"master"){entries(first:50){nodes{pullRequest{number}}}}}}'
+gh api graphql -f query='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}' -f id="$(gh pr view N --json id --jq .id)"
+```
+
+After the tag, merge `master` into each dequeued PR before you enqueue it
+again. The push runs the changelog check again against the promoted CHANGELOG,
+and a line that now sits under `## [X.Y.Z]` fails it. Move that line back under
+`## [Unreleased]`.
+
+The one PR you do enqueue during the hold is a fix to the release itself, found
+after the prep PR merged. It goes in as a normal PR with its own `[Unreleased]`
+entry, which the *CHANGELOG entry for shipped changes* check demands of any
+change to a shipped file. The
+promoted `## [X.Y.Z]` section does not have it, so open a second, CHANGELOG-only
+PR that moves the entry from `[Unreleased]` into `[X.Y.Z]`. Merge them one at a
+time. Then take `RELEASE_SHA` again from the second PR's merge commit, with the
+`gh pr view` command above, because that commit is the one that holds both the
+fix and the finished release notes. Rerun §2's dry run on it.
+
 ## 2 — Pre-deploy verification
 
 Verify the prep merge commit (`$RELEASE_SHA`), not whatever has landed on
@@ -165,6 +195,8 @@ Verify the prep merge commit (`$RELEASE_SHA`), not whatever has landed on
   - "Check release notes": with no tag it checks the workspace version's CHANGELOG section, which must exist, and, if it has content, `## [Unreleased]`, against GitHub's 125,000-character limit. A bad section stops a tag before anything goes out.
   - "Check Marketplace token" runs `vsce verify-pat fieldglass` with the stored `VSCE_PAT`, which GitHub cannot show you, so this is where an expired token turns up.
   - "Publish @fieldglass/wasm to npm" does run, last, once every check above is green. It builds and checks the tarball, including "Check the module was built by the pinned Rust", and uploads it as an artifact. Only its tag check and publish steps are skipped. If any check above fails, this job shows as skipped too. The other two publishing jobs do not wait for it, so on a tag it is the one check here that cannot stop the Marketplace and crates.io publishes.
+
+  - "Publish to Open VSX" runs only while the repository variable `OPENVSX_PUBLISH` is `true`; otherwise it shows as skipped. When it runs, it downloads the six `.vsix` files, checks there are six and fetches the pinned `ovsx`. Its tag check and publish steps wait for a tag. Nothing waits for it, so it cannot stop another channel.
 
   The "Publish to Marketplace + GitHub Release" and "Publish library crates to crates.io" jobs should appear with a dash (skipped). That's the gate working as designed.
 
@@ -197,7 +229,7 @@ Verify the prep merge commit (`$RELEASE_SHA`), not whatever has landed on
   tag (§3 *npm*). At the bootstrap release itself, publish the package by hand
   from this dry run's artifact instead.
 
-- [ ] **Marketplace screenshot fresh** — if the render UI changed materially, refresh `extension/media/screenshot.png`. The Marketplace page loads the README's image from `raw/HEAD/extension/media/screenshot.png` on `master` each time it is viewed, not the copy inside the `.vsix`, so the refresh is a normal PR to `master` and changes the listing as soon as it merges, even the current version's. Land it close to the tag, and before the post-release listing check (#860).
+- [ ] **Marketplace screenshot fresh** — if the render UI changed materially, refresh `extension/media/screenshot.png`. The Marketplace page loads the README's image from `raw/HEAD/extension/media/screenshot.png` on `master` each time it is viewed, not the copy inside the `.vsix`, so the refresh is a normal PR to `master` and changes the listing as soon as it merges, even the current version's. Land it close to the tag, and before the post-release listing check (#860). The changelog check counts `extension/media/` as shipped, so a refresh after the prep merge needs an `[Unreleased]` entry and the CHANGELOG-only PR described in §1.
 
 ## 3 — Tag and publish
 
@@ -223,6 +255,8 @@ The tag push triggers `release.yml`'s publish path:
 - publishes to the VS Code Marketplace
 - publishes the nine library crates to crates.io, on a **stable tag only** (see
   below)
+- publishes the six `.vsix` files to Open VSX, tag-only and only while
+  `OPENVSX_PUBLISH` is `true` (see below)
 - publishes `@fieldglass/wasm` to npm, also tag-only (see below)
 - creates the GitHub Release with the `.vsix` files attached and the release
   notes taken from this version's `## [X.Y.Z]` section of CHANGELOG.md (the
@@ -373,6 +407,40 @@ dev-dependency on itself (`fieldglass-core`'s `testing`, the umbrella's `schema`
 loses that line in the package, so the script runs it a second time with those
 features on. Nothing extra is needed before a release.
 
+### Open VSX
+
+The `publish-openvsx` job ("Publish to Open VSX") sends the same six `.vsix`
+files to Open VSX, the registry VSCodium and other VS Code forks install from.
+It waits for the same checks as the Marketplace job, and nothing waits for it,
+so a failure here holds back no other channel. It runs only while the
+repository variable `OPENVSX_PUBLISH` is `true`.
+
+**Auth is Trusted Publishing.** The job runs in the `open-vsx` environment,
+which deploys from `v*` tags only, and `ovsx` trades its identity token for an
+Open VSX token that lasts a few minutes. No Open VSX token is stored in the
+repo. Trusted publishing cannot create an extension, so the first version
+goes up by hand (#2163).
+
+**Re-running a failed release is safe.** The job publishes with
+`ovsx publish --skip-duplicate`, which skips a `.vsix` when Open VSX answers
+that its version and platform are already published, so a re-run uploads only
+what is missing. It does not skip a version Open VSX has received but not yet
+activated. That upload fails until the listing shows the version; re-run then.
+
+**A new namespace has to be verified.** Open VSX treats a namespace with no
+owner as unverified. An extension that matches one on the VS Code Marketplace,
+published by someone without owner rights to the namespace, is held as "under
+review" and stays hidden until ownership is verified. The Eclipse Foundation
+grants ownership after an issue claiming the namespace on
+`EclipseFdn/open-vsx.org`. The `fieldglass` namespace is verified, so this
+matters only if the extension moves to a new one.
+
+**A removed version cannot be published again.** Removing a version from Open VSX
+(`ovsx unpublish`) is irreversible, and the number stays reserved: only an Open
+VSX administrator can purge it. A bad upload therefore means a new version. The
+job's "Check the tag matches the packaged version" step refuses to publish a
+package whose version differs from the tag, for this reason.
+
 ### npm
 
 `@fieldglass/wasm` is the browser build, published from the `publish-wasm-npm`
@@ -493,6 +561,7 @@ gh run watch
 - [ ] **CHANGELOG link refs resolve** — `[X.Y.Z]: …/compare/v{prev}...vX.Y.Z` should be live now that the tag exists.
 - [ ] **crates.io shows the new version** for all nine library crates — `cargo info fieldglass-core` should report `X.Y.Z`, and likewise for `-grib1`, `-grib2`, `-netcdf`, `fieldglass-aec`, `fieldglass-geotiff`, `fieldglass-zarr`, `fieldglass-fetchplan` and `fieldglass`. `cargo info fieldglass-geotiff` is the one that catches a missed first publish at 0.7.0 (see *crates.io → First publish* above).
 - [ ] **docs.rs built every crate** — docs.rs builds each crate on nightly shortly after the publish, so a new rustdoc lint can fail a build that passed here. For each of the nine crates, `curl -s https://docs.rs/crate/<crate>/X.Y.Z/status.json` should print `"doc_status":true`. A 404 page means the build is still queued, so check again in a few minutes. On `"doc_status":false`, read the build log at `https://docs.rs/crate/<crate>/X.Y.Z/builds`. If the failure was docs.rs's own (a timeout, a network error), ask for a rebuild in an issue on `rust-lang/docs.rs`. If the crate caused it (a lint, a feature that does not build on nightly), fix it and ship a patch, because a published `.crate` cannot be changed.
+- [ ] **Open VSX shows the new version**, when `OPENVSX_PUBLISH` is `true` — `curl -s https://open-vsx.org/api/fieldglass/fieldglass/latest | jq -r .version` should print `X.Y.Z`. A version Open VSX has received but not activated yet does not show; check again in a few minutes before re-running the job.
 - [ ] **npm shows the new version** — `npm view @fieldglass/wasm version` should report `X.Y.Z`. If the trusted publisher is configured for staged publishing, the version sits unapproved until a maintainer approves it from the Versions tab, and `npm view` will not report it until then.
 - [ ] **Marketplace listing updated** at `https://marketplace.visualstudio.com/items?itemName=fieldglass.fieldglass` — the new version number, screenshot, and README all reflect what shipped.
 - [ ] **Install from Marketplace and round-trip** a real file from each format in a clean VS Code install. The full chain — Marketplace → `.vsix` selection by platform → activation → file open → render — is something only a real install can validate.
@@ -559,9 +628,10 @@ after it shipped.
 - **A pinned-Rust check fails** — "Check the release pins", "Check the pinned Rust is the one in use" and "Check the module was built by the pinned Rust" (in "Build native" and in "Publish @fieldglass/wasm to npm") all say that some job would build or did build with a compiler other than `RUSTUP_TOOLCHAIN` in `release.yml`'s workflow-level `env:`. The error names what it found: a version, a `toolchain:` value or, for the "Build native" module check, the rustc commit. A binaryen mismatch between `ci.yml`, `perf.yml` and `release.yml` also fails "Check the release pins" and names the files. The usual cause is a "Set up Rust" step with its own `toolchain:` value, or a pin bump that did not reach `ci.yml`'s wasm job; `tools/check_binaryen_pin.py` says which. Fix in a normal PR, re-prep and rerun the dry run.
 - **A smoke test fails** — "Smoke test native" names the target and the check that failed: the module's file name, or a sample of one format that did not load or decoded to the wrong value. A Windows or macOS failure here can be a real defect in code that CI does not run on that platform. "Smoke test the packaged extension" and "Electron suite" open the extension in VS Code under xvfb; their logs show which test failed and on which VS Code version. A failure only on 1.85.0 means the extension or its tests use something VS Code 1.85 lacks: an API, a Node 18 feature or a newer Chromium layout (as #1428 found). The 1.85.0 runs use mocha 11 (the "Use mocha 11 on VS Code 1.85" step), because mocha 12 needs a newer Node than VS Code 1.85 runs extensions on. Fix in a normal PR, re-prep and rerun the dry run.
 - **The *npm API and extension contributions vs last tag* job fails** — a pull request removed or narrowed something, or let a returned value become empty (a field that may now be `null`, or a required key made optional), in `crates/fieldglass/schema/api.schema.json` (the types `@fieldglass/wasm` declares), or removed a setting, command id, custom editor or language from `extension/package.json`, compared with the same baseline the *Public API* job prints. Each `::error::` line names the type and field, or the id. Input types are the ones `SENT` in `crates/fieldglass/tests/api_rules.rs` reaches, and the ones the browser host takes as arguments (`unchecked_param_type`, `unchecked_optional_param_type`). A type the host returns and takes back, such as `MessageInfo`, may gain a key only as optional, marked with `x-fieldglass-added-in`. When `tools/semver-release-type` lets the next release break, the job prints the breaks as warnings and passes. To reproduce: `python3 -I tools/check_release_api.py --baseline "$(python3 -I tools/semver_ci.py baseline)"`. It has no exception list. Restore the old shape and add the new one beside it, or move the change to the next minor milestone.
-- **Release-notes check fails on the tag** — nothing has been published: every publishing job waits for this check. The error says whether the `## [X.Y.Z]` section is missing, empty, 125,000 characters or longer, or for a version other than the workspace's. A re-run cannot help, because the tag still points at the same CHANGELOG. Fix the section in a PR; then, since no channel has the version yet, delete the tag (`git push origin --delete vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new merge commit once its dry run passes. A dry run (§2) runs the same check, so this should not reach a tag.
+- **Release-notes check fails on the tag** — nothing has been published: every publishing job waits for this check. The error says whether the `## [X.Y.Z]` section is missing, empty, 125,000 characters or longer, or for a version other than the workspace's. A re-run cannot help, because the tag still points at the same CHANGELOG. Fix the section in a PR; then, since no channel has the version yet, delete the tag (`git push origin --delete vX.Y.Z` and `git tag -d vX.Y.Z`; the `release-tags` ruleset blocks deleting `v*` tags, and a repository admin can bypass it) and tag the new merge commit once its dry run passes. A dry run (§2) runs the same check, so this should not reach a tag.
 - **Check Marketplace token fails** — `VSCE_PAT` has expired or lost its rights. Nothing has been published, since every publishing job waits for this check. Create a new Azure DevOps token for the account that owns the `fieldglass` publisher (organization *All accessible organizations*, scope *Marketplace: Manage*), check it locally with `npx @vscode/vsce@4.0.0 verify-pat fieldglass`, store it with `gh secret set VSCE_PAT --repo openfieldglass/fieldglass`, and re-run the failed jobs.
 - **Tag pushed but the Marketplace publish or the GitHub Release fails** — re-run the failed job from the Actions UI. `vsce publish --skip-duplicate` skips each `.vsix` whose version and platform are already on the Marketplace, so a re-run publishes only what is missing and then creates the Release. Creating the Release again updates it and replaces its assets rather than failing.
+- **Open VSX publish fails** — re-run the failed job: `--skip-duplicate` skips each `.vsix` already published, so only the missing ones go up. If the log says a version "currently isn't active", Open VSX has the upload but has not finished storing and scanning it; wait for the listing to show it, then re-run. If the upload succeeds but the version stays hidden for longer than that, it may be held for review because the namespace is unverified (§3 *Open VSX*). A version removed from Open VSX cannot be uploaded again, so a bad upload ships as the next patch.
 - **crates.io publish fails partway** — say core went out and `-grib1` failed. Re-run the job: it checks the index and skips what is already published, so it picks up where it stopped. A version that went out *wrongly* cannot be replaced, only yanked (`cargo yank <crate> --version X.Y.Z`), and yanking does not free the version number — the fix ships as the next patch.
 - **npm publish fails with an authentication error** — the trusted publisher for `@fieldglass/wasm` is missing, expired (it must publish within 2 days of being created), or configured for a different workflow file. The tarball is still attached to the run as an artifact, so a maintainer can publish it by hand if the release cannot wait; create a fresh configuration before the next tag.
 - **npm publish succeeds but `npm i @fieldglass/wasm` cannot find the version** — the trusted publisher was created without *allow `npm publish`*, so the version landed staged. Approve it from the package's Versions tab on npmjs.com, then recreate the configuration with direct publishing allowed. Don't re-run the job before approving: `npm view` cannot see an unapproved version, so the re-run tries to publish it again and fails.
