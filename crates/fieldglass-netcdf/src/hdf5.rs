@@ -3204,7 +3204,7 @@ mod declared_tests {
             .collect();
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert!(
-            data_past_the_end(&refused[0], "its chunk index's address"),
+            data_past_the_end(&refused[0], "its v1 B-tree child pointer"),
             "{refused:?}"
         );
     }

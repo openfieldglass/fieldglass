@@ -103,14 +103,31 @@ impl<'a> PastEnd<'a> {
         }
     }
 
+    /// The `len` bytes of an implicit index's chunks together, from its data
+    /// layout's `address`, `None` when they are more than a `u64` counts.
+    fn all_chunks(&self, len: Option<u64>, address: u64) -> FieldglassError {
+        match len {
+            Some(len) => self.data(
+                &format!("the {} of its chunks", counted(len, "byte")),
+                address,
+                LAYOUT_ADDRESS,
+            ),
+            None => variable_fault(self.name, SHAPE_PAST_ANY_FILE, None),
+        }
+    }
+
     /// The stored chunk of `len` bytes at `address`, which the layout or
-    /// index `index` places.
+    /// index `index` places. The field named is the one the specification
+    /// keeps a chunk's address in, for each kind of index.
     fn chunk(&self, index: &ChunkIndex, address: u64, len: u64) -> FieldglassError {
         let field = match index {
             // The one chunk is the dataset's data, at the layout's address.
             ChunkIndex::SingleChunk(_) => return self.whole(Some(len), address),
             ChunkIndex::Implicit(_) => "from its data layout's address",
-            _ => "its chunk index's address",
+            ChunkIndex::BTreeV1(_) => "its v1 B-tree child pointer",
+            ChunkIndex::FixedArray(_) => "its Fixed Array element",
+            ChunkIndex::ExtensibleArray(_) => "its Extensible Array element",
+            ChunkIndex::V2Btree(_) => "its v2 B-tree record",
         };
         self.data(
             &format!("the {} of its chunk", counted(len, "byte")),
@@ -1695,7 +1712,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
             all.unwrap_or(u64::MAX),
             "implicit chunk index's chunks",
         )
-        .map_err(|_| past_end.whole(all, base))?;
+        .map_err(|_| past_end.all_chunks(all, base))?;
     }
     let grid_count = grid_within_limit(stated, "chunks in one HDF5 implicit chunk index")? as u64;
 
@@ -1708,7 +1725,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
         let address = i
             .checked_mul(chunk_bytes)
             .and_then(|off| base.checked_add(off))
-            .ok_or_else(|| past_end.whole(all, base))?;
+            .ok_or_else(|| past_end.all_chunks(all, base))?;
         out.push(ChunkRecord {
             address,
             size,
@@ -3197,6 +3214,35 @@ mod tests {
         );
     }
 
+    /// Each kind of chunk index names the field that holds a chunk's
+    /// address. A version-2 B-tree cut before its chunks end loses its nodes
+    /// first in the files the tests have, so it is pinned here (#2458).
+    #[test]
+    fn each_chunk_index_names_the_field_holding_the_address() {
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        for (index, field) in [
+            (ChunkIndex::BTreeV1(None), "its v1 B-tree child pointer"),
+            (ChunkIndex::FixedArray(None), "its Fixed Array element"),
+            (
+                ChunkIndex::ExtensibleArray(None),
+                "its Extensible Array element",
+            ),
+            (ChunkIndex::V2Btree(None), "its v2 B-tree record"),
+        ] {
+            assert_eq!(
+                past_end.chunk(&index, 100, 16).to_string(),
+                format!(
+                    "parse error: variable \"v\": the 16 bytes of its chunk at offset 100 \
+                     ({field}) run past the end of the 64-byte file (at variable \"v\")"
+                )
+            );
+        }
+    }
+
     /// The implicit index's faults that no file in the tests reaches: a grid
     /// past the cap, an address whose chunks end past `u64`, and chunks of
     /// more bytes than `u64` counts (#2458).
@@ -3215,7 +3261,7 @@ mod tests {
             |detail: &str| format!("parse error: variable \"v\": {detail} (at variable \"v\")");
         let data = |bytes: &str, at: u64| {
             words(&format!(
-                "its {bytes} of data at offset {at} (its data layout's address) run past the \
+                "the {bytes} of its chunks at offset {at} (its data layout's address) run past the \
                  end of the 64-byte file"
             ))
         };

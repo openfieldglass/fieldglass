@@ -23,6 +23,8 @@ const USERBLOCK: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_userblock_earliest.h5");
 const CHUNK_INDEX: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_v4_chunk_index.h5");
+const EXTENSIBLE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_ea_chunk_index.h5");
 const IMPLICIT: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_implicit_index.h5");
 
@@ -151,7 +153,7 @@ fn a_userblock_is_counted_in_the_offset_and_the_size() {
 
 /// `c`'s last filtered chunk, moved past the end in its version-1 B-tree.
 #[test]
-fn a_filtered_chunk_past_the_file_is_the_indexs_address() {
+fn a_filtered_chunk_past_the_file_is_its_b_tree_child_pointer() {
     let file = patched(
         EARLIEST,
         &8443u64.to_le_bytes(),
@@ -162,7 +164,7 @@ fn a_filtered_chunk_past_the_file_is_the_indexs_address() {
         worded(
             "c",
             &format!(
-                "the 32 bytes of its chunk at offset 1000000 (its chunk index's address) run \
+                "the 32 bytes of its chunk at offset 1000000 (its v1 B-tree child pointer) run \
                  past the end of the {}-byte file",
                 file.len()
             )
@@ -172,13 +174,13 @@ fn a_filtered_chunk_past_the_file_is_the_indexs_address() {
 
 /// The last chunk a fixed array names ends the file.
 #[test]
-fn an_unfiltered_chunk_past_the_file_is_the_indexs_address() {
+fn an_unfiltered_chunk_past_the_file_is_its_fixed_array_element() {
     assert_eq!(CHUNK_INDEX.len(), 2402);
     assert_eq!(
         refusal(&CHUNK_INDEX[..2401], "fixed_array"),
         worded(
             "fixed_array",
-            "the 64 bytes of its chunk at offset 2338 (its chunk index's address) run past the \
+            "the 64 bytes of its chunk at offset 2338 (its Fixed Array element) run past the \
              end of the 2401-byte file"
         )
     );
@@ -253,5 +255,25 @@ fn a_source_that_refuses_the_run_is_worded_the_same() {
     assert_eq!(
         err.message(),
         contiguous_words(2048, EARLIEST.len() as u128)
+    );
+}
+
+/// An extensible array's chunk, of a 1-D variable, so through `NetcdfReader`.
+#[test]
+fn an_extensible_array_chunk_names_its_element() {
+    assert_eq!(EXTENSIBLE.len(), 13024);
+    let reader = NetcdfReader::from_bytes(EXTENSIBLE[..13023].to_vec()).expect("the file opens");
+    let refused: Vec<String> = (0..)
+        .take_while(|&i| reader.variable_shape(i).is_ok())
+        .filter_map(|i| reader.decode_variable_raw(i).err())
+        .map(|e| e.to_string())
+        .collect();
+    assert_eq!(
+        refused,
+        [worded(
+            "ea_secondary",
+            "the 16 bytes of its chunk at offset 13008 (its Extensible Array element) run past \
+             the end of the 13023-byte file"
+        )]
     );
 }
