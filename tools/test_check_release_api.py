@@ -346,6 +346,291 @@ class HostBoundary(unittest.TestCase):
             chk.check_hand_written({"lib.rs": "export interface RenderedRaster {}\n"})
 
 
+class InputOnlyTypes(unittest.TestCase):
+    """#1910: a type only a parameter reaches gets the input rules alone, as
+    API-diff tools judge a request type. Each relaxation is pinned beside the
+    same change on a type a caller gets back, which still fails."""
+
+    def test_a_required_field_made_optional_on_an_argument_only_type_passes(self):
+        # `Window` is a feature root, which alone made it output before.
+        self.assertEqual(window_problems(lambda d: d["Window"]["required"].remove("path")), [])
+        # The same change on the passed-back `Info` still fails.
+        problems = window_problems(lambda d: d["Info"]["required"].remove("index"))
+        self.assertEqual(problems, ["Info.index: no longer required on an output type"])
+
+    def test_null_on_an_argument_only_type_passes(self):
+        self.assertEqual(window_problems(lambda d: d["Window"]["properties"]["path"].update(type=["string", "null"])), [])
+        problems = window_problems(lambda d: d["Info"]["properties"]["index"].update(type=["integer", "null"]))
+        self.assertEqual(problems, ["Info.index: newly accepts `null` on an output type"])
+
+    def test_an_argument_only_type_keeps_its_input_rules(self):
+        def edit(d):
+            d["Window"]["required"].append("start")
+            d["Window"]["properties"]["path"]["type"] = "integer"
+
+        problems = window_problems(edit)
+        self.assertIn("Window.start: newly required on an input type", problems)
+        self.assertIn("Window.path: narrowed, no longer accepts `string`", problems)
+
+    def test_an_argument_that_is_also_returned_keeps_its_output_rule(self):
+        roots = chk.HostRoots(SENT, params={"Window"}, returns={"Window"})
+        problems = window_problems(lambda d: d["Window"]["required"].remove("path"), roots, roots)
+        self.assertEqual(problems, ["Window.path: no longer required on an output type"])
+
+    def test_an_argument_another_return_type_reaches_keeps_its_output_rule(self):
+        def schema_edit(d):
+            d["Out"]["properties"]["window"] = {"$ref": "#/$defs/Window"}
+
+        old = window_schema()
+        schema_edit(old["$defs"])
+        new = copy.deepcopy(old)
+        new["$defs"]["Window"]["required"].remove("path")
+        self.assertEqual(chk.check_schema(old, new, WASM, WASM), ["Window.path: no longer required on an output type"])
+
+    def test_a_thrown_argument_keeps_its_output_rule(self):
+        roots = chk.HostRoots(SENT, params={"Window"}, thrown={"Window"})
+        problems = window_problems(lambda d: d["Window"]["required"].remove("path"), roots, roots)
+        self.assertEqual(problems, ["Window.path: no longer required on an output type"])
+
+    def test_a_thrown_type_that_is_not_a_definition_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            chk.directions(window_schema(), chk.HostRoots(SENT, thrown={"Nowhere"}), "schema")
+
+    def test_a_feature_root_the_tag_did_not_take_keeps_its_output_rule(self):
+        # The tag returned `Window` to no one but took it nowhere either, so
+        # it was output there; naming it as a parameter now cannot drop that.
+        problems = window_problems(lambda d: d["Window"]["required"].remove("path"), ROOTS, WASM)
+        self.assertEqual(problems, ["Window.path: no longer required on an output type"])
+
+    def test_the_thrown_type_is_read_off_throw(self):
+        text = "fn throw(e: fieldglass::Error) -> JsValue {\n    todo!()\n}\n"
+        self.assertEqual(chk.thrown_types([text, "fn other(e: fieldglass::Warning) {}"]), {"Error"})
+        self.assertEqual(chk.thrown_types(["fn throw_it(e: fieldglass::Error) {}"]), set())
+
+    def test_names_in_a_written_out_interface_are_named_where_it_is(self):
+        hand = chk.hand_written(crate_sources())
+        known = set(hand) | {"ColorRange"}
+        self.assertEqual(chk.close_over_hand_written({"RenderedRaster"}, hand, known), {"RenderedRaster", "ColorRange"})
+        # `AbortSignal` is a browser type, not one to classify.
+        self.assertEqual(chk.close_over_hand_written({"AsyncOptions"}, hand, known), {"AsyncOptions"})
+        nested = {"RenderedRaster": "{ ranges: ObjectRanges }", "ObjectRanges": "{ stats: Stats }"}
+        self.assertEqual(
+            chk.close_over_hand_written({"RenderedRaster"}, nested, set(nested) | {"Stats"}),
+            {"RenderedRaster", "ObjectRanges", "Stats"},
+        )
+
+    def test_an_argument_a_returned_interface_holds_keeps_its_output_rule(self):
+        # `Window` is passed as an argument and given back inside the
+        # written-out `RenderedRaster`, which has no `$ref` to follow.
+        sources = {LIB: r'''
+#[wasm_bindgen(typescript_custom_section)]
+const RENDERED: &str = "export interface RenderedRaster { width: number; window: Window }";
+
+#[wasm_bindgen(unchecked_return_type = "RenderedRaster")]
+pub fn plan(#[wasm_bindgen(unchecked_param_type = "Window")] w: JsValue) -> JsValue { todo!() }
+
+fn throw(e: fieldglass::Out) -> JsValue { todo!() }
+'''}
+        schema = window_schema()
+        roots = chk.host_roots(SENT, sources, schema, "schema")
+        self.assertEqual((roots.params, roots.thrown), ({"Window"}, {"Out"}))
+        self.assertIn("Window", roots.returns)
+        _, outputs = chk.directions(schema, roots, "schema")
+        self.assertIn("Window", outputs)
+        new = copy.deepcopy(schema)
+        new["$defs"]["Window"]["required"].remove("path")
+        self.assertEqual(chk.check_schema(schema, new, roots, roots), ["Window.path: no longer required on an output type"])
+
+
+    def test_a_type_an_argument_interface_holds_gets_the_input_rules(self):
+        # `Window` reaches the host only inside the written-out
+        # `ObjectRanges` argument: it is input, and output by no root.
+        sources = {LIB: r'''
+#[wasm_bindgen(typescript_custom_section)]
+const RANGES: &str = "export interface ObjectRanges { size: number; window: Window }";
+
+#[wasm_bindgen]
+pub fn plan(#[wasm_bindgen(unchecked_param_type = "ObjectRanges")] r: JsValue) {}
+
+fn throw(e: fieldglass::Out) -> JsValue { todo!() }
+'''}
+        schema = window_schema()
+        roots = chk.host_roots(SENT, sources, schema, "schema")
+        self.assertEqual(roots.params, {"ObjectRanges", "Window"})
+        inputs, outputs = chk.directions(schema, roots, "schema")
+        self.assertIn("Window", inputs - outputs)
+        new = copy.deepcopy(schema)
+        new["$defs"]["Window"]["required"].append("start")
+        self.assertEqual(chk.check_schema(schema, new, roots, roots), ["Window.start: newly required on an input type"])
+
+def real_sides():
+    """The working tree's schema and roots, read as `run` reads them."""
+    schema = json.loads((chk.REPO / chk.SCHEMA).read_text(encoding="utf-8"))
+    sources = {
+        str(p.relative_to(chk.REPO)): p.read_text(encoding="utf-8") for p in sorted((chk.REPO / chk.WASM_SRC).rglob("*.rs"))
+    }
+    sent = chk.parse_sent((chk.REPO / chk.API_RULES).read_text(encoding="utf-8"), "api_rules.rs")
+    return schema, chk.host_roots(sent, sources, schema, "schema")
+
+
+def real_problems(edit) -> list[str]:
+    old, roots = real_sides()
+    new = copy.deepcopy(old)
+    edit(new["$defs"])
+    return chk.check_schema(old, new, roots, roots)
+
+
+class TheRealSchema(unittest.TestCase):
+    """The #1910 acceptance cases on the real schema and wasm crate."""
+
+    def test_the_real_directions(self):
+        schema, roots = real_sides()
+        self.assertEqual(roots.thrown, {"Error"})
+        self.assertIn("ColorRange", roots.returns)
+        inputs, outputs = chk.directions(schema, roots, "schema")
+        self.assertIn("WindowRequest", inputs - outputs)
+        self.assertIn("MessageInfo", inputs & outputs)
+        self.assertIn("Error", outputs - inputs)
+
+    def test_a_window_request_field_made_optional_passes_and_a_message_info_one_fails(self):
+        self.assertEqual(real_problems(lambda d: d["WindowRequest"]["required"].remove("bounds")), [])
+        self.assertEqual(
+            real_problems(lambda d: d["MessageInfo"]["required"].remove("index")),
+            ["MessageInfo.index: no longer required on an output type"],
+        )
+
+    def test_the_any_of_spelling_of_a_real_nullable_output_field_passes(self):
+        def rewrite(d):
+            field = d["Georef"]["properties"]["boundsLonlat"]
+            types = field.pop("type")
+            self.assertEqual(types, ["array", "null"])
+            d["Georef"]["properties"]["boundsLonlat"] = {"anyOf": [{"type": "array", **field}, {"type": "null"}]}
+
+        self.assertEqual(real_problems(rewrite), [])
+
+    def test_a_returned_array_that_loses_min_items_fails(self):
+        self.assertEqual(
+            real_problems(lambda d: d["WindowPlan"]["properties"]["rows"].pop("minItems")),
+            ["WindowPlan.rows: may now be empty on an output type, minItems 2 is now 0"],
+        )
+        self.assertEqual(real_problems(lambda d: d["WindowPlan"]["properties"]["rows"].update(minItems=1)), [])
+        # An argument-only type's array may lose it.
+        self.assertEqual(real_problems(lambda d: d["WindowRequest"]["properties"]["bounds"].pop("minItems")), [])
+
+
+class NullableSpellings(unittest.TestCase):
+    """#1910: `type: [X, "null"]` and `anyOf: [{type: X}, {type: "null"}]`
+    are one type. The `null` alternative of a `type` list used to carry X's
+    keywords and fail against the `anyOf` form."""
+
+    SPELLED = {
+        "integer": {"type": "integer", "format": "uint8", "minimum": 0, "maximum": 255},
+        "array": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+        "object": {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]},
+    }
+
+    @staticmethod
+    def as_list(spec: dict) -> dict:
+        return {**spec, "type": [spec["type"], "null"]}
+
+    @staticmethod
+    def as_any_of(spec: dict) -> dict:
+        return {"anyOf": [spec, {"type": "null"}]}
+
+    def problems(self, type_name: str, old_field: dict, new_field: dict) -> list[str]:
+        old = base_schema()
+        old["$defs"][type_name]["properties"]["field"] = old_field
+        new = copy.deepcopy(old)
+        new["$defs"][type_name]["properties"]["field"] = new_field
+        return chk.check_schema(old, new, ROOTS, ROOTS)
+
+    def test_either_spelling_of_a_nullable_field_passes_on_output_and_input(self):
+        for kind, spec in self.SPELLED.items():
+            for type_name in ("Out", "Opts"):
+                with self.subTest(kind=kind, type_name=type_name):
+                    self.assertEqual(self.problems(type_name, self.as_list(spec), self.as_any_of(spec)), [])
+                    self.assertEqual(self.problems(type_name, self.as_any_of(spec), self.as_list(spec)), [])
+
+    def test_an_output_field_newly_nullable_either_way_fails(self):
+        for kind, spec in self.SPELLED.items():
+            for spelled in (self.as_list, self.as_any_of):
+                with self.subTest(kind=kind, spelled=spelled.__name__):
+                    self.assertEqual(
+                        self.problems("Out", spec, spelled(spec)), ["Out.field: newly accepts `null` on an output type"]
+                    )
+
+    def test_a_narrowed_type_beside_null_still_fails(self):
+        spec = self.SPELLED["integer"]
+        narrower = {**spec, "format": "uint8", "maximum": 100}
+        problems = self.problems("Out", self.as_list(spec), self.as_any_of(narrower))
+        self.assertEqual(problems, ["Out.field: narrowed, range [0, 255] is now [0, 100]"])
+
+    def test_other_keywords_on_a_null_alternative_are_still_compared(self):
+        old = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        new = {"anyOf": [{"type": "string"}, {"type": "null", "pattern": "x"}]}
+        self.assertEqual(self.problems("Out", old, new), ["Out.field: `null` keywords changed: ['pattern']"])
+
+
+class ReturnedArrayMayBeEmpty(unittest.TestCase):
+    """#1910, the #1871 rule: a returned array that drops `minItems` may come
+    back empty. 2 to 1 still has an element and passes, as other widenings of
+    an output type do."""
+
+    def problems(self, edit, old_min=1, type_name="Out") -> list[str]:
+        old = window_schema()
+        for name in ("Out", "Opts", "Window", "Info"):
+            old["$defs"][name]["properties"]["list"] = {"type": "array", "items": {"type": "string"}, "minItems": old_min}
+        new = copy.deepcopy(old)
+        edit(new["$defs"][type_name]["properties"]["list"])
+        return chk.check_schema(old, new, WASM, WASM)
+
+    def test_a_dropped_min_items_on_an_output_type_fails(self):
+        self.assertEqual(
+            self.problems(lambda f: f.pop("minItems")), ["Out.list: may now be empty on an output type, minItems 1 is now 0"]
+        )
+
+    def test_min_items_lowered_to_zero_fails(self):
+        self.assertEqual(
+            self.problems(lambda f: f.update(minItems=0), old_min=3),
+            ["Out.list: may now be empty on an output type, minItems 3 is now 0"],
+        )
+
+    def test_a_passed_back_type_gets_the_rule(self):
+        self.assertEqual(
+            self.problems(lambda f: f.pop("minItems"), type_name="Info"),
+            ["Info.list: may now be empty on an output type, minItems 1 is now 0"],
+        )
+
+    def test_a_nested_or_nullable_returned_array_gets_the_rule(self):
+        old = base_schema()
+        old["$defs"]["Out"]["properties"]["rows"] = {
+            "type": ["array", "null"],
+            "items": {"type": "array", "items": {"type": "number"}, "minItems": 2},
+            "minItems": 1,
+        }
+        new = copy.deepcopy(old)
+        new["$defs"]["Out"]["properties"]["rows"].pop("minItems")
+        new["$defs"]["Out"]["properties"]["rows"]["items"].pop("minItems")
+        self.assertEqual(
+            chk.check_schema(old, new, ROOTS, ROOTS),
+            [
+                "Out.rows[]: may now be empty on an output type, minItems 2 is now 0",
+                "Out.rows: may now be empty on an output type, minItems 1 is now 0",
+            ],
+        )
+
+    def test_two_to_one_passes(self):
+        self.assertEqual(self.problems(lambda f: f.update(minItems=1), old_min=2), [])
+
+    def test_an_input_only_array_may_drop_it(self):
+        for name in ("Opts", "Window"):
+            with self.subTest(name=name):
+                self.assertEqual(self.problems(lambda f: f.pop("minItems"), type_name=name), [])
+
+    def test_an_array_that_never_had_it_passes(self):
+        self.assertEqual(self.problems(lambda f: f.pop("minItems"), old_min=0), [])
+
+
 class TypeScriptNames(unittest.TestCase):
     def test_names_are_read_off_a_type_expression(self):
         cases = {
@@ -1711,12 +1996,13 @@ class EndToEnd(unittest.TestCase):
     def write(self, schema: dict, package: dict, sent: list[str], release: str = "patch", version: str = "0.6.1",
               wasm: str = 'unchecked_param_type = "Opts"',
               interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {} export interface AsyncOptions {}",
-              exports: str = E2E_EXPORTS, renames: str = RENAMES_SOURCE, bindgen: str = "0.2.130") -> None:
+              exports: str = E2E_EXPORTS, renames: str = RENAMES_SOURCE, bindgen: str = "0.2.130",
+              throw: str = "fn throw(e: fieldglass::Out) -> JsValue { todo!() }") -> None:
         for rel, text in (
             (chk.RELEASE_TYPE, f"# the next release\n{release}\n"),
             (chk.WORKSPACE_MANIFEST, f'[workspace.package]\nversion = "{version}"\n'),
             ("crates/fieldglass-core/Cargo.toml", "[package]\nversion.workspace = true\n"),
-            (f"{chk.WASM_SRC}/lib.rs", f"// {wasm}\nconst A: &str = \"{interfaces}\";\n{exports}"),
+            (f"{chk.WASM_SRC}/lib.rs", f"// {wasm}\nconst A: &str = \"{interfaces}\";\n{throw}\n{exports}"),
             (chk.GENERATOR, renames),
             (chk.LOCKFILE, f'[[package]]\nname = "wasm-bindgen"\nversion = "{bindgen}"\n'),
             (chk.SCHEMA, json.dumps(schema, indent=2)),
@@ -1793,6 +2079,15 @@ class EndToEnd(unittest.TestCase):
 
     def test_a_host_type_outside_the_schema_fails(self):
         self.write(base_schema(), base_package(), SENT, wasm='unchecked_param_type = "Nowhere"')
+        self.assertEqual(self.main(), 1)
+
+    def test_a_working_tree_with_no_throw_fails(self):
+        # What the host throws is read off `throw`; without it the thrown
+        # type would drop out of the output roots unseen.
+        self.write(base_schema(), base_package(), SENT, throw="fn raise(e: fieldglass::Out) {}")
+        with self.assertRaises(chk.CheckError) as e:
+            chk.run(self.root, "v1.0.0")
+        self.assertIn("fn throw", str(e.exception))
         self.assertEqual(self.main(), 1)
 
     def test_a_missing_tag_fails(self):
