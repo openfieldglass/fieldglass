@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from semver_ci import (  # noqa: E402
     GUARDED,
     LABEL,
+    REQUIRED_CHECKS,
     BaselineError,
     baseline_main,
     fetch_pr_files,
@@ -122,6 +123,7 @@ check(
         "tools/semver_ci.py",
         "tools/check_release_api.py",
         "tools/test_check_release_api.py",
+        ".github/workflows/release-api.yml",
     ),
     repr(GUARDED),
 )
@@ -286,8 +288,22 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 PUBLIC_API = "Public API vs last tag"
 GUARD_NAME = "Semver files need the semver-change label"
+NPM_API = "npm API and extension contributions vs last tag"
 SEMVER_YML = ".github/workflows/semver.yml"
 GUARD_YML = ".github/workflows/semver-guard.yml"
+RELEASE_API_YML = ".github/workflows/release-api.yml"
+
+# Written out, so dropping a check or moving it to another workflow fails here.
+check(
+    "REQUIRED_CHECKS is exactly the guarded required checks, each with its workflow",
+    REQUIRED_CHECKS
+    == {
+        PUBLIC_API: SEMVER_YML,
+        GUARD_NAME: GUARD_YML,
+        NPM_API: RELEASE_API_YML,
+    },
+    repr(REQUIRED_CHECKS),
+)
 
 FAKE_GH = """#!{python} -I
 import json, sys
@@ -505,14 +521,16 @@ for path in (
 ):
     check_clash(f"a workflow at {path}", run_guard({path: workflow(job("x", PUBLIC_API))}), path)
 
-# The owner workflows: each name once, in its own file. Both are guarded, so
+# The owner workflows: each name once, in its own file. All are guarded, so
 # the label clears an ordinary change to them, and only that.
 semver_text = (WORKFLOWS / "semver.yml").read_text(encoding="utf-8")
 guard_text = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
-rc, out = run_guard({SEMVER_YML: semver_text, GUARD_YML: guard_text}, [LABEL])
+release_api_text = (WORKFLOWS / "release-api.yml").read_text(encoding="utf-8")
+owners = ((SEMVER_YML, semver_text), (GUARD_YML, guard_text), (RELEASE_API_YML, release_api_text))
+rc, out = run_guard(dict(owners), [LABEL])
 check("the owner workflows as they are pass with the label", rc == 0, out)
 check("...and only for the label", "::error::" not in out, out)
-for path, text in ((SEMVER_YML, semver_text), (GUARD_YML, guard_text)):
+for path, text in owners:
     rc, out = run_guard({path: text}, [])
     check(f"{path} as it is still needs the label", rc == 1 and guarded_refusal(path, out), out)
     rc, out = run_guard({path: text}, [LABEL])
@@ -527,6 +545,21 @@ check_clash(
     "a second job named like the check in its own workflow",
     run_guard({SEMVER_YML: semver_text + job("second", PUBLIC_API)}, [LABEL]),
     SEMVER_YML,
+    "`second`",
+)
+# The npm API check (#2223): only release-api.yml may define it. A job of
+# that name anywhere else, ci.yml included, fails even with the label.
+for path in (".github/workflows/ci.yml", NEW):
+    check_clash(
+        f"a job named like the npm API check in {path}, even with the label",
+        run_guard({path: workflow(job("release-api", NPM_API))}, [LABEL]),
+        path,
+        NPM_API,
+    )
+check_clash(
+    "a second job named like the npm API check in release-api.yml",
+    run_guard({RELEASE_API_YML: release_api_text + job("second", NPM_API)}, [LABEL]),
+    RELEASE_API_YML,
     "`second`",
 )
 check_clash(
@@ -568,7 +601,7 @@ check("a non-YAML file beside the workflows is not read", rc == 0, out)
 everything = {
     f".github/workflows/{p.name}": p.read_bytes()
     for p in sorted(WORKFLOWS.iterdir())
-    if p.suffix in (".yml", ".yaml") and p.name not in ("semver.yml", "semver-guard.yml")
+    if p.suffix in (".yml", ".yaml") and p.name not in ("semver.yml", "semver-guard.yml", "release-api.yml")
 }
 check("the repository has other workflows", len(everything) >= 5, repr(everything.keys()))
 rc, out = run_guard(everything)
@@ -813,7 +846,7 @@ print("workflows")
 # The checkout the semver.yml jobs run is the PR's, so how they call Python
 # and cargo is part of what the guard protects. Pin the parts the #1699
 # review showed a PR could subvert from an unguarded file.
-for name in ("semver.yml", "semver-guard.yml"):
+for name in ("semver.yml", "semver-guard.yml", "release-api.yml"):
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     calls = [
         line.strip()
@@ -920,6 +953,57 @@ check(
         )
     ),
 )
+# The npm API check (#2223). It moved out of ci.yml so that the steps, the
+# flags and the baseline source are guarded. Pin what a PR could otherwise
+# loosen from inside the guarded file without anyone reading the diff.
+release_api_yml = (WORKFLOWS / "release-api.yml").read_text(encoding="utf-8")
+ci_yml = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+check("ci.yml no longer defines the npm API job", NPM_API not in ci_yml and "check_release_api" not in ci_yml)
+release_api_top = release_api_yml.split("\njobs:\n", 1)[0]
+release_api_on = re.search(r"\non:\n((?:[ #].*\n|\n)*)", release_api_top)
+release_api_events = set(re.findall(r"^  ([a-z_]+):", release_api_on.group(1), re.M)) if release_api_on else set()
+check(
+    "release-api.yml runs on push to master, every pull request and the merge queue",
+    release_api_events == {"push", "pull_request", "merge_group"}
+    and "  push:\n    branches: [master]\n" in release_api_top
+    and "paths" not in release_api_top
+    and "types:" not in release_api_top,
+    repr(release_api_events),
+)
+release_api_body = release_api_yml.split("\njobs:\n", 1)[1]
+release_api_ids = re.findall(r"^  ([^\s#].*):$", release_api_body, re.M)
+check("release-api.yml has one job", release_api_ids == ["release-api"], repr(release_api_ids))
+release_api_job = [
+    line for line in release_api_body.splitlines() if line.strip() and not line.lstrip().startswith("#")
+]
+check(
+    "the npm API job keeps its id and its required name",
+    release_api_job[:2] == ["  release-api:", f"    name: {NPM_API}"],
+    repr(release_api_job[:2]),
+)
+run_lines = [line.strip() for line in release_api_job if re.match(r"\s+(- )?run:|\s{10}\S", line)]
+check(
+    "the npm API job runs the self-test, then the check against the baseline, and nothing else",
+    [line for line in run_lines if not line.startswith(("- uses:", "with:", "fetch-depth", "persist-credentials"))]
+    == [
+        "run: python3 -I tools/test_check_release_api.py",
+        "run: |",
+        "set -euo pipefail",
+        "baseline=$(python3 -I tools/semver_ci.py baseline)",
+        'python3 -I tools/check_release_api.py --baseline "$baseline"',
+    ],
+    repr(run_lines),
+)
+check(
+    "the npm API job checks out full history, for the tags",
+    "          fetch-depth: 0" in release_api_job,
+)
+for loosener in ("continue-on-error", "if:", "needs:", "|| true", "shell:", "env:", "working-directory"):
+    check(
+        f"the npm API job has no {loosener}",
+        not any(loosener in line for line in release_api_job),
+    )
+
 guard_yml = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
 check(
     "the guard never cancels a running check for the same PR",

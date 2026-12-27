@@ -71,37 +71,6 @@ jobs:
       - name: Check the published crate manifests
         run: cargo publish --workspace --dry-run
 
-  # The two public surfaces cargo-semver-checks cannot see, measured against
-  # the same tag as the Public API job (semver.yml): the host API schema the
-  # @fieldglass/wasm declarations are generated from, and the extension's
-  # settings, commands, custom editors and languages (#1871). There is no
-  # exception list, as the semver job has none. It reads
-  # tools/semver-release-type as that job does: in a cycle that may break,
-  # a break is a warning instead of a failure.
-  release-api:
-    name: npm API and extension contributions vs last tag
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      # Full history, for the tags.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # Every rule failing on a synthetic break, so the check below is known to
-      # be connected and not only green.
-      - name: Self-test tools/check_release_api.py
-        run: python3 -I tools/test_check_release_api.py
-
-      - name: Compare with the last tag
-        run: |
-          set -euo pipefail
-          baseline=$(python3 -I tools/semver_ci.py baseline)
-          python3 -I tools/check_release_api.py --baseline "$baseline"
-
   packaged-crate-tests:
     name: Published crates' tests from the unpacked .crate
     runs-on: ubuntu-24.04
