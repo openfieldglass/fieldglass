@@ -3,7 +3,7 @@
 //! data type is not used, and each one is a finding (#2570), as for a
 //! NetCDF variable: core's CF rule reads both.
 //!
-//! The store is built here, a Zarr v2 group of four arrays:
+//! The store is built here, a Zarr v2 group of five arrays:
 //!
 //! - `a`, an `<i2` of 5 to 8 with a `valid_min` of 40000, which no `int16`
 //!   is. Taken as stated it masked every value;
@@ -16,7 +16,9 @@
 //! - `d`, an `_Unsigned` `<i2` with a `_FillValue` of 65535, the unsigned
 //!   value of its stored -1, which the stored type does not hold. A NetCDF
 //!   reader repairs that one (#2550); a Zarr store reads it as stated, and
-//!   says it matches no stored value.
+//!   says it matches no stored value;
+//! - `e`, an `<f4` of 1 to 4 with a `valid_min` of 1e40, past every
+//!   `float32`. Taken as stated it masked every value.
 
 // A region over a one-dimensional array is a slice of one range.
 #![allow(clippy::single_range_in_vec_init)]
@@ -59,6 +61,15 @@ fn store() -> MemoryObjects {
             zattrs(r#", "_Unsigned": "true", "_FillValue": 65535"#),
         ),
         ("d/0".to_owned(), shorts(&[-1, 1, 2, 3])),
+        ("e/.zarray".to_owned(), zarray("<f4", 4, "null")),
+        ("e/.zattrs".to_owned(), zattrs(r#", "valid_min": 1e40"#)),
+        (
+            "e/0".to_owned(),
+            [1_f32, 2.0, 3.0, 4.0]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
+        ),
     ])
 }
 
@@ -82,6 +93,7 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
         physical("d"),
         [Some(65535.0), Some(1.0), Some(2.0), Some(3.0)]
     );
+    assert_eq!(physical("e"), [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]);
 
     let found: Vec<_> = store
         .findings()
@@ -126,6 +138,7 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
                 "int16",
                 "no stored value matches it"
             ),
+            row("e", "valid_min", "1e40", "float32", "it is not used"),
         ]
     );
     assert!(

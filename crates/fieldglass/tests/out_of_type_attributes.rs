@@ -20,14 +20,18 @@
 //! written to disk, warns "not used since it cannot be safely cast" for
 //! every entry the findings below name, and reads `s` as `[--, 1, 2, 3]`,
 //! `mv` and `vmin` as `[5, 6, 7, 8]`, `vmax` as `[5, 6, 7, -1]`, `f` as
-//! `[--, 1.1, 2, 3]`, `u2` as `[65535, 1, 2, 3]`, `s3` as `[--, 2, 3, 4]`
-//! and `ok` as `[--, 1, 2, 3]`, as Fieldglass does. Three known
-//! divergences:
+//! `[--, 1.1, 2, 3]`, `u2` as `[65535, 1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
+//! `vr`, whose `valid_range` it ignores whole, as `[0, 1, 2, 3]`, `fmin`
+//! as `[1, 1.1, 2, 3]`, `sfrac` as `[0, 1, 2, 3]` and `ok` as
+//! `[--, 1, 2, 3]`, as Fieldglass does. Four known divergences:
 //!
-//! - `vr`, a `valid_range` of 1 and 40000: netCDF4-python ignores the whole
-//!   range and reads `[0, 1, 2, 3]`. Fieldglass ignores the end that is no
-//!   value, and still masks below 1, `[--, 1, 2, 3]`: the stated low end
-//!   means what it says.
+//! - `fmax`, a `double` `valid_max` of 1.1 on a float: netCDF4-python
+//!   ignores it and reads `[1, 1.1, 2, 3]`. Fieldglass reads it as the
+//!   nearest float, as CF compares in the variable's type, and reads
+//!   `[1, 1.1, --, --]`.
+//! - `b`, a `short` `valid_range` of 0 and 255 on a byte: netCDF4-python
+//!   ignores it and reads the signed `[0, 1, -1, -128]`. Fieldglass reads
+//!   the unsigned `[0, 1, 255, 128]`, as the NUG allows for byte data.
 //! - `u`'s `_FillValue` of 65535 on an `_Unsigned` short, which
 //!   netCDF4-python ignores and Fieldglass repairs to -1 (#2550), so
 //!   netCDF4-python reads `[65535, 1, 2, 65533]` and Fieldglass
@@ -46,6 +50,7 @@ use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
 use fieldglass_core::ReaderAction;
 use fieldglass_core::array::ArraySource;
 
+const NC_BYTE: u32 = 1;
 const NC_SHORT: u32 = 3;
 const NC_INT: u32 = 4;
 const NC_FLOAT: u32 = 5;
@@ -102,6 +107,15 @@ fn shorts(name: &'static str, data: [i16; 4], attributes: Vec<(&'static str, Val
     Var {
         name,
         nc_type: NC_SHORT,
+        data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
+        attributes,
+    }
+}
+
+fn floats(name: &'static str, data: [f32; 4], attributes: Vec<(&'static str, Value)>) -> Var {
+    Var {
+        name,
+        nc_type: NC_FLOAT,
         data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
         attributes,
     }
@@ -239,6 +253,36 @@ fn classic_file() -> Vec<u8> {
             [-32767, 2, 3, 4],
             vec![("_FillValue", Value::Int(vec![40000, 40000, 50000]))],
         ),
+        // A `float`'s bound past its range is not used; one inside it that
+        // is no `float` is read as the nearest, so the stored 1.1 is inside
+        // a `valid_max` of 1.1.
+        floats(
+            "fmin",
+            [1.0, 1.1, 2.0, 3.0],
+            vec![("valid_min", Value::Double(vec![1e40]))],
+        ),
+        floats(
+            "fmax",
+            [1.0, 1.1, 2.0, 3.0],
+            vec![("valid_max", Value::Double(vec![1.1]))],
+        ),
+        // A fraction is no value of an integer type.
+        shorts(
+            "sfrac",
+            [0, 1, 2, 3],
+            vec![("valid_min", Value::Double(vec![0.5]))],
+        ),
+        // The NUG's byte exception: a `short` range of 0 to 255 on a `byte`
+        // is the range of unsigned bytes, so -1 is 255 and inside it.
+        Var {
+            name: "b",
+            nc_type: NC_BYTE,
+            data: [0i8, 1, -1, -128]
+                .iter()
+                .flat_map(|x| x.to_be_bytes())
+                .collect(),
+            attributes: vec![("valid_range", Value::Short(vec![0, 255]))],
+        },
         // Values of the type: nothing to say.
         shorts(
             "ok",
@@ -256,14 +300,21 @@ fn arrays(file: &[u8]) -> NetcdfArrays {
 }
 
 /// Every `cf.attribute.value-of-type` finding: its variable, object, found,
-/// expected and used values. Each is ignored.
+/// expected and used values. Each is ignored but a `float` bound read as
+/// the nearest `float`, which is repaired.
 fn out_of_type(source: &dyn ArraySource) -> Vec<[String; 5]> {
     source
         .findings()
         .into_iter()
         .filter(|f| f.rule().id() == "cf.attribute.value-of-type")
         .map(|f| {
-            assert_eq!(f.action(), ReaderAction::Ignored, "{f:?}");
+            let narrowed = f.message().contains("read as the nearest");
+            let action = if narrowed {
+                ReaderAction::Repaired
+            } else {
+                ReaderAction::Ignored
+            };
+            assert_eq!(f.action(), action, "{f:?}");
             [
                 f.location().variable.clone().unwrap_or_default(),
                 f.object().unwrap_or_default().to_string(),
@@ -316,6 +367,9 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
             row("s3", "_FillValue", "40000", "short", "-32767"),
             row("s3", "_FillValue", "40000", "short", ""),
             row("s3", "_FillValue", "50000", "short", ""),
+            row("fmin", "valid_min", "1e40", "float", ""),
+            row("fmax", "valid_max", "1.1", "float", "1.100000023841858"),
+            row("sfrac", "valid_min", "0.5", "short", ""),
         ]
     );
     // The values: a bound that is no value bounds nothing. `vmin` was
@@ -323,10 +377,18 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
     let some = |v: [f64; 4]| v.map(Some).to_vec();
     assert_eq!(physical(&source, "vmin"), some([5.0, 6.0, 7.0, 8.0]));
     assert_eq!(physical(&source, "vmax"), some([5.0, 6.0, 7.0, -1.0]));
+    // A `valid_range` with an end that is no value is not used at all.
+    assert_eq!(physical(&source, "vr"), some([0.0, 1.0, 2.0, 3.0]));
+    let stored = f64::from(1.1_f32);
+    assert_eq!(physical(&source, "fmin"), some([1.0, stored, 2.0, 3.0]));
     assert_eq!(
-        physical(&source, "vr"),
-        [None, Some(1.0), Some(2.0), Some(3.0)]
+        physical(&source, "fmax"),
+        [Some(1.0), Some(stored), None, None]
     );
+    assert_eq!(physical(&source, "sfrac"), some([0.0, 1.0, 2.0, 3.0]));
+    // NUG Appendix A: "for byte data, these can be of a signed integral
+    // type to specify the intended range".
+    assert_eq!(physical(&source, "b"), some([0.0, 1.0, 255.0, 128.0]));
     assert_eq!(physical(&source, "mv"), some([5.0, 6.0, 7.0, 8.0]));
     // The sentinel the decode reads is replaced by the default fill.
     assert_eq!(raw(&source, "s"), [None, Some(1.0), Some(2.0), Some(3.0)]);
@@ -374,10 +436,15 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
         .into_iter()
         .filter(|f| f.rule() == "cf.attribute.value-of-type")
         .collect();
-    assert_eq!(wire.len(), 12);
+    assert_eq!(wire.len(), 15);
     assert_eq!(
         wire[2].message(),
         "valid_min 40000 on the short \"vmin\" is no value of its type, so it is not used"
+    );
+    assert_eq!(
+        wire[4].message(),
+        "valid_range 40000 on the short \"vr\" is no value of its type, so the range is not \
+         used"
     );
     assert!(
         fieldglass::rules()

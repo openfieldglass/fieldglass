@@ -499,12 +499,20 @@ fn no_container(
 /// whose reader reports no findings yet has no rules here.
 #[must_use]
 pub fn rules() -> Vec<Rule> {
-    let mut out: Vec<Rule> = statics().map(Rule::from).collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    // A rule core declares, such as a CF attribute's, is on the list of
-    // every reader that cites it (#2570), and is listed once.
-    out.dedup_by(|a, b| a.id == b.id);
-    out
+    listed_once(statics())
+}
+
+/// `statics` as [`rules`] lists them, by id. A rule core declares, such as
+/// a CF attribute's, is on the list of every reader that cites it (#2570),
+/// and is listed once: one static is one rule, so only the same static is
+/// folded, and two statics that share an id are both kept, for the check
+/// that ids are unique to catch.
+fn listed_once(statics: impl Iterator<Item = &'static fieldglass_core::Rule>) -> Vec<Rule> {
+    let mut each: Vec<&'static fieldglass_core::Rule> = statics.collect();
+    // By id, and the same static next to itself.
+    each.sort_by_key(|r| (r.id(), std::ptr::from_ref(*r) as usize));
+    each.dedup_by(|a, b| std::ptr::eq(*a, *b));
+    each.into_iter().map(Rule::from).collect()
 }
 
 /// Every rule this build's readers and detection can cite, as their statics.
@@ -534,4 +542,30 @@ fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
         .chain(netcdf)
         .chain(zarr)
         .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static A: fieldglass_core::Rule = fieldglass_core::Rule::new("test.a", "a rule", &[]);
+    static B: fieldglass_core::Rule = fieldglass_core::Rule::new("test.b", "b rule", &[]);
+    /// Another rule under `A`'s id: a collision, not the same rule.
+    static A_AGAIN: fieldglass_core::Rule =
+        fieldglass_core::Rule::new("test.a", "another rule under a's id", &[]);
+
+    /// The same static listed by two readers is one rule; two statics under
+    /// one id stay two, so a collision is not hidden (#2570).
+    #[test]
+    fn only_the_same_static_is_listed_once() {
+        let ids = |rules: Vec<Rule>| rules.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(listed_once([&A, &B, &A].into_iter())),
+            ["test.a", "test.b"]
+        );
+        assert_eq!(
+            ids(listed_once([&A, &B, &A_AGAIN, &A].into_iter())),
+            ["test.a", "test.a", "test.b"]
+        );
+    }
 }

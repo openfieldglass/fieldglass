@@ -511,8 +511,6 @@ impl<O: ObjectSource> ZarrStore<O> {
         Ok(covering.into_iter().zip(keys).collect())
     }
 
-    /// The array a read or a plan asks for, or why the store holds no readable
-    /// one by that name.
     /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
     /// findings of the arrays' stated attributes, which
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
@@ -557,6 +555,8 @@ impl<O: ObjectSource> ZarrStore<O> {
         )
     }
 
+    /// The array a read or a plan asks for, or why the store holds no readable
+    /// one by that name.
     fn stored(&self, array: &str) -> Result<&StoredArray, FieldglassError> {
         self.arrays.get(array).ok_or_else(|| {
             let why = self

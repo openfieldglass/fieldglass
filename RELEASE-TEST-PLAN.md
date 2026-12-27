@@ -2616,8 +2616,10 @@ findings. What no test judges is how the editor shows the values.
 - **#2570, a fill or valid bound that is no value of its variable's type.**
   The editor does not show findings, and no sample in this plan states such
   a bound where ignoring it changes what is drawn: `mirs_swath_n21.nc`'s
-  `TSkin` has a `valid_range` of 0 and 40000 on a short, and none of its
-  values is below 0. `crates/fieldglass/tests/out_of_type_attributes.rs`
+  `TSkin` has a `valid_range` of 0 and 40000 on a short, which is now not
+  used at all, as netCDF4-python does not use it, and none of its values
+  is below 0, so it masked none before either. No sample states a float
+  bound outside a float's range or a byte range of 0 to 255. `crates/fieldglass/tests/out_of_type_attributes.rs`
   holds the findings and the values on a classic file built in the test
   and on `h5py_default_fill.h5`, against netCDF4-python, and
   `crates/fieldglass-zarr/tests/out_of_type_attributes.rs` a Zarr v2 store.

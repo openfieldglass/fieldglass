@@ -2229,12 +2229,22 @@ impl PhonyDimensions {
 /// # An entry that is no value of the type
 ///
 /// A rule built with [`from_typed_attributes`](Self::from_typed_attributes)
-/// for an integer array leaves out a `valid_min`, `valid_max` or
-/// `valid_range` end outside the stored type's range (#2570), as
-/// netCDF4-python leaves it out ("cannot be safely cast"): a `valid_min` of
-/// 40000 on a `short` masks nothing. A sentinel that is no value of the
-/// type is kept, and matches no stored value. A container reports each such
-/// entry, [`out_of_type`](Self::out_of_type) listing them.
+/// leaves out a `valid_min` or `valid_max` that is no value of an integer
+/// array's stored type, a fraction included, or outside a `float`'s range
+/// (#2570), as netCDF4-python leaves it out ("cannot be safely cast"): a
+/// `valid_min` of 40000 on a `short` masks nothing. A `valid_range` with
+/// such an end is left out whole, and `valid_min` and `valid_max` are read
+/// in its place. A bound inside a `float`'s range that is no `float` is
+/// read as the nearest one, where netCDF4-python leaves it out. A sentinel
+/// that is no value of the type is kept, and matches no stored value. A
+/// container reports each such entry, [`out_of_type`](Self::out_of_type)
+/// listing them.
+///
+/// A `byte` with no `_Unsigned` whose bounds state a whole number from 128
+/// to 255 is read as unsigned, as under `_Unsigned`, with its bounds stated
+/// as the unsigned values: the NUG lets byte bounds be "of a signed
+/// integral type to specify the intended range", such as 0 to 255.
+/// netCDF4-python does not read them so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2245,26 +2255,47 @@ pub struct CfUnpacking {
     unsigned: UnsignedView,
 }
 
-/// How a packed value is read under `_Unsigned` (#2550): the width of the
+/// How a packed value is read under `_Unsigned` (#2550), or as the
+/// unsigned byte its valid bounds say it is (#2570): the width of the
 /// signed integer whose bits are unsigned, or nothing to change.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct UnsignedView {
     /// `2^width` for an `_Unsigned` signed integer array, `0` otherwise.
     modulus: f64,
+    /// Whether the valid bounds are stated as the unsigned values, as for a
+    /// byte read as unsigned by its bounds, rather than in the stored type,
+    /// as under `_Unsigned`.
+    bounds_unsigned: bool,
 }
 
 impl UnsignedView {
     /// The view an array of `element_type` with `attributes` is read
     /// through: unsigned when it is a signed integer and states `_Unsigned`
     /// as `true` or `True`, the two spellings netCDF4-python takes.
+    ///
+    /// Unsigned too for a `byte` with no `_Unsigned` whose valid bounds
+    /// state a whole number from 128 to 255 (#2570). The NUG attribute
+    /// conventions allow, "for byte data", a `valid_range`, `valid_min` or
+    /// `valid_max` "of a signed integral type to specify the intended
+    /// range", and give `valid_min` 0 and `valid_max` 255 as how to say
+    /// "that a byte variable store only non-negative values". No byte holds
+    /// 128 to 255, so such a bound is of a wider type, and the range it
+    /// gives is of unsigned bytes. The bounds read are the ones
+    /// [`CfUnpacking::out_of_type`] checks.
     pub(crate) fn of(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         let width = match element_type {
             ElementType::Int(width @ (8 | 16 | 32 | 64)) => *width,
             _ => return Self::default(),
         };
+        let modulus = 2f64.powi(i32::from(width));
         match attribute(attributes, "_Unsigned") {
             Some(AttributeValue::Text(text)) if states_unsigned(text) => Self {
-                modulus: 2f64.powi(i32::from(width)),
+                modulus,
+                bounds_unsigned: false,
+            },
+            _ if width == 8 && stated_bounds(attributes).iter().any(|&v| past_a_byte(v)) => Self {
+                modulus,
+                bounds_unsigned: true,
             },
             _ => Self::default(),
         }
@@ -2315,6 +2346,23 @@ pub fn states_unsigned(text: &str) -> bool {
     matches!(text.trim_end_matches('\0'), "true" | "True")
 }
 
+/// Whether a bound stated on a `byte` is one only an unsigned byte holds:
+/// a whole number from 128 to 255.
+fn past_a_byte(value: f64) -> bool {
+    value.fract() == 0.0 && (128.0..=255.0).contains(&value)
+}
+
+/// Every bound an array states that a rule may read: the first two of a
+/// `valid_range` of two or more, then the first `valid_min` and the first
+/// `valid_max`. The separate bounds are read when the range is not used.
+fn stated_bounds(attributes: &[Attribute]) -> Vec<f64> {
+    let numbers = |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
+    let mut out: Vec<f64> = numbers("valid_range").get(..2).unwrap_or_default().to_vec();
+    out.extend(numbers("valid_min").first());
+    out.extend(numbers("valid_max").first());
+    out
+}
+
 /// The stored values of an integer element type of 8, 16, 32 or 64 bits,
 /// widened to `f64` as a stored value is, low end first. `None` for every
 /// other type.
@@ -2340,11 +2388,109 @@ fn holds_sentinel(element_type: &ElementType, value: f64) -> bool {
     }
 }
 
-/// Whether a `valid_min`, `valid_max` or `valid_range` entry is inside the
-/// range of `element_type`, where that is an integer type: what
-/// [`CfUnpacking::from_typed_attributes`] keeps.
-fn holds_bound(element_type: &ElementType, value: f64) -> bool {
-    integer_range(element_type).is_none_or(|(low, high)| (low..=high).contains(&value))
+/// How a `valid_min`, `valid_max` or `valid_range` entry is read on an
+/// array of `element_type` read through `view` (#2570).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BoundUse {
+    /// As this value, compared with a stored value: the entry itself, or
+    /// for a byte read as unsigned by its bounds, the stored byte whose bits
+    /// it is (255 is -1).
+    As(f64),
+    /// As this value, the entry narrowed to the stored `float`.
+    Narrowed(f64),
+    /// Not at all.
+    Unused,
+}
+
+/// How a bound is read: an integer type takes a whole number in its range,
+/// and a `float` a number in its finite range, narrowed to the nearest
+/// `float` when it is not one, as CF compares a value with a bound in the
+/// variable's type. Any other type takes any number.
+fn bound_use(element_type: &ElementType, view: UnsignedView, value: f64) -> BoundUse {
+    if view.bounds_unsigned {
+        return if value.fract() == 0.0 && (0.0..=255.0).contains(&value) {
+            BoundUse::As(if value > 127.0 { value - 256.0 } else { value })
+        } else {
+            BoundUse::Unused
+        };
+    }
+    if let ElementType::Float(32) = element_type {
+        if value.is_finite() && value.abs() > f64::from(f32::MAX) {
+            return BoundUse::Unused;
+        }
+        let narrowed = f64::from(value as f32);
+        return if narrowed == value || value.is_nan() {
+            BoundUse::As(value)
+        } else {
+            BoundUse::Narrowed(narrowed)
+        };
+    }
+    match integer_range(element_type) {
+        Some((low, high)) if !(value.fract() == 0.0 && (low..=high).contains(&value)) => {
+            BoundUse::Unused
+        }
+        _ => BoundUse::As(value),
+    }
+}
+
+/// The bounds a rule on an array of `element_type` read through `view`
+/// uses, low end first in stored order, and each entry that is no value of
+/// the type (#2570).
+///
+/// A `valid_range` of two or more is read, its first two values ordered,
+/// when both are used. When either is not, the range is not used at all, as
+/// netCDF4-python does not use it, and `valid_min` and `valid_max` are read
+/// in its place, each on its own.
+fn typed_bounds(
+    element_type: &ElementType,
+    view: UnsignedView,
+    attributes: &[Attribute],
+) -> (Option<f64>, Option<f64>, Vec<OutOfTypeEntry>) {
+    let numbers = |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
+    let mut entries = Vec::new();
+    let used = |name: &'static str, stated: f64, entries: &mut Vec<OutOfTypeEntry>| match bound_use(
+        element_type,
+        view,
+        stated,
+    ) {
+        BoundUse::As(v) => Some(v),
+        BoundUse::Narrowed(v) => {
+            entries.push(OutOfTypeEntry::new(name, stated, EntryKind::Narrowed(v)));
+            Some(v)
+        }
+        BoundUse::Unused => {
+            entries.push(OutOfTypeEntry::new(name, stated, EntryKind::Unused));
+            None
+        }
+    };
+    if let [a, b, ..] = *numbers("valid_range") {
+        let mut range = Vec::new();
+        let (low, high) = (
+            used("valid_range", a, &mut range),
+            used("valid_range", b, &mut range),
+        );
+        if let (Some(low), Some(high)) = (low, high) {
+            entries.append(&mut range);
+            return (Some(low.min(high)), Some(low.max(high)), entries);
+        }
+        // Only an entry that is no value says why the range is not used.
+        entries.extend(
+            range
+                .into_iter()
+                .filter(|e| e.kind == EntryKind::Unused)
+                .map(|e| OutOfTypeEntry {
+                    kind: EntryKind::RangeUnused,
+                    ..e
+                }),
+        );
+    }
+    let low = numbers("valid_min")
+        .first()
+        .and_then(|&v| used("valid_min", v, &mut entries));
+    let high = numbers("valid_max")
+        .first()
+        .and_then(|&v| used("valid_max", v, &mut entries));
+    (low, high, entries)
 }
 
 const CF_MISSING_DATA: crate::Reference = crate::Reference::new(
@@ -2384,23 +2530,54 @@ pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE];
 /// `valid_range` entry that is no value of its array's stored type, as
 /// [`CfUnpacking::out_of_type`] lists it (#2570).
 ///
-/// Such a bound is not used: [`CfUnpacking::from_typed_attributes`] leaves
-/// it out, so a `valid_max` of 32768 on a `short` bounds nothing, and a
-/// `valid_min` of 40000 masks nothing. Such a sentinel is kept, as stated,
-/// but no stored value equals it, so it masks none: a container that puts
-/// it in for a value it never stored, such as a Zarr v2 `fill_value` read
-/// for an absent chunk, still has that value masked. Each is reported as a
-/// [`VALUE_OF_TYPE`] finding.
+/// Such a bound outside the type is not used by
+/// [`CfUnpacking::from_typed_attributes`]: a `valid_max` of 32768 on a
+/// `short` bounds nothing, and a `valid_min` of 40000 or 0.5 masks nothing.
+/// A `valid_range` with such an entry is not used at all, and `valid_min`
+/// and `valid_max` are read in its place. A bound inside a `float`'s range
+/// that is no `float`, such as a `double` 1.1, is read as the nearest
+/// `float` ([`read_as`](Self::read_as)), as CF compares in the variable's
+/// type: the stored 1.1 is then inside a `valid_max` of 1.1. Such a
+/// sentinel is kept, as stated, but no stored value equals it, so it masks
+/// none: a container that puts it in for a value it never stored, such as a
+/// Zarr v2 `fill_value` read for an absent chunk, still has that value
+/// masked. Each is reported as a [`VALUE_OF_TYPE`] finding.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutOfTypeEntry {
     attribute: &'static str,
     stated: f64,
+    kind: EntryKind,
+}
+
+/// What a rule does with an [`OutOfTypeEntry`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum EntryKind {
+    /// Not used: a bound, or a sentinel, which matches no stored value.
+    Unused,
+    /// A `valid_range` end that is no value, so the range is not used.
+    RangeUnused,
+    /// A bound read as this value, the nearest of the stored type.
+    Narrowed(f64),
 }
 
 impl OutOfTypeEntry {
-    fn new(attribute: &'static str, stated: f64) -> Self {
-        Self { attribute, stated }
+    fn new(attribute: &'static str, stated: f64, kind: EntryKind) -> Self {
+        Self {
+            attribute,
+            stated,
+            kind,
+        }
+    }
+
+    /// The value the rule reads in place of the entry, for a bound narrowed
+    /// to the stored `float`; `None` for an entry that is not used.
+    #[must_use]
+    pub fn read_as(&self) -> Option<f64> {
+        match self.kind {
+            EntryKind::Narrowed(v) => Some(v),
+            EntryKind::Unused | EntryKind::RangeUnused => None,
+        }
     }
 
     /// The attribute's name: `_FillValue`, `missing_value`, `valid_min`,
@@ -2430,7 +2607,8 @@ impl OutOfTypeEntry {
     /// is the value a container masks in place of a sentinel it does not
     /// use, as the container writes it, such as netCDF's default fill for a
     /// `_FillValue` that is no value of its variable's type, which the
-    /// finding gives as its `used`.
+    /// finding gives as its `used`. A bound read as the nearest `float` is
+    /// a repair, whose `used` is that value; any other entry is ignored.
     #[must_use]
     pub fn finding(
         &self,
@@ -2439,10 +2617,13 @@ impl OutOfTypeEntry {
         in_place: Option<&str>,
     ) -> crate::Finding {
         let stated = shown_number(self.stated);
-        let what = if self.is_sentinel() {
-            "no stored value matches it"
-        } else {
-            "it is not used"
+        let what = match self.kind {
+            EntryKind::Narrowed(v) => format!("; it is read as the nearest {type_name}, {v:?}"),
+            EntryKind::RangeUnused => ", so the range is not used".to_string(),
+            EntryKind::Unused if self.is_sentinel() => {
+                ", so no stored value matches it".to_string()
+            }
+            EntryKind::Unused => ", so it is not used".to_string(),
         };
         let named = if variable.is_empty() {
             " array".to_string()
@@ -2450,15 +2631,19 @@ impl OutOfTypeEntry {
             format!(" {}", quoted(variable))
         };
         let mut message = format!(
-            "{attribute} {stated} on the {type_name}{named} is no value of its type, so {what}",
+            "{attribute} {stated} on the {type_name}{named} is no value of its type{what}",
             attribute = self.attribute,
         );
-        if let Some(fill) = in_place {
+        if let (Some(fill), false) = (in_place, matches!(self.kind, EntryKind::Narrowed(_))) {
             let _ = write!(message, "; its default fill {fill} is masked in its place");
         }
+        let action = match self.kind {
+            EntryKind::Narrowed(_) => crate::ReaderAction::Repaired,
+            EntryKind::Unused | EntryKind::RangeUnused => crate::ReaderAction::Ignored,
+        };
         let finding = crate::Finding::new(
             &VALUE_OF_TYPE,
-            crate::ReaderAction::Ignored,
+            action,
             if variable.is_empty() {
                 crate::FieldglassErrorLocation::default()
             } else {
@@ -2469,9 +2654,10 @@ impl OutOfTypeEntry {
         .with_found(stated)
         .with_expected(format!("a value of {type_name}"))
         .with_object(format!("attribute {}", quoted(self.attribute)));
-        match in_place {
-            Some(fill) => finding.with_used(fill),
-            None => finding,
+        match (self.kind, in_place) {
+            (EntryKind::Narrowed(v), _) => finding.with_used(format!("{v:?}")),
+            (_, Some(fill)) => finding.with_used(fill),
+            (_, None) => finding,
         }
     }
 }
@@ -2532,19 +2718,19 @@ impl CfUnpacking {
     }
 
     /// Read the rule out of the attributes of an array of `element_type`:
-    /// [`from_attributes`](Self::from_attributes), less a bound outside an
-    /// integer type's range (see the type's section on an entry that is no
-    /// value of the type), and for a signed integer array that states
-    /// `_Unsigned = "true"`, the unsigned view of its values and of its
-    /// sentinels and bounds (see the type's section on `_Unsigned`).
+    /// [`from_attributes`](Self::from_attributes), with its bounds read in
+    /// the stored type (see the type's section on an entry that is no value
+    /// of the type), and for a signed integer array that states
+    /// `_Unsigned = "true"`, or a `byte` whose bounds give an unsigned
+    /// range, the unsigned view of its values and of its sentinels and
+    /// bounds (see the type's section on `_Unsigned`).
     pub fn from_typed_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         let mut rule = Self::from_attributes(attributes);
-        // A bound that is no value of an integer array's stored type is not
-        // used (#2570), as netCDF4-python does not use it: taken as stated, a
-        // `valid_min` of 40000 on a `short` would mask every value.
-        let held = |bound: Option<f64>| bound.filter(|&v| holds_bound(element_type, v));
-        (rule.low, rule.high) = (held(rule.low), held(rule.high));
         let view = UnsignedView::of(element_type, attributes);
+        // A bound that is no value of the stored type is not used (#2570),
+        // as netCDF4-python does not use it: taken as stated, a `valid_min`
+        // of 40000 on a `short` would mask every value.
+        (rule.low, rule.high, _) = typed_bounds(element_type, view, attributes);
         if view.is_unsigned() {
             // The bounds as stated, ordered again in unsigned order: a
             // `valid_range` of 1 and -3 on a `short` is 1 to 65533, so -3 is
@@ -2568,16 +2754,20 @@ impl CfUnpacking {
     /// signed type its bits are stored in: 65535 is no value of a `short`.
     /// A container that reads such a sentinel as the stored value it stands
     /// for gives this the attributes it repaired. An integer type takes a
-    /// whole number in its range, and a bound may also be a fraction inside
-    /// it; a `float` takes a sentinel that is the same once narrowed to 32
-    /// bits, and any bound. A `double`, a half-precision float and a
+    /// whole number in its range, as a sentinel or a bound; a `float` takes
+    /// a sentinel that is the same once narrowed to 32 bits, and a bound
+    /// that is a `float` or `NaN`. A `double`, a half-precision float and a
     /// non-numeric array take any value. A 64-bit integer's range is
     /// compared in `f64`, as its stored values are, so a value one rounding
     /// past an end, such as 2^63 on an `int64`, is taken as in it.
     ///
     /// Only the entries the rule reads are checked: the two of a
-    /// `valid_range` that has two or more, and otherwise the first of
-    /// `valid_min` and of `valid_max`.
+    /// `valid_range` that has two or more, and the first of `valid_min` and
+    /// of `valid_max` when there is no such range or it is not used. A
+    /// bound inside a `float`'s range that is no `float` is listed too, and
+    /// is read as the nearest one. A `byte` whose bounds state a value from
+    /// 128 to 255 takes bounds from 0 to 255 (see
+    /// [`from_typed_attributes`](Self::from_typed_attributes)).
     #[must_use]
     pub fn out_of_type(
         element_type: &ElementType,
@@ -2589,20 +2779,12 @@ impl CfUnpacking {
         for name in ["_FillValue", "missing_value"] {
             for &stated in numbers(name) {
                 if !holds_sentinel(element_type, stated) {
-                    out.push(OutOfTypeEntry::new(name, stated));
+                    out.push(OutOfTypeEntry::new(name, stated, EntryKind::Unused));
                 }
             }
         }
-        let first = |name: &'static str| numbers(name).first().map(|&v| (name, v));
-        let bounds: [Option<(&'static str, f64)>; 2] = match numbers("valid_range") {
-            [a, b, ..] => [Some(("valid_range", *a)), Some(("valid_range", *b))],
-            _ => [first("valid_min"), first("valid_max")],
-        };
-        for (name, stated) in bounds.into_iter().flatten() {
-            if !holds_bound(element_type, stated) {
-                out.push(OutOfTypeEntry::new(name, stated));
-            }
-        }
+        let view = UnsignedView::of(element_type, attributes);
+        out.append(&mut typed_bounds(element_type, view, attributes).2);
         out
     }
 
@@ -3545,23 +3727,48 @@ mod tests {
             );
             assert_eq!(unsigned.value(7.0), Some(7.0), "{name} _Unsigned");
         }
-        // One end of a `valid_range` past the type: the other is kept.
+        // One end of a `valid_range` past the type: the range is not used
+        // at all, as netCDF4-python does not use it, and the separate
+        // bounds are read in its place.
         let range = CfUnpacking::from_typed_attributes(
             &short,
             &[Attribute::numbers("valid_range", vec![40000.0, 1.0])],
         );
-        assert_eq!(range.value(0.0), None);
-        assert_eq!(range.value(32767.0), Some(32767.0));
-        // The ends of the range are values: kept, and so is a fraction
-        // inside it. A `NaN` bound is no value.
+        assert_eq!(range.value(0.0), Some(0.0));
+        assert!(range.is_identity());
+        let fallback = CfUnpacking::from_typed_attributes(
+            &short,
+            &[
+                Attribute::numbers("valid_range", vec![1.0, 40000.0]),
+                Attribute::number("valid_min", 2.0),
+                Attribute::number("valid_max", 32768.0),
+            ],
+        );
+        assert_eq!(fallback.value(1.0), None);
+        assert_eq!(fallback.value(32767.0), Some(32767.0));
+        // The ends of the range are values: kept. A fraction is no value
+        // of an integer type, and nor is a `NaN` or an infinity.
         let edge = CfUnpacking::from_typed_attributes(
             &short,
             &[Attribute::numbers("valid_range", vec![-32768.0, 32767.0])],
         );
         assert_eq!(edge.valid_range(), Some([-32768.0, 32767.0]));
-        let half =
-            CfUnpacking::from_typed_attributes(&short, &[Attribute::number("valid_min", 0.5)]);
-        assert_eq!(half.value(0.0), None);
+        // Stated either way round.
+        let reversed = CfUnpacking::from_typed_attributes(
+            &short,
+            &[Attribute::numbers("valid_range", vec![10.0, 1.0])],
+        );
+        assert_eq!(
+            reversed.apply(&[Some(0.0), Some(5.0), Some(11.0)]),
+            [None, Some(5.0), None]
+        );
+        for value in [0.5, f64::NEG_INFINITY] {
+            let rule = CfUnpacking::from_typed_attributes(
+                &short,
+                &[Attribute::number("valid_min", value)],
+            );
+            assert_eq!(rule.value(0.0), Some(0.0), "{value}");
+        }
         let nan = CfUnpacking::from_typed_attributes(
             &short,
             &[
@@ -3581,12 +3788,115 @@ mod tests {
         let kept =
             CfUnpacking::from_typed_attributes(&ushort, &[Attribute::number("valid_min", 65535.0)]);
         assert_eq!(kept.value(65534.0), None);
-        // A float array's bounds are kept, whatever they are.
-        let float = CfUnpacking::from_typed_attributes(
-            &ElementType::Float(32),
+        // A float's bound past its range is not used: netCDF4-python masks
+        // nothing for a `double` `valid_min` of 1e40.
+        let float = ElementType::Float(32);
+        for (name, value) in [("valid_min", 1e40), ("valid_max", -1e40)] {
+            let rule =
+                CfUnpacking::from_typed_attributes(&float, &[Attribute::number(name, value)]);
+            assert_eq!(rule.value(1.0), Some(1.0), "{name}");
+        }
+        // One inside its range that is no float is read as the nearest
+        // float, so the stored float 1.1 is inside a `double` `valid_max` of
+        // 1.1, which it is past as an `f64`.
+        let stored = f64::from(1.1_f32);
+        let narrowed =
+            CfUnpacking::from_typed_attributes(&float, &[Attribute::number("valid_max", 1.1)]);
+        assert_eq!(narrowed.value(stored), Some(stored));
+        assert_eq!(narrowed.value(f64::from(1.1000001_f32)), None);
+        let range = CfUnpacking::from_typed_attributes(
+            &float,
+            &[Attribute::numbers("valid_range", vec![0.1, 1.1])],
+        );
+        assert_eq!(range.valid_range(), Some([f64::from(0.1_f32), stored]));
+        // A double's bounds are kept, whatever they are.
+        let double = CfUnpacking::from_typed_attributes(
+            &ElementType::Float(64),
             &[Attribute::number("valid_min", 1e40)],
         );
-        assert_eq!(float.value(1.0), None);
+        assert_eq!(double.value(1.0), None);
+    }
+
+    /// A `byte` whose bounds state a whole number from 128 to 255 is read as
+    /// unsigned, its bounds as the unsigned values (#2570). The NUG
+    /// attribute conventions: "for byte data, these can be of a signed
+    /// integral type to specify the intended range", and `valid_min` 0 with
+    /// `valid_max` 255 is how to say a byte stores "only non-negative
+    /// values". netCDF4-python 1.7.4 ignores such a `valid_range` as one it
+    /// "cannot be safely cast", and reads the bytes as signed.
+    #[test]
+    fn a_byte_with_an_unsigned_range_reads_as_unsigned() {
+        let byte = ElementType::Int(8);
+        let rule = CfUnpacking::from_typed_attributes(
+            &byte,
+            &[Attribute::numbers("valid_range", vec![0.0, 255.0])],
+        );
+        assert_eq!(
+            rule.apply(&[Some(0.0), Some(1.0), Some(-1.0), Some(-128.0)]),
+            [Some(0.0), Some(1.0), Some(255.0), Some(128.0)]
+        );
+        assert_eq!(rule.valid_range(), Some([0.0, 255.0]));
+        assert!(
+            CfUnpacking::out_of_type(
+                &byte,
+                &[Attribute::numbers("valid_range", vec![0.0, 255.0])]
+            )
+            .is_empty()
+        );
+        // The separate bounds alike, and a narrower range in unsigned order.
+        let bounds = CfUnpacking::from_typed_attributes(
+            &byte,
+            &[
+                Attribute::number("valid_min", 10.0),
+                Attribute::number("valid_max", 200.0),
+            ],
+        );
+        assert_eq!(
+            bounds.apply(&[Some(9.0), Some(10.0), Some(-56.0), Some(-55.0), Some(-1.0)]),
+            [None, Some(10.0), Some(200.0), None, None]
+        );
+        // A `valid_min` alone says so too.
+        let low =
+            CfUnpacking::from_typed_attributes(&byte, &[Attribute::number("valid_min", 128.0)]);
+        assert_eq!(
+            low.apply(&[Some(127.0), Some(-128.0), Some(-1.0)]),
+            [None, Some(128.0), Some(255.0)]
+        );
+        // 127 is the last byte the same either way.
+        let top = CfUnpacking::from_typed_attributes(
+            &byte,
+            &[Attribute::numbers("valid_range", vec![127.0, 255.0])],
+        );
+        assert_eq!(
+            top.apply(&[Some(126.0), Some(127.0), Some(-128.0)]),
+            [None, Some(127.0), Some(128.0)]
+        );
+        // A bound past an unsigned byte, or below 0, is no value of it.
+        let past = [Attribute::numbers("valid_range", vec![-1.0, 255.0])];
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&byte, &past).value(-1.0),
+            Some(255.0)
+        );
+        assert_eq!(CfUnpacking::out_of_type(&byte, &past).len(), 1);
+        // A signed range on a byte stays signed; under `_Unsigned` the
+        // bounds are in the stored type, so 255 is no value; and a `short`
+        // is not a byte.
+        let signed = CfUnpacking::from_typed_attributes(
+            &byte,
+            &[Attribute::numbers("valid_range", vec![-10.0, 100.0])],
+        );
+        assert_eq!(signed.value(-1.0), Some(-1.0));
+        assert_eq!(signed.value(-11.0), None);
+        let flagged = [
+            Attribute::text("_Unsigned", "true"),
+            Attribute::numbers("valid_range", vec![0.0, 255.0]),
+        ];
+        assert_eq!(CfUnpacking::out_of_type(&byte, &flagged).len(), 1);
+        let short = CfUnpacking::from_typed_attributes(
+            &ElementType::Int(16),
+            &[Attribute::numbers("valid_range", vec![0.0, 255.0])],
+        );
+        assert_eq!(short.value(-1.0), None);
     }
 
     #[test]
@@ -3617,7 +3927,18 @@ mod tests {
             ]
         );
         // A `valid_range` of two wins, so the separate bounds are not read;
-        // only its first two entries are.
+        // only its first two entries are. With an entry that is no value,
+        // it is not used, and the separate bounds are read.
+        assert_eq!(
+            listed(
+                &short,
+                &[
+                    Attribute::numbers("valid_range", vec![1.0, 2.0, 50000.0]),
+                    Attribute::number("valid_max", 32768.0),
+                ]
+            ),
+            []
+        );
         assert_eq!(
             listed(
                 &short,
@@ -3626,7 +3947,10 @@ mod tests {
                     Attribute::number("valid_max", 32768.0),
                 ]
             ),
-            [("valid_range", 40000.0, false)]
+            [
+                ("valid_range", 40000.0, false),
+                ("valid_max", 32768.0, false)
+            ]
         );
         // One entry is no range: the separate bounds are read.
         assert_eq!(
@@ -3640,8 +3964,12 @@ mod tests {
             ),
             [("valid_max", 32768.0, false)]
         );
-        // A bound inside the range may be a fraction; a sentinel may not.
-        assert!(listed(&short, &[Attribute::number("valid_max", 10.5)]).is_empty());
+        // A fraction is no value of an integer type, as a bound or a
+        // sentinel.
+        assert_eq!(
+            listed(&short, &[Attribute::number("valid_max", 10.5)]),
+            [("valid_max", 10.5, false)]
+        );
         let nan = listed(&short, &[Attribute::number("_FillValue", f64::NAN)]);
         assert!(
             matches!(nan[..], [("_FillValue", v, true)] if v.is_nan()),
@@ -3680,7 +4008,8 @@ mod tests {
             )
             .is_empty()
         );
-        // A float takes a sentinel that is one once narrowed, and any bound.
+        // A float takes a sentinel that is one once narrowed, and a bound in
+        // its range, which is read as the nearest float when it is no float.
         let float = ElementType::Float(32);
         assert_eq!(
             listed(
@@ -3690,7 +4019,35 @@ mod tests {
                     Attribute::number("valid_max", 1e40),
                 ]
             ),
-            [("_FillValue", 1.1, true), ("_FillValue", 1e-46, true)]
+            [
+                ("_FillValue", 1.1, true),
+                ("_FillValue", 1e-46, true),
+                ("valid_max", 1e40, false)
+            ]
+        );
+        let narrowed = CfUnpacking::out_of_type(
+            &float,
+            &[
+                Attribute::number("valid_min", 1.5),
+                Attribute::number("valid_max", 1.1),
+            ],
+        );
+        assert_eq!(narrowed.len(), 1);
+        assert_eq!(narrowed[0].read_as(), Some(f64::from(1.1_f32)));
+        assert!(listed(&float, &[Attribute::number("valid_max", f64::NAN)]).is_empty());
+        // A range used lists the end it narrows.
+        assert_eq!(
+            listed(&float, &[Attribute::numbers("valid_range", vec![1.5, 1.1])]),
+            [("valid_range", 1.1, false)]
+        );
+        // A range not used reads neither end, so only the end that is no
+        // value is listed, not the one it would have narrowed.
+        assert_eq!(
+            listed(
+                &float,
+                &[Attribute::numbers("valid_range", vec![1.1, 1e40])]
+            ),
+            [("valid_range", 1e40, false)]
         );
         // A double, text, and no attributes: nothing.
         assert!(
@@ -3759,6 +4116,29 @@ mod tests {
             .found(),
             Some("1e-46")
         );
+        let range = CfUnpacking::out_of_type(
+            &ElementType::Int(16),
+            &[Attribute::numbers("valid_range", vec![1.0, 40000.0])],
+        );
+        let range = range[0].finding("vr", "short", None);
+        assert_eq!(
+            range.message(),
+            "valid_range 40000 on the short \"vr\" is no value of its type, so the range is not \
+             used"
+        );
+        assert_eq!(range.action(), crate::ReaderAction::Ignored);
+        let narrowed = CfUnpacking::out_of_type(
+            &ElementType::Float(32),
+            &[Attribute::number("valid_max", 1.1)],
+        );
+        let narrowed = narrowed[0].finding("f", "float", Some("ignored"));
+        assert_eq!(
+            narrowed.message(),
+            "valid_max 1.1 on the float \"f\" is no value of its type; it is read as the \
+             nearest float, 1.100000023841858"
+        );
+        assert_eq!(narrowed.action(), crate::ReaderAction::Repaired);
+        assert_eq!(narrowed.used(), Some("1.100000023841858"));
     }
 
     /// A 64-bit `_Unsigned` array compares its sentinels and bounds with the
