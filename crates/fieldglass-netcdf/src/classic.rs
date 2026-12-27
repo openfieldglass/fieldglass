@@ -473,6 +473,19 @@ fn assumed(nc_type: NcType) -> Option<(f64, Option<i128>)> {
     Some((value, whole))
 }
 
+/// [`assumed`] as a finding shows it: an integer type's in its digits,
+/// exact at 64 bits, and a float's as the shortest text that reads back as
+/// that float (`9.96921e36` for a `float`).
+pub(crate) fn assumed_shown(nc_type: NcType) -> Option<String> {
+    let (value, whole) = assumed(nc_type)?;
+    Some(match (nc_type, whole) {
+        (NcType::Float, _) => format!("{:?}", value as f32),
+        (NcType::Double, _) => format!("{value:?}"),
+        (_, Some(whole)) => whole.to_string(),
+        _ => format!("{value:?}"),
+    })
+}
+
 /// The width in bits of a signed integer type, which `_Unsigned` can turn
 /// unsigned (#2550). `None` for every other type.
 pub(crate) fn unsigned_width(nc_type: NcType) -> Option<u32> {

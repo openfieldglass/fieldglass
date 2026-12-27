@@ -74344,6 +74344,22 @@
       },
       "expect": [
         {
+          "id": "cf.attribute.value-of-type",
+          "references": [
+            {
+              "edition": "CF Conventions 1.11",
+              "label": "CF Conventions, 2.5.1 Missing data, valid and actual range of data: a _FillValue of the same type as its variable",
+              "url": "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#missing-data"
+            },
+            {
+              "edition": "netCDF-C 4.9.3 documentation",
+              "label": "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value, valid_min, valid_max and valid_range",
+              "url": "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html"
+            }
+          ],
+          "title": "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of its stored type"
+        },
+        {
           "id": "fieldglass.grib2.outside-message",
           "references": [
             {

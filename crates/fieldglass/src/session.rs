@@ -1644,8 +1644,11 @@ fn uncanceled_listing(
                 standard_name: array_text(source, &v.name, "standard_name")
                     .map(|s| s.trim().to_string()),
                 long_name: array_text(source, &v.name, "long_name").map(|s| s.trim().to_string()),
+                // Read as the container reads its data: a netCDF byte whose
+                // valid range is one of unsigned bytes lists it (#2570).
                 valid_range: source.array(&v.name).and_then(|d| {
-                    fieldglass_core::CfUnpacking::from_typed_attributes(
+                    fieldglass_core::CfUnpacking::for_container(
+                        source,
                         &d.element_type,
                         &d.attributes,
                     )

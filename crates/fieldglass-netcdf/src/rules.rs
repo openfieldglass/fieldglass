@@ -14,8 +14,15 @@
 //! unsigned value rather than in the variable's own type, and is read as
 //! the stored value it stands for (#2550). That rule cites the netCDF
 //! attribute conventions.
+//!
+//! And one for each `_FillValue`, `missing_value`, `valid_min`, `valid_max`
+//! or `valid_range` entry that is no value of the variable's stored type,
+//! which is not used (#2570). That rule is core's, since it is CF's, and a
+//! Zarr store's findings cite it too.
 
-use fieldglass_core::array::{AttributeValue, attribute, states_unsigned};
+use fieldglass_core::array::{
+    AttributeValue, CfUnpacking, OutOfTypeEntry, attribute, states_unsigned,
+};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
 use crate::VarView;
@@ -88,8 +95,15 @@ pub(crate) static UNSIGNED_SENTINEL: Rule = Rule::new(
     &[ATTRIBUTE_CONVENTIONS, UNSIGNED_DATA],
 );
 
-/// Every rule this crate's findings can cite, each once.
-pub static RULES: &[&Rule] = &[&FLOAT_BITS, &FLOAT_BYTE_ORDER, &UNSIGNED_SENTINEL];
+/// Every rule this crate's findings can cite, each once: its own, and
+/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
+/// another reader may cite too.
+pub static RULES: &[&Rule] = &[
+    &FLOAT_BITS,
+    &FLOAT_BYTE_ORDER,
+    &UNSIGNED_SENTINEL,
+    &fieldglass_core::array::VALUE_OF_TYPE,
+];
 
 /// One [`UNSIGNED_SENTINEL`] repair: the variable, the attribute, the value
 /// as stated and the stored value it was read as.
@@ -161,6 +175,73 @@ impl UnsignedSentinel {
         .with_expected(format!("a value of {}", self.type_name))
         .with_used(format!("{stored}"))
         .with_object(format!("attribute {}", quoted(self.attribute)))
+    }
+}
+
+/// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
+/// `valid_range` entry of a variable that is no value of its stored type,
+/// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). Read after
+/// the [`UNSIGNED_SENTINEL`] repair, so an entry that is repaired is not one.
+pub(crate) struct OutOfType {
+    variable: String,
+    type_name: &'static str,
+    entry: OutOfTypeEntry,
+    /// The default fill the decode masks in the entry's place: for the
+    /// first `_FillValue` entry, which is the one the decode reads, of a
+    /// type with an assumed fill, unless `_Unsigned` turns that off
+    /// ([`crate::classic::Masked::of_variable`]).
+    in_place: Option<String>,
+}
+
+impl OutOfType {
+    /// Every such entry of the variables of `vars`, in the view's order, as
+    /// [`CfUnpacking::out_of_type_nug`] lists a variable's. Read from the view
+    /// alone, so it reads nothing from the file.
+    pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
+        let mut out = Vec::new();
+        for var in vars {
+            let Some(nc_type) = var.nc_type() else {
+                continue;
+            };
+            let stated = &var.array.attributes;
+            let repaired = crate::geometry::repaired_sentinels(nc_type, stated);
+            let attributes = repaired.as_deref().unwrap_or(stated);
+            let entries = CfUnpacking::out_of_type_nug(&var.array.element_type, attributes);
+            if entries.is_empty() {
+                continue;
+            }
+            let unsigned = unsigned_width(nc_type).is_some()
+                && matches!(
+                    attribute(stated, "_Unsigned"),
+                    Some(AttributeValue::Text(text)) if states_unsigned(text)
+                );
+            // The decode reads the first `_FillValue` entry alone, so only
+            // the first listed can be it, when it is that entry.
+            let mut first = attribute(attributes, "_FillValue")
+                .and_then(|v| v.numbers().first())
+                .map(|v| v.to_bits());
+            for entry in entries {
+                let is_first = entry.attribute() == "_FillValue"
+                    && first.take() == Some(entry.stated().to_bits());
+                out.push(Self {
+                    variable: crate::presented_name(var.name()).to_string(),
+                    type_name: nc_type.name(),
+                    in_place: is_first
+                        .then(|| crate::classic::assumed_shown(nc_type))
+                        .flatten()
+                        .filter(|_| !unsigned),
+                    entry,
+                });
+            }
+        }
+        out
+    }
+
+    /// The finding, located at the variable, with the attribute as its
+    /// object.
+    pub(crate) fn finding(&self) -> Finding {
+        self.entry
+            .finding(&self.variable, self.type_name, self.in_place.as_deref())
     }
 }
 

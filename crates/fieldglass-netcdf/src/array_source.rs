@@ -251,7 +251,20 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// the signed range, such as 65535 on a `short`, and is read as the
     /// stored value it stands for, -1 (#2550). Located at the variable, with
     /// `attribute "_FillValue"` or `attribute "missing_value"` as its object.
-    /// Empty for a file with neither kind.
+    ///
+    /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// finding for each `_FillValue`, `missing_value`, `valid_min`,
+    /// `valid_max` or `valid_range` entry that is no value of the variable's
+    /// stored type once that repair is made, as
+    /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
+    /// lists them (#2570): a bound so is not used, and a sentinel matches no
+    /// stored value. When it is the first `_FillValue` entry, the one the
+    /// decode reads, of a type that has a default fill, and the variable is
+    /// not a signed integer that states `_Unsigned = "true"`, the finding
+    /// names that default fill, which is masked in its place, as its `used`. Located at the variable,
+    /// with `attribute "valid_max"` and the rest as its object.
+    ///
+    /// Empty for a file with none of these.
     ///
     /// A call during which the source fails a read
     /// ([`Io`](FieldglassError::Io), [`ShortRead`](FieldglassError::ShortRead),
@@ -277,11 +290,29 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
             },
             crate::rules::UnsignedSentinel::finding,
         ));
+        let out_of_type = crate::rules::OutOfType::each(vars);
+        findings.extend(fieldglass_core::listed(
+            &out_of_type,
+            |_| {
+                (
+                    &fieldglass_core::array::VALUE_OF_TYPE,
+                    fieldglass_core::ReaderAction::Ignored,
+                )
+            },
+            crate::rules::OutOfType::finding,
+        ));
         if complete {
             // Another thread may have kept its own walk meanwhile.
             return self.findings.get_or_init(|| findings).clone();
         }
         findings
+    }
+
+    /// `true`: a netCDF variable's rule is
+    /// [`CfUnpacking::from_nug_attributes`](crate::array::CfUnpacking::from_nug_attributes)
+    /// (#2570).
+    fn reads_byte_ranges_as_unsigned(&self) -> bool {
+        true
     }
 
     /// The CF rule of the array's own attributes, as the default gives it,

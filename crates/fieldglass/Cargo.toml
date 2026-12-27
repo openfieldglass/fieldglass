@@ -322,6 +322,10 @@ name = "unsigned_netcdf"
 required-features = ["netcdf"]
 
 [[test]]
+name = "out_of_type_attributes"
+required-features = ["netcdf"]
+
+[[test]]
 name = "declared_grid_family"
 required-features = ["grib1", "grib2"]
 

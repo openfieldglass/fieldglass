@@ -168,8 +168,11 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
     &[V3_NODE_TYPE, V3_GROUP],
 );
 
-/// Every rule this crate's findings can cite, each once.
+/// Every rule this crate's findings can cite, each once: its own, and
+/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
+/// another reader may cite too.
 pub static RULES: &[&Rule] = &[
+    &fieldglass_core::array::VALUE_OF_TYPE,
     &ZARR_FORMAT,
     &EDITION_LIMIT,
     &DEPTH_LIMIT,
@@ -537,8 +540,9 @@ mod tests {
         );
     }
 
-    /// Ids are unique, lowercase and start with the format; every rule cites
-    /// a document, with an edition and an https link.
+    /// Ids are unique, lowercase and start with the format, or with `cf.`
+    /// for core's CF rule (#2570); every rule cites a document, with an
+    /// edition and an https link.
     #[test]
     fn every_rule_is_cited_and_named_once() {
         let mut ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
@@ -549,7 +553,10 @@ mod tests {
             // A reader limit is this reader's, and says so (ADR-0022 §2).
             let limit = rule.id().starts_with("fieldglass.zarr.");
             assert!(
-                limit || rule.id().starts_with("zarr.") || rule.id().starts_with("zip."),
+                limit
+                    || rule.id().starts_with("zarr.")
+                    || rule.id().starts_with("zip.")
+                    || rule.id().starts_with("cf."),
                 "{}",
                 rule.id()
             );
