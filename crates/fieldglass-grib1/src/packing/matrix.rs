@@ -340,15 +340,9 @@ pub(crate) fn decode_matrix_of_values(
                 matrix.nr, matrix.nc
             ))
         })?;
-    // The flattened output has `expected_count · datum` cells, a `None` even
-    // for an absent point. With a primary bitmap that marks every point absent,
-    // N = 0 leaves the secondary bitmaps and the coded stream empty, so every
-    // section-length check below passes whatever NR·NC says (#802). Bound it
-    // here by the rule GRIB2 and `expand_matrix` apply, before anything is
-    // unpacked. The bitmap first, as GRIB2's matrix decoder checks it, so a
+    // The bitmap first, as GRIB2's matrix decoder checks it, so a
     // wrong-length one is named the same way in both editions (#824).
     super::check_bitmap_len(bitmap, expected_count)?;
-    fieldglass_core::matrix::matrix_cell_count(expected_count, datum)?;
 
     // `octetAtWichPackedDataBegins` is repurposed as N, the count of present
     // grid points; it must agree with the primary bitmap.
@@ -362,19 +356,28 @@ pub(crate) fn decode_matrix_of_values(
     }
 
     // Secondary bitmaps: N·datum bits immediately after the matrix sub-header.
-    let sec_count = n.checked_mul(datum).ok_or_else(|| {
-        FieldglassError::Parse("grid_simple_matrix secondary-bitmap count overflows".into())
-    })?;
+    // Counted in `u64`, so a 32-bit build counts them as a 64-bit one does,
+    // and checked against the section before the cap: bitmaps the section
+    // can't hold are damage at any size (#2572).
+    let sec_count = (n as u64).saturating_mul(datum as u64);
     let sec_bytes = sec_count.div_ceil(8);
-    let sec_end = matrix.data_offset.checked_add(sec_bytes).ok_or_else(|| {
-        FieldglassError::Parse("grid_simple_matrix secondary-bitmap offset overflows".into())
-    })?;
-    if section_len < sec_end {
+    if (section_len as u64) < (matrix.data_offset as u64).saturating_add(sec_bytes) {
         return Err(FieldglassError::Parse(format!(
             "grid_simple_matrix secondary bitmaps ({counted_a}) overrun the section",
             counted_a = counted(sec_bytes, "byte")
         )));
     }
+    // The flattened output has `expected_count · datum` cells, a `None` even
+    // for an absent point. With a primary bitmap that marks every point absent,
+    // N = 0 leaves the secondary bitmaps and the coded stream empty, so every
+    // section-length check above passes whatever NR·NC says (#802). Bound it
+    // here by the rule GRIB2 and `expand_matrix` apply, before anything is
+    // unpacked. GRIB1 states no count of coded values, so the section's
+    // length bounds nothing more without unpacking the bitmaps.
+    fieldglass_core::matrix::matrix_cell_count(expected_count, datum)?;
+    // Under the cap, so both fit, and the bitmaps end within the section.
+    let (sec_count, sec_bytes) = (sec_count as usize, sec_bytes as usize);
+    let sec_end = matrix.data_offset + sec_bytes;
     let secondary =
         unpack_bitmap(&bds[matrix.data_offset..sec_end], sec_count).ok_or_else(|| {
             FieldglassError::Parse(format!(

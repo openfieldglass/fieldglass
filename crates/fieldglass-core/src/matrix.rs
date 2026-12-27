@@ -17,9 +17,10 @@
 //! agree, it fails rather than shifting later values into the wrong cells.
 //!
 //! [`matrix_cell_count`] works out how many cells that list will have, and
-//! fails past [`MAX_FIELD_POINTS`]. A damaged file can claim a huge matrix at
-//! every point with every point missing, which passes every other size check. This keeps a few kilobytes of file from asking for
-//! terabytes of memory.
+//! refuses past [`MAX_FIELD_POINTS`], the most this reader decodes in one
+//! field. A file can claim a huge matrix at every point with every point
+//! missing, which passes every other size check. This keeps a few kilobytes
+//! of file from asking for terabytes of memory.
 //!
 //! The layout follows ECMWF's GRIBEX. The WMO's own rule for sizing the
 //! secondary bitmaps can't be used as written: eccodes divides by zero and
@@ -33,7 +34,7 @@ use crate::bitmap::{count_present, interleave_with_bitmap};
 use crate::error::FieldglassError;
 
 /// The number of cells in a flattened `expected_count · datum` matrix field,
-/// or an error when it overflows or exceeds [`MAX_FIELD_POINTS`].
+/// or an error when it exceeds [`MAX_FIELD_POINTS`].
 ///
 /// The flattened field holds a cell (a `None` at least) for every point of
 /// every matrix, present or not, so this is what the decode allocates. Both
@@ -43,16 +44,30 @@ use crate::error::FieldglassError;
 /// packed bytes then passes, so this cap is the only thing between a
 /// kilobyte-sized message and a multi-terabyte allocation.
 ///
+/// Neither GRIB edition limits a matrix's size, so a field past the cap can be
+/// valid, and the error is
+/// [`UnsupportedSection`](FieldglassError::UnsupportedSection): a limit of
+/// this reader, as [`FieldglassError::too_many_points`]'s is. A damaged
+/// `NR`, `NC` or bitmap reads the same as a large valid matrix, so its text
+/// says the file may be fine or may be damaged (#2572). A product that
+/// overflows `usize` is past the cap and gets the same error.
+///
 /// [`expand_matrix`] checks it before it allocates. A decoder should also call
 /// it as soon as it knows `datum`, before it unpacks the secondary bitmaps, so
-/// the two editions reject the same messages at the same step.
+/// the two editions reject the same messages at the same step. The GRIB
+/// readers refuse as damage, before it, a matrix whose sections are too short
+/// for the cells they state.
 pub fn matrix_cell_count(expected_count: usize, datum: usize) -> Result<usize, FieldglassError> {
     expected_count
         .checked_mul(datum)
         .filter(|&n| n <= MAX_FIELD_POINTS)
         .ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "matrix-of-values: {} × {} (NR·NC) exceeds the {MAX_FIELD_POINTS}-cell cap",
+            // Two `usize`s multiply into a `u128` without overflow.
+            let cells = expected_count as u128 * datum as u128;
+            FieldglassError::UnsupportedSection(format!(
+                "matrix-of-values: {} of {} (NR·NC) each is {cells} cells, more than the \
+                 {MAX_FIELD_POINTS} this reader decodes in one field. The file may be fine, or \
+                 it may be damaged.",
                 counted(expected_count, "grid point"),
                 counted(datum, "cell")
             ))
@@ -226,7 +241,8 @@ mod tests {
         let primary = vec![false; 1_000];
         let err = expand_matrix(&[], Vec::new(), Some(&primary), primary.len(), datum).unwrap_err();
         assert!(
-            matches!(&err, FieldglassError::Parse(m) if m.contains("cell cap")),
+            matches!(&err, FieldglassError::UnsupportedSection(m)
+                if m.contains("4294836225000 cells, more than the 67108864")),
             "got {err:?}"
         );
     }
@@ -243,5 +259,28 @@ mod tests {
         assert!(matrix_cell_count(MAX_FIELD_POINTS + 1, 1).is_err());
         assert!(matrix_cell_count(usize::MAX, 2).is_err());
         assert_eq!(matrix_cell_count(0, usize::MAX).unwrap(), 0);
+    }
+
+    /// Past the cap is a limit of this reader, not damage: `unsupported`, and
+    /// the text names the count and says the file may be either (#2572). An
+    /// overflowing product is counted in full, not wrapped.
+    #[test]
+    fn a_matrix_past_the_cell_cap_may_be_fine() {
+        // 265 · 253,241 = 2^26 + 1, one cell past the cap.
+        let e = matrix_cell_count(265, 253_241).unwrap_err();
+        assert!(matches!(e, FieldglassError::UnsupportedSection(_)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            "unsupported: matrix-of-values: 265 grid points of 253241 cells (NR·NC) each \
+             is 67108865 cells, more than the 67108864 this reader decodes in one field. \
+             The file may be fine, or it may be damaged."
+        );
+        let e = matrix_cell_count(usize::MAX, 2).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains(&format!("is {} cells", usize::MAX as u128 * 2)),
+            "{e}"
+        );
+        assert_eq!(matrix_cell_count(1, 1).unwrap(), 1);
     }
 }

@@ -62,23 +62,16 @@ pub(crate) fn decode_matrix_of_values(
         ))
         .citing(&crate::rules::BITMAP_LENGTH));
     }
-    // The flattened output has `expected_count · datum` cells (a `None` even for
-    // masked cells / absent points), and `NR`/`NC` are file-declared `u16`s: a
-    // §6 bitmap could leave `present` tiny while `datum` is huge. Bound it now,
-    // before the secondary bitmaps are unpacked, by the rule `expand_matrix`
-    // applies again before it allocates — the same step GRIB1 checks it at.
-    fieldglass_core::matrix::matrix_cell_count(expected_count, datum)?;
-
-    // Present grid points drive the secondary-bitmap length.
+    // Present grid points drive the secondary-bitmap length. Counted in
+    // `u64`, so a 32-bit build counts it as a 64-bit one does, and checked
+    // against §7 before the cap: bitmaps §7 can't hold are damage at any size.
     let present = match bitmap {
         Some(b) => count_present(b),
         None => expected_count,
     };
-    let sec_count = present.checked_mul(datum).ok_or_else(|| {
-        FieldglassError::Parse("grid_simple_matrix secondary-bitmap count overflows".into())
-    })?;
+    let sec_count = (present as u64).saturating_mul(datum as u64);
     let sec_bytes = sec_count.div_ceil(8);
-    if ds_payload.len() < sec_bytes {
+    if (ds_payload.len() as u64) < sec_bytes {
         return Err(FieldglassError::Parse(format!(
             "grid_simple_matrix secondary bitmaps ({counted_a}) overrun the {}-byte §7",
             ds_payload.len(),
@@ -86,6 +79,19 @@ pub(crate) fn decode_matrix_of_values(
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
+    // The flattened output has `expected_count · datum` cells (a `None` even for
+    // masked cells / absent points), and `NR`/`NC` are file-declared `u16`s: a
+    // §6 bitmap could leave `present` tiny while `datum` is huge. Bound it now,
+    // before the secondary bitmaps are unpacked, by the rule `expand_matrix`
+    // applies again before it allocates — the same step GRIB1 checks it at.
+    // Past it, a §7 too short for what §5 states is damage at any size, found
+    // first (#2572), as the grid-point cap finds it (#2556).
+    if let Err(limit) = fieldglass_core::matrix::matrix_cell_count(expected_count, datum) {
+        coded_values_fit(ds_payload.len() as u64 - sec_bytes, sec_count, t)?;
+        return Err(limit.citing(&crate::rules::MATRIX_CELL_LIMIT));
+    }
+    // Under the cap, so both fit.
+    let (sec_count, sec_bytes) = (sec_count as usize, sec_bytes as usize);
 
     // Secondary bitmaps: N·datum bits, then the coded values start byte-aligned.
     let secondary = unpack_bitmap(&ds_payload[..sec_bytes], sec_count).ok_or_else(|| {
@@ -135,6 +141,38 @@ pub(crate) fn decode_matrix_of_values(
     };
 
     fieldglass_core::matrix::expand_matrix(&secondary, coded, bitmap, expected_count, datum)
+}
+
+/// Refuses as damage a §7 whose `coded_bytes` after the secondary bitmaps
+/// of `sec_count` bits can't hold the values §5 states: more values than the
+/// bitmaps have bits, or too few bytes for each at its width. Checked from
+/// §5 alone, for a matrix past the cell cap, whose bitmaps are not unpacked.
+/// Under the cap, the decode checks the values against the bits the bitmaps
+/// set.
+fn coded_values_fit(
+    coded_bytes: u64,
+    sec_count: u64,
+    t: &MatrixSimplePackingTemplate,
+) -> Result<(), FieldglassError> {
+    let stated = u64::from(t.number_of_coded_values);
+    if stated > sec_count {
+        return Err(FieldglassError::Parse(format!(
+            "grid_simple_matrix declares numberOfCodedValues={stated} but the secondary \
+             bitmaps hold only {}",
+            counted(sec_count, "bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+    let available_bits = coded_bytes.saturating_mul(8);
+    let required_bits = stated * u64::from(t.bits_per_value);
+    if required_bits > available_bits {
+        return Err(FieldglassError::Parse(format!(
+            "grid_simple_matrix needs {} but §7 holds only {available_bits}",
+            counted(required_bits, "coded bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -340,13 +378,127 @@ mod tests {
         );
     }
 
+    /// The rule a refusal cites, and whether it is damage (`Parse`) rather
+    /// than a limit of this reader.
+    fn refusal(err: &FieldglassError) -> (Option<&'static str>, bool) {
+        (
+            err.rule().map(fieldglass_core::Rule::id),
+            matches!(err.kind(), FieldglassError::Parse(_)),
+        )
+    }
+
+    /// `points` grid points, the first `present` of them present, each with
+    /// an `nr` × `nc` matrix, §5 stating `coded` values of `bits` bits, and
+    /// §7 holding the secondary bitmaps, every bit clear, then `extra`
+    /// bytes. A secondary bitmap of `short` bytes fewer.
+    #[allow(clippy::too_many_arguments)]
+    fn matrix(
+        points: usize,
+        present: usize,
+        (nr, nc): (u16, u16),
+        coded: u32,
+        bits: u8,
+        short: usize,
+        extra: usize,
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        let t = template(nr, nc, 0.0, 0, 0, bits, coded);
+        let mut bitmap = vec![false; points];
+        bitmap[..present].fill(true);
+        let sec_bytes = (present * usize::from(nr) * usize::from(nc)).div_ceil(8);
+        let ds = vec![0u8; sec_bytes - short + extra];
+        decode_matrix_of_values(&ds, &t, Some(&bitmap), points)
+    }
+
+    /// A matrix past the cell cap whose sections hold what they state is
+    /// the reader's limit, citing its rule, and refused before anything is
+    /// sized by its cells (#802): NR·NC = 65535² on 1,000 points, every one
+    /// absent, would be about 4 TB. A §7 too short for what the sections
+    /// state is damage at any size, found first (#2572).
     #[test]
-    fn rejects_oversized_matrix_before_allocating() {
-        // NR·NC = 65535² ≈ 4.3e9; even 2 grid points blow past the cell cap. A
-        // §6 bitmap making `present` tiny must not let this reach the big alloc.
-        let t = template(u16::MAX, u16::MAX, 0.0, 0, 0, 8, 0);
-        let present = [true, false]; // 1 present point
-        let err = decode_matrix_of_values(&[0u8; 8], &t, Some(&present), 2).unwrap_err();
-        assert!(format!("{err:?}").contains("cell cap"), "got {err:?}");
+    fn a_matrix_past_the_cell_cap_is_a_limit_unless_its_sections_are_short() {
+        const LIMIT: Option<&str> = Some("fieldglass.grib2.matrix-cell-limit");
+        const VALUES: Option<&str> = Some("grib2.data.values");
+        let huge = (u16::MAX, u16::MAX);
+        let err = matrix(1_000, 0, huge, 0, 8, 0, 0).unwrap_err();
+        assert_eq!(refusal(&err), (LIMIT, false), "{err:?}");
+        assert!(
+            matches!(err.kind(), FieldglassError::UnsupportedSection(m)
+                if m.contains("1000 grid points of 4294836225 cells (NR·NC) each")
+                    && m.contains("The file may be fine, or it may be damaged.")),
+            "{err:?}"
+        );
+        // 300 points of 512 × 512 is past the cap; one present point's
+        // secondary bitmap is 32,768 bytes.
+        let big = (512, 512);
+        let past = |coded, bits, short, extra| matrix(300, 1, big, coded, bits, short, extra);
+        for (case, got, want, words) in [
+            (
+                "secondary bitmaps a byte short",
+                past(0, 8, 1, 0),
+                (VALUES, true),
+                "secondary bitmaps (32768 bytes) overrun the 32767-byte §7",
+            ),
+            (
+                "secondary bitmaps exactly held",
+                past(0, 8, 0, 0),
+                (LIMIT, false),
+                "300 grid points of 262144 cells",
+            ),
+            (
+                "more coded values than secondary bits",
+                past(262_145, 0, 0, 0),
+                (VALUES, true),
+                "declares numberOfCodedValues=262145 but the secondary bitmaps hold only \
+                 262144 bits",
+            ),
+            (
+                "as many coded values as secondary bits",
+                past(262_144, 0, 0, 0),
+                (LIMIT, false),
+                "300 grid points of 262144 cells",
+            ),
+            (
+                "coded values a bit short",
+                past(2, 4, 0, 0),
+                (VALUES, true),
+                "needs 8 coded bits but §7 holds only 0",
+            ),
+            (
+                "coded values exactly held",
+                past(2, 4, 0, 1),
+                (LIMIT, false),
+                "300 grid points of 262144 cells",
+            ),
+        ] {
+            let err = got.unwrap_err();
+            assert_eq!(refusal(&err), want, "{case}: {err:?}");
+            assert!(err.to_string().contains(words), "{case}: {err}");
+        }
+        // With no point present, no coded value fits.
+        let err = matrix(1_000, 0, huge, 1, 8, 0, 0).unwrap_err();
+        assert_eq!(refusal(&err), (VALUES, true), "{err:?}");
+    }
+
+    /// The cell cap is inclusive. 256 points of 512 × 512 are exactly
+    /// 67,108,864 cells and pass it: §5 states one coded value where the
+    /// secondary bitmaps set none, which the decode past the cap finds. 265
+    /// points of 157 × 1,613 are one cell more, refused as the limit before
+    /// the bitmaps are read. Neither allocates the cells.
+    #[test]
+    fn the_matrix_cell_cap_is_inclusive() {
+        let err = matrix(256, 1, (512, 512), 1, 0, 0, 0).unwrap_err();
+        assert_eq!(refusal(&err), (Some("grib2.data.values"), true), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains("declares numberOfCodedValues=1 but the secondary bitmaps set 0 cells"),
+            "{err}"
+        );
+        let err = matrix(265, 1, (157, 1613), 1, 0, 0, 0).unwrap_err();
+        assert_eq!(
+            refusal(&err),
+            (Some("fieldglass.grib2.matrix-cell-limit"), false),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("is 67108865 cells"), "{err}");
     }
 }

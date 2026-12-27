@@ -2621,6 +2621,16 @@ findings. What no test judges is how the editor shows the values.
   reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
   disagreeing count is `decode`, and exactly 67,108,864 points pass.
 
+- **#2572, a GRIB matrix of values past 67,108,864 cells is a reader limit,
+  and damage is found first.** No sample in this plan is a matrix field that
+  large, and the extension draws no matrix field. The tests build each case
+  in memory from the committed matrix fixtures:
+  `a_matrix_past_the_cell_cap_is_a_limit_unless_its_sections_are_short`
+  and `the_matrix_cell_cap_is_inclusive` in both GRIB crates, and
+  `an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating`,
+  which also checks the validator's `fieldglass.grib2.matrix-cell-limit`
+  finding.
+
 - **#2578, a version 1 or 2 HDF5 layout message with a class those versions
   lack.** No sample in this plan is damaged this way, as no writer makes one.
   `an_hdf5_layout_class_follows_its_message_version`

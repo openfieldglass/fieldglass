@@ -324,11 +324,12 @@ impl Grib2Message {
     ///
     /// A code-table value the decode refuses is in §5's template (Code
     /// Tables 5.4 to 5.7) or §3's (3.25), and the refusal names which: it is
-    /// placed there, where the value is.
+    /// placed there, where the value is. A matrix past the cell cap is placed
+    /// at §5 too, whose `NR` and `NC` size it (#2572).
     fn data_refusal(&self, e: FieldglassError) -> FieldglassError {
-        if e.rule()
-            .is_some_and(|r| std::ptr::eq(r, &rules::CODE_TABLE))
-        {
+        if e.rule().is_some_and(|r| {
+            std::ptr::eq(r, &rules::CODE_TABLE) || std::ptr::eq(r, &rules::MATRIX_CELL_LIMIT)
+        }) {
             let mut place = if e.location().and_then(|l| l.section) == Some(GDS_SECTION_NUMBER) {
                 FieldglassErrorLocation::section(GDS_SECTION_NUMBER, self.gds.section_offset)
                     .with_template(GDS_SECTION_NUMBER, self.gds.template_number)
@@ -1782,6 +1783,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// `matrixBitmapsPresent = 0` form — this errors on it. eccodes cannot decode
     /// this variant (it crashes), so it follows the GRIBEX interpretation the
     /// GRIB1 matrix path uses.
+    ///
+    /// A field of more than [`MAX_FIELD_POINTS`](fieldglass_core::MAX_FIELD_POINTS)
+    /// cells is refused as [`FieldglassError::UnsupportedSection`], a limit of
+    /// this reader ([`matrix_cell_count`](fieldglass_core::matrix::matrix_cell_count))
+    /// citing `fieldglass.grib2.matrix-cell-limit`, unless §7 is too short
+    /// for the secondary bitmaps or the coded values §5 states, which is
+    /// [`FieldglassError::Parse`] at any size (#2572).
     pub fn decode_matrix_message(
         &self,
         message_index: usize,

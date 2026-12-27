@@ -1283,6 +1283,50 @@ fn a_grid_past_the_point_cap_is_refused_and_not_repaired() {
     );
 }
 
+/// `fieldglass.grib2.matrix-cell-limit` (#2572): `matrix_reshape_16x31.grib2`,
+/// a template 5.1 matrix of 1 x 2 values at each of 496 points, with NR and
+/// NC (§5 octets 26-29) 65535 and a §6 bit map setting no point. Built here,
+/// not by the fixture script, because eccodes crashes on this template's
+/// matrix bit maps and so has no `grib_dump` to record. Its sections hold
+/// all they state, so the refusal is the reader's limit, covering §5, whose
+/// NR and NC size the matrix.
+#[test]
+fn a_matrix_past_the_cell_cap_is_refused_at_section_5() {
+    let base = read("tests/fixtures/matrix_reshape_16x31.grib2");
+    let mut sections = std::collections::HashMap::new();
+    let mut at = 16;
+    while &base[at..at + 4] != b"7777" {
+        let len = u32::from_be_bytes(base[at..at + 4].try_into().expect("4")) as usize;
+        sections.insert(base[at + 4], at..at + len);
+        at += len;
+    }
+    let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
+    let mut file = base[..s6.start].to_vec();
+    file[s5.start + 21..s5.start + 25].copy_from_slice(&0u32.to_be_bytes()); // coded values
+    file[s5.start + 25..s5.start + 29].fill(0xFF); // NR, NC
+    file.extend_from_slice(&(6u32 + 62).to_be_bytes());
+    file.extend_from_slice(&[6, 0]); // §6, a bit map follows
+    file.resize(file.len() + 62, 0); // 496 points, none present
+    file.extend_from_slice(&[0, 0, 0, 5, 7]); // an empty §7
+    file.extend_from_slice(&base[s7.end..]); // 7777
+    let total = file.len() as u64;
+    file[8..16].copy_from_slice(&total.to_be_bytes());
+
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.matrix-cell-limit");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.action(), ReaderAction::Refused);
+    assert_eq!(f.location().section, Some(5));
+    assert_eq!(range(f), (s5.start as u64, s5.len() as u64));
+    assert!(
+        f.message()
+            .ends_with("The file may be fine, or it may be damaged."),
+        "{}",
+        f.message()
+    );
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
 #[test]
 fn a_template_value_that_is_no_grid_is_refused_at_section_3() {
     let found = validate("template_value");
@@ -1585,6 +1629,7 @@ fn a_canceled_validation_stops_between_fields() {
 #[test]
 fn every_rule_has_a_fixture() {
     let covered = [
+        "fieldglass.grib2.matrix-cell-limit",
         "fieldglass.grib2.outside-message",
         "fieldglass.grib2.point-limit",
         "fieldglass.grib2.validation-budget",

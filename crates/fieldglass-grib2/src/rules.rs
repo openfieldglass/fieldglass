@@ -67,6 +67,10 @@ const SECTION_5_COUNT: Reference = manual(
     "FM 92 GRIB edition 2, Section 5, octets 6-9: number of data points where one or more \
      values are specified in Section 7",
 );
+const TEMPLATE_5_1_MATRIX: Reference = manual(
+    "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 26-29: NR and NC, the \
+     dimensions of the matrix of values at each grid point",
+);
 const SECTION_6: Reference =
     manual("FM 92 GRIB edition 2, Section 6, octets 7 onward: the bit map, one bit per data point");
 
@@ -215,6 +219,15 @@ pub(crate) static POINT_LIMIT: Rule = Rule::new(
     &[SECTION_3_COUNT],
 );
 
+/// A matrix of values of more cells than the reader decodes (#2572).
+pub(crate) static MATRIX_CELL_LIMIT: Rule = Rule::new(
+    "fieldglass.grib2.matrix-cell-limit",
+    "Reader limit, not a GRIB2 rule: this reader decodes a matrix-of-values field of at most \
+     67,108,864 cells, a cell for each of the NR x NC values at every data point, where GRIB2 \
+     states the point count in four octets and NR and NC in two each",
+    &[SECTION_3_COUNT, TEMPLATE_5_1_MATRIX],
+);
+
 /// More values than one validation decodes (#2267).
 pub(crate) static VALIDATION_BUDGET: Rule = Rule::new(
     "fieldglass.grib2.validation-budget",
@@ -267,6 +280,7 @@ pub(crate) static DATA_COUNT: Rule = Rule::new(
 
 /// Every rule this crate's reader can cite, in id order.
 pub static RULES: &[&Rule] = &[
+    &MATRIX_CELL_LIMIT,
     &OUTSIDE_MESSAGE,
     &POINT_LIMIT,
     &VALIDATION_BUDGET,
@@ -380,16 +394,22 @@ fn first_octet(rule: &'static Rule, section: Option<u8>) -> u64 {
     }
 }
 
+/// The limits of this reader a field's size can meet, refused as unsupported,
+/// that a validation still reports as their rule's finding, so that the field
+/// it did not check is named: a grid past [`POINT_LIMIT`] (#2556) and a matrix
+/// of values past [`MATRIX_CELL_LIMIT`] (#2572).
+static SIZE_LIMITS: [&Rule; 2] = [&POINT_LIMIT, &MATRIX_CELL_LIMIT];
+
 /// Whether `e` says the file broke a rule, as opposed to a section this build
 /// does not decode, a short transfer or a canceled call (ADR-0022 decision
-/// 5), or is past [`POINT_LIMIT`]: a limit of this reader, refused as
-/// unsupported, that a validation still reports as its rule's finding, so
-/// that the field it did not check is named (#2556).
+/// 5), or is past one of the [`SIZE_LIMITS`].
 pub(crate) fn is_finding(e: &FieldglassError) -> bool {
     matches!(
         e.kind(),
         FieldglassError::Parse(_) | FieldglassError::InvalidMagic { .. }
-    ) || e.rule().is_some_and(|r| std::ptr::eq(r, &POINT_LIMIT))
+    ) || e
+        .rule()
+        .is_some_and(|r| SIZE_LIMITS.iter().any(|&limit| std::ptr::eq(r, limit)))
 }
 
 /// The `fatal` finding of a refusal `e`, its bytes found from `source`.
