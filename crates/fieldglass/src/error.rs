@@ -120,11 +120,11 @@ pub enum Error {
         location: Box<ErrorLocation>,
         /// The [`id`](crate::Rule::id) of the rule this refusal cites, to
         /// look up in [`rules`](crate::rules), or `null` when it cites none,
-        /// as most do: they say this build falls short, not that the file
-        /// broke a rule. A reader limit that a validator also reports as a
-        /// finding, such as a GRIB2 grid past its point cap, cites that
-        /// finding's rule, so a host can tell the two are one refusal
-        /// (#2573).
+        /// as most do. The ones that cite a rule are reader limits a
+        /// validator reports under that rule when it reaches the field, such
+        /// as a GRIB2 grid past its point cap, so a host can match the error
+        /// to that finding (#2573). A validation its budget stopped before
+        /// the field has no such finding.
         #[serde(default)]
         #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
         rule: Option<RuleId>,
@@ -733,10 +733,11 @@ impl Error {
     /// enforces, when the check names one (ADR-0022): the rule the `fatal`
     /// [`Finding::refused`](crate::Finding::refused) builds from it cites.
     ///
-    /// An `unsupported` error names one only when a validator reports the
-    /// same refusal as a finding of that rule ([`Error::Unsupported`]'s
-    /// `rule`), and `Finding::refused` builds no finding from it. Every
-    /// other code names none.
+    /// An `unsupported` error names one only for a reader limit that a
+    /// validator reports under that rule when it reaches the field, today
+    /// the GRIB2 point limit ([`Error::Unsupported`]'s `rule`), and
+    /// `Finding::refused` builds no finding from it. Every other code names
+    /// none.
     #[must_use]
     pub fn rule(&self) -> Option<&str> {
         match self {

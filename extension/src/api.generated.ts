@@ -1038,11 +1038,11 @@ export type ApiError =
     /**
      * The `id` of the rule this refusal cites, to
      * look up in `rules`, or `null` when it cites none,
-     * as most do: they say this build falls short, not that the file
-     * broke a rule. A reader limit that a validator also reports as a
-     * finding, such as a GRIB2 grid past its point cap, cites that
-     * finding's rule, so a host can tell the two are one refusal
-     * (#2573).
+     * as most do. The ones that cite a rule are reader limits a
+     * validator reports under that rule when it reaches the field, such
+     * as a GRIB2 grid past its point cap, so a host can match the error
+     * to that finding (#2573). A validation its budget stopped before
+     * the field has no such finding.
      */
     rule: string | null;
   }

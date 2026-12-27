@@ -935,7 +935,7 @@
             },
             "rule": {
               "default": null,
-              "description": "The [`id`](crate::Rule::id) of the rule this refusal cites, to\nlook up in [`rules`](crate::rules), or `null` when it cites none,\nas most do: they say this build falls short, not that the file\nbroke a rule. A reader limit that a validator also reports as a\nfinding, such as a GRIB2 grid past its point cap, cites that\nfinding's rule, so a host can tell the two are one refusal\n(#2573).",
+              "description": "The [`id`](crate::Rule::id) of the rule this refusal cites, to\nlook up in [`rules`](crate::rules), or `null` when it cites none,\nas most do. The ones that cite a rule are reader limits a\nvalidator reports under that rule when it reaches the field, such\nas a GRIB2 grid past its point cap, so a host can match the error\nto that finding (#2573). A validation its budget stopped before\nthe field has no such finding.",
               "type": [
                 "string",
                 "null"
