@@ -1438,3 +1438,62 @@ fn an_axis_with_gaps_keeps_the_values_it_has() {
     assert_eq!(gaps.values, [0.0, 1e9, 0.0]);
     assert_eq!(gaps.dates, None);
 }
+
+/// An axis with gaps says whether it is vertical, as the same axis with every
+/// coordinate does, and a line along an axis with gaps carries the same
+/// values and gaps as the axis (#2559). A pressure in `Pa` is marked
+/// `pascals`, so a host shows the axis with gaps in the unit it shows the
+/// whole one in.
+#[test]
+fn an_axis_with_gaps_says_whether_it_is_vertical_and_a_line_carries_it() {
+    const PASCALS: &str = r#","units":"Pa""#;
+    let read = |values: &[f64], attributes: &str| {
+        let session = zarr_axis(values, attributes);
+        let t = variable(&session, "t");
+        let axis = session.axis_values(t, 0).expect("the axis");
+        let along = Selection::new().with_index("y", 0).with_index("x", 0);
+        let line = session
+            .decode_line(t, 0, &along, &DecodeOptions::default())
+            .expect("a line");
+        (axis, line)
+    };
+
+    let (whole, whole_line) = read(&[100000.0, 85000.0, 50000.0], PASCALS);
+    let vertical = whole.vertical.expect("the control: a pressure");
+    assert!(vertical.pascals, "the control: in pascals");
+    assert_eq!(whole.coordinates_with_gaps, None);
+    assert_eq!(
+        whole_line.coordinates_with_gaps, None,
+        "a whole axis has no gaps"
+    );
+
+    let (gapped, line) = read(&[100000.0, 85000.0, -1.0], PASCALS);
+    let gaps = gapped.coordinates_with_gaps.clone().expect("some values");
+    assert_eq!(gaps.vertical, Some(vertical));
+    assert_eq!(
+        gapped.vertical, None,
+        "the top-level field keeps its meaning"
+    );
+    // The line's axis is the axis: the same values, gaps and attributes.
+    assert_eq!(line.coordinates, None);
+    assert_eq!(line.coordinates_with_gaps, Some(gaps));
+    assert_eq!(
+        (line.coordinate_units, line.coordinate_vertical),
+        (None, None),
+        "the line's other coordinate fields keep their meaning"
+    );
+
+    // An axis that is not vertical says so.
+    let (time, time_line) = read(&[0.0, -1.0], r#","units":"hours since 2000-01-01""#);
+    let gaps = time.coordinates_with_gaps.expect("some values");
+    assert_eq!(gaps.vertical, None);
+    assert_eq!(time_line.coordinates_with_gaps, Some(gaps));
+
+    // Every value missing: no gaps on the line either, as on the axis.
+    let (empty, empty_line) = read(&[-1.0, -1.0], PASCALS);
+    assert_eq!(empty.coordinates_with_gaps, None);
+    assert_eq!(
+        (empty_line.coordinates, empty_line.coordinates_with_gaps),
+        (None, None)
+    );
+}

@@ -28,7 +28,7 @@ import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
 import { readViewRecord } from "../../webview/render-panel/view-record";
-import { composeProbeValue, composeSliceNote, composeTitleLine, composeVectorScale, displayUnits, formatCoordinate } from "../../render-panel";
+import { COORDINATE_GAP, composeProbeValue, composeSliceNote, composeTitleLine, composeVectorScale, displayUnits, formatCoordinate } from "../../render-panel";
 import {
   classicNetcdf,
   extensionPath,
@@ -529,5 +529,51 @@ suite("Slice coordinates (#1041)", () => {
         close();
       }
     }
+  });
+  test("a pressure in Pa with a gap reads in hPa, as the same axis with every level does (#2559)", async () => {
+    const write = (values: number[]) => (root: string) =>
+      writeStore(root, {
+        ...GRID,
+        level: { dims: ["level"], shape: [3], values, units: "Pa" },
+        air: { dims: ["level", "lat", "lon"], shape: [3, 3, 4], values: planes(3), units: "K" },
+      });
+    const read = async (name: string, values: number[]) => {
+      const { panel, source, close } = await openStore(name, write(values));
+      try {
+        await withAxes(panel, [0]);
+        const axis = panel.sent.find(answered(0))?.result;
+        const labels: string[] = [];
+        const crumbs: string[] = [];
+        for (const index of [0, 1, 2]) {
+          const state = index === 0 ? await panel.drive([]) : await step(panel, 0, index);
+          labels.push(stepper(steppers(state).main, 0).coordinate ?? "");
+          crumbs.push(state.breadcrumb.slice(`${source} › air › `.length));
+        }
+        const from = panel.sent.length;
+        await panel.probe(0.5, 0.5);
+        await panel.drive([{ id: "line-toggle", checked: true }, { id: "line-axis", value: 0 }]);
+        const line = await panel.waitSent(isType("lineResult"), from, "the line along the level axis");
+        return { axis, labels, crumbs, line: line.result };
+      } finally {
+        close();
+      }
+    };
+    const whole = await read("whole.zarr", [100000, 85000, 50000]);
+    const gapped = await read("gapped.zarr", [100000, 85000, NaN]);
+    assert.strictEqual(gapped.axis.coordinates, null, "the axis has a gap");
+    // What the page is handed: the levels it has in hPa, and the gap kept.
+    assert.deepStrictEqual(gapped.axis.coordinatesWithGaps?.values.slice(0, 2), [1000, 850]);
+    assert.deepStrictEqual(gapped.axis.coordinatesWithGaps?.mask, [1, 1, 0]);
+    assert.strictEqual(gapped.axis.coordinatesWithGaps?.units, "hPa");
+    assert.strictEqual(gapped.axis.coordinatesWithGaps?.vertical?.pascals, true);
+    // The stepper and the breadcrumb read each level as the whole axis does.
+    assert.deepStrictEqual(whole.labels, ["1000 hPa", "850 hPa", "500 hPa"]);
+    assert.deepStrictEqual(gapped.labels, ["1000 hPa", "850 hPa", COORDINATE_GAP]);
+    assert.deepStrictEqual(gapped.crumbs.slice(0, 2), whole.crumbs.slice(0, 2));
+    assert.deepStrictEqual(gapped.crumbs, ["level 1000 hPa", "level 850 hPa", "level (3 of 3)"]);
+    // And so does a line along it.
+    assert.strictEqual(gapped.line.coordinates, null);
+    assert.deepStrictEqual(gapped.line.coordinatesWithGaps?.values.slice(0, 2), [1000, 850]);
+    assert.strictEqual(gapped.line.coordinatesWithGaps?.units, "hPa");
   });
 });

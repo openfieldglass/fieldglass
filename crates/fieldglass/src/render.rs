@@ -5292,6 +5292,7 @@ pub fn zonal_mean(
         coordinate_vertical: None,
         coordinate_not_dated: None,
         coordinate_calendar_not_dated: None,
+        coordinates_with_gaps: None,
         coordinate_dates: None,
     })
 }

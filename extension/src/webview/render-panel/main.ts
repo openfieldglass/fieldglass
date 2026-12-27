@@ -64,6 +64,7 @@ import {
   formatAxisValue,
   gappedAxis,
   gappedCoordinate,
+  shownAxis,
   axisCoordinateLabel,
   formatLatLon,
   formatRangeEnd,
@@ -839,7 +840,9 @@ function buildSliceAxes() {
   // longitude can, so the field is not placed (#1727). Then which
   // chunks of its coordinates a Zarr store never wrote, which are
   // placed at their fill value, so a fill of 0 that is no real
-  // position is never a silent stripe at 0 degrees (#1305).
+  // position is never a silent stripe at 0 degrees (#1305). Last,
+  // which coordinates those notes could not be read from, so a note
+  // left out is never silent either (#2575).
   const variableNote = document.getElementById('slice-variable-note');
   if (variableNote) {
     variableNote.textContent = joinNotes([
@@ -847,6 +850,7 @@ function buildSliceAxes() {
       v.placedByName,
       v.notPlaced,
       v.coordinatesNotWritten,
+      v.notesNotRead,
     ]);
   }
   const dimOptions = v.dims
@@ -1190,7 +1194,7 @@ function whenYAxisKnown(send: () => void) {
 function rowsFlipped() {
   const box = !!(document.getElementById('flip-y') && document.getElementById('flip-y')!.checked);
   if (!isCrossSection()) return box;
-  return box !== verticalAxisFlips(axisCache[axisKey(sliceState!.yDim)]);
+  return box !== verticalAxisFlips(shownAxis(axisCache[axisKey(sliceState!.yDim)]));
 }
 
 // The options the image on screen was drawn with, as its render
@@ -1295,8 +1299,9 @@ function visibleLeft(el: HTMLElement) {
 // date (railTicks): the span of the axis, not of its ticks, and in
 // time order whichever way the axis is stored or drawn (#1529).
 // null where the axis has no date at an end or fewer than two
-// distinct finite coordinates.
-function datedSpan(axis: AxisValues | null | undefined) {
+// distinct finite coordinates. An axis with gaps comes as shownAxis
+// gives it, and its gaps are no end (#2559).
+function datedSpan(axis: ReturnType<typeof shownAxis>) {
   const values = axis && axis.coordinates;
   if (!values || !datedAxis(axis)) return null;
   let low = Infinity;
@@ -1350,6 +1355,10 @@ function drawAxisRails() {
   const flip = drawnFlipY();
   const axisY = axisCache[axisKeyOf(spec, spec.yDim)];
   const axisX = axisCache[axisKeyOf(spec, spec.xDim)];
+  // What the rails label and the caption names: on an axis with gaps,
+  // the values it has (#2559).
+  const shownY = shownAxis(axisY);
+  const shownX = shownAxis(axisX);
   const rows = lastPayload!.height;
   const cols = lastPayload!.width;
 
@@ -1357,10 +1366,10 @@ function drawAxisRails() {
   // falls in, fractional between two, counted from the top or the
   // left and in that order. flipped: the renderer draws row 0 first,
   // and a render drawn flipped turns the plane over.
-  const ticksOf = (axis: AxisValues | null | undefined, length: number, count: number, flipped: boolean) => railTicks(axis, length, count)
+  const ticksOf = (axis: ReturnType<typeof shownAxis>, length: number, count: number, flipped: boolean) => railTicks(axis, length, count)
     .map((t) => ({ pos: flipped ? length - 1 - t.index : t.index, text: t.text }))
     .sort((a, b) => a.pos - b.pos);
-  railY.innerHTML = ticksOf(axisY, rows, 6, flip)
+  railY.innerHTML = ticksOf(shownY, rows, 6, flip)
     .map((t) => {
       const at = ((t.pos + 0.5) / rows) * 100;
       return '<span data-at="' + at + '" style="top:' + at + '%">' + escapeAttr(t.text) + '</span>';
@@ -1380,7 +1389,7 @@ function drawAxisRails() {
     const want = Math.min(12 * rem, Math.max(6.5 * rem, Math.ceil(widest + pad)));
     wrapEl.style.setProperty('--rail-y', want + 'px');
   }
-  railX.innerHTML = ticksOf(axisX, cols, 5, false)
+  railX.innerHTML = ticksOf(shownX, cols, 5, false)
     .map((t) => {
       const at = ((t.pos + 0.5) / cols) * 100;
       return '<span data-at="' + at + '" style="left:' + at + '%">' + escapeAttr(t.text) + '</span>';
@@ -1405,12 +1414,13 @@ function drawAxisRails() {
   // and latest date here instead, so the page never leaves the axis
   // with no time on it (#1529). The span is a piece of runs, each
   // date one, so a line breaks at " to ", never inside a date.
-  const xSpan = railX.children.length === 0 ? datedSpan(axisX) : null;
-  const ySpan = railY.children.length === 0 ? datedSpan(axisY) : null;
+  const xSpan = railX.children.length === 0 ? datedSpan(shownX) : null;
+  const ySpan = railY.children.length === 0 ? datedSpan(shownY) : null;
   const pieces = (label: string, axis: AxisValues | null | undefined, dim: number, span: string[]|null) => {
     const base = axis ? axis.dimension : v.dims[dim].name;
-    const shown = axis ? displayUnits(axis.units) : '';
-    const dated = / since /i.test(shown) && datedAxis(axis);
+    const labeled = shownAxis(axis);
+    const shown = labeled ? displayUnits(labeled.units) : '';
+    const dated = / since /i.test(shown) && datedAxis(labeled);
     if (dated && span) return [label + base, ['(' + span[0], 'to', span[1] + ')']];
     return shown && !dated ? [label + base, '(' + shown + ')'] : [label + base];
   };
@@ -5206,6 +5216,11 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   // without them, rather than with a gap to invent across.
   const indices = line.values.map((_: number, i: number) => i);
   const hasCoordinates = !!(line.coordinates && line.coordinates.length === n);
+  // An axis with gaps keeps its points at their indices, since a gap has
+  // no position to plot at, and is labeled at the values it has, as a
+  // cross-section's rail labels it (#2559).
+  const withGaps = !hasCoordinates && line.coordinatesWithGaps;
+  const gaps = withGaps && withGaps.values.length === n ? gappedAxis(withGaps) : null;
   const xs = hasCoordinates ? line.coordinates! : indices;
   const present = [];
   for (let i = 0; i < n; i++) {
@@ -5213,7 +5228,7 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   }
   const lineUnits = displayUnits(line.units);
   const units = lineUnits ? ' ' + lineUnits : '';
-  const alongUnits = displayUnits(line.coordinateUnits);
+  const alongUnits = displayUnits(gaps ? gaps.units : line.coordinateUnits);
   const along = line.dimension + (alongUnits ? ' (' + alongUnits + ')' : '');
   // A vertical axis (CF §4.3) is drawn as a profile: the coordinate up
   // the page and the value across it, the way up its positive attribute says
@@ -5310,6 +5325,11 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   candidates = candidates || fewest;
   if (candidates) {
     candidates = candidates.map((t) => ({ at: t.value, text: t.text }));
+  } else if (gaps) {
+    // The points it has, as many as fit judged by the two at its ends,
+    // each at its index (railTicks): a gap is not labeled.
+    const room = roomFor(railTicks(gaps, n, 2).map((t) => measure(t.text)));
+    candidates = railTicks(gaps, n, Math.max(2, Math.floor(extent / room))).map((t) => ({ at: t.index, text: t.text }));
   } else {
     // Points of the line, judged by the end labels, each to the
     // decimals that keep it apart from the others labeled (#1459);

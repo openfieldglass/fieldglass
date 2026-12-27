@@ -1544,24 +1544,28 @@ mod left_out_wire_tests {
 /// container is not known; a [`Session`]'s list names it (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn variables_of(source: &dyn ArraySource) -> Vec<VariableInfo> {
-    listing(source, None, &mut |_, _, _| None)
+    listing(source, None, &mut |_, _, _, _| None)
 }
 
 /// [`variables_of`], with each variable's
 /// [`VariableInfo::coordinates_not_written`] from `not_written`, given the
-/// variable and the axes it opens on, `y` then `x`. Only a keyed container
-/// can answer that, so [`variables_of`] answers `None`.
+/// variable, the axes it opens on, `y` then `x`, and the variable's
+/// [`NotesNotRead`] to name in each coordinate whose read the source failed.
+/// Only a keyed container can answer that, so [`variables_of`] answers
+/// `None`.
 ///
 /// Run outside any cancel flag in force (#2337). The listing returns no
 /// error, so it has no way to fail as canceled, and its notes read
 /// coordinates: a canceled read there would leave a variable's
 /// `not_placed`, `coordinates_not_written` or the like out of an answer
 /// that looks whole. So a listing is never canceled, and always finishes.
+/// A read the source itself fails is named in
+/// [`VariableInfo::notes_not_read`] instead (#2575).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn listing(
     source: &dyn ArraySource,
     format: Option<&SourceFormat>,
-    not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
+    not_written: &mut NotWritten<'_>,
 ) -> Vec<VariableInfo> {
     let uncanceled = fieldglass_core::cancel::CancelFlag::new();
     fieldglass_core::cancel::scope(&uncanceled, || {
@@ -1569,15 +1573,24 @@ fn listing(
     })
 }
 
-/// [`listing`], which runs it outside any cancel flag. Every read below
-/// that passes a failure over as a note left out (`.ok()` in
-/// [`PlacementNotes::of`] and in the Zarr arm's `coordinates_not_written`)
-/// relies on that: none of them can see a cancel.
+/// How [`listing`] asks for a variable's
+/// [`VariableInfo::coordinates_not_written`]: the variable, its `y` and `x`
+/// axes, and the [`NotesNotRead`] each failed read of the source goes in.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+type NotWritten<'n> =
+    dyn FnMut(&RenderableArray, usize, usize, &mut NotesNotRead) -> Option<String> + 'n;
+
+/// [`listing`], which runs it outside any cancel flag. A read below that
+/// the source fails, in [`PlacementNotes::of`] or in the Zarr arm's
+/// `coordinates_not_written`, leaves its note out and names the coordinate
+/// in [`VariableInfo::notes_not_read`] (#2575). One that fails because the
+/// file's bytes do not decode leaves the note out, as a coordinate that
+/// holds no values says nothing.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn uncanceled_listing(
     source: &dyn ArraySource,
     format: Option<&SourceFormat>,
-    not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
+    not_written: &mut NotWritten<'_>,
 ) -> Vec<VariableInfo> {
     // Asked once for the whole listing: a Zarr store answers it by building
     // each array's codec chain (#1136).
@@ -1599,8 +1612,9 @@ fn uncanceled_listing(
                 v.detected_x_dim,
                 v.detected_time_dim,
             );
-            let (placed_by_name, not_placed) = notes.of(&v, default_y, default_x);
-            let coordinates_not_written = not_written(&v, default_y, default_x);
+            let mut not_read = NotesNotRead::default();
+            let (placed_by_name, not_placed) = notes.of(&v, default_y, default_x, &mut not_read);
+            let coordinates_not_written = not_written(&v, default_y, default_x, &mut not_read);
             // A read of it fails in this build, and says why (#1136). Listed
             // all the same, so no index moves with the build's codecs.
             let unreadable = undecodable_by_name.get(v.name.as_str()).map(|&u| {
@@ -1648,6 +1662,7 @@ fn uncanceled_listing(
                 placed_by_name,
                 not_placed,
                 coordinates_not_written,
+                notes_not_read: not_read.note(),
                 unreadable,
                 name: v.name,
             }
@@ -2429,9 +2444,12 @@ pub fn line_through(
     let physical = read_physical(source, &var.name, &region)?;
     let (values, mask, stats) = pack_values(&physical, options);
     let dimension = var.dims[along].name.clone();
-    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length)?
-        .as_deref()
-        .and_then(complete);
+    let length = var.dims[along].length;
+    let read = axis_coordinates(source, &dimension, length)?;
+    let coordinates = read.as_deref().and_then(complete);
+    let coordinates_with_gaps = read
+        .filter(|_| coordinates.is_none())
+        .and_then(|values| with_gaps(source, &dimension, length, values));
     Ok(Line {
         values,
         mask,
@@ -2457,6 +2475,7 @@ pub fn line_through(
             .as_ref()
             .and_then(|c| array_dates(source, &dimension, c)),
         coordinates,
+        coordinates_with_gaps,
         dimension,
     })
 }
@@ -2634,7 +2653,8 @@ fn complete(values: &[Option<f64>]) -> Option<Vec<f64>> {
 }
 
 /// The values of an axis with gaps in it, as
-/// [`AxisValues::coordinates_with_gaps`] gives them (#2535), with the
+/// [`AxisValues::coordinates_with_gaps`] and [`Line::coordinates_with_gaps`]
+/// give them (#2535, #2559), with the
 /// attributes [`axis_values`] reads for an axis with every coordinate:
 /// `None` unless one value per index was read and at least one is present.
 /// The caller asks only when [`complete`] found one missing.
@@ -2655,6 +2675,7 @@ fn with_gaps(
         mask,
         units: array_units(source, dimension),
         calendar: array_calendar(source, dimension),
+        vertical: array_vertical(source, dimension),
         not_dated: array_not_dated(source, dimension),
         calendar_not_dated: array_calendar_not_dated(source, dimension),
         dates,
@@ -3071,8 +3092,10 @@ const PLACING_ATTRIBUTES: [&str; 3] = ["axis", "standard_name", "units"];
 struct PlacementNotes<'s> {
     source: &'s dyn ArraySource,
     /// Each 1-D coordinate's lowest and highest value when they are no
-    /// degrees, by name, as read so far in this listing.
-    ranges: std::cell::RefCell<HashMap<String, Option<ValueRange>>>,
+    /// degrees, by name, as read so far in this listing, or the words of
+    /// the source's failure to read it (#2575). A failure is kept like an
+    /// answer, so every variable on the coordinate says the same of it.
+    ranges: std::cell::RefCell<HashMap<String, Result<Option<ValueRange>, String>>>,
     /// The arrays a read cannot decode ([`ArraySource::undecodable`]), by
     /// name, which placement takes as absent (#1855), as [`Arrays`] does.
     /// Empty, and so allocating nothing, for most sources.
@@ -3151,26 +3174,38 @@ impl<'s> PlacementNotes<'s> {
     }
 
     /// [`VariableInfo::placed_by_name`] and [`VariableInfo::not_placed`] for
-    /// the slice of `var` on `(y, x)`.
-    fn of(&self, var: &RenderableArray, y: usize, x: usize) -> (Option<String>, Option<String>) {
-        // A coordinate that does not read holds no values to name. The
-        // listing runs outside any cancel flag, so this `.ok()` passes over a
-        // refusal and never a cancel (#2337).
+    /// the slice of `var` on `(y, x)`, with each coordinate whose read the
+    /// source failed put in `not_read` (#2575).
+    fn of(
+        &self,
+        var: &RenderableArray,
+        y: usize,
+        x: usize,
+        not_read: &mut NotesNotRead,
+    ) -> (Option<String>, Option<String>) {
+        // A coordinate that does not decode holds no values to name. One the
+        // source failed to read is named in `not_read`, since its values may
+        // be what a note would have named (#2575).
+        let unread = std::cell::RefCell::new(NotesNotRead::default());
         let Ok(past) =
             axes_past_any_degree(self.source, var, y, x, &|a| self.pair(a), &|name, kind| {
-                Ok::<_, std::convert::Infallible>(
-                    *self
-                        .ranges
-                        .borrow_mut()
-                        .entry(name.to_string())
-                        .or_insert_with(|| {
-                            self.placer()
-                                .coordinate_plane(name)
-                                .ok()
-                                .and_then(|v| values_out_of_range(kind, &v))
-                        }),
-                )
+                let mut ranges = self.ranges.borrow_mut();
+                let range = ranges.entry(name.to_string()).or_insert_with(|| {
+                    match self.placer().coordinate_plane(name) {
+                        Ok(v) => Ok(values_out_of_range(kind, &v)),
+                        Err(e) if e.is_source_failure() => Err(e.to_string()),
+                        Err(_) => Ok(None),
+                    }
+                });
+                Ok::<_, std::convert::Infallible>(match range {
+                    Ok(range) => *range,
+                    Err(why) => {
+                        unread.borrow_mut().add(Some(name), why);
+                        None
+                    }
+                })
             });
+        not_read.extend(unread.into_inner());
         // The slice placed as a session places it, at most once: when one of
         // its own coordinates is named undecodable, so `skipped` gathers each
         // coordinate placement went without for that reason (#1855), and
@@ -3178,6 +3213,7 @@ impl<'s> PlacementNotes<'s> {
         // answers `true` for is one the placement did not read. A source
         // that names nothing undecodable costs nothing more.
         let skipped = std::cell::RefCell::new(Vec::<String>::new());
+        let placement_unread = std::cell::Cell::new(None::<String>);
         let unplaced = std::cell::OnceCell::new();
         let unplaced = || {
             *unplaced.get_or_init(|| {
@@ -3189,12 +3225,21 @@ impl<'s> PlacementNotes<'s> {
                     }
                     hit
                 };
-                // Any failure to place is unplaced; never a cancel, as above.
-                self.placer()
+                // Any failure to place is unplaced. One of the source's own
+                // is named too, as nothing can be said of where the slice
+                // sits (#2575).
+                match self
+                    .placer()
                     .slice_placement_with_absent(&var.name, y, x, absent)
-                    .map_or(true, |p| {
-                        matches!(p.geometry, GridGeometry::Unsupported { .. })
-                    })
+                {
+                    Ok(p) => matches!(p.geometry, GridGeometry::Unsupported { .. }),
+                    Err(e) => {
+                        if e.is_source_failure() {
+                            placement_unread.set(Some(e.to_string()));
+                        }
+                        true
+                    }
+                }
             })
         };
         if self.may_skip(var, y, x) {
@@ -3209,6 +3254,9 @@ impl<'s> PlacementNotes<'s> {
         } else {
             Vec::new()
         };
+        if let Some(why) = placement_unread.take() {
+            not_read.add(None, &why);
+        }
         let (by_name, told) = placed_by_name(self.source, var, &refused, &|a| self.pair(a));
         let not_placed: Vec<String> = refused
             .iter()
@@ -3233,6 +3281,57 @@ impl<'s> PlacementNotes<'s> {
             by_name,
             (!not_placed.is_empty()).then(|| not_placed.join("; ")),
         )
+    }
+}
+
+/// What [`VariableInfo::notes_not_read`] says of one variable (#2575): each
+/// coordinate a note reads that the source failed to give, once, in the
+/// order met, with the failure's words. `None` for the slice's placement,
+/// which names no one coordinate.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+#[derive(Default)]
+pub(crate) struct NotesNotRead(Vec<(Option<String>, String)>);
+
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+impl NotesNotRead {
+    /// `name` was not read, because of `why`. The first failure of a name
+    /// is the one kept. The placement's is not kept when a coordinate
+    /// already failed in the same words: placing the slice read that
+    /// coordinate again, and the clause would say it twice.
+    pub(crate) fn add(&mut self, name: Option<&str>, why: &str) {
+        let told = self
+            .0
+            .iter()
+            .any(|(n, w)| n.as_deref() == name || (name.is_none() && w == why));
+        if !told {
+            self.0.push((name.map(str::to_owned), why.to_owned()));
+        }
+    }
+
+    /// Every failure of `other`, as [`Self::add`] takes them.
+    fn extend(&mut self, other: Self) {
+        for (name, why) in other.0 {
+            self.add(name.as_deref(), &why);
+        }
+    }
+
+    /// The note, or `None` when every read was given.
+    fn note(self) -> Option<String> {
+        let clauses: Vec<String> = self
+            .0
+            .into_iter()
+            .map(|(name, why)| match name {
+                Some(name) => format!(
+                    "{} was not read, so a note about it may be missing: {why}",
+                    fieldglass_core::quoted(&name)
+                ),
+                None => format!(
+                    "the field's placement was not worked out, so a note about it may be \
+                     missing: {why}"
+                ),
+            })
+            .collect();
+        (!clauses.is_empty()).then(|| clauses.join("; "))
     }
 }
 
@@ -4957,7 +5056,10 @@ impl Session {
     /// Empty for a message container — see [`Self::addressing`].
     ///
     /// Never canceled: it returns no error, so a cancel flag in force is not
-    /// read, and the listing is always whole (#2337).
+    /// read, and the listing is always whole (#2337). A coordinate a note
+    /// reads that the source fails to give, such as a Zarr chunk not fetched
+    /// yet, is named in [`VariableInfo::notes_not_read`] rather than failing
+    /// the listing (#2575).
     pub fn variables(&self) -> Vec<VariableInfo> {
         match &self.reader {
             #[cfg(feature = "grib1")]
@@ -4969,12 +5071,18 @@ impl Session {
             #[cfg(feature = "zarr")]
             Reader::Arrays(a) => {
                 let mut asked = HashMap::new();
-                listing(a.source.as_ref(), Some(&a.format), &mut |v, y, x| {
-                    a.coordinates_not_written(v, [y, x], &mut asked)
-                })
+                listing(
+                    a.source.as_ref(),
+                    Some(&a.format),
+                    &mut |v, y, x, not_read| {
+                        a.coordinates_not_written(v, [y, x], &mut asked, not_read)
+                    },
+                )
             }
             #[cfg(all(any(feature = "netcdf", feature = "geotiff"), not(feature = "zarr")))]
-            Reader::Arrays(a) => listing(a.source.as_ref(), Some(&a.format), &mut |_, _, _| None),
+            Reader::Arrays(a) => {
+                listing(a.source.as_ref(), Some(&a.format), &mut |_, _, _, _| None)
+            }
             #[cfg(feature = "bufr")]
             Reader::Bufr(_) => Vec::new(),
         }
@@ -5209,7 +5317,11 @@ impl Session {
     /// coordinates (#2324). A failure of the source reading a GRIB1 message's data section header or
     /// PDS extension, as [`Session::message`] reads them, is that failure
     /// (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
-    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error. So is any
+    /// other failure of the source reading the coordinates a variable is
+    /// held at, or those a §3.101 grid is placed from (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for
+    /// an I/O error.
     #[cfg_attr(
         not(any(
             feature = "grib1",

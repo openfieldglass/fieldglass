@@ -2575,8 +2575,10 @@ against `ncdump`. What no test judges is how the editor shows it.
 `axis_values.rs` hold `AxisValues.coordinatesWithGaps` against
 netCDF4-python's reading, the conformance case
 `unlimited_gaps/axis_values/time` holds both hosts to it, and
-`gapped-time.test.ts` reads the stepper's labels in the real panel. What no
-test judges is how the labels look.
+`gapped-time.test.ts` reads the stepper's labels in the real panel, and
+since #2559 the breadcrumb, the line plot and a cross-section's rail.
+`export-names.test.ts` reads the export names. What no test judges is how
+the labels look.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
 
@@ -2584,6 +2586,16 @@ test judges is how the labels look.
       and step `time` from 1 to 5: it reads `2000-01-01`, `2000-01-01
       06:00`, then `–` three times, beside the position (3 of 5). Failure
       looks like positions alone, or a date at the last three records.
+- [ ] **The breadcrumb and export names follow (#2559).** At time 2 the
+      breadcrumb ends `time 2000-01-01 06:00`, and Export PNG and Export
+      CSV suggest a name ending `_time-2000-01-01-0600`. At time 3 the
+      breadcrumb ends `time (3 of 5)` and the names end `_time-index-2`.
+      Failure looks like a position at time 2, or a dash in a name.
+- [ ] **A line plot along time is labeled with dates (#2559).** Tick Line
+      plot, click a cell of `b` and pick `time` for its axis: five points,
+      with `2000-01-01` under the first, `2000-01-01 06:00` under the
+      second when the plot is wide enough for both, and no label under the
+      rest. Failure looks like the axis labeled 0 to 4.
 
 ---
 
@@ -2730,6 +2742,14 @@ findings. What no test judges is how the editor shows the values.
   Zarr store's axes and window refusal, and of attaching a grid to a
   session whose own file holds its coordinates, and opens a Zarr store whose
   coordinate chunk was never fetched.
+
+- **#2575, the variable list naming a coordinate it could not read.** No
+  sample in this plan fails a read on cue, and the extension opens a Zarr
+  store with every chunk in hand. `crates/fieldglass/tests/listing_names_a_failed_read.rs`
+  fails every read of listing a classic and a NetCDF-4 file and every get
+  of listing a Zarr store, in turn, and lists a store before and after its
+  coordinate chunks are fetched. `crates/fieldglass-wasm/tests/node/zarr.mjs`
+  checks the browser module hands `notesNotRead` on.
 
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
   sample in this plan fails a read on cue.

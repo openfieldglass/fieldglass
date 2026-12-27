@@ -160,8 +160,18 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
   );
   // Before the fetch no chunk is known to be unwritten, so none is named.
   same(`${store}: no unwritten chunk named before the fetch`, t2m.coordinatesNotWritten, null);
+  // But the list says which coordinates its notes were not read from, and
+  // the keys not fetched, rather than look whole (#2575).
+  for (const key of coordinates.filter((c) => c.array !== 'time').map((c) => c.key)) {
+    check(`${store}: the list names ${key} as not fetched`, t2m.notesNotRead?.includes(`"${key}"`) === true);
+  }
   handle.free();
   handle = wasm.openStore(objects);
+  same(
+    `${store}: once fetched, the list names no read`,
+    handle.variables().find((v) => v.name === 't2m').notesNotRead,
+    null,
+  );
   // After it, the list names each 404 beside the variable (#1305).
   same(
     `${store}: the list names the coordinate chunks never written`,

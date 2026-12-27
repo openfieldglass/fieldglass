@@ -26,7 +26,7 @@ import { nativeNotLoaded, reportProblem } from "./problems";
 
 export { nativeBinaryName } from "./native-path";
 
-import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridAttachment, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
+import type { Addressing, AxisValues, ColorRange, ComponentFrame, CoordinatesWithGaps, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridAttachment, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
 
 export type {
   Addressing,
@@ -475,6 +475,10 @@ export interface LineResult {
   /** Whether the axis is vertical, and which way its values increase (CF
    *  §4.3), when there are coordinates; `null` otherwise (#1043). */
   coordinateVertical: Vertical | null;
+  /** The axis's coordinates when it has some of them and gaps where the rest
+   *  are missing, as `AxisValues.coordinatesWithGaps` gives them; `null`
+   *  otherwise (#2559). At most one of `coordinates` and this is set. */
+  coordinatesWithGaps: CoordinatesWithGaps | null;
 }
 
 /** Element-wise combine operation on two aligned fields (#239). `aMinusB` is

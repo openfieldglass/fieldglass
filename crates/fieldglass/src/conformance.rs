@@ -1105,6 +1105,14 @@ pub fn cases() -> Vec<Case> {
         op: Op::AxisValues,
         args: axis(0, 0),
     });
+    // A line along it (#2559), the one line here with `coordinatesWithGaps`:
+    // `b`, written for all 5 records.
+    out.push(Case {
+        id: "unlimited_gaps/decode_line/time".to_string(),
+        fixture: format!("{NC}netcdf4_unlimited_longer_variable.nc"),
+        op: Op::DecodeLine,
+        args: line(1, 0, Selection::new().with_index("y", 0).with_index("x", 0)),
+    });
 
     // A pressure coordinate stated in `Pa` (#2440), the one axis here that
     // `Vertical.pascals` is true of: read on its own, and along a line, the
@@ -3967,6 +3975,7 @@ fn line_value(line: &Line) -> Value {
         "coordinateNotDated": line.coordinate_not_dated,
         "coordinateCalendarNotDated": line.coordinate_calendar_not_dated,
         "coordinateDates": line.coordinate_dates,
+        "coordinatesWithGaps": value_of(&line.coordinates_with_gaps),
         "stats": value_of(&line.stats),
         "points": points,
     })
