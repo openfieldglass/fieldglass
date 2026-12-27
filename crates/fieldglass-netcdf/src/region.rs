@@ -379,7 +379,7 @@ mod tests {
                 let cold = NetcdfReader::from_bytes(bytes.to_vec()).expect("opens");
                 let probe = hdf5(&cold);
                 let source = Recording::new(bytes);
-                read_dataset_region(&source, addr, probe, region)
+                read_dataset_region(&source, addr, probe, "v", region)
                     .unwrap_or_else(|e| panic!("{name} {region:?}: {e}"));
                 let overlapped: u64 = region
                     .iter()
@@ -438,7 +438,7 @@ mod tests {
                 let elem = u64::from(described.datatype.size);
                 for region in regions(&shape) {
                     let source = Recording::new(bytes);
-                    if read_dataset_region(&source, addr, probe, &region).is_err() {
+                    if read_dataset_region(&source, addr, probe, "v", &region).is_err() {
                         break; // text
                     }
                     let batches = source.prefetches();
@@ -472,18 +472,19 @@ mod tests {
         let addr = dataset(bytes, probe, "t2m");
         let cold = |region: &[Range<u64>]| {
             let fresh = NetcdfReader::from_bytes(bytes.to_vec()).expect("opens");
-            read_dataset_region(bytes, addr, hdf5(&fresh), region).expect("reads")
+            read_dataset_region(bytes, addr, hdf5(&fresh), "v", region).expect("reads")
         };
 
         let first = Recording::new(bytes);
-        let row0 = read_dataset_region(&first, addr, probe, &[7..8, 0..1, 0..1440]).expect("row 0");
+        let row0 =
+            read_dataset_region(&first, addr, probe, "v", &[7..8, 0..1, 0..1440]).expect("row 0");
         assert_eq!(first.prefetches()[0].len(), 1, "row 0 is in one chunk");
         assert_eq!(row0, cold(&[7..8, 0..1, 0..1440]));
 
         // Row 300 lies in the same chunk: nothing left to fetch.
         let second = Recording::new(bytes);
-        let row300 =
-            read_dataset_region(&second, addr, probe, &[7..8, 300..301, 0..1440]).expect("row 300");
+        let row300 = read_dataset_region(&second, addr, probe, "v", &[7..8, 300..301, 0..1440])
+            .expect("row 300");
         assert!(
             second.prefetches().iter().all(Vec::is_empty),
             "{:?}",
@@ -494,8 +495,8 @@ mod tests {
 
         // The other stored step is its own chunk, read once.
         let third = Recording::new(bytes);
-        let other =
-            read_dataset_region(&third, addr, probe, &[119..120, 5..6, 0..10]).expect("step 119");
+        let other = read_dataset_region(&third, addr, probe, "v", &[119..120, 5..6, 0..10])
+            .expect("step 119");
         assert_eq!(third.prefetches()[0].len(), 1);
         assert_eq!(other, cold(&[119..120, 5..6, 0..10]));
 
@@ -505,9 +506,9 @@ mod tests {
         let reader = NetcdfReader::from_bytes(small.to_vec()).expect("opens");
         let probe = hdf5(&reader);
         let addr = dataset(small, probe, "compressed");
-        read_dataset_region(small, addr, probe, &[0..1, 0..8]).expect("row 0");
+        read_dataset_region(small, addr, probe, "v", &[0..1, 0..8]).expect("row 0");
         let again = Recording::new(small);
-        read_dataset_region(&again, addr, probe, &[1..2, 0..8]).expect("row 1");
+        read_dataset_region(&again, addr, probe, "v", &[1..2, 0..8]).expect("row 1");
         assert_eq!(
             again.prefetches()[0].len(),
             2,

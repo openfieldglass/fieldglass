@@ -190,8 +190,8 @@ impl<S: ByteSource> NetcdfReader<S> {
             }
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
-                let addr = hdf5_dataset_address(&file, probe, var_index)?;
-                hdf5::values::read_dataset_values(&file, addr, probe)
+                let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
+                hdf5::values::read_dataset_values(&file, dataset.address, probe, dataset.name())
             }
         }
     }
@@ -231,8 +231,14 @@ impl<S: ByteSource> NetcdfReader<S> {
             }
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
-                let addr = hdf5_dataset_address(&file, probe, var_index)?;
-                hdf5::values::read_dataset_region(&file, addr, probe, region)
+                let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
+                hdf5::values::read_dataset_region(
+                    &file,
+                    dataset.address,
+                    probe,
+                    dataset.name(),
+                    region,
+                )
             }
         }
     }
@@ -257,8 +263,15 @@ impl<S: ByteSource> NetcdfReader<S> {
             NetcdfBacking::Classic(_) => self.decode_region_raw(var_index, region),
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
-                let addr = hdf5_dataset_address(&file, probe, var_index)?;
-                hdf5::values::read_dataset_region_listed(&file, addr, probe, listed, region)
+                let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
+                hdf5::values::read_dataset_region_listed(
+                    &file,
+                    dataset.address,
+                    probe,
+                    dataset.name(),
+                    listed,
+                    region,
+                )
             }
         }
     }
@@ -500,8 +513,14 @@ impl<S: ByteSource> NetcdfReader<S> {
             },
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
-                let addr = hdf5_dataset_address(&file, probe, var_index)?;
-                let ranges = hdf5::values::dataset_plan(&file, addr, probe, region)?;
+                let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
+                let ranges = hdf5::values::dataset_plan(
+                    &file,
+                    dataset.address,
+                    probe,
+                    dataset.name(),
+                    region,
+                )?;
                 // The read fetches through the superblock-relative view, so
                 // its ranges are moved by the base address to be the file's.
                 ranges
@@ -769,33 +788,63 @@ impl<S: ByteSource> NetcdfReader<S> {
     }
 }
 
-/// Resolve the object-header address of the `var_index`-th HDF5 dataset, in the
-/// whole-file depth-first order (groups excluded, committed datatypes excluded).
-/// This is the identical order [`hdf5::dimensions::resolve`] walks, so a
-/// variable's `decode_index` from the resolved metadata indexes here directly —
-/// including variables in nested groups (#219).
-///
-/// An object whose header could not be read holds a slot too, as it may be a
-/// dataset, and is refused with its header's error (#2403).
+/// The `var_index`-th HDF5 dataset, in the whole-file depth-first order
+/// (groups excluded, committed datatypes excluded). This is the identical order
+/// [`hdf5::dimensions::resolve`] walks, so a variable's `decode_index` from the
+/// resolved metadata indexes here directly — including variables in nested
+/// groups (#219).
+struct Hdf5Dataset {
+    /// The listing the dataset is in, held for its name.
+    children: std::sync::Arc<hdf5::group::Children>,
+    var_index: usize,
+    /// Its object-header address.
+    address: u64,
+}
+
+impl Hdf5Dataset {
+    /// An object whose header could not be read holds a slot too, as it may
+    /// be a dataset, and is refused with its header's error (#2403).
+    fn find<S: ByteSource + ?Sized>(
+        file: &S,
+        probe: &hdf5::Hdf5Probe,
+        var_index: usize,
+    ) -> Result<Self, FieldglassError> {
+        let children = hdf5::group::all_children(file, probe)?;
+        // The bound is the dataset count rather than the child count, because
+        // that is the list `var_index` addresses; walking the filter again is
+        // cheaper than the traversal that produced it.
+        let Some(c) = children.dataset_slot(var_index) else {
+            return Err(FieldglassError::out_of_range(
+                var_index,
+                children.dataset_slots().count(),
+            ));
+        };
+        let address = c.object_header_address;
+        if let Some(unreadable) = children.unreadable(address) {
+            return Err(unreadable.error());
+        }
+        Ok(Self {
+            children,
+            var_index,
+            address,
+        })
+    }
+
+    /// The name the listing gives the variable.
+    fn name(&self) -> &str {
+        self.children
+            .dataset_slot(self.var_index)
+            .map_or("", |c| c.name.as_str())
+    }
+}
+
+/// The object-header address of [`Hdf5Dataset::find`].
 fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     file: &S,
     probe: &hdf5::Hdf5Probe,
     var_index: usize,
 ) -> Result<u64, FieldglassError> {
-    let children = hdf5::group::all_children(file, probe)?;
-    // The bound is the dataset count rather than the child count, because that
-    // is the list `var_index` addresses; walking the filter again is cheaper
-    // than the traversal that produced it.
-    match children.dataset_slot(var_index) {
-        Some(c) => match children.unreadable(c.object_header_address) {
-            Some(unreadable) => Err(unreadable.error()),
-            None => Ok(c.object_header_address),
-        },
-        None => Err(FieldglassError::out_of_range(
-            var_index,
-            children.dataset_slots().count(),
-        )),
-    }
+    Hdf5Dataset::find(file, probe, var_index).map(|d| d.address)
 }
 
 #[cfg(test)]

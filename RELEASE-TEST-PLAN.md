@@ -3992,6 +3992,13 @@ findings. What no test judges is how the editor shows the values.
   and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
   the whole decode and the fetch plans, assert each location and message.
 
+- **#2458, a NetCDF-4 variable past the end of the file is worded as a
+  classic one is.** No manual check: no committed file has data past its
+  end, and only the refusal's words change.
+  `crates/fieldglass/tests/hdf5_data_past_the_end.rs` cuts or patches h5py
+  files and asserts each message through `Session`, the whole and region
+  decodes and the fetch plans.
+
 - **#2447, a classic NetCDF variable whose `begin` lies inside the header is
   refused at that field.** No committed file has such a `begin`, and the
   files that show it are built in the tests.

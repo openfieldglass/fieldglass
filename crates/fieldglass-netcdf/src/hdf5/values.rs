@@ -34,7 +34,9 @@ use super::source::{
     read_in_file, within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
-use crate::classic::{MaskSource, Masked, NcType};
+use crate::classic::{
+    MaskSource, Masked, NcType, SHAPE_PAST_ANY_FILE, run_past_the_file, variable_fault,
+};
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -48,6 +50,99 @@ const MSG_DATATYPE: u16 = 0x0003;
 const MSG_FILL_VALUE: u16 = 0x0005;
 const MSG_DATA_LAYOUT: u16 = 0x0008;
 const MSG_FILTER_PIPELINE: u16 = 0x000B;
+
+/// The data layout's address, as a fault names it.
+const LAYOUT_ADDRESS: &str = "its data layout's address";
+
+/// How a read refuses data that runs past the end of the file, in the words a
+/// classic variable's is refused with (#2458). The place is the variable
+/// alone: the reader knows no byte for an HDF5 field.
+#[derive(Clone, Copy)]
+struct PastEnd<'a> {
+    /// The dataset, by the name the listing gives it.
+    name: &'a str,
+    /// The superblock's base address, which the file's addresses count from.
+    base: u64,
+    /// The file's size from the base address on.
+    size: u64,
+}
+
+impl<'a> PastEnd<'a> {
+    fn new<S: ByteSource + ?Sized>(source: &S, probe: &Hdf5Probe, name: &'a str) -> Self {
+        Self {
+            name,
+            base: probe.base_address(),
+            size: source.size(),
+        }
+    }
+
+    /// `data` from `address`, which `field` states, is not all in the file.
+    /// Both numbers are the file's own, so in `u128`: past a base address
+    /// they can pass `u64`.
+    fn data(&self, data: &str, address: u64, field: &str) -> FieldglassError {
+        let base = u128::from(self.base);
+        let words = run_past_the_file(
+            data,
+            base + u128::from(address),
+            field,
+            base + u128::from(self.size),
+        );
+        variable_fault(self.name, &words, None)
+    }
+
+    /// The dataset's `len` bytes from its data layout's `address`, `None`
+    /// when they are more than a `u64` counts.
+    fn whole(&self, len: Option<u64>, address: u64) -> FieldglassError {
+        match len {
+            Some(len) => self.data(
+                &format!("its {} of data", counted(len, "byte")),
+                address,
+                LAYOUT_ADDRESS,
+            ),
+            None => variable_fault(self.name, SHAPE_PAST_ANY_FILE, None),
+        }
+    }
+
+    /// The `len` bytes of an implicit index's chunks together, from its data
+    /// layout's `address`, `None` when they are more than a `u64` counts.
+    fn all_chunks(&self, len: Option<u64>, address: u64) -> FieldglassError {
+        match len {
+            Some(len) => self.data(
+                &format!("the {} of its chunks", counted(len, "byte")),
+                address,
+                LAYOUT_ADDRESS,
+            ),
+            None => variable_fault(self.name, SHAPE_PAST_ANY_FILE, None),
+        }
+    }
+
+    /// The stored chunk of `len` bytes at `address`, which the layout or
+    /// index `index` places. The field named is the one the specification
+    /// keeps a chunk's address in, for each kind of index.
+    fn chunk(&self, index: &ChunkIndex, address: u64, len: u64) -> FieldglassError {
+        let field = match index {
+            // The one chunk is the dataset's data, at the layout's address.
+            ChunkIndex::SingleChunk(_) => return self.whole(Some(len), address),
+            ChunkIndex::Implicit(_) => "from its data layout's address",
+            ChunkIndex::BTreeV1(_) => "its v1 B-tree child pointer",
+            ChunkIndex::FixedArray(_) => "its Fixed Array element",
+            ChunkIndex::ExtensibleArray(_) => "its Extensible Array element",
+            ChunkIndex::V2Btree(_) => "its v2 B-tree record",
+        };
+        self.data(
+            &format!("the {} of its chunk", counted(len, "byte")),
+            address,
+            field,
+        )
+    }
+}
+
+/// The bytes a dataset of `shape` holds, `None` past `u64`.
+fn whole_bytes(shape: &[u64], elem: usize) -> Option<u64> {
+    shape
+        .iter()
+        .try_fold(elem as u64, |acc, &d| acc.checked_mul(d))
+}
 
 /// B-tree v1 chunk-node signature.
 const SIG_BTREE_V1: &[u8; 4] = b"TREE";
@@ -73,8 +168,9 @@ pub(crate) fn read_dataset_values<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
-    read_dataset(source, object_header_address, probe, None)
+    read_dataset(source, object_header_address, probe, name, None)
 }
 
 /// Decode `region` of the dataset at `object_header_address`: one half-open
@@ -97,9 +193,10 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
-    read_dataset(source, object_header_address, probe, Some(region))
+    read_dataset(source, object_header_address, probe, name, Some(region))
 }
 
 /// [`read_dataset_region`] over the shape the listing gives the variable,
@@ -124,13 +221,21 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     listed: impl FnOnce() -> Vec<u64>,
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let prepared = prepare(source, object_header_address, probe)?;
     let own = prepared.dataspace.dims.as_slice();
     if own.len() != region.len() || region.iter().zip(own).all(|(r, &n)| r.end <= n) {
-        return read_prepared(source, object_header_address, probe, prepared, Some(region));
+        return read_prepared(
+            source,
+            object_header_address,
+            probe,
+            name,
+            prepared,
+            Some(region),
+        );
     }
     let total = crate::region::element_count(&listed(), region)?;
     let elem = element_width(&prepared.datatype)?;
@@ -160,7 +265,14 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
         .collect();
     let mut out = vec![fill; total];
     if inner.iter().all(|r| r.start < r.end) {
-        let values = read_prepared(source, object_header_address, probe, prepared, Some(&inner))?;
+        let values = read_prepared(
+            source,
+            object_header_address,
+            probe,
+            name,
+            prepared,
+            Some(&inner),
+        )?;
         let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
         let at: Vec<Range<u64>> = inner.iter().map(|r| 0..r.end - r.start).collect();
         let mut values = values.into_iter();
@@ -519,8 +631,10 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<ByteRange>, FieldglassError> {
+    let past_end = PastEnd::new(source, probe, name);
     let prepared = prepare(source, object_header_address, probe)?;
     // The read lists the dataset's attributes for its fill values before it
     // fetches, and refuses where they are damaged; so is the plan.
@@ -539,15 +653,22 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
         }
         DataLayout::Contiguous { address, .. } => match address {
             Some(addr) => {
-                check_contiguous_end(source, *addr, shape, region, elem)?;
+                check_contiguous_end(past_end, *addr, shape, region, elem)?;
                 contiguous_runs(*addr, shape, region, elem)
             }
             None => Ok(Vec::new()),
         },
         DataLayout::Chunked(chunked) => {
             check_chunked(chunked, shape, elem)?;
-            let Some(read) =
-                chunk_records(source, chunked, shape, elem, &prepared.pipeline, probe)?
+            let Some(read) = chunk_records(
+                source,
+                chunked,
+                shape,
+                elem,
+                &prepared.pipeline,
+                probe,
+                past_end,
+            )?
             else {
                 return Ok(Vec::new());
             };
@@ -555,7 +676,14 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
             let groups: Vec<&[&ChunkRecord]> = chunks
                 .chunk_by(|a, b| read.storage(a) == read.storage(b))
                 .collect();
-            check_groups(source, &read, &groups, &prepared.pipeline)?;
+            check_groups(
+                source,
+                &read,
+                &groups,
+                &prepared.pipeline,
+                &chunked.index,
+                past_end,
+            )?;
             Ok(groups.iter().map(|g| stored_range(g)).collect())
         }
     }
@@ -566,10 +694,11 @@ fn read_dataset<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let prepared = prepare(source, object_header_address, probe)?;
-    read_prepared(source, object_header_address, probe, prepared, region)
+    read_prepared(source, object_header_address, probe, name, prepared, region)
 }
 
 /// [`read_dataset`], from the messages [`prepare`] decoded.
@@ -577,6 +706,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     prepared: Prepared,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
@@ -613,6 +743,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
         &pipeline,
         fill_default.as_deref(),
         probe,
+        PastEnd::new(source, probe, name),
     )?;
 
     decode_raw(&datatype, &raw, elem, total, &fills)
@@ -772,6 +903,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
     pipeline: &FilterPipeline,
     fill_default: Option<&[u8]>,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<u8>, FieldglassError> {
     let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
     let span = byte_span(&lens, elem)?;
@@ -799,7 +931,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
             // otherwise allocate hundreds of megabytes before its first read
             // found the data missing.
             if let Some(addr) = address {
-                check_contiguous_end(source, *addr, shape, region, elem)?;
+                check_contiguous_end(past_end, *addr, shape, region, elem)?;
             }
             let mut raw = fill_buffer(span, elem, fill_default);
             if let Some(addr) = address {
@@ -814,11 +946,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
                     // Each run is part of the region, whose bytes fit `raw`.
                     let len = range.len as usize;
                     let data = read_in_file(source, range.start, len, || {
-                        FieldglassError::Parse(format!(
-                            "contiguous data [{}, +{len}) exceeds file size {}",
-                            range.start,
-                            source.size()
-                        ))
+                        past_end.whole(whole_bytes(shape, elem), *addr)
                     })?;
                     let Some(to) = raw.get_mut(at..at + len) else {
                         return Err(FieldglassError::Parse(
@@ -841,6 +969,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
             pipeline,
             fill_default,
             probe,
+            past_end,
         ),
     }
 }
@@ -930,8 +1059,8 @@ fn check_compact(data: &[u8], shape: &[u64], elem: usize) -> Result<usize, Field
 /// bounded only by the field cap, so a few-KB file declaring a large dataset
 /// would otherwise allocate hundreds of megabytes before its first read found
 /// the data missing.
-fn check_contiguous_end<S: ByteSource + ?Sized>(
-    source: &S,
+fn check_contiguous_end(
+    past_end: PastEnd<'_>,
     addr: u64,
     shape: &[u64],
     region: &[Range<u64>],
@@ -940,13 +1069,9 @@ fn check_contiguous_end<S: ByteSource + ?Sized>(
     // An empty region ends at element 0, so at `addr`, and reads nothing.
     let end = crate::region::end(shape, region)
         .and_then(|n| n.checked_mul(elem as u64))
-        .and_then(|n| addr.checked_add(n))
-        .ok_or_else(|| FieldglassError::Parse("contiguous data offset overflows u64".into()))?;
-    if end > source.size() {
-        return Err(FieldglassError::Parse(format!(
-            "contiguous data ends at {end}, past the file size {}",
-            source.size()
-        )));
+        .and_then(|n| addr.checked_add(n));
+    if end.is_none_or(|end| end > past_end.size) {
+        return Err(past_end.whole(whole_bytes(shape, elem), addr));
     }
     Ok(())
 }
@@ -1046,6 +1171,7 @@ fn chunk_records<S: ByteSource + ?Sized>(
     elem: usize,
     pipeline: &FilterPipeline,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Option<ChunkRead>, FieldglassError> {
     let osize = probe.offset_size;
     let rank = shape.len();
@@ -1081,7 +1207,8 @@ fn chunk_records<S: ByteSource + ?Sized>(
             // In the file first, so a size past the end of a buffer is
             // corrupt rather than too large (#1017).
             if let Some(stored) = single.filtered_size {
-                within_file(source, single.address, stored, "filtered chunk")?;
+                within_file(source, single.address, stored, "filtered chunk")
+                    .map_err(|_| past_end.whole(Some(stored), single.address))?;
                 super::filter::check_stored_chunk_size(
                     pipeline,
                     single.filter_mask,
@@ -1116,6 +1243,7 @@ fn chunk_records<S: ByteSource + ?Sized>(
                 shape,
                 &chunked.chunk_dims,
                 chunk_bytes,
+                past_end,
             )?)
         }
         ChunkIndex::FixedArray(Some(addr)) => {
@@ -1214,6 +1342,8 @@ fn check_groups<S: ByteSource + ?Sized>(
     read: &ChunkRead,
     groups: &[&[&ChunkRecord]],
     pipeline: &FilterPipeline,
+    index: &ChunkIndex,
+    past_end: PastEnd<'_>,
 ) -> Result<(), FieldglassError> {
     let pipeline_bits = read.pipeline_bits;
     let chunk_bytes = read.chunk_bytes;
@@ -1264,7 +1394,8 @@ fn check_groups<S: ByteSource + ?Sized>(
         let mask = g[0].filter_mask & pipeline_bits;
         if filtered && mask != pipeline_bits {
             let stored = u64::from(g[0].size);
-            within_file(source, g[0].address, stored, "filtered chunk")?;
+            within_file(source, g[0].address, stored, "filtered chunk")
+                .map_err(|_| past_end.chunk(index, g[0].address, stored))?;
             super::filter::check_stored_chunk_size(pipeline, mask, chunk_bytes, stored)?;
         } else if u64::from(g[0].size) != chunk_bytes as u64 {
             return Err(FieldglassError::Parse(format!(
@@ -1275,7 +1406,9 @@ fn check_groups<S: ByteSource + ?Sized>(
             // Read at its stored size too, so one past the end of the file is
             // refused before the batch is fetched, by the read and the plan
             // alike (#2059).
-            within_file(source, g[0].address, u64::from(g[0].size), "chunk")?;
+            let stored = u64::from(g[0].size);
+            within_file(source, g[0].address, stored, "chunk")
+                .map_err(|_| past_end.chunk(index, g[0].address, stored))?;
         }
     }
     Ok(())
@@ -1296,6 +1429,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     pipeline: &FilterPipeline,
     fill_default: Option<&[u8]>,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<u8>, FieldglassError> {
     check_chunked(chunked, shape, elem)?;
     let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
@@ -1303,7 +1437,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     let mut raw = fill_buffer(span, elem, fill_default);
 
     // An unallocated index leaves the buffer as all fill.
-    let Some(read) = chunk_records(source, chunked, shape, elem, pipeline, probe)? else {
+    let Some(read) = chunk_records(source, chunked, shape, elem, pipeline, probe, past_end)? else {
         return Ok(raw);
     };
     let ChunkRead {
@@ -1315,7 +1449,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     let groups: Vec<&[&ChunkRecord]> = chunks
         .chunk_by(|a, b| read.storage(a) == read.storage(b))
         .collect();
-    check_groups(source, &read, &groups, pipeline)?;
+    check_groups(source, &read, &groups, pipeline, &chunked.index, past_end)?;
     let chunk_shape = &read.chunk_shape;
     let filtered = !pipeline.filters.is_empty();
     // A filtered chunk the file's memo still holds decompressed is not read
@@ -1559,6 +1693,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
     shape: &[u64],
     chunk_dims: &[u32],
     chunk_bytes: usize,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<ChunkRecord>, FieldglassError> {
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Every cell is an
     // allocated chunk, so every chunk lies in the file. A grid past the cap
@@ -1566,13 +1701,18 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
     // (#1017, #2508). Inside the cap the chunks are checked one by one as they
     // are read, so a region clear of a cut chunk still reads.
     let (grid, stated) = chunk_grid(shape, chunk_dims);
+    // Every chunk's bytes; `None` past `u64`, where `stated` saturates too.
+    let all = stated
+        .checked_mul(chunk_bytes as u64)
+        .filter(|_| stated < u64::MAX);
     if stated > MAX_BTREE_NODES as u64 {
         within_file(
             source,
             base,
-            stated.saturating_mul(chunk_bytes as u64),
+            all.unwrap_or(u64::MAX),
             "implicit chunk index's chunks",
-        )?;
+        )
+        .map_err(|_| past_end.all_chunks(all, base))?;
     }
     let grid_count = grid_within_limit(stated, "chunks in one HDF5 implicit chunk index")? as u64;
 
@@ -1585,7 +1725,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
         let address = i
             .checked_mul(chunk_bytes)
             .and_then(|off| base.checked_add(off))
-            .ok_or_else(|| FieldglassError::Parse("implicit chunk address overflows u64".into()))?;
+            .ok_or_else(|| past_end.all_chunks(all, base))?;
         out.push(ChunkRecord {
             address,
             size,
@@ -2649,7 +2789,7 @@ mod tests {
     /// The kind of error `result` is: `"decode"` for damage, `"unsupported"`
     /// for a valid structure this build does not read.
     fn kind<T: std::fmt::Debug>(result: Result<T, FieldglassError>) -> &'static str {
-        match result.unwrap_err() {
+        match result.unwrap_err().kind() {
             FieldglassError::Parse(_) => "decode",
             FieldglassError::UnsupportedSection(_) => "unsupported",
             other => panic!("{other:?}"),
@@ -3074,6 +3214,102 @@ mod tests {
         );
     }
 
+    /// Each kind of chunk index names the field that holds a chunk's
+    /// address. A version-2 B-tree cut before its chunks end loses its nodes
+    /// first in the files the tests have, so it is pinned here (#2458).
+    #[test]
+    fn each_chunk_index_names_the_field_holding_the_address() {
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        for (index, field) in [
+            (ChunkIndex::BTreeV1(None), "its v1 B-tree child pointer"),
+            (ChunkIndex::FixedArray(None), "its Fixed Array element"),
+            (
+                ChunkIndex::ExtensibleArray(None),
+                "its Extensible Array element",
+            ),
+            (ChunkIndex::V2Btree(None), "its v2 B-tree record"),
+        ] {
+            assert_eq!(
+                past_end.chunk(&index, 100, 16).to_string(),
+                format!(
+                    "parse error: variable \"v\": the 16 bytes of its chunk at offset 100 \
+                     ({field}) run past the end of the 64-byte file (at variable \"v\")"
+                )
+            );
+        }
+    }
+
+    /// The implicit index's faults that no file in the tests reaches: a grid
+    /// past the cap, an address whose chunks end past `u64`, and chunks of
+    /// more bytes than `u64` counts (#2458).
+    #[test]
+    fn an_implicit_index_past_the_file_is_worded_as_a_variable_is() {
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        let small = [0u8; 64];
+        let said = |r: Result<Vec<ChunkRecord>, FieldglassError>| {
+            r.map(|c| c.len()).expect_err("past the file").to_string()
+        };
+        let words =
+            |detail: &str| format!("parse error: variable \"v\": {detail} (at variable \"v\")");
+        let data = |bytes: &str, at: u64| {
+            words(&format!(
+                "the {bytes} of its chunks at offset {at} (its data layout's address) run past the \
+                 end of the 64-byte file"
+            ))
+        };
+        let big = MAX_BTREE_NODES as u64 + 1;
+        assert_eq!(
+            said(collect_implicit_chunks(
+                &small[..],
+                0,
+                &[big],
+                &[1],
+                1,
+                past_end
+            )),
+            data(&format!("{big} bytes"), 0)
+        );
+        let near = u64::MAX - 1;
+        assert_eq!(
+            said(collect_implicit_chunks(
+                &small[..],
+                near,
+                &[8],
+                &[1],
+                4,
+                past_end
+            )),
+            data("32 bytes", near)
+        );
+        let shape = words("its shape gives more bytes than any file can hold");
+        // The last has a chunk count past `u64`, at one byte a chunk.
+        for (dims, bytes) in [
+            ([1u64 << 62, 1], 8),
+            ([1 << 40, 1 << 40], 8),
+            ([1 << 40, 1 << 40], 1),
+        ] {
+            assert_eq!(
+                said(collect_implicit_chunks(
+                    &small[..],
+                    0,
+                    &dims,
+                    &[1, 1],
+                    bytes,
+                    past_end
+                )),
+                shape
+            );
+        }
+    }
+
     /// An implicit index allocates every chunk, so a grid whose chunks run
     /// past the end of the file is damage; one that fits, over a source that
     /// declares the room, is the limit (#2508).
@@ -3081,10 +3317,15 @@ mod tests {
     fn an_implicit_index_past_the_file_is_damage_before_the_cap() {
         let big = MAX_BTREE_NODES as u64 + 1;
         let small = [0u8; 64];
-        let r = collect_implicit_chunks(&small[..], 0, &[big], &[1], 1);
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        let r = collect_implicit_chunks(&small[..], 0, &[big], &[1], 1, past_end);
         assert_eq!(kind(r), "decode");
         let declared = Declared::new(&small[..], 1 << 40);
-        let r = collect_implicit_chunks(&declared, 0, &[big], &[1], 1);
+        let r = collect_implicit_chunks(&declared, 0, &[big], &[1], 1, past_end);
         assert_eq!(
             grid_limit(r),
             Some(("chunks in one HDF5 implicit chunk index", Some(big)))

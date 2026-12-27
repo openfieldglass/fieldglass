@@ -1556,19 +1556,9 @@ fn past_the_end(
     recsize: Option<u64>,
     size: u64,
 ) -> FieldglassError {
-    let named = FieldglassErrorLocation::variable(&var.name);
-    let refuse = |detail: String, at: Option<u64>| {
-        let location = match at {
-            Some(at) => named.clone().at_offset(at),
-            None => named.clone(),
-        };
-        FieldglassError::Parse(format!("variable {}: {detail}", quoted(&var.name))).at(location)
-    };
+    let refuse = |detail: String, at: Option<u64>| variable_fault(&var.name, &detail, at);
     let Some(len) = len else {
-        return refuse(
-            "its shape gives more bytes than any file can hold".to_string(),
-            None,
-        );
+        return refuse(SHAPE_PAST_ANY_FILE.to_string(), None);
     };
     let begin_at = Some(u64::from(var.begin_at));
     let slab_end = var.begin.checked_add(len);
@@ -1600,24 +1590,50 @@ fn past_the_end(
             Some(NUMRECS_AT),
         ),
         (_, Some(_)) => refuse(
-            format!(
-                "the {} of its first record at offset {} (its begin) run past the end of the \
-                 {size}-byte file",
-                counted(len, "byte"),
-                var.begin
+            run_past_the_file(
+                &format!("the {} of its first record", counted(len, "byte")),
+                var.begin,
+                "its begin",
+                size,
             ),
             begin_at,
         ),
         (_, None) => refuse(
-            format!(
-                "its {} of data at offset {} (its begin) run past the end of the {size}-byte \
-                 file",
-                counted(len, "byte"),
-                var.begin
+            run_past_the_file(
+                &format!("its {} of data", counted(len, "byte")),
+                var.begin,
+                "its begin",
+                size,
             ),
             begin_at,
         ),
     }
+}
+
+/// What a variable whose shape gives more bytes than a `u64` counts is
+/// refused with: no one address is at fault.
+pub(crate) const SHAPE_PAST_ANY_FILE: &str = "its shape gives more bytes than any file can hold";
+
+/// The words for `data` (`"its 16 bytes of data"`) that run past the end of
+/// a `size`-byte file from offset `at`, which the header field `field` states
+/// (#2443). Classic and NetCDF-4 variables share them (#2458).
+pub(crate) fn run_past_the_file(
+    data: &str,
+    at: impl std::fmt::Display,
+    field: &str,
+    size: impl std::fmt::Display,
+) -> String {
+    format!("{data} at offset {at} ({field}) run past the end of the {size}-byte file")
+}
+
+/// A parse error in the variable `name`, at byte `at` when the reader knows
+/// the field's.
+pub(crate) fn variable_fault(name: &str, detail: &str, at: Option<u64>) -> FieldglassError {
+    let mut location = FieldglassErrorLocation::variable(name);
+    if let Some(at) = at {
+        location = location.at_offset(at);
+    }
+    FieldglassError::Parse(format!("variable {}: {detail}", quoted(name))).at(location)
 }
 
 /// The variable at `var_index`, checked as a value decode needs it: numeric,

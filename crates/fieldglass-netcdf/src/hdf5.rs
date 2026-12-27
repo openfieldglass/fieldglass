@@ -2186,6 +2186,15 @@ mod declared_tests {
         matches!(err, FieldglassError::Parse(m) if *m == format!("{what} runs past end of file"))
     }
 
+    /// The parse error a variable's chunk gets when it runs past the end of
+    /// the file, at the address `field` states (#2458).
+    fn data_past_the_end(err: &FieldglassError, field: &str) -> bool {
+        matches!(
+            err.kind(),
+            FieldglassError::Parse(m) if m.contains(&format!("({field}) run past the end of the "))
+        )
+    }
+
     /// The same rewritten `file`, opened from a buffer, is corrupt rather than
     /// too large: its claim runs past the end of the bytes in hand, so the
     /// header naming `what` is checked against the end of the file before
@@ -3194,7 +3203,10 @@ mod declared_tests {
             .filter(|e| !matches!(e, FieldglassError::UnsupportedSection(_)))
             .collect();
         assert_eq!(refused.len(), 1, "{refused:?}");
-        assert!(past_the_end(&refused[0], "filtered chunk"), "{refused:?}");
+        assert!(
+            data_past_the_end(&refused[0], "its v1 B-tree child pointer"),
+            "{refused:?}"
+        );
     }
 
     /// What one chunk may decode to: `MAX_DECOMPRESSED_CHUNK` in
@@ -3262,7 +3274,10 @@ mod declared_tests {
 
         let file = single_chunk_stored_as(CLAIM);
         let err = decode_named(&file[..], "f32_odd").expect_err("past the end of a buffer");
-        assert!(past_the_end(&err, "filtered chunk"), "{err:?}");
+        assert!(
+            data_past_the_end(&err, "its data layout's address"),
+            "{err:?}"
+        );
 
         let source = Recording::new(Declared::new(&file[..], DECLARED));
         let err = decode_named(&source, "f32_odd").expect_err("past the ceiling");
@@ -3540,7 +3555,7 @@ mod version_tests {
     fn dataset(header: u64) -> impl Fn(&[u8]) -> Result<usize, FieldglassError> {
         move |bytes| {
             let p = probe(bytes)?;
-            values::read_dataset_values(bytes, header, &p).map(|v| v.len())
+            values::read_dataset_values(bytes, header, &p, "v").map(|v| v.len())
         }
     }
 
