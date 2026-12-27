@@ -136,12 +136,19 @@ fn signatures(file: &[u8], sig: &[u8; 4]) -> Vec<usize> {
         .collect()
 }
 
-fn le(file: &[u8], at: usize, n: usize) -> usize {
-    let mut v = 0usize;
+/// The little-endian `n`-byte field at `at`, read as a `u64` so an 8-byte
+/// field fits on a 32-bit target.
+fn le64(file: &[u8], at: usize, n: usize) -> u64 {
+    let mut v = 0u64;
     for (i, b) in file[at..at + n].iter().enumerate() {
-        v |= usize::from(*b) << (8 * i);
+        v |= u64::from(*b) << (8 * i);
     }
     v
+}
+
+/// [`le64`] of a count or an address in the fixture, as a `usize`.
+fn le(file: &[u8], at: usize, n: usize) -> usize {
+    usize::try_from(le64(file, at, n)).expect("a field of the fixture fits a usize")
 }
 
 /// A paged Fixed Array data block: its address, entry size, and where its
@@ -189,7 +196,9 @@ impl FixedBlock {
 struct SecondaryBlock {
     addr: usize,
     element_size: usize,
-    dblocks: Vec<usize>,
+    /// The data-block addresses, undefined (all ones) where a block is
+    /// not allocated.
+    dblocks: Vec<u64>,
 }
 
 impl SecondaryBlock {
@@ -202,7 +211,7 @@ impl SecondaryBlock {
         // Signature, version, client id, header address, a 4-byte block
         // offset, then 64 bitmap bytes before the addresses.
         let at = addr + 6 + 8 + 4 + 64;
-        let dblocks = (0..64).map(|k| le(file, at + 8 * k, 8)).collect();
+        let dblocks = (0..64).map(|k| le64(file, at + 8 * k, 8)).collect();
         Self {
             addr,
             element_size,
@@ -212,13 +221,18 @@ impl SecondaryBlock {
 
     /// The bytes of page `p` of data block `k`, without its checksum.
     fn page(&self, k: usize, p: usize) -> Range<usize> {
-        let start = self.dblocks[k] + 6 + 8 + 4 + 4 + p * (PAGE * self.element_size + 4);
+        let start = self.dblock(k) + 6 + 8 + 4 + 4 + p * (PAGE * self.element_size + 4);
         start..start + PAGE * self.element_size
     }
 
     /// The bitmap's first byte.
     fn bitmap(&self) -> usize {
         self.addr + 6 + 8 + 4
+    }
+
+    /// The address of data block `k`, which the fixture allocates.
+    fn dblock(&self, k: usize) -> usize {
+        usize::try_from(self.dblocks[k]).expect("an allocated data block")
     }
 }
 
@@ -340,7 +354,7 @@ fn every_page_read_is_checked_against_its_checksum() {
     // The paged data block's prefix holds no elements, and its checksum
     // covers its block offset.
     refused(
-        &flipped(EXTENSIBLE, e.dblocks[0] + 6 + 8, 0x01),
+        &flipped(EXTENSIBLE, e.dblock(0) + 6 + 8, 0x01),
         "e",
         "Extensible Array data block",
     );
