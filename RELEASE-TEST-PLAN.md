@@ -2625,6 +2625,12 @@ findings. What no test judges is how the editor shows the values.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2430, a BUFR tables message of no subsets whose descriptors don't
+  expand.** No sample in this plan is damaged this way, as no writer makes
+  one. `the_dx_no_subsets_fuzz_seed_is_refused`
+  (`crates/fieldglass-bufr/tests/local.rs`) reads the input the `scan` fuzz
+  target found.
+
 - **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
   is found first.** No sample in this plan has a grid that large, and one
   would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
@@ -2641,7 +2647,15 @@ findings. What no test judges is how the editor shows the values.
   and `the_matrix_cell_cap_is_inclusive` in both GRIB crates, and
   `an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating`,
   which also checks the validator's `fieldglass.grib2.matrix-cell-limit`
-  finding.
+  finding. `a_grib2_matrix_past_the_cell_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) holds the converted
+  error's `rule` and location to that finding.
+
+- **#2573, an `unsupported` error names the rule it cites.** The editor
+  doesn't show an error's rule. `a_grib2_refusal_past_the_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) holds a session's refusal
+  of a grid past the cap to the validator's finding, and the conformance case
+  `grib2_rule/unsupported/decode` holds both hosts to the same `rule`.
 
 - **#2578, a version 1 or 2 HDF5 layout message with a class those versions
   lack.** No sample in this plan is damaged this way, as no writer makes one.

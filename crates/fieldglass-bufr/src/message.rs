@@ -89,10 +89,14 @@ impl Message {
     /// its center, until the next run replaces it, as BUFRLIB applies its
     /// DX tables. A DX tables message of no subsets, or any other message,
     /// ends a run. Entries a file's tables define come before those of the
-    /// bundled local and master tables. A DX tables message itself reads
-    /// with the master tables alone. One that can't be read is refused, and
-    /// so is every message that reads with its run, naming it: the run's
-    /// tables are incomplete.
+    /// bundled local and master tables. A DX tables message with subsets
+    /// reads with the master tables alone. One that can't be read is
+    /// refused, and so is every message that reads with its run, naming it:
+    /// the run's tables are incomplete. One of no subsets holds no entries,
+    /// and its descriptors are read with the bundled local table too:
+    /// refusing it for them leaves the run's tables whole. One refused for
+    /// its sections or master table leaves its run incomplete, with subsets
+    /// or without.
     pub fn file_tables(&self) -> Option<RangeInclusive<usize>> {
         let (first, last) = self.file_tables.as_ref()?.messages;
         Some(first..=last)

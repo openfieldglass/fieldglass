@@ -642,6 +642,8 @@ fn runs_of_tables_messages_add_up_and_replace() {
     ]);
     assert_eq!(reader.message(2).unwrap().file_tables(), Some(0..=1));
     assert!((number(&reader, 2) - 113.4).abs() < 1e-9);
+    // A tables message of no subsets with a list that reads isn't refused.
+    assert_eq!(reader.message(3).unwrap().refusal(), None);
     assert_eq!(reader.message(6).unwrap().file_tables(), Some(4..=4));
     assert_eq!(entries(&reader, 6, 0)[0].width(), 20);
     // Tables messages of two centers in a row are one run, which applies
@@ -1658,6 +1660,193 @@ fn the_empty_sequence_fuzz_seed_reads_bounded() {
         past_the_subset_limit(&format!("message {index}"), &error);
     }
     assert!((number(&reader, 3) - 113.4).abs() < 1e-9);
+}
+
+// ---- a tables message of no subsets is checked too (#2430) -----------------
+
+/// Checks that message `index`, of no subsets, is refused with `wanted`, by
+/// its listing and by every read of it.
+fn refused_with_no_subsets(reader: &BufrReader, index: usize, wanted: &str) {
+    let message = reader.message(index).unwrap();
+    assert_eq!(message.description().unwrap().subset_count(), 0);
+    let refusal = message.refusal().expect("refused");
+    assert!(refusal.reason().contains(wanted), "{}", refusal.reason());
+    let mut handed_over = 0;
+    let each = reader
+        .each_subset(index, |_, _| {
+            handed_over += 1;
+            std::ops::ControlFlow::Continue(())
+        })
+        .unwrap_err();
+    assert_eq!(handed_over, 0);
+    for error in [
+        each,
+        reader.subset(index, 0).unwrap_err(),
+        reader.expanded_descriptors(index).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains(wanted), "{error}");
+    }
+}
+
+/// The bytes of the fuzz seed `dx_no_subsets.bufr`, under both
+/// `fuzz/corpus/scan` and `fuzz/corpus/decode`, as the `scan` target found
+/// and minimized them: a DX tables message of no subsets whose list ends
+/// inside a replication. They are held here because `fuzz/` is not in the
+/// published crate.
+#[rustfmt::skip]
+const DX_NO_SUBSETS_SEED: [u8; 76] = [
+    0x42, 0x55, 0x46, 0x52, 0x00, 0x00, 0x4C, 0x03, 0x00, 0x00, 0x12, 0x00,
+    0x03, 0x07, 0x00, 0x00, 0x0B, 0x01, 0x24, 0x01, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x00, 0x37, 0x37, 0x37,
+    0x37, 0x00, 0x00, 0x00, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x30, 0x30, 0x37, 0x37, 0x00, 0xC0, 0x03, 0x7F, 0x40, 0x41, 0x00, 0x1F,
+    0x01, 0x00, 0x1E, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x37, 0x37, 0x37, 0x37,
+];
+
+/// The input the `scan` fuzz target found is refused. It had no refusal.
+#[test]
+fn the_dx_no_subsets_fuzz_seed_is_refused() {
+    let reader = BufrReader::from_bytes(DX_NO_SUBSETS_SEED.to_vec()).unwrap();
+    assert_eq!(reader.message_count(), 1);
+    refused_with_no_subsets(
+        &reader,
+        0,
+        "replication 1 63 064 repeats the next 63 descriptors",
+    );
+    let refusal = reader.message(0).unwrap().refusal().unwrap();
+    assert_eq!(refusal.kind(), RefusalKind::Malformed);
+}
+
+/// A refused tables message of no subsets defines nothing, so the run it
+/// ends still applies, and the same list is refused each time it is met.
+#[test]
+fn a_refused_tables_message_of_no_subsets_leaves_its_run_whole() {
+    let broken = message(7, 3, 1, 11, &[101000], 0, &Bits::default());
+    let reader = open(&[
+        tables_message(&[VALID], &[]),
+        broken.clone(),
+        data_message(),
+        broken,
+    ]);
+    let wanted = "replication 1 01 000";
+    refused_with_no_subsets(&reader, 1, wanted);
+    refused_with_no_subsets(&reader, 3, wanted);
+    assert_eq!(reader.message(2).unwrap().refusal(), None);
+    assert_eq!(reader.message(2).unwrap().file_tables(), Some(0..=0));
+    assert!((number(&reader, 2) - 113.4).abs() < 1e-9);
+}
+
+/// A list is checked once however many tables messages of no subsets carry
+/// it: 400 checks of this one would be more visits than the checks are
+/// allowed.
+#[test]
+fn repeated_tables_messages_of_no_subsets_spend_the_budget_once() {
+    let long = message(7, 3, 1, 11, &[309052; 1000], 0, &Bits::default());
+    let mut parts = vec![long; 400];
+    parts.push(message(
+        7,
+        3,
+        0,
+        2,
+        &[12101],
+        1,
+        &Bits::default().put(1, 16),
+    ));
+    let reader = open(&parts);
+    assert!(reader.messages().iter().all(|m| m.refusal().is_none()));
+}
+
+/// The message NCEP ends a run with: DX tables, no subsets, the list its
+/// tables messages use.
+fn end_of_run() -> Vec<u8> {
+    message(7, 3, 1, 11, &[101000, 31001, 300004], 0, &Bits::default())
+}
+
+/// A data message that spends the scan's budget leaves the tables message of
+/// no subsets after it as it was: not refused, and its list expands.
+#[test]
+fn a_tables_message_of_no_subsets_lists_after_the_budget_is_spent() {
+    let reader = open(&[
+        empty_sequence_tree(),
+        message(7, 3, 0, 2, &[363000], 1, &Bits::default()),
+        end_of_run(),
+    ]);
+    assert!(reader.message(1).unwrap().refusal().is_some());
+    assert_eq!(reader.message(2).unwrap().refusal(), None);
+    assert!(!reader.expanded_descriptors(2).unwrap().nodes().is_empty());
+    reader
+        .each_subset(2, |_, _| std::ops::ControlFlow::Continue(()))
+        .unwrap();
+}
+
+/// A tables message of no subsets reads with the bundled local table it
+/// names, as its expansion does, and the same list under a center without
+/// that table is refused, whichever comes first.
+#[test]
+fn a_tables_message_of_no_subsets_reads_with_its_local_table() {
+    let dwd = message(78, 0, 8, 11, &[20237], 0, &Bits::default());
+    let other = message(7, 3, 8, 11, &[20237], 0, &Bits::default());
+    for (parts, has, lacks) in [([dwd.clone(), other.clone()], 0, 1), ([other, dwd], 1, 0)] {
+        let reader = open(&parts);
+        assert_eq!(reader.message(has).unwrap().refusal(), None);
+        assert_eq!(reader.expanded_descriptors(has).unwrap().nodes().len(), 1);
+        reader
+            .each_subset(has, |_, _| std::ops::ControlFlow::Continue(()))
+            .unwrap();
+        refused_with_no_subsets_listing(&reader, lacks, "center 7, sub-center 3");
+    }
+}
+
+/// The same list is checked for each master table version: 0 12 073 is in
+/// version 13 and not in version 38.
+#[test]
+fn a_tables_message_of_no_subsets_reads_with_its_master_version() {
+    let new = message(7, 3, 1, 11, &[12073], 0, &Bits::default());
+    let mut old = new.clone();
+    // Section 1's octet 14, after section 0: the master table version.
+    assert_eq!(old[8 + 13], 38);
+    old[8 + 13] = 13;
+    for (parts, has, lacks) in [([old.clone(), new.clone()], 0, 1), ([new, old], 1, 0)] {
+        let reader = open(&parts);
+        assert_eq!(reader.message(has).unwrap().refusal(), None);
+        refused_with_no_subsets_listing(&reader, lacks, "master table version 38");
+    }
+}
+
+/// The checks of tables messages of no subsets have a limit of their own.
+/// Past it a message is refused with that reason, its list still expands,
+/// and the file's data messages are read as before.
+#[test]
+fn the_checks_of_tables_messages_of_no_subsets_are_bounded() {
+    let mut parts: Vec<_> = (0..400)
+        .map(|k| {
+            let list = vec![309052; 1000 - k];
+            message(7, 3, 1, 11, &list, 0, &Bits::default())
+        })
+        .collect();
+    parts.push(message(
+        7,
+        3,
+        0,
+        2,
+        &[12101],
+        1,
+        &Bits::default().put(1, 16),
+    ));
+    let reader = open(&parts);
+    assert_eq!(reader.message(0).unwrap().refusal(), None);
+    refused_with_no_subsets_listing(&reader, 399, "tables messages of no subsets");
+    assert!(reader.expanded_descriptors(399).is_ok());
+    assert_eq!(reader.message(400).unwrap().refusal(), None);
+}
+
+/// Message `index` is refused with `wanted`, and so is its subset read.
+fn refused_with_no_subsets_listing(reader: &BufrReader, index: usize, wanted: &str) {
+    let refusal = reader.message(index).unwrap().refusal().expect("refused");
+    assert!(refusal.reason().contains(wanted), "{}", refusal.reason());
+    let error = reader.subset(index, 0).unwrap_err().to_string();
+    assert!(error.contains(wanted), "{error}");
 }
 
 // ---- a code, flag or class 31 element wider than 64 bits (#2246) -----------
