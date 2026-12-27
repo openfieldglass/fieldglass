@@ -368,7 +368,10 @@ impl ClassicVariable {
     /// `libnetcdf`'s tools do, and with no `_FillValue`, or one that is no
     /// value of the variable's type, it masks the type's default fill in its
     /// place (#2496), which this does not list, unless the variable states
-    /// `_Unsigned = "true"` (#2550). A multi-valued
+    /// `_Unsigned = "true"` (#2550). These are the values as stated: one
+    /// that an `_Unsigned` variable, or a byte read as unsigned by its
+    /// valid range, states past the signed range masks the stored value it
+    /// stands for (#2550, #2596). A multi-valued
     /// `missing_value` masks only its first entry in the decode, except in a
     /// 64-bit integer variable, where every entry is masked; the CF unpack
     /// that follows masks the rest. Empty when the variable declares
@@ -498,6 +501,53 @@ pub(crate) fn unsigned_width(nc_type: NcType) -> Option<u32> {
     }
 }
 
+/// Why a signed integer variable's values are read as unsigned, so that a
+/// `_FillValue` or `missing_value` stated past the signed range is taken as
+/// the stored value it stands for ([`as_stored`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnsignedRead {
+    /// It states `_Unsigned = "true"` (#2550), and is this many bits wide.
+    Flag(u32),
+    /// A `byte` with no `_Unsigned` whose valid range is one of unsigned
+    /// bytes, which the NUG lets it state "to specify the intended range"
+    /// ([`fieldglass_core::array::nug_unsigned_byte_range`], #2570, #2596).
+    ByteRange,
+}
+
+impl UnsignedRead {
+    /// How a variable of `nc_type` is read, from the text of its
+    /// `_Unsigned` attribute, `""` for one that is not text, `None` with
+    /// none, and `numbers`, an attribute's numbers by name (empty when it is
+    /// absent or not numeric). `None` for a variable read as signed.
+    pub(crate) fn of<'a>(
+        nc_type: NcType,
+        unsigned: Option<&str>,
+        numbers: impl Fn(&str) -> &'a [f64],
+    ) -> Option<Self> {
+        match unsigned {
+            Some(text) if fieldglass_core::array::states_unsigned(text) => {
+                unsigned_width(nc_type).map(Self::Flag)
+            }
+            Some(_) => None,
+            None => (nc_type == NcType::Byte
+                && fieldglass_core::array::nug_unsigned_byte_range(
+                    numbers("valid_range"),
+                    numbers("valid_min"),
+                    numbers("valid_max"),
+                ))
+            .then_some(Self::ByteRange),
+        }
+    }
+
+    /// The width in bits of the stored type.
+    pub(crate) fn width(self) -> u32 {
+        match self {
+            Self::Flag(width) => width,
+            Self::ByteRange => 8,
+        }
+    }
+}
+
 /// [`as_stored`] for a sentinel widened to `f64`, as the CF rule and the
 /// finding read it: the stored value it is repaired to, or `None` when it
 /// needs no repair, or is not repaired.
@@ -508,10 +558,10 @@ pub(crate) fn repaired_sentinel(width: u32, value: f64) -> Option<f64> {
     (stored != value).then_some(stored)
 }
 
-/// A sentinel of an `_Unsigned` variable of `width` bits as the signed
-/// value its bits are stored as: a value of the unsigned type past the
-/// signed range, such as 65535 on a `short`, is that range's two's
-/// complement (-1). Every other sentinel, and every sentinel of a variable
+/// A sentinel of a variable of `width` bits read as unsigned
+/// ([`UnsignedRead`]) as the signed value its bits are stored as: a value of
+/// the unsigned type past the signed range, such as 65535 on a `short` or
+/// 255 on a byte, is that range's two's complement (-1). Every other sentinel, and every sentinel of a variable
 /// read as signed (`width` `None`), is kept as it is.
 ///
 /// This is a repair: the attribute is no value of the variable's type, and
@@ -584,23 +634,32 @@ impl Masked {
     /// unsigned value (-32767 is 32769). A sentinel stated as a value of the
     /// unsigned type past the signed range, such as 65535 on a `short`, is
     /// taken as that unsigned value and compared as the stored bits it is,
-    /// up to 32 bits ([`as_stored`]).
+    /// up to 32 bits ([`as_stored`]). So is one from 128 to 255 on a `byte`
+    /// with no `_Unsigned` read as unsigned because its valid range is one
+    /// of unsigned bytes ([`UnsignedRead::ByteRange`], #2596), as the CF
+    /// rule reads its values and bounds.
     pub(crate) fn of_variable<'a>(
         nc_type: NcType,
         attributes: impl Iterator<Item = MaskSource<'a>> + Clone,
     ) -> Self {
         let named = |name: &str| attributes.clone().find(|a| a.name == name);
         let (fill, missing) = (named("_FillValue"), named("missing_value"));
-        // A numeric `_Unsigned` displays as a number, never `true`.
-        let unsigned = unsigned_width(nc_type).filter(|_| {
-            named("_Unsigned").is_some_and(|a| fieldglass_core::array::states_unsigned(a.display))
+        // A numeric `_Unsigned` displays as a number, never `true`. A char
+        // bound has no numbers, as the view reads it.
+        let read = UnsignedRead::of(nc_type, named("_Unsigned").map(|a| a.display), |name| {
+            named(name)
+                .filter(|a| a.nc_type != NcType::Char)
+                .map_or(&[][..], |a| a.values)
         });
+        let unsigned = read.map(UnsignedRead::width);
         let stored = |entry: (f64, Option<i128>)| as_stored(unsigned, entry);
         let declared = fill
             .and_then(|a| a.entries().next())
             .map(stored)
             .filter(|&(value, whole)| fits(nc_type, value, whole));
-        let fill_value = declared.or_else(|| assumed(nc_type).filter(|_| unsigned.is_none()));
+        // `_Unsigned` turns the default fill off; a byte has none.
+        let fill_value = declared
+            .or_else(|| assumed(nc_type).filter(|_| !matches!(read, Some(UnsignedRead::Flag(_)))));
         if !is_wide_integer(nc_type) {
             return Self {
                 values: [

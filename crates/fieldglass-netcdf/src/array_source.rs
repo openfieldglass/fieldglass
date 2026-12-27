@@ -249,7 +249,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// each `_FillValue` or `missing_value` entry of an `_Unsigned` signed
     /// variable of up to 32 bits that is stated as an unsigned value past
     /// the signed range, such as 65535 on a `short`, and is read as the
-    /// stored value it stands for, -1 (#2550). Located at the variable, with
+    /// stored value it stands for, -1 (#2550), and for each such entry from
+    /// 128 to 255 of a `byte` with no `_Unsigned` that is read as unsigned
+    /// because its valid range is one of unsigned bytes, 255 being read as
+    /// -1 (#2596). Located at the variable, with
     /// `attribute "_FillValue"` or `attribute "missing_value"` as its object.
     ///
     /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)

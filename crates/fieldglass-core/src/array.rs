@@ -2405,8 +2405,31 @@ fn unsigned_byte_range(low: f64, high: f64) -> bool {
 /// a `valid_max` both stated.
 fn nug_unsigned_range(attributes: &[Attribute]) -> bool {
     let numbers = |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
+    nug_unsigned_byte_range(
+        numbers("valid_range"),
+        numbers("valid_min"),
+        numbers("valid_max"),
+    )
+}
+
+/// Whether a `byte` with no `_Unsigned` attribute and these bounds, each
+/// attribute's numbers as stated (empty when it is absent or not numeric),
+/// is read as unsigned bytes by
+/// [`CfUnpacking::from_nug_attributes`]: whether its valid range is one of
+/// unsigned bytes, a whole low end of 0 or more and a whole high end from
+/// 128 to 255 (#2570).
+///
+/// The range is the one the rule reads: a `valid_range` of two or more,
+/// its first two ordered, when it is such a range, or when both its ends
+/// are bytes, in which case it is a signed range and this is `false`;
+/// otherwise a `valid_min` and a `valid_max` both stated. For a reader
+/// that compares the variable's values itself, such as a netCDF decode
+/// that masks a `_FillValue` before the rule runs, and so has to read them
+/// in the same view (#2596).
+#[must_use]
+pub fn nug_unsigned_byte_range(valid_range: &[f64], valid_min: &[f64], valid_max: &[f64]) -> bool {
     let byte = |v: f64| v.fract() == 0.0 && (-128.0..=127.0).contains(&v);
-    if let [a, b, ..] = *numbers("valid_range") {
+    if let [a, b, ..] = *valid_range {
         let (low, high) = (a.min(b), a.max(b));
         if unsigned_byte_range(low, high) {
             return true;
@@ -2415,7 +2438,7 @@ fn nug_unsigned_range(attributes: &[Attribute]) -> bool {
             return false;
         }
     }
-    match (numbers("valid_min"), numbers("valid_max")) {
+    match (valid_min, valid_max) {
         ([low, ..], [high, ..]) => unsigned_byte_range(*low, *high),
         _ => false,
     }

@@ -154,22 +154,35 @@ impl VarView {
     }
 }
 
-/// The attributes of an `_Unsigned` variable of `nc_type` with each
-/// `_FillValue` and `missing_value` entry the decode repairs
-/// ([`crate::classic::repaired_sentinel`], such as 65535 on a `short`, read
-/// as -1) in its repaired form, so the CF rule masks what the decode masks
-/// (#2550). `None` when there is none to repair, which allocates nothing.
+/// How a variable of `nc_type` with `attributes` is read as unsigned, if it
+/// is: by `_Unsigned = "true"` (#2550), or as a `byte` whose valid range is
+/// one of unsigned bytes (#2596), as
+/// [`CfUnpacking::from_nug_attributes`] reads it.
+pub(crate) fn unsigned_read(
+    nc_type: NcType,
+    attributes: &[Attribute],
+) -> Option<crate::classic::UnsignedRead> {
+    let flag = attribute(attributes, "_Unsigned").map(|value| match value {
+        AttributeValue::Text(text) => text.as_str(),
+        _ => "",
+    });
+    crate::classic::UnsignedRead::of(nc_type, flag, |name| {
+        attribute(attributes, name).map_or(&[][..], AttributeValue::numbers)
+    })
+}
+
+/// The attributes of a variable of `nc_type` read as unsigned
+/// ([`unsigned_read`]) with each `_FillValue` and `missing_value` entry the
+/// decode repairs ([`crate::classic::repaired_sentinel`], such as 65535 on
+/// an `_Unsigned` `short`, or 255 on a byte read as unsigned by its range,
+/// read as -1) in its repaired form, so the CF rule masks what the decode
+/// masks (#2550, #2596). `None` when there is none to repair, which
+/// allocates nothing.
 pub(crate) fn repaired_sentinels(
     nc_type: NcType,
     attributes: &[Attribute],
 ) -> Option<Vec<Attribute>> {
-    let width = crate::classic::unsigned_width(nc_type)?;
-    if !matches!(
-        attribute(attributes, "_Unsigned"),
-        Some(AttributeValue::Text(text)) if fieldglass_core::array::states_unsigned(text)
-    ) {
-        return None;
-    }
+    let width = unsigned_read(nc_type, attributes)?.width();
     let sentinel = |a: &Attribute| a.name == "_FillValue" || a.name == "missing_value";
     let repairs = |a: &Attribute| {
         a.value

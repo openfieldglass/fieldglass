@@ -157,7 +157,11 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
     /// no default fill masked, and neither has a variable that states
     /// `_Unsigned = "true"` (#2550), whose codes stay as their signed type
-    /// stores them here. The default fill is matched by value, so a value
+    /// stores them here. A sentinel such a variable states past the signed
+    /// range, such as 65535 on a `short`, masks the stored value it stands
+    /// for, -1, and so does one from 128 to 255 on a `byte` read as unsigned
+    /// because its valid range is one of unsigned bytes (#2596). The default
+    /// fill is matched by value, so a value
     /// that was written and equals it is masked as well, as netCDF4-python
     /// reads it. A 64-bit integer variable is compared as
     /// integers, and every entry of its `missing_value` is masked (#2496).

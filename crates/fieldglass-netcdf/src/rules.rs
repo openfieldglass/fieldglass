@@ -10,10 +10,11 @@
 //! format specification, version 4.0.
 //!
 //! Either kind of file also has a finding for each `_FillValue` or
-//! `missing_value` entry of an `_Unsigned` variable that is stated as the
-//! unsigned value rather than in the variable's own type, and is read as
-//! the stored value it stands for (#2550). That rule cites the netCDF
-//! attribute conventions.
+//! `missing_value` entry of an `_Unsigned` variable, or of a byte read as
+//! unsigned by its valid range, that is stated as the unsigned value rather
+//! than in the variable's own type, and is read as the stored value it
+//! stands for (#2550, #2596). That rule cites the netCDF attribute
+//! conventions.
 //!
 //! And one for each `_FillValue`, `missing_value`, `valid_min`, `valid_max`
 //! or `valid_range` entry that is no value of the variable's stored type,
@@ -26,7 +27,7 @@ use fieldglass_core::array::{
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
 use crate::VarView;
-use crate::classic::{repaired_sentinel, unsigned_width};
+use crate::classic::{UnsignedRead, repaired_sentinel, unsigned_width};
 use crate::hdf5::datatype::{ByteOrder, Datatype, FloatRepairs};
 
 /// The edition of the HDF5 file format specification the rules cite.
@@ -89,6 +90,12 @@ const UNSIGNED_DATA: Reference = Reference::new(
 /// the stored value whose bits are that unsigned value, -1, and masked.
 /// netCDF4-python 1.7.4 does not use such an entry ("cannot be safely
 /// cast").
+///
+/// Repaired the same way on a `byte` with no `_Unsigned` that is read as
+/// unsigned because its valid range is one of unsigned bytes, such as 0 to
+/// 255 (#2570): a `_FillValue` or `missing_value` from 128 to 255 is the
+/// stored byte whose bits it is, so 255 is -1 (#2596). netCDF4-python
+/// 1.7.4 reads such a byte as signed and uses neither.
 pub(crate) static UNSIGNED_SENTINEL: Rule = Rule::new(
     "netcdf.attribute.unsigned-sentinel",
     "An _Unsigned variable's _FillValue and missing_value are stated in its stored type",
@@ -111,6 +118,8 @@ pub(crate) struct UnsignedSentinel {
     variable: String,
     attribute: &'static str,
     type_name: &'static str,
+    /// Why the variable is read as unsigned.
+    read: UnsignedRead,
     stated: f64,
     stored: f64,
 }
@@ -125,26 +134,21 @@ impl UnsignedSentinel {
             let Some(nc_type) = var.nc_type() else {
                 continue;
             };
-            let Some(width) = unsigned_width(nc_type) else {
+            let attributes = &var.array.attributes;
+            let Some(read) = crate::geometry::unsigned_read(nc_type, attributes) else {
                 continue;
             };
-            let attributes = &var.array.attributes;
-            if !matches!(
-                attribute(attributes, "_Unsigned"),
-                Some(AttributeValue::Text(text)) if states_unsigned(text)
-            ) {
-                continue;
-            }
             for name in ["_FillValue", "missing_value"] {
                 let Some(value) = attribute(attributes, name) else {
                     continue;
                 };
                 for &stated in value.numbers() {
-                    if let Some(stored) = repaired_sentinel(width, stated) {
+                    if let Some(stored) = repaired_sentinel(read.width(), stated) {
                         repairs.push(Self {
                             variable: crate::presented_name(var.name()).to_string(),
                             attribute: name,
                             type_name: nc_type.name(),
+                            read,
                             stated,
                             stored,
                         });
@@ -159,16 +163,24 @@ impl UnsignedSentinel {
     /// object.
     pub(crate) fn finding(&self) -> Finding {
         let (stated, stored) = (self.stated, self.stored);
+        let var = quoted(&self.variable);
+        let on = match self.read {
+            UnsignedRead::Flag(_) => format!("the _Unsigned {} {var},", self.type_name),
+            UnsignedRead::ByteRange => {
+                format!(
+                    "the {} {var}, read as unsigned by its valid range,",
+                    self.type_name
+                )
+            }
+        };
         Finding::new(
             &UNSIGNED_SENTINEL,
             ReaderAction::Repaired,
             FieldglassErrorLocation::variable(self.variable.clone()),
             format!(
-                "{attribute} {stated} is stated as an unsigned value on the _Unsigned {ty} {var}, \
-                 which is no value of its stored type; read as the stored value {stored}",
+                "{attribute} {stated} is stated as an unsigned value on {on} which is no value of \
+                 its stored type; read as the stored value {stored}",
                 attribute = self.attribute,
-                ty = self.type_name,
-                var = quoted(&self.variable),
             ),
         )
         .with_found(format!("{stated}"))
@@ -503,5 +515,84 @@ mod unsigned_tests {
         assert_eq!(rule(1).fill_values(), [65535.0]);
         assert_eq!(rule(4).fill_values(), [1.0, -56.0]);
         assert_eq!(rule(5).fill_values(), Vec::<f64>::new());
+    }
+
+    /// A byte read as unsigned by its valid range has a sentinel from 128 to
+    /// 255 repaired as under `_Unsigned`, and reported so; one whose range
+    /// does not make it unsigned, or that states `_Unsigned` at all, keeps
+    /// it as stated (#2596).
+    #[test]
+    fn a_byte_read_as_unsigned_by_its_range_has_its_sentinel_repaired() {
+        let range = |low: f64, high: f64| Attribute::numbers("valid_range", vec![low, high]);
+        let missing = |v: Vec<f64>| Attribute::numbers("missing_value", v);
+        let vars = [
+            var(
+                "nug",
+                ElementType::Int(8),
+                vec![
+                    range(0.0, 255.0),
+                    missing(vec![255.0, 300.0, 5.0, 128.0]),
+                    Attribute::number("_FillValue", 200.0),
+                ],
+            ),
+            var(
+                "minmax",
+                ElementType::Int(8),
+                vec![
+                    Attribute::number("valid_min", 0.0),
+                    Attribute::number("valid_max", 200.0),
+                    missing(vec![200.0]),
+                ],
+            ),
+            var(
+                "signed_range",
+                ElementType::Int(8),
+                vec![range(0.0, 127.0), missing(vec![200.0])],
+            ),
+            var(
+                "flag_false",
+                ElementType::Int(8),
+                vec![
+                    Attribute::text("_Unsigned", "false"),
+                    range(0.0, 255.0),
+                    missing(vec![200.0]),
+                ],
+            ),
+            var(
+                "short",
+                ElementType::Int(16),
+                vec![range(0.0, 255.0), missing(vec![40000.0])],
+            ),
+        ];
+        let repairs = UnsignedSentinel::each(&vars);
+        let found: Vec<_> = repairs
+            .iter()
+            .map(|r| (r.variable.clone(), r.attribute, r.stated, r.stored))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("nug".to_string(), "_FillValue", 200.0, -56.0),
+                ("nug".to_string(), "missing_value", 255.0, -1.0),
+                ("nug".to_string(), "missing_value", 128.0, -128.0),
+                ("minmax".to_string(), "missing_value", 200.0, -56.0),
+            ]
+        );
+        assert_eq!(
+            repairs[1].finding().message(),
+            "missing_value 255 is stated as an unsigned value on the byte \"nug\", read as \
+             unsigned by its valid range, which is no value of its stored type; read as the \
+             stored value -1"
+        );
+        // The rule masks the repaired values, and reads the stored -1 as
+        // missing rather than as 255.
+        let rule = |i: usize| crate::geometry::cf_rule(&vars[i].array);
+        assert_eq!(rule(0).fill_values(), [-56.0, -1.0, 300.0, 5.0, -128.0]);
+        assert_eq!(rule(0).value(-1.0), None);
+        assert_eq!(rule(0).value(-2.0), Some(254.0));
+        assert_eq!(rule(1).value(-56.0), None);
+        assert_eq!(rule(2).fill_values(), [200.0]);
+        assert_eq!(rule(3).fill_values(), [200.0]);
+        assert_eq!(rule(4).fill_values(), [40000.0]);
     }
 }
