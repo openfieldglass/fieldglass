@@ -25,7 +25,8 @@
 //! byte or ubyte variable with fill on (`b`, `ub`, and the classic file's,
 //! all `[--, 1, 2, 3]`), and keeps them only under `NC_NOFILL` (`nfb`,
 //! `hb`). `ncdump` keeps them in every case, as do the conventions, which
-//! Fieldglass follows.
+//! Fieldglass follows, and netCDF4-python 1.7.6, which fixed this
+//! (Unidata/netcdf4-python#1545).
 
 use std::ops::Range;
 
