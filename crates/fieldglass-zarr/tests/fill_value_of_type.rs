@@ -442,27 +442,30 @@ fn a_v2_decimal_fill_value_attribute_on_a_float32_masks_its_float32() {
 }
 
 /// Placement reads a coordinate's sentinels as the store's rule reads them:
-/// a 2-D `float32` latitude with a `missing_value` of 0.1 masks its stored
-/// 0.1 (#2620), where it read it as a latitude.
+/// a 2-D `float32` latitude or longitude with a `missing_value` of 0.1 masks
+/// its stored 0.1 (#2620), where it read it as a position. A latitude is
+/// masked by the rule, and a longitude, which placement scales without the
+/// rule, by placement's own mask.
 #[test]
 fn a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement() {
+    let zarray = br#"{"zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": "<f4",
+        "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#;
+    let zattrs = |units: &str| {
+        format!(r#"{{"_ARRAY_DIMENSIONS": ["y", "x"], "units": "{units}", "missing_value": 0.1}}"#)
+            .into_bytes()
+    };
     let store = open(&[
         (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
-        (
-            "lat/.zarray",
-            br#"{"zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": "<f4",
-                "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#
-                .to_vec(),
-        ),
-        (
-            "lat/.zattrs",
-            br#"{"_ARRAY_DIMENSIONS": ["y", "x"], "units": "degrees_north",
-                "missing_value": 0.1}"#
-                .to_vec(),
-        ),
+        ("lat/.zarray", zarray.to_vec()),
+        ("lat/.zattrs", zattrs("degrees_north")),
         ("lat/0.0", floats(&[0.1, 10.0, 20.0, 30.0])),
+        ("lon/.zarray", zarray.to_vec()),
+        ("lon/.zattrs", zattrs("degrees_east")),
+        ("lon/0.0", floats(&[0.1, 10.0, 20.0, 30.0])),
     ]);
-    let placed = fieldglass_core::cf::coordinate_plane(&store, "lat").expect("placed");
-    assert!(placed[0].is_nan(), "{placed:?}");
-    assert_eq!(placed[1..], [10.0, 20.0, 30.0]);
+    for name in ["lat", "lon"] {
+        let placed = fieldglass_core::cf::coordinate_plane(&store, name).expect("placed");
+        assert!(placed[0].is_nan(), "{name}: {placed:?}");
+        assert_eq!(placed[1..], [10.0, 20.0, 30.0], "{name}");
+    }
 }

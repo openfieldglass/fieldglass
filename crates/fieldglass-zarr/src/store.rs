@@ -566,15 +566,11 @@ impl<O: ObjectSource> ZarrStore<O> {
         }
         fieldglass_core::listed(
             &each,
-            |(_, _, entry)| {
-                // A bound or a sentinel read as the nearest `float32` is
-                // repaired (#2620).
-                let action = if entry.read_as().is_some() {
-                    ReaderAction::Repaired
-                } else {
-                    ReaderAction::Ignored
-                };
-                (&fieldglass_core::array::VALUE_OF_TYPE, action)
+            |_| {
+                (
+                    &fieldglass_core::array::VALUE_OF_TYPE,
+                    ReaderAction::Ignored,
+                )
             },
             |(name, type_name, entry)| entry.finding(name, type_name, None),
         )
