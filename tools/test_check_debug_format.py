@@ -10,6 +10,7 @@ the real workspace.
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -21,8 +22,8 @@ import check_debug_format as checker  # noqa: E402
 LIB = "crates/c/src/lib.rs"
 
 
-def sites_of(files: dict[str, str]) -> list[str]:
-    """The format strings found in a tree of `crates/c/src` files."""
+def keys_of(files: dict[str, str]) -> list[str]:
+    """The site keys found in a tree of `crates/c/src` files."""
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for name, text in files.items():
@@ -31,6 +32,11 @@ def sites_of(files: dict[str, str]) -> list[str]:
             path.write_text(text, encoding="utf-8")
         found, _ = checker.find_sites(root)
     return [text for _, _, text in found]
+
+
+def sites_of(files: dict[str, str]) -> list[str]:
+    """The same, without the `in fn` a bare string's key ends with."""
+    return [re.sub(r" in fn \w+$", "", key) for key in keys_of(files)]
 
 
 def found(source: str) -> list[str]:
@@ -89,7 +95,7 @@ class Placeholders(unittest.TestCase):
         """
         self.assertEqual(found(source), ["{x:?}"])
 
-    def test_assertions_panics_and_debug_logging_are_not_counted(self):
+    def test_assertions_are_not_counted(self):
         names = sorted(checker.UNCOUNTED_MACROS)
         body = "".join(f'{name}!(a, "{{x:?}}", format!("{{y:?}}"));\n' for name in names)
         self.assertEqual(found(f"fn f() {{ {body} }}"), [])
@@ -132,7 +138,19 @@ class TestCode(unittest.TestCase):
         self.assertEqual(found(inner), ["{a:?}"])
         self.assertEqual(found('#![cfg(test)]\nfn f() { format!("{a:?}"); }'), [])
 
-    def test_the_files_of_a_test_module_and_tests_directories_are_skipped(self):
+    def test_panics_are_counted(self):
+        # The Node addon shows a caught panic's payload to the user.
+        for name in ["panic", "unreachable", "todo", "unimplemented"]:
+            with self.subTest(name=name):
+                self.assertEqual(found(f'fn f() {{ {name}!("no {{x:?}}"); }}'), ["no {x:?}"])
+
+    def test_a_shipped_module_named_tests_is_scanned(self):
+        files = {"lib.rs": "pub mod tests;\n", "tests/mod.rs": 'fn f() { format!("got {a:?}"); }'}
+        self.assertEqual(sites_of(files), ["got {a:?}"])
+        files["lib.rs"] = "#[cfg(test)]\nmod tests;\n"
+        self.assertEqual(sites_of(files), [])
+
+    def test_the_files_of_a_test_module_are_skipped(self):
         site = 'fn f() { format!("{a:?}"); }'
         files = {
             "lib.rs": "#[cfg(test)]\nmod checks;\nmod real;\n",
@@ -145,7 +163,48 @@ class TestCode(unittest.TestCase):
         self.assertEqual(sites_of(files), [])
         files["real.rs"] = f"mod tests_of_nothing;\n{site}"
         del files["real/tests.rs"]
-        self.assertEqual(sites_of(files), ["{a:?}"])
+        # Nothing declares `real/tests/more.rs` now, so it is read too.
+        self.assertEqual(len(sites_of(files)), 2)
+
+
+class BarePlaceholders(unittest.TestCase):
+    def test_the_key_names_the_arguments_and_the_fn(self):
+        source = """
+            fn shown(value: f64) -> String {
+                match 1 {
+                    0 => format!("{:?}", value as f32),
+                    1 => format!("{:?}, {:?}", a.b(1, "x"), c,),
+                    _ => format!("{value:?}"),
+                }
+            }
+            const SPEC: &str = "{:?}";
+            fn outer() { fn inner() {} format!(concat!("{", ":?}"), v); }
+            fn whole() { fn part() { format!("{v:?}"); } }
+        """
+        self.assertEqual(
+            keys_of({"lib.rs": source}),
+            [
+                "{:?}, value as f32 in fn shown",
+                '{:?}, {:?}, a.b(1, "x"), c in fn shown',
+                "{value:?} in fn shown",
+                "{:?}",
+                "{:?}, v in fn outer",
+                "{v:?} in fn part",
+            ],
+        )
+
+    def test_a_worded_string_is_its_own_key(self):
+        self.assertEqual(keys_of({"lib.rs": 'fn f() { format!("got {:?}", v); }'}), ["got {:?}"])
+        self.assertEqual(keys_of({"lib.rs": 'fn f() { format!("{{a}} {:?}", v); }'}), ["{{a}} {:?}"])
+
+    def test_trading_one_bare_site_for_another_fails(self):
+        before = 'fn a(value: f64) { format!("{value:?}"); }\nfn b() {}'
+        after = 'fn a() {}\nfn b(value: Vec<u8>) { format!("{value:?}"); }'
+        key = (LIB, "{value:?} in fn a")
+        allowed = {key: (1, "a float")}
+        self.assertEqual(checker.check([(LIB, 1, keys_of({"lib.rs": before})[0])], allowed), [])
+        errors = checker.check([(LIB, 2, keys_of({"lib.rs": after})[0])], allowed)
+        self.assertEqual(len(errors), 2, errors)
 
 
 class AllowList(unittest.TestCase):

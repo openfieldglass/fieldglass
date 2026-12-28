@@ -11,26 +11,37 @@ this keeps them out (#2613).
 **What is scanned.** Every string literal holding a `Debug` placeholder
 (`{:?}`, `{x:?}`, `{0:?}`, `{:#?}`, `{:>8?}`, `{:x?}`), whatever it is an
 argument of: `format!`, `write!`, `writeln!`, `format_args!`, the refusal
-macros, `thiserror`'s `#[error("...")]`, `.expect(&format!(..))` and any macro
+macros, `thiserror`'s `#[error("...")]`, `panic!`, `unreachable!` and any macro
 of our own. Naming the macros that count would let a new wrapper through, so
-the list is of the ones that do not (`UNCOUNTED_MACROS`): the assertions and
-panics, whose text is for the programmer who broke an invariant, and `debug!` /
-`trace!` logging. The literals of one `concat!` are read as one string.
+the list is of the ones that do not (`UNCOUNTED_MACROS`). The literals of one
+`concat!` are read as one string.
+
+Panics count because a user can read them: the Node addon turns a caught
+panic's payload into the call's error message (`off_thread.rs` and `handle.rs`
+in `fieldglass-napi`), which the extension shows. `assert*` and `debug_assert*`
+are not counted: their message belongs to a failed assertion, and the payload
+reads as a programming error rather than as a refusal of the user's file.
 
 **What is not scanned.** Comments; code that only a test build compiles
 (`#[test]`, `#[cfg(test)]`, `#[cfg(all(test, ..))]`, and the files such a
-`mod x;` names); and any `tests/` directory. `cfg(any(test, ..))` and
-`cfg(not(test))` also ship, so they are scanned.
+`mod x;` names). `cfg(any(test, ..))` and `cfg(not(test))` also ship, so they
+are scanned, and so is a directory under `src` that is merely named `tests`.
+`crates/*/tests` is outside the scan.
 
 **The allow list.** A text scan cannot tell a `&str`, whose `Debug` is the
 quoted text, from an enum, so every existing site is pinned in `ALLOWED` with a
 reason. An entry is keyed by file and by the format string as written (a
 `\` line continuation joined), not by line number, and counts its occurrences.
 A new site fails until it is written in words or listed; an entry whose site is
-gone, or whose count is off, fails too.
+gone, or whose count is off, fails too. A string that is only placeholders
+(`{value:?}`) says nothing about its site, so its key also carries the arguments
+written after it and the enclosing `fn`, as `{:?}, value as f32 in fn shown`.
 
 Accepted limitations: the scan sees only placeholders, so a `Display` impl that
-forwards to `Debug`, `Formatter::debug_struct` and `Debug::fmt` pass. A
+forwards to `Debug`, `Formatter::debug_struct` and `Debug::fmt` pass, and so
+does a listed site whose argument changes type under the same text, or one
+such site traded for another with the same text (in the same `fn`, for a
+string that is only placeholders). A
 `#[path]` on a test `mod x;` is not followed, so that file is scanned (the safe
 direction).
 
@@ -58,12 +69,6 @@ UNCOUNTED_MACROS = frozenset(
         "debug_assert",
         "debug_assert_eq",
         "debug_assert_ne",
-        "panic",
-        "unreachable",
-        "todo",
-        "unimplemented",
-        "debug",
-        "trace",
     }
 )
 
@@ -73,8 +78,9 @@ _TEXT = "a &str or String, which Debug only quotes"
 _FLOAT = "a float, shown as its shortest round-trip number (`0.5`, `1e-46`, `NaN`)"
 _TEST_SUPPORT = "the `testing` feature's byte sources; only tests read these errors"
 _HARNESS = "the performance harness, a developer tool that is not published"
+_INVARIANT = "unreachable invariant breach; TODO a Display wording"
 
-# (file, format string) -> (occurrences, why the Debug output is right there).
+# (file, site key) -> (occurrences, why the Debug output is right there).
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     (
         "crates/fieldglass-bufr/src/file_tables.rs",
@@ -98,11 +104,11 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, _FLOAT),
     (
         "crates/fieldglass-core/src/array.rs",
-        "{v:?}",
+        "{v:?} in fn finding",
     ): (1, _FLOAT),
     (
         "crates/fieldglass-core/src/array.rs",
-        "{value:?}",
+        "{value:?} in fn shown_number",
     ): (1, _FLOAT),
     (
         "crates/fieldglass-core/src/testing.rs",
@@ -114,11 +120,11 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, _TEST_SUPPORT),
     (
         "crates/fieldglass-geotiff/src/parse.rs",
-        "tag {} gives the no-data value {:?}, which has a fraction an integer band cannot hold; both {} (rounded, what an unwritten block reads as) and {} (truncated, what GDAL's mask hides) are masked",
+        "{start:?} in fn quoted_start",
     ): (1, _TEXT),
     (
         "crates/fieldglass-geotiff/src/parse.rs",
-        "tag {} gives the no-data value {text:?}, which a half-precision band cannot hold; {half} (the nearest half, by IEEE 754 rounding) is masked",
+        "{start:?}... ({} bytes)",
     ): (1, _TEXT),
     (
         "crates/fieldglass-grib1/src/reader.rs",
@@ -130,12 +136,16 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, _TEXT),
     (
         "crates/fieldglass-netcdf/src/classic.rs",
-        "{:?}",
+        "{:?}, value as f32 in fn assumed_shown",
     ): (1, _FLOAT),
     (
         "crates/fieldglass-netcdf/src/classic.rs",
-        "{value:?}",
+        "{value:?} in fn assumed_shown",
     ): (2, _FLOAT),
+    (
+        "crates/fieldglass-perf/src/corpus.rs",
+        "corpus input {name:?} has no integer {key:?}",
+    ): (1, _HARNESS),
     (
         "crates/fieldglass-perf/src/fuel.rs",
         "the guest marked the fuel {marks:?}; it should mark it once before the operation and once after",
@@ -152,6 +162,22 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         "crates/fieldglass-perf/src/fuel.rs",
         "{what}: no {heading:?} column",
     ): (1, _HARNESS),
+    (
+        "crates/fieldglass-perf/src/isolated.rs",
+        "the catalog has no scenario {id:?}",
+    ): (1, _HARNESS),
+    (
+        "crates/fieldglass-perf/src/lib.rs",
+        "no variable {name:?} in a generated input",
+    ): (1, _HARNESS),
+    (
+        "crates/fieldglass-perf/src/lib.rs",
+        "scenario {op:?} executed twice or prepared for another operation",
+    ): (1, _HARNESS),
+    (
+        "crates/fieldglass/src/api.rs",
+        "PlaneUnits::{other:?} has no AxisUnits value",
+    ): (1, _INVARIANT),
     (
         "crates/fieldglass/src/palette_default.rs",
         "this build combines no fields (the `analysis` feature is off), so the combine op {tag:?} names nothing",
@@ -212,6 +238,10 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         "crates/fieldglass/src/session/lookup.rs",
         "unknown typeOfLevel {:?}{nearest} (not one of the {} names eccodes gives)",
     ): (1, _TEXT),
+    (
+        "crates/fieldglass/src/view.rs",
+        "a fingerprint serializes to an object, not {other:?}",
+    ): (1, _INVARIANT),
 }
 
 _TOKEN = re.compile(
@@ -286,6 +316,37 @@ def is_debug_format(text: str) -> bool:
     return False
 
 
+def _is_bare(text: str) -> bool:
+    """Whether a format string is placeholders and punctuation, with no word."""
+    return not re.search(r"\w", re.sub(r"\{[^{}]*\}", "", text.replace("{{", "").replace("}}", "")))
+
+
+def _site_key(tokens: list[Token], at: int, after: int, text: str) -> str:
+    """What an entry names a site by: its format string, and for one that is
+    only placeholders also the arguments after it (from `after`) and the `fn`
+    around it (at `at`)."""
+    if not _is_bare(text):
+        return text
+    args, depth = "", 0
+    for kind, word, _ in tokens[after:]:
+        if kind == "punct":
+            depth += (word in _OPEN) - (word in _CLOSE)
+            if depth < 0 or (depth == 0 and word == ";"):
+                break
+        if kind == "str":
+            word = f'"{word}"'
+        if args[-1:] == "," or (kind != "punct" and (args[-1:].isalnum() or args[-1:] == "_")):
+            args += " "
+        args += word
+    name = ""
+    for k in range(at):
+        # The last `fn` still open at the site is the innermost.
+        if tokens[k][:2] == ("ident", "fn") and tokens[k + 1][0] == "ident" and at <= _item_end(tokens, k):
+            name = tokens[k + 1][1]
+    args = args.rstrip(",")
+    return text + (f", {args.removeprefix(',').lstrip()}" if args else "") + (f" in fn {name}" if name else "")
+
+
 def _closing(tokens: list[Token], start: int) -> int:
     """Index of the bracket closing the one at `start`, or the last token."""
     depth = 0
@@ -356,7 +417,7 @@ def scan(src: str) -> tuple[list[tuple[int, str]], list[str], bool]:
     """One file's `Debug` sites, its test-only `mod x;` names, and whether the
     whole file is test-only (`#![cfg(test)]`).
 
-    Sites are `(line, format string)`.
+    Sites are `(line, key)`, the key as `_site_key` gives it.
     """
     tokens = tokenize(src)
     sites: list[tuple[int, str]] = []
@@ -401,11 +462,11 @@ def scan(src: str) -> tuple[list[tuple[int, str]], list[str], bool]:
                 end = _closing(tokens, i + 2)
                 joined = "".join(t[1] for t in tokens[i + 3 : end] if t[0] == "str")
                 if is_debug_format(joined):
-                    sites.append((line, joined))
+                    sites.append((line, _site_key(tokens, i, end + 1, joined)))
                 i = end + 1
                 continue
         if kind == "str" and is_debug_format(text):
-            sites.append((line, text))
+            sites.append((line, _site_key(tokens, i, i + 1, text)))
         i += 1
     return sites, test_mods, False
 
@@ -417,7 +478,7 @@ def _module_files(parent: Path, name: str) -> list[Path]:
 
 
 def find_sites(root: Path) -> tuple[list[tuple[str, int, str]], int]:
-    """Every `(file, line, format string)` under `root`'s `crates/*/src`, and
+    """Every `(file, line, key)` under `root`'s `crates/*/src`, and
     how many files were read."""
     files = sorted(p for src in root.glob("crates/*/src") for p in src.rglob("*.rs"))
     scanned = {p: scan(p.read_text(encoding="utf-8")) for p in files}
@@ -429,8 +490,6 @@ def find_sites(root: Path) -> tuple[list[tuple[str, int, str]], int]:
             test_paths.extend(_module_files(path, name))
 
     def is_test(path: Path) -> bool:
-        if "tests" in path.relative_to(root).parts[:-1]:
-            return True
         # A test module's own children are under its directory.
         return any(path == t or t.with_suffix("") in path.parents for t in test_paths)
 
