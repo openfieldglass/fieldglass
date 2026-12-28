@@ -110,7 +110,10 @@ LABEL = "semver-change"
 # too; it is a file of its own so that the rest of ci.yml is not. The four
 # workflows that #2431 made required are here too, for the same reason: a PR
 # could otherwise drop a job from a summary's `needs:`, or a path from
-# `WATCHED`, and pass the check it changed.
+# `WATCHED`, and pass the check it changed. So is changelog-required.yml,
+# the one workflow that defines the required CHANGELOG check (#1906). The
+# self-test is here too (#1906): it is the required check `semver_ci.py
+# self-test`, and a PR could otherwise edit it and pass the check it changed.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
@@ -124,16 +127,31 @@ GUARDED = (
     ".github/workflows/fuzz.yml",
     ".github/workflows/aec-oracle.yml",
     ".github/workflows/verify.yml",
+    ".github/workflows/changelog-required.yml",
+    "tools/test_semver_ci.py",
 )
 
-# The required checks on master, each with the one workflow that may define a
-# job by that name. Branch protection matches a required check by its name
+# Every required check on master, each with the one workflow that may define
+# a job by that name. Branch protection matches a required check by its name
 # alone, for any GitHub Actions job, so a job of the same name in another
-# workflow could pass in its place (#1825).
+# workflow could pass in its place (#1825, #1906). Only the workflows in
+# GUARDED need the label to change; a change to ci.yml, codeql.yml or
+# semgrep.yml is checked for clashes like any other workflow.
 REQUIRED_CHECKS = {
+    "Lint + test via pre-commit": ".github/workflows/ci.yml",
+    "Build extension": ".github/workflows/ci.yml",
+    # One matrix job, `Analyze (${{ matrix.language }})`, posts both.
+    "Analyze (rust)": ".github/workflows/codeql.yml",
+    "Analyze (javascript-typescript)": ".github/workflows/codeql.yml",
+    "Semgrep SAST": ".github/workflows/semgrep.yml",
     "Public API vs last tag": ".github/workflows/semver.yml",
     "Semver files need the semver-change label": ".github/workflows/semver-guard.yml",
+    "wasm32 build, bundle size, decode benchmark": ".github/workflows/ci.yml",
+    "Published crates' tests from the unpacked .crate": ".github/workflows/ci.yml",
     "npm API and extension contributions vs last tag": ".github/workflows/release-api.yml",
+    "Published crates build on the declared minimum Rust": ".github/workflows/ci.yml",
+    "Color range agrees across hosts": ".github/workflows/ci.yml",
+    "CHANGELOG entry for shipped changes": ".github/workflows/changelog-required.yml",
     # Required since #2431 (owner decision, 2026-12-27).
     "semver_ci.py self-test": ".github/workflows/semver.yml",
     "gated cost tiers + report": ".github/workflows/perf.yml",
