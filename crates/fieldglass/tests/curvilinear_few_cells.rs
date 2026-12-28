@@ -353,3 +353,134 @@ fn a_single_cell_is_drawn_near_it_on_a_world_map() {
     let (_, _, opaque) = draw(&field);
     assert_eq!(opaque, 720 * 720);
 }
+
+/// `x` one float32 step up.
+fn next_f32(x: f32) -> f32 {
+    f32::from_bits(x.to_bits() + 1)
+}
+
+/// Cells on one meridian whose longitudes are a float32 step, or 1e-4°,
+/// apart are widened as an exact column is (#2630). The window tolerance was
+/// 1e-9° in absolute terms, which covers `atan2`'s rounding and not float32
+/// storage: a column one float step wide came back as the window
+/// [36, 37, 21.0, 21.0000019] and was drawn 360 × 720 with every pixel
+/// opaque, which is #2614's stretched line.
+#[test]
+fn cells_on_a_meridian_a_float_step_apart_are_drawn_as_a_column() {
+    let exact = decode(masking(SLANTED, &[0, 2]), TWO_MERIDIANS);
+    let (exact_dims, exact_window, exact_opaque) = draw(&exact);
+    for (label, east) in [
+        ("a float32 step", next_f32(21.0)),
+        ("1e-4°", 21.0001),
+        ("1e-4° west", 20.9999),
+    ] {
+        let field = decode(masking(SLANTED, &[0, 2]), [20.0, 21.0, 20.0, east]);
+        let center = (21.0 + f64::from(east)) / 2.0;
+        let want = [36.0, 37.0, center - 0.5, center + 0.5];
+        let (dims, window, opaque) = draw(&field);
+        assert_window(label, window, want);
+        assert_eq!(dims, exact_dims, "{label}");
+        assert_eq!(opaque, exact_opaque, "{label}");
+        assert_window(label, warp_window(&field), want);
+        // The window is the geometry's own answer in core, so a host asking
+        // `render_window` frames the draw it gets. The georef's bounds stay
+        // where the data is.
+        let framed = field.georef.geometry.render_window().expect("a window");
+        assert_window(label, framed.to_array(), want);
+        let [lat_min, lat_max, lon_min, lon_max] = field.georef.bounds_lonlat.expect("an extent");
+        assert_eq!((lat_min, lat_max), (36.0, 37.0), "{label}");
+        assert!(
+            (lon_max - lon_min).abs() < 2e-4,
+            "{label}: {lon_min}..{lon_max}"
+        );
+        // A world map does not read the window, and draws the column alike.
+        let (_, _, world) = draw_on(&field, Projection::Mollweide);
+        let (_, _, exact_world) = draw_on(&exact, Projection::Mollweide);
+        assert!(world > 0, "{label}");
+        assert!(
+            world.abs_diff(exact_world) <= exact_world / 20,
+            "{label}: {world} vs {exact_world}"
+        );
+    }
+    assert_window("exact", exact_window, [36.0, 37.0, 20.5, 21.5]);
+}
+
+/// A row on a parallel a float32 step apart in latitude is widened as an
+/// exact row is.
+#[test]
+fn cells_on_a_parallel_a_float_step_apart_are_drawn_as_a_row() {
+    let lats = [FILL, FILL, 37.0, next_f32(37.0)];
+    let field = decode(lats, TWO_DEGREES_APART);
+    let (dims, window, _) = draw(&field);
+    assert_window("row", window, [36.0, 38.0, 20.0, 22.0]);
+    assert_eq!(dims, (720, 720));
+    assert_window("row", warp_window(&field), [36.0, 38.0, 20.0, 22.0]);
+}
+
+/// Two cells 1° apart along a parallel and 0.001° apart across it are a row,
+/// as the `cu` variable of `netcdf_nug_byte_classic.nc` places them: its
+/// unsigned latitudes in steps of 0.001° leave 35.000°N at 20°E and
+/// 35.001°N at 21°E. Master drew the window [35, 35.001, 20, 21] 720 × 360,
+/// the 1,000:1 sliver stretched to 2:1 with every pixel opaque; the napi
+/// golden's `#cu` row recorded that.
+#[test]
+fn two_cells_a_thousandth_of_their_spacing_off_a_parallel_are_a_row() {
+    let field = decode([FILL, FILL, 35.0, 35.001], TWO_MERIDIANS);
+    let want = [34.5005, 35.5005, 20.0, 21.0];
+    let (dims, window, opaque) = draw(&field);
+    assert_window("cu", window, want);
+    assert_eq!((dims, opaque), ((720, 720), 720 * 720));
+    assert_window("cu", warp_window(&field), want);
+}
+
+/// A 2 × 2 grid whose rows really are 1e-3° apart keeps its own extent: its
+/// cells are that close, so the narrow window is the grid, not a line.
+#[test]
+fn a_genuinely_narrow_grid_keeps_its_own_extent() {
+    let field = decode([37.0, 37.0, 37.001, 37.001], [20.0, 21.0, 20.0, 21.0]);
+    let (_, window, opaque) = draw(&field);
+    assert_window("narrow", window, [37.0, 37.001, 20.0, 21.0]);
+    assert!(opaque > 0);
+    assert_window("narrow", warp_window(&field), [37.0, 37.001, 20.0, 21.0]);
+}
+
+/// Two cells with a position at the same place measure no spacing, so a
+/// nearest-cell lookup over them finds a cell only at that exact point, and
+/// the draw was a 720 × 720 raster with no opaque pixel, saying nothing
+/// (#2630). It is refused with the reason, through both hosts' paths, and
+/// with bounds named too.
+#[test]
+fn cells_that_share_one_position_are_refused_with_a_reason() {
+    let field = decode([37.0, 37.0, FILL, FILL], [21.0, 21.0, 20.0, 20.0]);
+    let cells: Vec<Option<f64>> = (0..field.mask.len())
+        .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
+        .collect();
+    for projection in [
+        Projection::Equirectangular,
+        Projection::WebMercator,
+        Projection::Mollweide,
+    ] {
+        let options = RenderOptions::new(projection, Resampling::Nearest);
+        let refused = fieldglass::render::project(&field.source(), &cells, &options)
+            .expect_err("cells at one place are refused");
+        assert!(
+            refused.to_string().contains("share their position"),
+            "{projection:?}: {refused}"
+        );
+    }
+    let session = Session::open(classic(SLANTED, TWO_MERIDIANS)).expect("opens");
+    for bounds in [None, Some([36.0, 38.0, 20.0, 22.0])] {
+        let mut options = fieldglass::WarpOptions::default();
+        options.bounds = bounds;
+        let refused = session.warp(&field, &options).expect_err("refused");
+        assert!(
+            refused.to_string().contains("share their position"),
+            "{refused}"
+        );
+    }
+    // One of the two alone is drawn over its square, as a single cell is.
+    let one = decode([37.0, FILL, FILL, FILL], [21.0, 21.0, 20.0, 20.0]);
+    let (_, window, opaque) = draw(&one);
+    assert_window("one cell", window, [36.5, 37.5, 20.5, 21.5]);
+    assert_eq!(opaque, 720 * 720);
+}

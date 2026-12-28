@@ -1195,7 +1195,8 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// keeping its aspect ([`fit_derived_raster`], #918). A grid that is a list
 /// of cells sizes from [`sizing_shape`] and, on the box targets, from
 /// [`list_raster_dims`] over the box, in place of its `ni × nj`, which is a
-/// cell count by one. A lookup grid's own window is [`drawn_window`] (#2083).
+/// cell count by one. A lookup grid's own window is `core`'s
+/// [`GridGeometry::render_window`] (#2083, #2614).
 ///
 /// [`ResolvedOptions::size`] is the caller's own raster when they named one
 /// (#465), and it replaces both of those rules for the two box targets: the
@@ -1232,9 +1233,11 @@ fn build_warp_target(
     // geometry or a coastline lands off the map it is drawn over.
     // A list of cells has no shape of its own to size from (#2083), and a
     // lookup grid's window is widened where its cells enclose no area
-    // (`drawn_window`, #2614).
+    // (`GridGeometry::render_window`, #2614). One whose cells measure no
+    // spacing has nothing to draw (#2630).
+    require_lookup_spacing(geometry)?;
     let list_of = lists_cells(geometry, ni, nj).then(|| u64::from(ni) * u64::from(nj));
-    let window_of_source = || source_window(geometry);
+    let window_of_source = || geometry_render_window(geometry);
     let (ni, nj) = sizing_shape(geometry, ni, nj);
     let bounds_override = resolved.bounds;
     let lon_periodic = geometry.is_periodic_x();
@@ -1378,7 +1381,7 @@ pub(crate) fn lists_cells(geometry: &GridGeometry, ni: u32, nj: u32) -> bool {
 /// except for a grid that is a list of cells ([`lists_cells`], #2083).
 ///
 /// That one has no shape to take, so it is given one: [`list_raster_dims`]
-/// over its own window ([`source_window`]), as many pixels as it has cells in
+/// over its own window ([`geometry_render_window`]), as many pixels as it has cells in
 /// the proportions of its extent in degrees. That is the shape a one-to-one
 /// copy of a lat/lon grid of the same cells would have. ICON-D2's 542,040
 /// cells over 24.7° of longitude by 15.1° of latitude are 941 × 576. The world
@@ -1390,7 +1393,10 @@ pub(crate) fn sizing_shape(geometry: &GridGeometry, ni: u32, nj: u32) -> (u32, u
     if !lists_cells(geometry, ni, nj) {
         return (ni, nj);
     }
-    list_raster_dims(u64::from(ni) * u64::from(nj), source_window(geometry))
+    list_raster_dims(
+        u64::from(ni) * u64::from(nj),
+        geometry_render_window(geometry),
+    )
 }
 
 /// The raster a list of `cells` cells ([`lists_cells`]) is drawn at over
@@ -1419,73 +1425,29 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
     )
 }
 
-/// A span of a lookup grid's window, in degrees, under which the cells have
-/// no extent on that axis ([`drawn_window`]).
-#[cfg(feature = "render")]
-const NO_EXTENT_DEG: f64 = 1e-9;
-
-/// The window a grid is drawn over when no bounds are named: its
-/// [`render_window`](GridGeometry::render_window), and for a lookup grid one
-/// that encloses an area even where its cells do not (#2083, #2614). `None`
-/// for a grid that states no extent.
+/// Refuse to warp a lookup grid whose cells measure no spacing: most of
+/// those with a position share it with another, so a nearest-cell lookup
+/// finds a cell only at its exact center and the draw would come back with
+/// no pixel set, saying nothing (#2630). [`SpatialIndex::max_chord`] is zero
+/// for such an index, and its doc asks a caller placing a field to refuse it
+/// (#420), as an unstructured grid's coordinates are refused when they are
+/// attached.
 ///
-/// A lookup grid's window is the extent of the cells that have a position.
-/// Cells that all share a latitude, or a longitude, have no extent on that
-/// axis, and a single cell has none on either: a list of cells such as an
-/// ICON scan line, or a 2-D grid whose coordinates leave positions on one
-/// parallel or meridian only, or on one cell. A span under [`NO_EXTENT_DEG`]
-/// counts as none: a center's longitude is read back from a unit vector, so
-/// cells on one meridian can come back an ulp apart. A window of that extent
-/// encloses no area, and a warp over it has nothing to draw on: a box target
-/// would size its raster from `ni × nj`, having no proportions to take, and
-/// draw every pixel from the one line of cells. Such a window is widened to
-/// a square of its longer side centered on the cells, or of
-/// [`SINGLE_CELL_SPAN_DEG`](fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG)
-/// (1°) for a single cell, and then clipped at the
-/// poles, so near a pole it is no longer square. The raster is sized from the widened window, and the window a draw
-/// reports ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds))
-/// is the widened one, so the repair shows in the window a host frames.
+/// [`SpatialIndex::max_chord`]: fieldglass_core::spatial_index::SpatialIndex::max_chord
 #[cfg(feature = "render")]
-pub(crate) fn drawn_window(geometry: &GridGeometry) -> Option<LonLatBox> {
-    let window = geometry.render_window()?;
-    if !matches!(geometry, GridGeometry::Lookup(_)) {
-        return Some(window);
+pub(crate) fn require_lookup_spacing(geometry: &GridGeometry) -> Result<(), Error> {
+    let GridGeometry::Lookup(index) = geometry else {
+        return Ok(());
+    };
+    if index.max_chord() > 0.0 {
+        return Ok(());
     }
-    let LonLatBox {
-        lat_min,
-        lat_max,
-        lon_min,
-        lon_max,
-    } = window;
-    let lat_span = lat_max - lat_min;
-    let lon_span = lon_max - lon_min;
-    if !lat_span.is_finite()
-        || !lon_span.is_finite()
-        || (lat_span > NO_EXTENT_DEG && lon_span > NO_EXTENT_DEG)
-    {
-        return Some(window);
-    }
-    let side = lat_span.max(lon_span);
-    let half = if side > NO_EXTENT_DEG {
-        side
-    } else {
-        fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG
-    } / 2.0;
-    let lat_center = (lat_min + lat_max) / 2.0;
-    let lon_center = (lon_min + lon_max) / 2.0;
-    Some(LonLatBox::new(
-        (lat_center - half).max(-90.0),
-        (lat_center + half).min(90.0),
-        lon_center - half,
-        lon_center + half,
-    ))
-}
-
-/// [`drawn_window`], or for a grid that states no extent the frame
-/// [`geometry_render_window`] gives it.
-#[cfg(feature = "render")]
-fn source_window(geometry: &GridGeometry) -> LonLatBox {
-    drawn_window(geometry).unwrap_or_else(|| geometry_render_window(geometry))
+    let (ni, nj) = index.dims();
+    Err(Error::unsupported(format!(
+        "most cells of this {ni} × {nj} grid that have a position share their position with \
+         another, so its coordinates measure no spacing between cells and a map can place \
+         nothing"
+    )))
 }
 
 /// Refuse to paint a grid that is a list of cells ([`lists_cells`]) as it is
@@ -1866,7 +1828,10 @@ fn require_declared_radius(
 /// eastward in geographic longitude, so the wrap column at the eastern edge is
 /// painted too (the periodic sampler fills it). `lon_max` may therefore exceed
 /// 360°, which the warp targets accept — query longitudes wrap to the nearest
-/// 360° multiple.
+/// 360° multiple. A lookup grid's window encloses an area even where its
+/// cells do not (#2083, #2614), so the window a draw reports
+/// ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds)) is the
+/// one `render_window` gives a host that asks.
 ///
 /// A grid with no extent falls back to the whole globe. Before #572 the four
 /// planar families reached this through `PlanarGridProjector::lonlat_bbox`,

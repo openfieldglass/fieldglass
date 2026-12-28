@@ -1317,6 +1317,13 @@ api_type! {
         /// fall below -180 (or `lon_max` above 180) to describe a window
         /// spanning the antimeridian; do not normalize it into range without
         /// collapsing the span.
+        ///
+        /// This is where the data is, the geometry's `lonlat_bbox`. A map is
+        /// framed by its `render_window`, which can be wider: a periodic grid's
+        /// runs the full turn, and a lookup grid whose cells with a position
+        /// lie on one meridian, parallel or point is framed over a square
+        /// around them (#2614, #2630). The window a draw used is in its own
+        /// `bounds`.
         pub bounds_lonlat: Option<[f64; 4]>,
         /// The first and last scanned grid points, as
         /// `[lat_first, lon_first, lat_last, lon_last]` (#726).

@@ -6151,6 +6151,14 @@ impl Session {
     /// that window: one cell at 89.9°N is drawn over 89.4°N to 90°N. That holds
     /// for a list of cells and for a 2-D grid whose coordinates leave
     /// positions on one parallel or meridian only, or on one cell (#2614).
+    /// Cells closer than a hundredth of the grid's cutoff across the line,
+    /// such as a column stored as float32, are on it (#2630). The window is
+    /// `core`'s [`GridGeometry::render_window`](fieldglass_core::GridGeometry::render_window).
+    ///
+    /// A lookup grid where most cells with a position share it with another
+    /// measures no spacing between cells, so a nearest-cell lookup draws
+    /// nothing. It is refused as [`Error::Unsupported`], with a window named
+    /// or not (#2630).
     ///
     /// A grid nothing places — one whose numbers built no geometry, a slice no
     /// coordinates place, a planar grid with degenerate parameters — is
@@ -7012,6 +7020,8 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         geometry.label(),
         field.georef.points_per_row.as_deref(),
     )?;
+    // Bounds or none: cells that share one position are drawn nowhere (#2630).
+    crate::render::require_lookup_spacing(geometry)?;
     let window = match options.bounds {
         // The host hands the window over positionally, which is the one place
         // the order is not the type's statement; read it back through the
@@ -7024,7 +7034,7 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // column (#571). A lookup grid whose cells with a position enclose no
         // area, a single cell or cells on one latitude, is given a window that
         // does (#2083, #2614).
-        None => crate::render::drawn_window(geometry).ok_or_else(|| {
+        None => geometry.render_window().ok_or_else(|| {
             Error::unsupported(format!(
                 "a {} grid states no extent to warp onto",
                 geometry.label()
