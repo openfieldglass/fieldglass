@@ -31,6 +31,22 @@
 //! `scale_factor`, `add_offset` and `_FillValue` from the attributes
 //! [`ZarrStore`] reads.
 //!
+//! # Where a kerchunk reference differs from the file
+//!
+//! One known difference from reading a netCDF file directly. A classic or
+//! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
+//! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
+//! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
+//! NetCDF Users Guide allows. Through a kerchunk reference to the same file
+//! it reads as signed bytes, as any Zarr `|i1` array does: the reference
+//! states the bounds as JSON numbers and does not record its source format.
+//! A bound past 127 is then reported under `cf.attribute.value-of-type` and
+//! not used, and a `valid_range` with such an end is not used at all. A
+//! `_FillValue` or `missing_value` attribute past 127 matches no stored byte
+//! and is reported too. A `valid_min` stated on its own beside such a
+//! `valid_max` still applies, so a `valid_min` of 0 masks the bytes the file
+//! reads as 128 and up.
+//!
 //! # Decoding one chunk you already hold
 //!
 //! For the low-level path, `ChunkDecoder` reads an array's metadata document
