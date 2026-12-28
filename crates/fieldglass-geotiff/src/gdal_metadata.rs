@@ -620,11 +620,12 @@ fn item(
         placement,
     };
     let band = match i32::try_from(sample) {
-        // A band past the last, or below -1, is skipped, as GDAL skips it.
         Ok(-1) if stated => return,
         Ok(-1) => return placed.push(note(Placement::Dataset)),
         Ok(_) => match u16::try_from(sample) {
             Ok(band) if band < bands => band,
+            // A band past the last, or below -1, is skipped, as GDAL skips
+            // it.
             _ => {
                 return placed.push(note(Placement::NoBand {
                     read: sample,
