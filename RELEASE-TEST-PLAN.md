@@ -2824,6 +2824,14 @@ judges is how the editor shows the note.
   coordinate chunks are fetched. `crates/fieldglass-wasm/tests/node/zarr.mjs`
   checks the browser module hands `notesNotRead` on.
 
+- **#2561, the variable list naming the type a variable's values read as.**
+  The editor does not show `readsAs` yet. `crates/fieldglass/tests/reads_as.rs`
+  lists `_Unsigned` shorts on `netcdf_unsigned_classic.nc`,
+  `netcdf4_unsigned.nc`, `goes16_abi_cmip.nc` and a Zarr v2 store, a byte
+  with a valid range of unsigned bytes on a classic file built in the test,
+  and plain shorts and bytes, and reads each one's values. The conformance
+  case `reads_as/variables` checks that both hosts hand `readsAs` on.
+
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
   sample in this plan fails a read on cue.
   `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs` fails each
