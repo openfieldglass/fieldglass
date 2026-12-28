@@ -13,14 +13,19 @@
 //! masked was drawn over a band round the globe one degree tall. (The whole
 //! grid escaped on master only by rounding: its longitudes are read back
 //! from unit vectors, one of them an ulp off, and that split one meridian in
-//! two. A split under 1e-9° is now one meridian.) And cells left on one meridian or one parallel have no extent across it,
+//! two. Two longitudes closer than a hundredth of the grid's cutoff are now
+//! one meridian, #2630.) And cells left on one meridian or one parallel have
+//! no extent across it,
 //! so the window enclosed no area: the box targets took their raster from
 //! `ni × nj`, a 720 × 720 square, and drew every pixel of it from the one
 //! line of cells, while `Session::warp` refused the field. Such a window is
 //! now widened to a square of its longer side, as a list of cells' window is
 //! (#2083), and the window a draw reports is the widened one. A span under
-//! 1e-9° counts as none, as cells on one meridian can come back an ulp
-//! apart. A single cell with a position is found within about 0.7° of it,
+//! a hundredth of the grid's cutoff, a fiftieth of its own cell spacing,
+//! counts as none, so cells an `atan2` ulp or a float32 step off one
+//! meridian are on it (#2630), while a grid whose cells really are that
+//! close keeps its extent. Cells that nearly all share one position are
+//! refused. A single cell with a position is found within about 0.7° of it,
 //! the corners of its 1° square, so a world map no longer draws it over the
 //! whole globe.
 

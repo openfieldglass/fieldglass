@@ -1236,3 +1236,30 @@ fn a_column_split_across_the_seam_is_one_meridian() {
         "exact {exact:?}, split {split:?}"
     );
 }
+
+/// A cutoff set past 100° by `with_max_distance` makes a span of a few
+/// degrees count as none, and the square it is widened to is never narrower
+/// than the cells' own span, so no cell falls outside the window. It was the
+/// 1° square of a single cell, [10.25, 11.25] for cells from 10°E to 11.5°E.
+#[test]
+fn a_huge_cutoff_never_frames_cells_out_of_their_window() {
+    let index = SpatialIndex::new(3, 1, &[40.0, 40.0, 40.0], &[10.0, 11.0, 11.5])
+        .expect("index builds")
+        .with_max_distance(20_000_000.0, 6_371_000.0);
+    let extent = index.lonlat_bbox().expect("an extent");
+    let window = GridGeometry::Lookup(index)
+        .render_window()
+        .expect("a window");
+    assert!(
+        window.lon_min <= extent.lon_min + 1e-9 && window.lon_max >= extent.lon_max - 1e-9,
+        "window {window:?} drops cells of {extent:?}"
+    );
+    assert!(
+        (window.lon_max - window.lon_min - 1.5).abs() < 1e-9,
+        "{window:?}"
+    );
+    assert!(
+        (window.lat_max - window.lat_min - 1.5).abs() < 1e-9,
+        "{window:?}"
+    );
+}

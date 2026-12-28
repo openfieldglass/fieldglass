@@ -6155,8 +6155,8 @@ impl Session {
     /// such as a column stored as float32, are on it (#2630). The window is
     /// `core`'s [`GridGeometry::render_window`](fieldglass_core::GridGeometry::render_window).
     ///
-    /// A lookup grid where most cells with a position share it with another
-    /// measures no spacing between cells, so a nearest-cell lookup draws
+    /// A lookup grid where nearly all cells with a position share it with
+    /// another (about 95% or more of those sampled) measures no spacing between cells, so a nearest-cell lookup draws
     /// nothing. It is refused as [`Error::Unsupported`], with a window named
     /// or not (#2630).
     ///

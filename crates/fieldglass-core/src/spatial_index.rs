@@ -256,7 +256,8 @@ impl SpatialIndex {
     /// [`with_max_distance`](Self::with_max_distance) set it. For a grid of
     /// one searchable cell, which has no spacing, the chord of half the
     /// diagonal of a 1° square, about 0.707° (it was infinite before 0.7.0,
-    /// #2614). Zero when most centers share their place
+    /// #2614). Zero when nearly all centers, about 95% or more of those sampled,
+    /// share their place
     /// with another, so the centers measure no spacing: such an index finds a
     /// cell only at its exact center, and a caller placing a field on it
     /// should refuse it (#420).
@@ -290,7 +291,9 @@ impl SpatialIndex {
     /// its raster from, and draws every pixel from the one line of cells.
     ///
     /// Such a window is widened to a square of its longer side, centered on
-    /// the centers, or of 1° for a point, and then clipped at the poles, so
+    /// the centers, or of 1° for a point (a span under the tolerance that is
+    /// wider than 1° keeps its own length, so no center falls outside), and
+    /// then clipped at the poles, so
     /// near a pole it is no longer square. The widening is the window's, not
     /// the data's, so `lonlat_bbox` keeps the centers' own extent.
     pub(crate) fn render_window(&self) -> Option<LonLatBox> {
@@ -308,10 +311,13 @@ impl SpatialIndex {
             return Some(window);
         }
         let side = lat_span.max(lon_span);
+        // A point is given the single cell's square, and never one narrower
+        // than the centers' own span: a cutoff set past 100° by
+        // `with_max_distance` makes a span of several degrees "none".
         let half = if side >= none {
             side
         } else {
-            SINGLE_CELL_SPAN_DEG
+            side.max(SINGLE_CELL_SPAN_DEG)
         } / 2.0;
         let lat_center = (lat_min + lat_max) / 2.0;
         let lon_center = (lon_min + lon_max) / 2.0;

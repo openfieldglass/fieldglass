@@ -1425,8 +1425,10 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
     )
 }
 
-/// Refuse to warp a lookup grid whose cells measure no spacing: most of
-/// those with a position share it with another, so a nearest-cell lookup
+/// Refuse to warp a lookup grid whose cells measure no spacing: nearly all
+/// of those with a position share it with another (the cutoff is the 95th
+/// percentile of the nearest-neighbor distance, so it is zero only when about 95%
+/// or more of the sampled cells have a twin), so a nearest-cell lookup
 /// finds a cell only at its exact center and the draw would come back with
 /// no pixel set, saying nothing (#2630). [`SpatialIndex::max_chord`] is zero
 /// for such an index, and its doc asks a caller placing a field to refuse it
@@ -1444,8 +1446,8 @@ pub(crate) fn require_lookup_spacing(geometry: &GridGeometry) -> Result<(), Erro
     }
     let (ni, nj) = index.dims();
     Err(Error::unsupported(format!(
-        "most cells of this {ni} × {nj} grid that have a position share their position with \
-         another, so its coordinates measure no spacing between cells and a map can place \
+        "nearly all cells of this {ni} × {nj} grid that have a position share their position \
+         with another, so its coordinates measure no spacing between cells and a map can place \
          nothing"
     )))
 }
