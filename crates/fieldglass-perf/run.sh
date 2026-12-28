@@ -81,6 +81,8 @@ rustc --version 2>/dev/null | grep -q "^rustc $TOOLCHAIN " \
 if has_tier instructions; then
   command -v valgrind >/dev/null \
     || fail "the instructions tier needs Valgrind (apt install valgrind); it runs on Linux only"
+  command -v cc >/dev/null \
+    || fail "the instructions tier needs a C compiler as cc, for benches/fixed_seed.c (apt install gcc)"
   want="$(grep -A1 '^name = "gungraun"$' "$CRATE_DIR/Cargo.lock" | sed -n 's/^version = "\(.*\)"$/\1/p')"
   have="$(gungraun-runner --version 2>/dev/null | awk '{print $2}' || true)"
   [ "$want" = "$have" ] \
@@ -129,8 +131,13 @@ if has_tier instructions; then
   echo "── instructions (Callgrind)"
   # Stale summaries from an older catalog would be read as this run's.
   rm -rf "$CRATE_DIR/target/gungraun"
-  cargo bench --manifest-path "$CRATE_DIR/Cargo.toml" --locked -q --bench instructions -- \
-    --save-summary=json >"$OUT/instructions.log"
+  # A fixed `getrandom`, preloaded into the command Gungraun spawns, so the
+  # hash seed and with it the heap layout are the same on every run (#2634).
+  # The bench fails when the seed it sees is not this one.
+  cc -shared -fPIC -O2 -Wall -Werror -o "$OUT/fixed_seed.so" "$CRATE_DIR/benches/fixed_seed.c"
+  FIELDGLASS_PERF_FIXED_SEED="$OUT/fixed_seed.so" \
+    cargo bench --manifest-path "$CRATE_DIR/Cargo.toml" --locked -q --bench instructions -- \
+      --save-summary=json >"$OUT/instructions.log"
   gate+=(--instructions "$CRATE_DIR/target/gungraun")
 fi
 
