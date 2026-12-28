@@ -2667,6 +2667,52 @@ judges is how the editor shows the note.
 
 ---
 
+## 51. A line along a vertical axis with gaps is drawn as a profile (#2616)
+
+`gapped-profile.test.ts` draws the line along a pressure and a depth axis
+with fill values in the real panel, and checks where each point lands,
+where the line breaks and what the caption says. What no test judges is
+how the plot looks. No committed file has a vertical axis with a gap, so
+build one:
+
+```sh
+mkdir -p samples/0.7.0 && systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 python3 - <<'EOF'
+import netCDF4
+import numpy as np
+
+with netCDF4.Dataset("samples/0.7.0/gapped_levels.nc", "w") as d:
+    d.createDimension("level", 5)
+    d.createDimension("lat", 2)
+    d.createDimension("lon", 2)
+    level = d.createVariable("level", "f8", ("level",), fill_value=-999.0)
+    level.units = "hPa"
+    level.positive = "down"
+    level[:] = np.ma.masked_values([1000, -999, 500, 250, 100], -999)
+    d.createVariable("lat", "f8", ("lat",))[:] = [0, 10]
+    d["lat"].units = "degrees_north"
+    d.createVariable("lon", "f8", ("lon",))[:] = [0, 10]
+    d["lon"].units = "degrees_east"
+    t = d.createVariable("t", "f4", ("level", "lat", "lon"))
+    t.units = "K"
+    t[:] = np.repeat([290, 280, 270, 250, 220], 4).reshape(5, 2, 2)
+EOF
+```
+
+**`B: samples/0.7.0/gapped_levels.nc`**
+
+- [ ] **The line stands upright, broken at the missing level.** Draw `t`,
+      tick Line plot, click a cell and pick `level` for its axis. The plot
+      is a profile: 1000 at the bottom, 100 at the top, 500 a little under
+      a third of the way up (log pressure), and no stroke between 1000 and
+      500. The caption ends `4 of 5 points · 1 point with no level value is
+      not drawn`. Failure looks like a line across the page with 0 to 4
+      under it, or a stroke joining 1000 and 500.
+- [ ] **A slice at the missing level is not marked.** Step `level` to 2:
+      the stepper shows `–`, and the profile has no dashed rule across it.
+      Failure looks like a rule along the top or bottom edge of the plot.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
