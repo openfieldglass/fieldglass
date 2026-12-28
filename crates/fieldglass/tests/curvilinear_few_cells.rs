@@ -20,6 +20,8 @@
 //! now widened to a square of its longer side, as a list of cells' window is
 //! (#2083), and the window a draw reports is the widened one.
 
+#![cfg(all(feature = "netcdf", feature = "render"))]
+
 use fieldglass::{DecodeOptions, Field, Projection, RenderOptions, Resampling, Selection, Session};
 
 /// The latitude fill value, a float as the variable is.
