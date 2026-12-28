@@ -6427,8 +6427,10 @@ export interface VariableInfo {
    * reader reads a signed integer's stored bits as unsigned: then it
    * is the unsigned type of the same width, `ushort` for a `short`
    * that states `_Unsigned = "true"` (NetCDF and Zarr), and `ubyte`
-   * for a NetCDF `byte` whose valid range is one of unsigned bytes,
-   * such as 0 to 255. Decided by the same rule a slice's values are
+   * for a `byte` the NetCDF reader reads, classic or NetCDF-4, whose
+   * valid range is one of unsigned bytes, such as 0 to 255. A Zarr
+   * store's byte, a Kerchunk reference's included, has no such
+   * reading, and its range leaves it `byte`. Decided by the same rule a slice's values are
    * read by, so the two agree: a `short` listed as `ushort` has its
    * stored values read from 0 to 65535, before any `scale_factor`
    * and `add_offset`.

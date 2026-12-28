@@ -2480,7 +2480,9 @@ pub fn cases() -> Vec<Case> {
     // (#2561): GOES-16's `CMI` is a `short` and `DQF` a `byte`, each with
     // `_Unsigned = "true"`, so they list `readsAs` as `ushort` and `ubyte`.
     // Every other recorded listing has `readsAs` equal to `dtype`, so a host
-    // that drops the field, or copies `dtype` into it, is seen.
+    // that copies `dtype` into it is seen by either runner. One that drops
+    // the key is seen by the browser module's runner, which compares key
+    // sets exactly; the addon's compares only the keys the host gave.
     out.push(Case {
         id: "reads_as/variables".to_string(),
         fixture: format!("{NC}goes16_abi_cmip.nc"),
