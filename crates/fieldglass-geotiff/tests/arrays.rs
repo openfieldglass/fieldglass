@@ -1630,6 +1630,10 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         (16, 3, "1,000", comma, "1"),
         (8, 1, "1,000", comma, "1"),
         (64, 1, "1,000", stops, "1"),
+        (64, 1, "\x0b1,000", stops, "1"),
+        // Not a whole part and three digits, so not thousands.
+        (64, 3, "x,000", number, "0"),
+        (64, 3, "1.5,000", number, "1.5"),
         (64, 1, "1,500", stops, "1"),
         (64, 2, "-9,999", stops, "-9"),
         (64, 3, "\x0b5", number, "0"),
@@ -1738,6 +1742,7 @@ fn a_no_data_read_as_stated_lists_nothing() {
         (64, 3, "0,500"),
         (64, 3, "00,500"),
         (64, 3, "12,34"),
+        (64, 3, "1,5e1"),
         (64, 3, "1,0000"),
         (64, 3, "1."),
         (64, 3, " 5\x0b"),
@@ -1878,6 +1883,11 @@ fn a_long_text_is_quoted_by_its_start() {
         assert!(finding.message().contains(&length), "{what}");
         assert!(finding.message().len() < 700, "{what}");
     }
+    // One past 64 characters is cut.
+    let past = "5".to_owned() + &"x".repeat(64);
+    let findings = no_data_band(8, 1, &past).findings();
+    let cut = format!("{}... (65 bytes)", &past[..64]);
+    assert_eq!(findings[0].found(), Some(cut.as_str()));
     // A text of 64 characters is quoted whole.
     let whole = "5".to_owned() + &"x".repeat(63);
     let findings = no_data_band(8, 1, &whole).findings();
