@@ -3581,8 +3581,7 @@ h5py writes into it afterwards with a `short` `_FillValue` of 255, which
 netCDF-C will not write.
 
 netCDF4-python 1.7.4 with auto mask-and-scale on reads, `--` being a masked
-cell, beside the stored values (1.7.6 reads some rows differently; see the
-list after the table, #2612):
+cell, beside the stored values (1.7.6 reads every row the same, #2612):
 
 ```
 var    netCDF4-python                    stored                     attributes

@@ -20,7 +20,7 @@
 //! written to disk, warns "not used since it cannot be safely cast" for
 //! every entry the findings below name, and reads `s` as `[--, 1, 2, 3]`,
 //! `mv` and `vmin` as `[5, 6, 7, 8]`, `vmax` as `[5, 6, 7, -1]`, `f` as
-//! `[--, 1.1, 2, 3]`, `u2` as `[65535, 1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
+//! `[--, 1.1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
 //! `vr`, whose `valid_range` it ignores whole, as `[0, 1, 2, 3]`, `fmin`
 //! as `[1, 1.1, 2, 3]`, `sfrac` as `[0, 1, 2, 3]` and `ok` as
 //! `[--, 1, 2, 3]`, as Fieldglass does. On bytes holding
@@ -52,6 +52,11 @@
 //!   netCDF4-python ignores and Fieldglass repairs to -1 (#2550), so
 //!   netCDF4-python reads `[65535, 1, 2, 65533]` and Fieldglass
 //!   `[--, 1, 2, 65533]`. Its `valid_max` of 70000 is ignored by both.
+//! - `u2`, a `_FillValue` of 70000 on an `_Unsigned` short holding -32767:
+//!   1.7.4 and 1.7.5.1 ignore the fill and mask no default for an
+//!   `_Unsigned` variable, reading `[32769, 1, 2, 3]`. 1.7.6 masks the
+//!   stored default fill in the fill's place and reads `[--, 1, 2, 3]`, as
+//!   Fieldglass does (#2612).
 //! - `s2`, a `_FillValue` of 1 and 40000: netCDF4-python ignores the whole
 //!   attribute and reads `[1, 2, 3, 4]`. The decode reads the first entry,
 //!   1, which is a value, and masks it, as it did before (#2496), so

@@ -360,9 +360,10 @@ impl ClassicVariable {
     /// 65535 on a `short` or 255 on a byte, masks the stored value whose
     /// bits it is, -1, instead (#2550, #2596). Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
-    /// netCDF default fill in its place, except for a one-byte type and a
-    /// variable that states `_Unsigned = "true"` (#2550), and does so too
-    /// when the `_FillValue` is no value of the type (#2496).
+    /// netCDF default fill in its place, except for a one-byte type, and
+    /// does so too when the `_FillValue` is no value of the type (#2496). A
+    /// variable that states `_Unsigned = "true"` has its stored type's
+    /// masked, -32767 in a `short`, which reads as 32769 (#2612).
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
@@ -375,8 +376,9 @@ impl ClassicVariable {
     /// element, in that order. Value decode masks a point equal to either, as
     /// `libnetcdf`'s tools do, and with no `_FillValue`, or one that is no
     /// value of the variable's type, it masks the type's default fill in its
-    /// place (#2496), which this does not list, unless the variable states
-    /// `_Unsigned = "true"` (#2550). These are the values as stated: one
+    /// place (#2496), which this does not list; for a variable that states
+    /// `_Unsigned = "true"` that is its stored type's (#2612). These are the
+    /// values as stated: one
     /// that an `_Unsigned` variable, or a byte read as unsigned by its
     /// valid range, states past the signed range masks the stored value it
     /// stands for (#2550, #2596). A multi-valued

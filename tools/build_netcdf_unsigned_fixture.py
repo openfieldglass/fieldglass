@@ -50,8 +50,8 @@ it reads differently. Each variable here is on `x` (4 cells) and states
 `netcdf_unsigned_classic.nc` is a NETCDF3_CLASSIC file with those.
 `netcdf4_unsigned.nc` is a NetCDF-4 file with the same variables, and:
 
-  * `lu`: an int64 holding the signed default fill, -1 and -2 (the uint64
-    default fill), all data;
+  * `lu`: an int64 holding the signed default fill (masked by 1.7.6 and
+    Fieldglass), -1 and -2 (the uint64 default fill), which are data;
   * `lf`: an int64 with a `_FillValue` of -2, in cell 0;
   * `lvmax`: an int64 holding -1, -2, -3 and 2 with a `valid_max` of -3
     (2^64 - 3), so the first two are past it;
