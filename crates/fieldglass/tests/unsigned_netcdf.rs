@@ -22,12 +22,13 @@
 //! The raw read gives the codes netCDF4-python gives with scaling off, with
 //! the same cells masked, so the raw and physical reads agree.
 //!
-//! Three known divergences. netCDF4-python 1.7.4 masks -127 in `bfalse`
-//! and `bTRUE`, bytes it reads as signed with no `_FillValue`, as it does
-//! any byte in fill mode (#2562); 1.7.6 masks none
-//! (Unidata/netcdf4-python#1545). The netCDF attribute conventions say a
-//! byte with no `_FillValue` has every value valid, and `ncdump` assumes
-//! no default fill for a byte, so Fieldglass keeps -127 as data. And `mvu`'s
+//! One known divergence from 1.7.4 alone, and two from 1.7.6.
+//! netCDF4-python 1.7.4 masks -127 in `bfalse` and `bTRUE`, bytes it reads
+//! as signed with no `_FillValue`, as it does any byte in fill mode
+//! (#2562); 1.7.6 masks none (Unidata/netcdf4-python#1545). The netCDF
+//! attribute conventions say a byte with no `_FillValue` has every value
+//! valid, and `ncdump` assumes no default fill for a byte, so Fieldglass
+//! keeps -127 as data, as 1.7.6 does. And `mvu`'s
 //! `missing_value` is an `int` 65534 (both files) and `hf`'s `_FillValue`
 //! an `int` 65535 (the NetCDF-4 file), neither a value of the variable's
 //! `short`. netCDF4-python ignores both ("cannot be safely cast") and
