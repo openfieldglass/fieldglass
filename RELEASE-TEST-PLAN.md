@@ -2488,9 +2488,10 @@ with `cat`.**
 Zarr Store…)
 
 - [ ] **The toast.** It reads "Nothing in this store can be drawn as a
-      map." and says `"x2" gives its "x" dimension a different length from
-      "x1"`, every variable's name in quotes. Failure looks like "array" as
-      the noun, a bare name, or "yet".
+      map." and says `"names" holds text, not numbers` and `"bz", "ok",
+      "x1" and "x2" have only one dimension`, every variable's name in
+      quotes. `x2` is listed since #2459 (section 49). Failure looks like
+      "array" as the noun, a bare name, or "yet".
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
 (open it as `packed.nc`)
@@ -2618,6 +2619,29 @@ findings. What no test judges is how the editor shows the values.
 - [ ] **The grid sits where its unsigned coordinates say.** Draw `t`: it
       is placed near 35 N, 40 E. Failure looks like it placed near 30.5 S,
       25.5 W, where the signed coordinates would put it.
+
+---
+
+## 49. A Zarr array on a dimension of another length is listed (#2459)
+
+`crates/fieldglass-zarr/tests/dimension_clash.rs` checks every array's
+axes, notes and values in the four `clash_` archives (v2 and v3, walked
+and consolidated), `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+the same store as a kerchunk reference document, and
+`crates/fieldglass/tests/zarr_zip.rs` what `Session` offers. What no test
+judges is how the editor shows the note.
+
+**`F: crates/fieldglass-zarr/tests/fixtures/zips/clash_v2.zarr.zip`**
+
+- [ ] **The array is offered, on unnamed axes.** Open the archive. `wide`
+      is in the Variable picker on `phony_dim_3` (3) and `phony_dim_4` (6),
+      and draws a 3 x 6 ramp from 400 to 417. `grid` is on `x` and `y`.
+      Failure looks like `wide` missing, listed under what can't be read,
+      or drawn on `x` and `y`.
+- [ ] **The note says why.** Beside `wide`, the note reads `attribute
+      "_ARRAY_DIMENSIONS" not read: its dimension "y" has 4 values but this
+      axis has 6, so its axes are unnamed.` `grid` has no note. Failure
+      looks like no note, or the note on `grid`.
 
 ---
 

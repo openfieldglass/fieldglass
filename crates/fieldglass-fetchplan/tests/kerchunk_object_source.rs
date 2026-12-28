@@ -2284,3 +2284,67 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
         assert_eq!(ignored, [beside.as_str()], "{file}: {found:?}");
     }
 }
+
+/// A reference document goes through the store's own walk, so an array that
+/// gives a dimension of its group another length is listed on anonymous axes
+/// of its own lengths with the note, and reads its own values, as in a
+/// directory (#2459). The document is `fieldglass-zarr`'s
+/// `clash_v2.kerchunk.json`, written by
+/// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
+/// object is fetched.
+#[test]
+fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
+    let text = include_str!("../../fieldglass-zarr/tests/fixtures/clash_v2.kerchunk.json");
+    let objects: KerchunkObjects<Vec<u8>> =
+        KerchunkObjects::new(KerchunkRefs::parse(text).expect("the document parses"));
+    assert!(objects.urls().is_empty(), "every chunk is inline");
+    let store = ZarrStore::open(objects).expect("a reference document is a store");
+    assert!(store.left_out().is_empty(), "{:?}", store.left_out());
+    let note = |clause: &str| {
+        format!("attribute \"_ARRAY_DIMENSIONS\" not read: {clause}, so its axes are unnamed.")
+    };
+    // (array, axes, note, base of its values)
+    let cases = [
+        (
+            "a",
+            vec!["phony_dim_1"],
+            Some(note(
+                r#"its dimension "x" has 3 values but this axis has 5"#,
+            )),
+            10,
+        ),
+        ("x", vec!["x"], None, 0),
+        (
+            "wide",
+            vec!["phony_dim_3", "phony_dim_4"],
+            Some(note(
+                r#"its dimension "y" has 4 values but this axis has 6"#,
+            )),
+            400,
+        ),
+        (
+            "g/q",
+            vec!["phony_dim_0"],
+            Some(note(
+                r#"its dimension "t" has 2 values but this axis has 4"#,
+            )),
+            600,
+        ),
+    ];
+    for (name, axes, want, base) in cases {
+        let array = store.array(name).expect("listed");
+        assert_eq!(array.dimensions, axes, "{name}");
+        assert_eq!(store.attributes_not_read(name), want, "{name}");
+        let shape = array.chunk_grid.as_ref().expect("chunked").shape().to_vec();
+        let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
+        let count: u64 = shape.iter().product();
+        let expected: Vec<Option<f64>> = (0..count).map(|i| Some((base + i) as f64)).collect();
+        assert_eq!(
+            store
+                .read_region(name, &region)
+                .expect("every chunk is inline"),
+            expected,
+            "{name}"
+        );
+    }
+}

@@ -6079,16 +6079,9 @@ mod zarr_handle_tests {
                 .is_some_and(|r| r.contains("<U4"))
         );
         assert_eq!(left[0]["cause"], serde_json::json!({ "code": "text" }));
-        assert_eq!(
-            left[1]["cause"],
-            serde_json::json!({
-                "code": "dimension_clash",
-                "dimension": "x",
-                "length": 5,
-                "other": "x1",
-                "otherLength": 3,
-            })
-        );
+        // `x2` gives `x` a second length, and is listed on an anonymous axis
+        // of its own since #2459, so it is undrawable, not left out.
+        assert_eq!(left.as_array().map(Vec::len), Some(1));
         let undrawable = handle.undrawable().expect("serializes");
         let names: Vec<&str> = undrawable
             .as_array()
@@ -6102,7 +6095,7 @@ mod zarr_handle_tests {
                 l["name"].as_str().expect("a name")
             })
             .collect();
-        assert_eq!(names, ["bz", "ok", "x1"]);
+        assert_eq!(names, ["bz", "ok", "x1", "x2"]);
         // `bz` is stored through `bz2`, which this build does not decode: it
         // is named undecodable with the codec as data (#1136), and is still
         // in the undrawable list above rather than left out.
@@ -6117,7 +6110,7 @@ mod zarr_handle_tests {
         // renamed a key.
         let back: Vec<fieldglass::LeftOutArray> =
             serde_json::from_value(left).expect("the API's LeftOutArray");
-        assert_eq!(back.len(), 2);
+        assert_eq!(back.len(), 1);
     }
 
     /// A directory that is not a store is refused in words a user can act on,
