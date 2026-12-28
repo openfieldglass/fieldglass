@@ -6,7 +6,7 @@ eccodes==2.47.0
 eccodeslib==2.48.0.26
 h5py==3.16.0
 netCDF4==1.7.4
-numcodecs==0.16.5
+numcodecs==0.16.6
 numpy==2.4.6
 zarr==3.3.0
 # The reference tier's comparison, not a writer.
