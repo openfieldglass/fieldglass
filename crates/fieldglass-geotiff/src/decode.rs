@@ -1007,8 +1007,7 @@ fn states_integer(text: &str, read: i128) -> bool {
     let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     let zeros = |s: &str| s.bytes().all(|b| b == b'0');
-    if !all_digits(digits)
-        || !zeros(fraction)
+    if !zeros(fraction)
         || exponent.is_empty()
         || !all_digits(exponent)
         || (digits.is_empty() && fraction.is_empty())
