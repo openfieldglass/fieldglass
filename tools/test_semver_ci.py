@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -1694,8 +1695,9 @@ check("perf.yml's required job has no `if:`", "if" not in perf_jobs["perf"] and 
 selftest = [j for j in load_workflow(SEMVER_YML)["jobs"].values() if j.get("name") == SELFTEST]
 check("semver.yml's self-test job runs on every event", len(selftest) == 1 and "if" not in selftest[0])
 
-# Today's paths, written out (they were each workflow's `on.paths` before
-# #2431), so dropping one fails here and comes past a reviewer.
+# Today's paths, written out (each workflow's `on.paths` before #2431, plus
+# the manifests and scripts #2631 added), so dropping one fails here and
+# comes past a reviewer.
 WATCHED_PATHS = {
     FUZZ_YML: [
         "crates/fieldglass-core/**",
@@ -1707,6 +1709,13 @@ WATCHED_PATHS = {
         "crates/fieldglass-geotiff/**",
         "crates/fieldglass-fetchplan/**",
         "crates/fieldglass-bufr/**",
+        "Cargo.toml",
+        "crates/*/Cargo.toml",
+        "crates/*/Cargo.lock",
+        "tools/check_nested_lockfiles.py",
+        "tools/test_check_nested_lockfiles.py",
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
         ".github/workflows/fuzz.yml",
     ],
     AEC_YML: [
@@ -1729,6 +1738,12 @@ WATCHED_PATHS = {
         "crates/fieldglass-core/src/lib.rs",
         "crates/fieldglass-core/Cargo.toml",
         "scripts/verify.sh",
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/*/Cargo.toml",
+        "tests/*/Cargo.toml",
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
         ".github/workflows/verify.yml",
     ],
 }
@@ -1966,6 +1981,144 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     rc, out, log = run_detect(root, "pull_request", base, watched="\n\n")
     check("an empty WATCHED fails the step", rc != 0 and "WATCHED lists no path" in log, out + log)
+
+
+print("WATCHED covers what the gated jobs read (#2631)")
+
+# A file a gated job reads that its workflow's `WATCHED` misses can change
+# with the job skipped, and the required summary then passes over a check
+# that never ran (#2631: a root `Cargo.toml` edit that stales the fuzz
+# lockfiles, or `vstd` added to a format crate's manifest). So name each
+# workflow's inputs here, by kind, and run every one through the real detect
+# script as a one-file change. The crate manifests, lockfiles and scripts
+# are found in the tree and the workflow, not written out, so a new crate or
+# a new step is covered without an edit here. A list that is narrow on
+# purpose fails here too; the owner asked to revisit then.
+def repo_files(*patterns: str) -> list[str]:
+    return sorted({p.relative_to(REPO_ROOT).as_posix() for pat in patterns for p in REPO_ROOT.glob(pat)})
+
+
+# A repo-relative script path, bare or with a leading `./`, and not the tail
+# of a longer path.
+RUNS_SCRIPT = re.compile(r"(?<![\w./-])(?:\./)?((?:tools|scripts)/[\w.-]+\.(?:py|sh))")
+for text, found in [
+    ("./scripts/verify.sh --install", ["scripts/verify.sh"]),
+    ("python3 tools/check_nested_lockfiles.py", ["tools/check_nested_lockfiles.py"]),
+    ("grep -oP 'X' scripts/verify.sh", ["scripts/verify.sh"]),
+    ("crates/a/tools/x.py", []),
+    ("../scripts/x.sh", []),
+]:
+    check(f"RUNS_SCRIPT reads {text!r}", RUNS_SCRIPT.findall(text) == found, repr(RUNS_SCRIPT.findall(text)))
+
+
+def gated_scripts(path: str) -> list[str]:
+    """Every repo script a step of a gated job names: runs, or reads as a pin."""
+    jobs = load_workflow(path)["jobs"]
+    runs = [
+        str(step.get("run", ""))
+        for job_id, body in jobs.items()
+        if job_id not in ("changes", "summary")
+        for step in body.get("steps", [])
+    ]
+    return sorted(set(RUNS_SCRIPT.findall("\n".join(runs))))
+
+
+def member_manifests() -> list[str]:
+    """The manifest of every root-workspace member, wherever it lives."""
+    root = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    members = root.get("workspace", {}).get("members", [])
+    return repo_files(*(f"{m}/Cargo.toml" for m in members))
+
+
+CRATE_MANIFESTS = repo_files("crates/*/Cargo.toml")
+MEMBER_MANIFESTS = member_manifests()
+# Files cargo would read if they existed: each changes what `cargo metadata`
+# and `cargo tree` resolve. Neither is in the tree today, so they are
+# checked as one-file changes but not required to exist.
+MAY_BE_ABSENT = [".cargo/config.toml", "rust-toolchain.toml"]
+FUZZ_MANIFESTS = repo_files("crates/*/fuzz/Cargo.toml")
+NESTED_LOCKFILES = repo_files("crates/*/Cargo.lock", "crates/*/fuzz/Cargo.lock")
+WATCHED_MUST_COVER: dict[str, dict[str, list[str]]] = {
+    # "Nested lockfiles in sync" resolves every nested workspace: the fuzz
+    # crates, fieldglass-verify and fieldglass-perf. Each path-depends on
+    # workspace crates, which inherit the root `[workspace.dependencies]`,
+    # so any manifest can stale one of their lockfiles.
+    FUZZ_YML: {
+        "root manifest": ["Cargo.toml"],
+        "crate manifests": CRATE_MANIFESTS + FUZZ_MANIFESTS,
+        "nested lockfiles": NESTED_LOCKFILES,
+        "cargo configuration": MAY_BE_ABSENT,
+        "scripts its gated steps run": gated_scripts(FUZZ_YML),
+    },
+    # "Verus stays out of the shipped build" reads the whole workspace graph
+    # (`cargo tree --workspace --locked`), and the Verus build of core
+    # inherits from the root manifest.
+    VERIFY_YML: {
+        "root manifest and lockfile": ["Cargo.toml", "Cargo.lock"],
+        "workspace member manifests": MEMBER_MANIFESTS,
+        "crate manifests": CRATE_MANIFESTS,
+        "cargo configuration": MAY_BE_ABSENT,
+        "scripts its gated steps run": gated_scripts(VERIFY_YML),
+    },
+}
+# The discovery above must find something, or every check below passes
+# over an empty list.
+check(
+    "the workspace crate manifests are found",
+    len(CRATE_MANIFESTS) >= 10 and "crates/fieldglass-core/Cargo.toml" in CRATE_MANIFESTS
+    and "crates/fieldglass-verify/Cargo.toml" in CRATE_MANIFESTS,
+    repr(CRATE_MANIFESTS),
+)
+check(
+    "every workspace member's manifest is found",
+    "tests/crate-independence/Cargo.toml" in MEMBER_MANIFESTS
+    and len(MEMBER_MANIFESTS) == len(tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]),
+    repr(MEMBER_MANIFESTS),
+)
+check("the fuzz manifests are found", "crates/fieldglass-grib2/fuzz/Cargo.toml" in FUZZ_MANIFESTS, repr(FUZZ_MANIFESTS))
+check(
+    "the nested lockfiles are found",
+    {"crates/fieldglass-verify/Cargo.lock", "crates/fieldglass-perf/Cargo.lock", "crates/fieldglass-grib2/fuzz/Cargo.lock"}
+    <= set(NESTED_LOCKFILES),
+    repr(NESTED_LOCKFILES),
+)
+check(
+    "the fuzz workflow's gated scripts are found",
+    {"tools/check_nested_lockfiles.py", "tools/test_check_nested_lockfiles.py"} <= set(WATCHED_MUST_COVER[FUZZ_YML]["scripts its gated steps run"]),
+    repr(WATCHED_MUST_COVER[FUZZ_YML]),
+)
+check(
+    "the verify workflow's gated scripts are found",
+    "scripts/verify.sh" in WATCHED_MUST_COVER[VERIFY_YML]["scripts its gated steps run"],
+    repr(WATCHED_MUST_COVER[VERIFY_YML]),
+)
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    git(root, "init", "-q", "-b", "master")
+    write(root, "README.md", "1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    base = rev_parse(root, "HEAD")
+    for path, kinds in WATCHED_MUST_COVER.items():
+        detect = [s for s in load_workflow(path)["jobs"]["changes"]["steps"] if s.get("id") == "detect"]
+        watched = detect[0].get("env", {}).get("WATCHED", "") if detect else ""
+        # A control: the real list still skips an unrelated change, so a
+        # pass below is the list's and not a list that matches everything.
+        git(root, "reset", "-q", "--hard", base)
+        write(root, "README.md", "2\n")
+        git(root, "commit", "-qam", "readme")
+        rc, out, log = run_detect(root, "pull_request", base, watched=watched)
+        check(f"{path}: an unrelated change skips the jobs", rc == 0 and out == "run=false\n", out + log)
+        for kind, inputs in kinds.items():
+            for rel in inputs:
+                if rel not in MAY_BE_ABSENT:
+                    check(f"{path}: {rel} exists", (REPO_ROOT / rel).is_file())
+                git(root, "reset", "-q", "--hard", base)
+                write(root, rel, "x\n")
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", rel)
+                rc, out, log = run_detect(root, "pull_request", base, watched=watched)
+                check(f"{path}: WATCHED covers {rel} ({kind})", rc == 0 and out == "run=true\n", out + log)
 
 
 def run_summary(run: str, results: dict | str) -> tuple[int, str]:

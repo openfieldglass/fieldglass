@@ -1022,6 +1022,63 @@ impl Found {
     }
 }
 
+/// The finding for a `GDAL_METADATA` item whose `sample` is not read as
+/// the band it states, or names no band of the image's `bands`.
+fn sample_placed(placed: &gdal_metadata::Placed, bands: u16, action: Action) -> Found {
+    use gdal_metadata::Placement;
+    let (tag, what, text) = (tag::GDAL_METADATA, placed.what, &placed.text);
+    let start = format!("tag {tag} gives {what} to sample {}", quoted_start(text));
+    let misread = "which GDAL does not read whole as a number";
+    let has = match bands {
+        1 => "the image has 1 sample".to_owned(),
+        n => format!("the image has {n} samples"),
+    };
+    let (message, used) = match placed.placement {
+        Placement::Band(band) => (
+            format!("{start}, {misread}; sample {band} is given it, as GDAL reads it"),
+            Some(band.to_string()),
+        ),
+        Placement::Dataset => (
+            format!(
+                "{start}, {misread}; GDAL reads it as -1, the dataset, so no sample is \
+                 given it"
+            ),
+            None,
+        ),
+        Placement::NoBand { read, stated } => (
+            if stated {
+                format!("{start}, and {has}; no sample is given it, as GDAL gives none")
+            } else {
+                format!(
+                    "{start}, {misread}; GDAL reads it as {read}, and {has}, so no \
+                     sample is given it"
+                )
+            },
+            None,
+        ),
+        Placement::PastInt { wrapped } => (
+            match u16::try_from(wrapped) {
+                Ok(band) if band < bands => format!(
+                    "{start}, which is past a C int; no sample is given it, where GDAL wraps \
+                     it to {wrapped}"
+                ),
+                _ => format!(
+                    "{start}, which is past a C int; no sample is given it, as GDAL gives \
+                     none, wrapping it to {wrapped}{}",
+                    if wrapped == -1 { ", the dataset" } else { "" }
+                ),
+            },
+            None,
+        ),
+    };
+    let mut found = Found::new(tag, action, &problem::GDAL_METADATA, message);
+    found.values = Some(Box::new(FoundUsed {
+        found: Some(bare_start(text)),
+        used,
+    }));
+    found
+}
+
 /// Where an IFD is and what holds it.
 struct Layout<'a> {
     index: usize,
@@ -1390,20 +1447,42 @@ fn build_ifd<S: ByteSource + ?Sized>(
     let band_metadata = match gdal_metadata.as_deref() {
         Some(text) => match gdal_metadata::read(text, samples_per_pixel, compression) {
             Ok(read) => {
+                // The cap keeps `FINDINGS_PER_RULE` of a rule's problems in a
+                // file, so one past that many in this IFD alone is sure to be
+                // counted and dropped: it is pushed with no words, and the
+                // message a crafted file of a million items would cost is
+                // never built.
+                let mut said = 0usize;
+                let mut push = |found: &mut Vec<Found>, action, build: &dyn Fn() -> Found| {
+                    said += 1;
+                    found.push(if said <= fieldglass_core::FINDINGS_PER_RULE {
+                        build()
+                    } else {
+                        Found::new(
+                            tag::GDAL_METADATA,
+                            action,
+                            &problem::GDAL_METADATA,
+                            String::new(),
+                        )
+                    });
+                };
                 for repair in read.repairs {
-                    found.push(Found::new(
-                        tag::GDAL_METADATA,
-                        Action::TagRepaired,
-                        &problem::GDAL_METADATA,
-                        format!(
-                            "tag {} is not well-formed XML: {repair}; it is read as GDAL reads it",
-                            tag::GDAL_METADATA
-                        ),
-                    ));
+                    push(&mut found, Action::TagRepaired, &|| {
+                        Found::new(
+                            tag::GDAL_METADATA,
+                            Action::TagRepaired,
+                            &problem::GDAL_METADATA,
+                            format!(
+                                "tag {} is not well-formed XML: {repair}; it is read as GDAL \
+                                 reads it",
+                                tag::GDAL_METADATA
+                            ),
+                        )
+                    });
                 }
                 for misread in read.misread {
                     let (role, used) = (misread.role, misread.used);
-                    found.push(
+                    push(&mut found, Action::TagRepaired, &|| {
                         Found::new(
                             tag::GDAL_METADATA,
                             Action::TagRepaired,
@@ -1417,8 +1496,17 @@ fn build_ifd<S: ByteSource + ?Sized>(
                                 misread.why,
                             ),
                         )
-                        .values(bare_start(&misread.text), used),
-                    );
+                        .values(bare_start(&misread.text), used)
+                    });
+                }
+                for placed in read.placed {
+                    let action = match placed.placement {
+                        gdal_metadata::Placement::Band(_) => Action::TagRepaired,
+                        _ => Action::TagIgnored,
+                    };
+                    push(&mut found, action, &|| {
+                        sample_placed(&placed, samples_per_pixel, action)
+                    });
                 }
                 read.bands
             }

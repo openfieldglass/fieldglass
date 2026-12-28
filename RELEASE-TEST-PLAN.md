@@ -2717,9 +2717,32 @@ EOF
 
 ---
 
+## 52. An unnamed axis does not take the name of a dimension called `phony_dim_0` (#2640)
+
+`crates/fieldglass-netcdf/tests/phony_name_taken.rs` checks each fixture's
+dimensions and axes against netCDF-C, and
+`crates/fieldglass/tests/phony_name_taken.rs` what `Session` offers and
+reads. What no test judges is the editor's file page.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_phony_name_taken.nc`**
+
+- [ ] **`b` is on axes of its own lengths.** Open the file. The file page's
+      Dimensions section lists `phony_dim_0` 7, `phony_dim_1` 5 and
+      `phony_dim_2` 4, each once. `b` is on `phony_dim_1` and
+      `phony_dim_2` and draws a ramp 4 cells wide and 5 high, from 0 to 19.
+      Failure looks like `phony_dim_0` listed twice, or `b` drawn with more
+      than 20 cells.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
+
+- **#2641, a GeoTIFF `GDAL_METADATA` item whose `sample` is not the band it
+  states is listed.** Findings are added, which the editor does not show, and
+  no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
+  the findings and the scales each band reads.
 
 - **#2650, a curvilinear grid whose rows are much closer than its columns is
   drawn with no holes.** No sample in this plan has such a grid.
@@ -2727,7 +2750,9 @@ EOF
   answers every point inside a 20 × 20 grid at aspects up to 1,000:1 either
   way, and `crates/fieldglass/tests/curvilinear_few_cells.rs` that a 2 × 2
   grid at those aspects draws every pixel of its window through
-  `render::project` and `Session::warp`, and the raster sizes.
+  `render::project` and `Session::warp`, and the raster sizes. Whether a
+  grid's cells are measured, a CF trajectory file (`trajectory_lookup.rs`)
+  and rows shuffled along one axis, is not visible by eye either.
 
 - **#2651, a global lookup grid keeps every meridian under a large cutoff.**
   Only `SpatialIndex::with_max_distance` sets one, and the editor never calls
