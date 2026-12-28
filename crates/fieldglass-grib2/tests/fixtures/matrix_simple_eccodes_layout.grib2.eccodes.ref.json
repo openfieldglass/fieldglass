@@ -1,0 +1,126 @@
+{
+  "messages": [
+    {
+      "discipline": 0,
+      "editionNumber": 2,
+      "totalLength": 937,
+      "centre": 98,
+      "subCentre": 0,
+      "significanceOfReferenceTime": 1,
+      "dataDate": 20070323,
+      "dataTime": 1200,
+      "productionStatusOfProcessedData": 0,
+      "typeOfProcessedData": 2,
+      "gridDefinitionTemplateNumber": 0,
+      "shapeOfTheEarth": 0,
+      "numberOfDataPoints": 496,
+      "Ni": 16,
+      "Nj": 31,
+      "latitudeOfFirstGridPointInDegrees": 60,
+      "longitudeOfFirstGridPointInDegrees": 0,
+      "latitudeOfLastGridPointInDegrees": 0,
+      "longitudeOfLastGridPointInDegrees": 30,
+      "iDirectionIncrementInDegrees": 2,
+      "jDirectionIncrementInDegrees": 2,
+      "jPointsAreConsecutive": 0,
+      "alternativeRowScanning": 0,
+      "productDefinitionTemplateNumber": 0,
+      "parameterCategory": 0,
+      "parameterNumber": 0,
+      "typeOfGeneratingProcess": 0,
+      "indicatorOfUnitOfTimeRange": 1,
+      "forecastTime": 0,
+      "typeOfFirstFixedSurface": 1,
+      "scaleFactorOfFirstFixedSurface": null,
+      "scaledValueOfFirstFixedSurface": null,
+      "typeOfSecondFixedSurface": 255,
+      "scaleFactorOfSecondFixedSurface": null,
+      "scaledValueOfSecondFixedSurface": null,
+      "dataRepresentationTemplateNumber": 1,
+      "referenceValue": -3,
+      "binaryScaleFactor": -8,
+      "decimalScaleFactor": 0,
+      "bitsPerValue": 12,
+      "bitMapIndicator": 255
+    }
+  ],
+  "values": [
+    {
+      "count": 496,
+      "numberOfMissing": 0,
+      "minimum": -3,
+      "maximum": 8,
+      "average": 2.43448,
+      "sample": [
+        [
+          0,
+          -3
+        ],
+        [
+          31,
+          1
+        ],
+        [
+          62,
+          5
+        ],
+        [
+          93,
+          -2.5
+        ],
+        [
+          124,
+          1.5
+        ],
+        [
+          155,
+          5.5
+        ],
+        [
+          186,
+          -2
+        ],
+        [
+          217,
+          2
+        ],
+        [
+          248,
+          6
+        ],
+        [
+          279,
+          -1.5
+        ],
+        [
+          310,
+          2.5
+        ],
+        [
+          341,
+          6.5
+        ],
+        [
+          372,
+          -1
+        ],
+        [
+          403,
+          3
+        ],
+        [
+          434,
+          7
+        ],
+        [
+          465,
+          -0.5
+        ],
+        [
+          495,
+          3
+        ]
+      ]
+    }
+  ]
+}

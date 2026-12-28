@@ -194,6 +194,7 @@ mod tests {
             binary_scale_factor: e,
             decimal_scale_factor: d,
             bits_per_value: bits,
+            original_field_type: Some(0),
             matrix_bitmaps_present: 1,
             number_of_coded_values: coded,
             nr,

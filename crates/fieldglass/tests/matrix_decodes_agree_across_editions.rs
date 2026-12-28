@@ -2,7 +2,8 @@
 //! identically through the two independent readers.
 //!
 //! A cross-edition check on the shared matrix reshape, and the closest thing to
-//! an oracle for a variant eccodes crashes on.
+//! an oracle for a variant eccodes crashes on in its own layout and misreads
+//! in WMO's (#2611).
 //!
 //! It lived in `fieldglass-napi` until #726, which was the wrong home: it tests
 //! two decoders against each other and has nothing to do with a host. A crate
