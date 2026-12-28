@@ -4,8 +4,10 @@
 Stock eccodes cannot represent the true per-point matrix — it divides by zero
 and *crashes* on `matrixBitmapsPresent=1` — so this cannot go through the
 eccodes encoder. Instead it takes a valid `matrixBitmapsPresent=0` skeleton from
-the eccodes wheel (valid §0–§4) and byte-edits §3/§5/§6/§7 to hand-assemble the
-true-matrix form, independently of the Rust decoder.
+the eccodes wheel (valid §0–§4), byte-edits §3, and writes §5 and §7 whole to
+hand-assemble the true-matrix form, independently of the Rust decoder. §5 is
+laid out as WMO defines template 5.1, with octet 21 (type of original field
+values) that eccodes' definition leaves out (#2611).
 
 The encoded field deliberately matches the GRIB1 `hand_matrix_of_values.grib1`
 fixture: a 16×31 grid (496 points), NR=1/NC=2 (datum 2), all-present primary and
@@ -81,22 +83,27 @@ def main() -> None:
     # numberOfDataPoints (section octets 7–10) must equal Ni·Nj.
     struct.pack_into(">I", msg, s3 + 6, POINTS)
 
-    # --- §5 DRS template 5.1: set the matrix header. Payload starts at section
-    #     octet 12 (= s5 + 11). Layout: R f32[0:4], E i16[4:6], D i16[6:8],
-    #     bits[8], matrixBitmapsPresent[9], numberOfCodedValues u32[10:14],
-    #     NR u16[14:16], NC u16[16:18]. ---
+    # --- §5 DRS template 5.1, written whole in WMO's layout (#2611): octets
+    #     12-21 as template 5.0 (R, E, D, bits, type of original field values),
+    #     then the matrix bit map indicator (22), the number of coded values
+    #     (23-26), NR (27-28), NC (29-30), the two coordinate definitions and
+    #     NC1 / NC2 (31-34, both counts 0) and the two physical significances
+    #     (35-36). The skeleton's §5 is eccodes' layout, which leaves out octet
+    #     21, so it is replaced rather than edited. ---
     s5, l5 = secs[5]
-    q = s5 + 11
-    struct.pack_into(">f", msg, q + 0, 0.0)      # R = 0
-    struct.pack_into(">h", msg, q + 4, 0)        # E = 0
-    struct.pack_into(">h", msg, q + 6, 0)        # D = 0
-    msg[q + 8] = 8                               # bitsPerValue
-    msg[q + 9] = 1                               # matrixBitmapsPresent = 1
-    struct.pack_into(">I", msg, q + 10, CODED)   # numberOfCodedValues
-    struct.pack_into(">H", msg, q + 14, NR)
-    struct.pack_into(">H", msg, q + 16, NC)
-    # numberOfValues (section octets 6–9) — keep it as the point count.
-    struct.pack_into(">I", msg, s5 + 5, POINTS)
+    drs = bytearray()
+    drs += struct.pack(">IB", 36, 5)         # length, section number
+    drs += struct.pack(">I", POINTS)         # numberOfValues (octets 6-9)
+    drs += struct.pack(">H", 1)              # template 5.1 (octets 10-11)
+    drs += struct.pack(">f", 0.0)            # R = 0 (12-15)
+    drs += struct.pack(">hh", 0, 0)          # E = 0, D = 0 (16-19)
+    drs += bytes([8, 0, 1])                  # bits (20), type (21), bit maps (22)
+    drs += struct.pack(">I", CODED)          # number of coded values (23-26)
+    drs += struct.pack(">HH", NR, NC)        # NR, NC (27-30)
+    drs += bytes(6)                          # 31-36: definitions, NC1/NC2, significances
+    assert len(drs) == 36
+    msg = bytearray(msg[:s5]) + drs + msg[s5 + l5:]
+    secs = {n: (s, l) for n, s, l in sections(msg)}
 
     # --- §7 DS: [CODED all-set secondary bits, byte-aligned][CODED 8-bit values
     #     k%256]. Rebuild the section body and length. ---

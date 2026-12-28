@@ -1043,7 +1043,8 @@ fn rule_counts(found: &[Finding]) -> Vec<(String, usize)> {
 /// The findings of each committed fixture that decodes, by rule, for every
 /// such fixture that has any, sorted as the directory walk names them. None
 /// is `fatal`. The spectral fixtures were built for their count repairs, the
-/// two local templates are numbers Code Table 5.0 reserves, and the
+/// two local templates are numbers Code Table 5.0 reserves, the
+/// eccodes-layout template 5.1 is read in that layout (#2611), and the
 /// validator fixtures each break the rule they are named for.
 const CLEAN_FIXTURE_FINDINGS: &[(&str, &[(&str, usize)])] = &[
     (
@@ -1053,6 +1054,10 @@ const CLEAN_FIXTURE_FINDINGS: &[(&str, &[(&str, usize)])] = &[
     (
         "tests/fixtures/jpeg2000_local_40000.grib2",
         &[("grib2.template.number", 1)],
+    ),
+    (
+        "tests/fixtures/matrix_simple_eccodes_layout.grib2",
+        &[("grib2.section.length", 1)],
     ),
     (
         "tests/fixtures/png_local_40010.grib2",
@@ -1285,9 +1290,8 @@ fn a_grid_past_the_point_cap_is_refused_and_not_repaired() {
 
 /// `fieldglass.grib2.matrix-cell-limit` (#2572): `matrix_reshape_16x31.grib2`,
 /// a template 5.1 matrix of 1 x 2 values at each of 496 points, with §5
-/// octets 26-29, where this reader reads NR and NC, set to 65535, and a §6
-/// bit map setting no point. (WMO's table puts NR and NC at octets 27-30,
-/// one later; that divergence is tracked apart from #2572.) Built here,
+/// octets 27-30, NR and NC as WMO's table places them (#2611), set to 65535,
+/// and a §6 bit map setting no point. Built here,
 /// not by the fixture script, because eccodes crashes on this template's
 /// matrix bit maps and so has no `grib_dump` to record. Its sections hold
 /// all they state, so the refusal is the reader's limit, covering §5, whose
@@ -1304,8 +1308,8 @@ fn a_matrix_past_the_cell_cap_is_refused_at_section_5() {
     }
     let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
     let mut file = base[..s6.start].to_vec();
-    file[s5.start + 21..s5.start + 25].copy_from_slice(&0u32.to_be_bytes()); // coded values
-    file[s5.start + 25..s5.start + 29].fill(0xFF); // NR, NC
+    file[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
+    file[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     file.extend_from_slice(&(6u32 + 62).to_be_bytes());
     file.extend_from_slice(&[6, 0]); // §6, a bit map follows
     file.resize(file.len() + 62, 0); // 496 points, none present

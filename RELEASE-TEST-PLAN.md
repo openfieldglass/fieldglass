@@ -4202,6 +4202,15 @@ findings. What no test judges is how the editor shows the values.
   checksummed and an unchecksummed heap, and that the refusal is kept;
   `a_failed_read_of_a_block_is_tried_again` that a failed read is not; and
   `a_heap_holds_only_the_blocks_read_from` that only those blocks are held.
+- **#2611, GRIB2 template 5.1 read at WMO's octets.** No sample in this plan
+  is a matrix-of-values message, and no producer but eccodes is known to
+  write one; the two fixtures draw the same picture either way, and the
+  editor does not show the repair finding. `decode_matrix.rs` in
+  `crates/fieldglass-grib2/tests` checks the WMO-layout fixture's octets and
+  fields and that the eccodes-layout one decodes to the same values with one
+  `repaired` finding; `decode_matrix_reshape.rs` checks the true-matrix form
+  against the GRIB1 decoder; the `drs.rs` unit tests check every field's
+  octet and that no section length fits both layouts.
 
 ## Recording the outcome
 

@@ -2662,6 +2662,7 @@ mod tests {
             binary_scale_factor: 0,
             decimal_scale_factor: 0,
             bits_per_value: bits,
+            original_field_type: Some(0),
             matrix_bitmaps_present: matrix_bitmaps,
             number_of_coded_values: 4,
             nr: 2,

@@ -46,13 +46,18 @@ const DRS_MIN_LEN: usize = 11;
 const TEMPLATE_5_0_PAYLOAD_LEN: usize = 10;
 
 /// Template 5.1 fixed payload length up to (but excluding) the coordinate
-/// coefficient arrays — octets 12..=35, 24 bytes: the 9-byte common packing
-/// block (R / E / D / bits, no type octet), then matrixBitmapsPresent (1),
-/// numberOfCodedValues (4), NR (2), NC (2), the two coordinate-value-definition
-/// octets and their NC1 / NC2 counts (4), and the two physical-significance
-/// octets (2). The `coefsFirst[NC1]` / `coefsSecond[NC2]` IEEE-float arrays
-/// follow.
-const TEMPLATE_5_1_FIXED_PAYLOAD_LEN: usize = 24;
+/// coefficient arrays, as WMO lays the template out — octets 12..=36, 25
+/// bytes: the 10-byte template 5.0 block (R / E / D / bits / type of original
+/// field values), then the matrix bit map indicator (1), the number of coded
+/// values (4), NR (2), NC (2), the two coordinate-value-definition octets and
+/// their NC1 / NC2 counts (4), and the two physical-significance octets (2).
+/// The `NC1` and `NC2` IEEE-float arrays follow.
+const TEMPLATE_5_1_FIXED_PAYLOAD_LEN: usize = 25;
+
+/// The same prefix as eccodes' `template.5.1.def` writes it: one octet
+/// shorter, without the type of original field values, so every later field
+/// sits one octet early (#2611, ADR-0025).
+const TEMPLATE_5_1_ECCODES_FIXED_PAYLOAD_LEN: usize = 24;
 
 /// Template 5.2 payload length — octets 12..=47 of the section, 36 bytes.
 const TEMPLATE_5_2_PAYLOAD_LEN: usize = 36;
@@ -154,6 +159,12 @@ pub struct SimplePackingTemplate {
 /// (`grid_simple_matrix`). WMO provisions an `NR × NC` matrix at each grid
 /// point (e.g. ECMWF 2-D wave spectra); it is flagged experimental.
 ///
+/// The octets named below are WMO's layout, whose octets 12–21 are template
+/// 5.0's. eccodes writes the template one octet shorter, without the type of
+/// original field values; a section whose length fits that layout and not
+/// WMO's is read that way, with [`original_field_type`](Self::original_field_type)
+/// `None`, and the reader reports the repair (ADR-0025).
+///
 /// §7 is plain simple packing (`data_g2simple_packing`). When
 /// [`matrix_bitmaps_present`](Self::matrix_bitmaps_present) is `0`, §7 holds one
 /// value per grid point and the field decodes exactly like template 5.0 — the
@@ -171,23 +182,27 @@ pub struct MatrixSimplePackingTemplate {
     pub decimal_scale_factor: i16,
     /// Number of bits used for each packed value (octet 20).
     pub bits_per_value: u8,
-    /// Secondary (matrix) bitmaps present (octet 21). `0` = one value per grid
+    /// Type of original field values (octet 21) — WMO Code Table 5.1,
+    /// `0` = floating point, `1` = integer. `None` when the section is laid
+    /// out as eccodes writes it, which has no such octet.
+    pub original_field_type: Option<u8>,
+    /// Secondary (matrix) bitmaps present (octet 22). `0` = one value per grid
     /// point (flat, like 5.0); `1` = secondary bitmaps delimit a per-point
     /// matrix.
     pub matrix_bitmaps_present: u8,
-    /// Number of data values encoded in §7 (octets 22–25).
+    /// Number of data values encoded in §7 (octets 23–26).
     pub number_of_coded_values: u32,
-    /// `NR` — first matrix dimension / rows (octets 26–27).
+    /// `NR` — first matrix dimension / rows (octets 27–28).
     pub nr: u16,
-    /// `NC` — second matrix dimension / columns (octets 28–29).
+    /// `NC` — second matrix dimension / columns (octets 29–30).
     pub nc: u16,
-    /// First-dimension coordinate-value definition (octet 30) — Code Table 5.2.
+    /// First-dimension coordinate-value definition (octet 31) — Code Table 5.2.
     pub first_dim_coordinate_definition: u8,
-    /// Second-dimension coordinate-value definition (octet 32) — Code Table 5.2.
+    /// Second-dimension coordinate-value definition (octet 33) — Code Table 5.2.
     pub second_dim_coordinate_definition: u8,
-    /// First-dimension physical significance (octet 34) — Code Table 5.3.
+    /// First-dimension physical significance (octet 35) — Code Table 5.3.
     pub first_dim_physical_significance: u8,
-    /// Second-dimension physical significance (octet 35) — Code Table 5.3.
+    /// Second-dimension physical significance (octet 36) — Code Table 5.3.
     pub second_dim_physical_significance: u8,
     /// `NC1` coefficients defining the first-dimension coordinate function
     /// (IEEE 32-bit floats, following the fixed header).
@@ -1011,26 +1026,90 @@ fn parse_template_5_0(payload: &[u8]) -> Result<SimplePackingTemplate, Fieldglas
     })
 }
 
+/// The octet layout a template 5.1 section follows (#2611).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatrixLayout {
+    /// WMO's: octets 12–21 as template 5.0, the type of original field values
+    /// at 21.
+    Wmo,
+    /// eccodes' `template.5.1.def`: no type octet, every later field one
+    /// octet early.
+    Eccodes,
+}
+
+/// Which layout a template 5.1 payload (section octets 12 on) follows, by its
+/// length. Each layout fixes the length from its own NC1 and NC2 octets: 25 +
+/// 4 (NC1 + NC2) for WMO's, NC1 and NC2 at octets 32 and 34, and 24 + 4 (NC1 +
+/// NC2) for eccodes', at 31 and 33. The two lengths differ by 1 modulo 4, so
+/// no section fits both, and a section that fits eccodes' exactly is not
+/// WMO's: it is read as eccodes wrote it. Any other is read as WMO's, the
+/// spec, whose own checks then refuse it if it is short.
+pub(crate) fn template_5_1_layout(payload: &[u8]) -> MatrixLayout {
+    match (payload.get(19), payload.get(21)) {
+        (Some(&nc1), Some(&nc2))
+            if payload.len()
+                == TEMPLATE_5_1_ECCODES_FIXED_PAYLOAD_LEN
+                    + 4 * (usize::from(nc1) + usize::from(nc2)) =>
+        {
+            MatrixLayout::Eccodes
+        }
+        _ => MatrixLayout::Wmo,
+    }
+}
+
+/// A template 5.1 section read in eccodes' layout rather than WMO's, for a
+/// finding: its text, and the length in octets WMO's layout gives a section
+/// of its NC1 and NC2. `None` for a section read as WMO lays it out, and for
+/// any other template.
+pub(crate) fn matrix_layout_repair(
+    template_number: u16,
+    payload: &[u8],
+) -> Option<(String, usize)> {
+    (template_number == 1 && template_5_1_layout(payload) == MatrixLayout::Eccodes).then(|| {
+        let wmo = 11
+            + TEMPLATE_5_1_FIXED_PAYLOAD_LEN
+            + 4 * (usize::from(payload[19]) + usize::from(payload[21]));
+        let message = format!(
+            "template 5.1 defines octets 12-21 as template 5.0, the type of original field \
+             values at octet 21, so a section of these NC1 and NC2 is {wmo} octets; this one is \
+             {}, the length eccodes writes without that octet, so the reader reads the matrix \
+             bit map indicator at octet 21 and each later field one octet early, as eccodes \
+             does, and the type of original field values is unknown",
+            11 + payload.len()
+        );
+        (message, wmo)
+    })
+}
+
 fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, FieldglassError> {
-    if payload.len() < TEMPLATE_5_1_FIXED_PAYLOAD_LEN {
+    let layout = template_5_1_layout(payload);
+    // `shift` is 1 where WMO's type octet (payload index 9) is present, and
+    // every field after it sits one octet further on.
+    let (fixed, shift) = match layout {
+        MatrixLayout::Wmo => (TEMPLATE_5_1_FIXED_PAYLOAD_LEN, 1),
+        MatrixLayout::Eccodes => (TEMPLATE_5_1_ECCODES_FIXED_PAYLOAD_LEN, 0),
+    };
+    if payload.len() < fixed {
         return Err(FieldglassError::Parse(format!(
-            "DRS template 5.1 needs at least {TEMPLATE_5_1_FIXED_PAYLOAD_LEN} bytes of payload, got {}",
+            "DRS template 5.1 needs at least {fixed} bytes of payload, got {}",
             payload.len()
-        )).citing(&crate::rules::SECTION_LENGTH));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
         parse_packing_header(payload);
-    let matrix_bitmaps_present = payload[9];
-    let number_of_coded_values =
-        u32::from_be_bytes([payload[10], payload[11], payload[12], payload[13]]);
-    let nr = u16::from_be_bytes([payload[14], payload[15]]);
-    let nc = u16::from_be_bytes([payload[16], payload[17]]);
-    let nc1 = payload[19] as usize;
-    let nc2 = payload[21] as usize;
+    let original_field_type = (layout == MatrixLayout::Wmo).then_some(payload[9]);
+    let p = |i: usize| payload[i + shift];
+    let matrix_bitmaps_present = p(9);
+    let number_of_coded_values = u32::from_be_bytes([p(10), p(11), p(12), p(13)]);
+    let nr = u16::from_be_bytes([p(14), p(15)]);
+    let nc = u16::from_be_bytes([p(16), p(17)]);
+    let nc1 = p(19) as usize;
+    let nc2 = p(21) as usize;
 
-    // The coordinate-function coefficients (`coefsFirst[NC1]`, then
-    // `coefsSecond[NC2]`) are IEEE 32-bit floats immediately after the fixed
-    // header; bound their length before reading.
+    // The coordinate-function coefficients (`NC1` values, then `NC2`) are
+    // IEEE 32-bit floats immediately after the fixed header; bound their
+    // length before reading.
     let coef_bytes = nc1
         .checked_add(nc2)
         .and_then(|n| n.checked_mul(4))
@@ -1038,7 +1117,7 @@ fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, Fie
             FieldglassError::Parse("DRS template 5.1 coefficient byte count overflows".into())
                 .citing(&crate::rules::SECTION_LENGTH)
         })?;
-    let need = TEMPLATE_5_1_FIXED_PAYLOAD_LEN + coef_bytes;
+    let need = fixed + coef_bytes;
     if payload.len() < need {
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.1 declares NC1={nc1} + NC2={nc2} coefficients needing {need} payload \
@@ -1055,22 +1134,23 @@ fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, Fie
             })
             .collect()
     };
-    let coefficients_first = read_coefs(TEMPLATE_5_1_FIXED_PAYLOAD_LEN, nc1);
-    let coefficients_second = read_coefs(TEMPLATE_5_1_FIXED_PAYLOAD_LEN + nc1 * 4, nc2);
+    let coefficients_first = read_coefs(fixed, nc1);
+    let coefficients_second = read_coefs(fixed + nc1 * 4, nc2);
 
     Ok(MatrixSimplePackingTemplate {
         reference_value,
         binary_scale_factor,
         decimal_scale_factor,
         bits_per_value: payload[8],
+        original_field_type,
         matrix_bitmaps_present,
         number_of_coded_values,
         nr,
         nc,
-        first_dim_coordinate_definition: payload[18],
-        second_dim_coordinate_definition: payload[20],
-        first_dim_physical_significance: payload[22],
-        second_dim_physical_significance: payload[23],
+        first_dim_coordinate_definition: p(18),
+        second_dim_coordinate_definition: p(20),
+        first_dim_physical_significance: p(22),
+        second_dim_physical_significance: p(23),
         coefficients_first,
         coefficients_second,
     })
@@ -1534,22 +1614,34 @@ mod tests {
         assert_eq!(drs.template_name(), "simple");
     }
 
-    fn build_drs_5_1(matrix_bitmaps: u8, nr: u16, nc: u16, nc1: u8, nc2: u8) -> Vec<u8> {
+    /// A template 5.1 section: WMO's layout when `type_octet` is `Some`, with
+    /// that octet 21, and eccodes' layout, one octet shorter, when it is
+    /// `None`. The two coordinate definitions and physical significances are
+    /// 7, 8, 9 and 10, so a field read from the wrong octet shows.
+    fn build_drs_5_1_laid_out(
+        type_octet: Option<u8>,
+        matrix_bitmaps: u8,
+        nr: u16,
+        nc: u16,
+        nc1: u8,
+        nc2: u8,
+    ) -> Vec<u8> {
         let mut payload: Vec<u8> = Vec::new();
         payload.extend_from_slice(&280.0_f32.to_be_bytes()); // R
         payload.extend_from_slice(&0u16.to_be_bytes()); // E = 0
         payload.extend_from_slice(&0u16.to_be_bytes()); // D = 0
         payload.push(12); // bitsPerValue
-        payload.push(matrix_bitmaps); // matrixBitmapsPresent
+        payload.extend(type_octet); // type of original field values (WMO only)
+        payload.push(matrix_bitmaps); // matrix bit map indicator
         payload.extend_from_slice(&496u32.to_be_bytes()); // numberOfCodedValues
         payload.extend_from_slice(&nr.to_be_bytes()); // NR
         payload.extend_from_slice(&nc.to_be_bytes()); // NC
-        payload.push(0); // firstDimensionCoordinateValueDefinition
+        payload.push(7); // first dimension coordinate value definition
         payload.push(nc1); // NC1
-        payload.push(0); // secondDimensionCoordinateValueDefinition
+        payload.push(8); // second dimension coordinate value definition
         payload.push(nc2); // NC2
-        payload.push(0); // firstDimensionPhysicalSignificance
-        payload.push(0); // secondDimensionPhysicalSignificance
+        payload.push(9); // first dimension physical significance
+        payload.push(10); // second dimension physical significance
         for i in 0..nc1 {
             payload.extend_from_slice(&(1.0_f32 + i as f32).to_be_bytes());
         }
@@ -1568,6 +1660,11 @@ mod tests {
         buf
     }
 
+    /// WMO's layout, the type of original field values 0.
+    fn build_drs_5_1(matrix_bitmaps: u8, nr: u16, nc: u16, nc1: u8, nc2: u8) -> Vec<u8> {
+        build_drs_5_1_laid_out(Some(0), matrix_bitmaps, nr, nc, nc1, nc2)
+    }
+
     #[test]
     fn template_5_1_round_trips_with_coefficient_arrays() {
         let drs = parse_data_representation(&build_drs_5_1(0, 2, 3, 1, 2)).expect("parse 5.1");
@@ -1584,6 +1681,109 @@ mod tests {
         assert!(drs.simple().is_none());
     }
 
+    /// Every field of template 5.1 is read from the octet WMO's table gives
+    /// it (#2611): the type of original field values at 21, the matrix bit
+    /// map indicator at 22, the coded-value count at 23-26, NR and NC at
+    /// 27-30, the definitions and counts at 31-34 and the significances at
+    /// 35-36, with the coefficients after.
+    #[test]
+    fn template_5_1_follows_wmo_octet_by_octet() {
+        let bytes = build_drs_5_1_laid_out(Some(1), 1, 0x0102, 0x0304, 1, 2);
+        assert_eq!(
+            bytes.len(),
+            36 + 12,
+            "WMO's 36 octets and three coefficients"
+        );
+        assert_eq!(
+            bytes[20], 1,
+            "octet 21 is the type of original field values"
+        );
+        assert_eq!(bytes[21], 1, "octet 22 is the matrix bit map indicator");
+        let drs = parse_data_representation(&bytes).expect("parse 5.1");
+        let t = drs.matrix_simple().expect("matrix template");
+        assert_eq!(t.original_field_type, Some(1));
+        assert_eq!(t.matrix_bitmaps_present, 1);
+        assert_eq!(t.number_of_coded_values, 496);
+        assert_eq!((t.nr, t.nc), (0x0102, 0x0304));
+        assert_eq!(t.first_dim_coordinate_definition, 7);
+        assert_eq!(t.second_dim_coordinate_definition, 8);
+        assert_eq!(t.first_dim_physical_significance, 9);
+        assert_eq!(t.second_dim_physical_significance, 10);
+        assert_eq!(t.coefficients_first, vec![1.0]);
+        assert_eq!(t.coefficients_second, vec![10.0, 11.0]);
+        assert_eq!(template_5_1_layout(&bytes[11..]), MatrixLayout::Wmo);
+        assert_eq!(matrix_layout_repair(1, &bytes[11..]), None);
+    }
+
+    /// A section of the length eccodes writes, without octet 21, reads every
+    /// field it has where eccodes put it, with no type of original field
+    /// values, and is named as a repair.
+    #[test]
+    fn template_5_1_reads_eccodes_layout_by_its_length() {
+        for (nc1, nc2) in [(0, 0), (1, 2), (3, 0)] {
+            let bytes = build_drs_5_1_laid_out(None, 1, 0x0102, 0x0304, nc1, nc2);
+            let wmo = build_drs_5_1_laid_out(Some(0), 1, 0x0102, 0x0304, nc1, nc2);
+            let t = parse_data_representation(&bytes).expect("eccodes' layout parses");
+            let want = parse_data_representation(&wmo).expect("WMO's layout parses");
+            let (t, want) = (t.matrix_simple().unwrap(), want.matrix_simple().unwrap());
+            assert_eq!(t.original_field_type, None);
+            assert_eq!(want.original_field_type, Some(0));
+            let mut same = want.clone();
+            same.original_field_type = None;
+            assert_eq!(*t, same, "NC1 {nc1}, NC2 {nc2}");
+            assert_eq!(template_5_1_layout(&bytes[11..]), MatrixLayout::Eccodes);
+            let (said, wmo) = matrix_layout_repair(1, &bytes[11..]).expect("a repair");
+            let wmo_len = 36 + 4 * (usize::from(nc1) + usize::from(nc2));
+            assert_eq!(wmo, wmo_len);
+            assert!(
+                said.contains(&format!("{wmo_len} octets; this one is {}", wmo_len - 1)),
+                "{said}"
+            );
+            assert_eq!(
+                matrix_layout_repair(0, &bytes[11..]),
+                None,
+                "only template 5.1"
+            );
+        }
+    }
+
+    /// The two layouts' lengths differ by 1 modulo 4, so whatever the octets
+    /// say, no section fits both; a section that fits neither is WMO's.
+    #[test]
+    fn template_5_1_layout_is_never_ambiguous() {
+        for len in 24..=60 {
+            for (a, b, c, d) in [(0, 0, 0, 0), (1, 0, 0, 2), (3, 2, 1, 0), (2, 2, 2, 2)] {
+                let mut payload = vec![0u8; len];
+                (payload[19], payload[20], payload[21], payload[22]) = (a, b, c, d);
+                let wmo = len == 25 + 4 * usize::from(b + d);
+                let eccodes = len == 24 + 4 * usize::from(a + c);
+                assert!(!(wmo && eccodes), "len {len}");
+                let want = if eccodes {
+                    MatrixLayout::Eccodes
+                } else {
+                    MatrixLayout::Wmo
+                };
+                assert_eq!(template_5_1_layout(&payload), want, "len {len}");
+            }
+        }
+        // Too short for either layout's counts: WMO's, which refuses it.
+        assert_eq!(template_5_1_layout(&[0u8; 20]), MatrixLayout::Wmo);
+        assert_eq!(template_5_1_layout(&[]), MatrixLayout::Wmo);
+    }
+
+    /// A WMO section with octets past its coefficients is still WMO's.
+    #[test]
+    fn template_5_1_reads_trailing_octets_as_wmo() {
+        let mut bytes = build_drs_5_1_laid_out(Some(1), 0, 2, 3, 0, 0);
+        bytes.extend_from_slice(&[0, 0]);
+        let len = bytes.len() as u32;
+        bytes[0..4].copy_from_slice(&len.to_be_bytes());
+        let drs = parse_data_representation(&bytes).expect("parse 5.1");
+        let t = drs.matrix_simple().expect("matrix template");
+        assert_eq!(t.original_field_type, Some(1));
+        assert_eq!((t.nr, t.nc), (2, 3));
+    }
+
     #[test]
     fn template_5_1_reads_matrix_bitmaps_flag() {
         let drs = parse_data_representation(&build_drs_5_1(1, 4, 5, 0, 0)).expect("parse 5.1");
@@ -1596,9 +1796,10 @@ mod tests {
 
     #[test]
     fn rejects_5_1_when_coefficient_arrays_truncated() {
-        // Declare NC1=4 coefficients but chop the section short of them.
+        // Declare NC1=4 coefficients but chop the section two short of them,
+        // a length neither layout fits.
         let mut buf = build_drs_5_1(0, 2, 3, 4, 0);
-        let new_len = 35u32; // fixed header (11 + 24) only, no coefficient bytes
+        let new_len = 36u32 + 8; // fixed header (11 + 25) and two coefficients
         buf.truncate(new_len as usize);
         buf[0..4].copy_from_slice(&new_len.to_be_bytes());
         let err = parse_data_representation(&buf).expect_err("must reject");
@@ -1606,6 +1807,12 @@ mod tests {
             err.to_string().contains("template 5.1"),
             "error names template 5.1, got: {err}",
         );
+        // A WMO section too short for its own fixed octets is refused too.
+        let mut buf = build_drs_5_1(0, 2, 3, 0, 0);
+        buf.truncate(34);
+        buf[0..4].copy_from_slice(&34u32.to_be_bytes());
+        let err = parse_data_representation(&buf).expect_err("must reject");
+        assert!(err.to_string().contains("at least 25 bytes"), "{err}");
     }
 
     #[test]

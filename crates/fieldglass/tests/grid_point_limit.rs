@@ -118,8 +118,8 @@ fn a_grib2_refusal_past_the_cap_names_the_validators_finding() {
 /// (#2572). No session decodes a matrix, so the reader's error is converted
 /// as a session converts one: `unsupported`, naming the rule and the place
 /// of the finding `validate_grib2` gives for it. The message is
-/// `matrix_reshape_16x31.grib2` with §5 octets 26-29, where the reader reads
-/// NR and NC, set to 65535 and a §6 bit map setting none of its 496 points.
+/// `matrix_reshape_16x31.grib2` with §5 octets 27-30, NR and NC, set to
+/// 65535 and a §6 bit map setting none of its 496 points.
 #[test]
 fn a_grib2_matrix_past_the_cell_cap_names_the_validators_finding() {
     let base: &[u8] =
@@ -133,8 +133,8 @@ fn a_grib2_matrix_past_the_cell_cap_names_the_validators_finding() {
     }
     let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
     let mut bytes = base[..s6.start].to_vec();
-    bytes[s5.start + 21..s5.start + 25].copy_from_slice(&0u32.to_be_bytes()); // coded values
-    bytes[s5.start + 25..s5.start + 29].fill(0xFF); // NR, NC
+    bytes[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
+    bytes[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     bytes.extend_from_slice(&(6u32 + 62).to_be_bytes());
     bytes.extend_from_slice(&[6, 0]); // §6, a bit map follows
     bytes.resize(bytes.len() + 62, 0); // 496 points, none present

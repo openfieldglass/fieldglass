@@ -3393,6 +3393,27 @@ fn read_field<S: ByteSource + ?Sized>(
     {
         repairs.push(f);
     }
+    // A template 5.1 section of eccodes' length, without WMO's octet 21, is
+    // read in that layout (#2611, ADR-0025), and said so.
+    if let Some((message, wmo)) = crate::drs::matrix_layout_repair(
+        drs.template_number,
+        section_bytes(cursor, drs_header)?
+            .get(11..)
+            .unwrap_or_default(),
+    ) {
+        repairs.push(
+            Finding::new(
+                &rules::SECTION_LENGTH,
+                ReaderAction::Repaired,
+                FieldglassErrorLocation::section(DRS_SECTION_NUMBER, drs_offset),
+                message,
+            )
+            .with_byte_length(u64::from(drs_header.length))
+            .with_found(format!("{} octets", drs_header.length))
+            .with_expected(format!("{wmo} octets"))
+            .with_used("eccodes' layout"),
+        );
+    }
     cursor.skip(drs_header.length as usize)?;
 
     // §6 BMS — required by spec (its "indicator" byte signals

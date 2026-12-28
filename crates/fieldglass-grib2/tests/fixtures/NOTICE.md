@@ -609,17 +609,45 @@ one simple-packed value per grid point (`numberOfCodedValues = numberOfDataPoint
 the `NR`/`NC` metadata not expanding the data), so the pinned CLI is a full value
 oracle. Regenerate with `python3 tools/build_grib2_matrix_fixtures.py`.
 
+**The 5.1 fixtures follow WMO, where eccodes does not (#2611, ADR-0025).** WMO's
+template 5.1 (`wmo-im/GRIB2`, `GRIB2_Template_5_1_DataRepresentationTemplate_en.csv`)
+has octets 12-21 "same as data representation template 5.0", so octet 21 is the
+type of original field values and the matrix bit map indicator is octet 22,
+followed by the coded-value count (23-26), NR (27-28), NC (29-30), the
+coordinate definitions and NC1 / NC2 (31-34) and the physical significances
+(35-36). NCEP's GRIB2 documentation, NCEPLIBS-g2c's (commented-out) 5.1 entry
+and ECMWF's own template page agree. eccodes' `template.5.1.def` (2.34.1, 2.45.0
+and `develop`) leaves out octet 21, so the wheel writes every later field one
+octet early and a §5 one octet short (35 octets here). The builder keeps that
+output as `matrix_simple_eccodes_layout.grib2`, the known divergence, and
+inserts octet 21 (0, floating point) to make `matrix_simple_regular_latlon.grib2`.
+The two differ only in that octet and the §5 and §0 lengths, and share §7, so
+the one value oracle serves both. Fieldglass reads the eccodes-layout file by
+its length, which no WMO section can have, with a `repaired` finding.
+
+eccodes 2.34.1 reads the WMO-layout file one octet off: `grib_dump -O` reports
+`matrixBitmapsPresent = 0` (octet 21, the type), `numberOfCodedValues = 1`,
+`firstDimension = 61440`, `secondDimension = 512`,
+`firstDimensionCoordinateValueDefinition = 3` and `padding=1`. Its decoded values
+still match the oracle, since the flat form's §7 does not depend on those
+fields. The snapshot's keys are octets 12-20 and other sections, which both
+layouts share.
+
 `matrix_reshape_16x31.grib2` pins the **true** matrix form (`matrixBitmapsPresent
 = 1`): an `NR×NC` matrix at each grid point delimited by secondary bitmaps. Stock
-eccodes cannot represent this — it divides by zero and **crashes** — so there is
-no eccodes oracle. The fixture is hand-assembled by
-`tools/build_grib2_matrix_reshape_fixture.py` (byte-editing an eccodes
-`matrixBitmapsPresent = 0` skeleton, independently of the Rust decoder) to encode
+eccodes cannot represent this, so there is no eccodes oracle. The fixture is
+hand-assembled by `tools/build_grib2_matrix_reshape_fixture.py` (an eccodes
+`matrixBitmapsPresent = 0` skeleton with §3 edited and §5 and §7 written whole,
+§5 in WMO's 36-octet layout, independently of the Rust decoder) to encode
 the **same logical field** as the GRIB1 `hand_matrix_of_values.grib1` fixture: a
 16×31 grid, NR=1/NC=2, all cells present, 8-bit, coded byte k = k % 256, so the
 decoded value at flat index k is k % 256. That is both a hand-computable oracle
 and a cross-edition check — the independently validated GRIB1 matrix decoder
-produces the identical field. Regenerate with
+produces the identical field. Its bytes are the earlier eccodes-layout build's
+with octet 21 inserted. eccodes 2.34.1 reads that octet, 0, as the matrix bit
+map indicator, so it decodes the file as a flat field of 496 numbers (the
+secondary bit maps' 0xFF bytes and the first values); the snapshot records
+that, and `eccodes_reference.rs` exempts the fixture's values. Regenerate with
 `python3 tools/build_grib2_matrix_reshape_fixture.py`.
 
 ## Spectral-render oracle (#303)
