@@ -2928,6 +2928,22 @@ impl CfUnpacking {
         out
     }
 
+    /// The unsigned integer type this rule reads stored values as, or `None`
+    /// when it reads each as the stored value it is (#2561): `Uint(w)` for a
+    /// signed integer of `w` bits read as unsigned under `_Unsigned`
+    /// (#2550), and `Uint(8)` for a `byte` that
+    /// [`from_nug_attributes`](Self::from_nug_attributes) reads as unsigned
+    /// by its valid range (#2570). What a listing names as the type a
+    /// variable's values read as, from the same view [`value`](Self::value)
+    /// reads them through.
+    #[must_use]
+    pub fn unsigned_type(&self) -> Option<ElementType> {
+        [8u8, 16, 32, 64]
+            .into_iter()
+            .find(|&width| self.unsigned.modulus == 2f64.powi(i32::from(width)))
+            .map(ElementType::Uint)
+    }
+
     /// Whether this does nothing, so a caller can skip it.
     pub fn is_identity(&self) -> bool {
         self.scale == 1.0
@@ -4086,6 +4102,49 @@ mod tests {
         }
         let short = CfUnpacking::from_nug_attributes(&ElementType::Int(16), &full);
         assert_eq!(short.value(-1.0), None);
+    }
+
+    /// The type a rule reads values as (#2561): the unsigned one of the same
+    /// width under `_Unsigned`, an unsigned byte for a NUG byte range, and
+    /// none otherwise, as the rule's own `value` reads them.
+    #[test]
+    fn a_rule_names_the_unsigned_type_it_reads_values_as() {
+        let flag = [Attribute::text("_Unsigned", "true")];
+        for width in [8u8, 16, 32, 64] {
+            let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(width), &flag);
+            assert_eq!(rule.unsigned_type(), Some(ElementType::Uint(width)));
+            assert_eq!(rule.value(-1.0), Some(2f64.powi(i32::from(width)) - 1.0));
+        }
+        let off = [Attribute::text("_Unsigned", "false")];
+        let short = ElementType::Int(16);
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&short, &off).unsigned_type(),
+            None
+        );
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&short, &[]).unsigned_type(),
+            None
+        );
+        // On a type that is already unsigned, or a float, it changes nothing.
+        for other in [ElementType::Uint(16), ElementType::Float(32)] {
+            assert_eq!(
+                CfUnpacking::from_typed_attributes(&other, &flag).unsigned_type(),
+                None
+            );
+        }
+        // A byte read as unsigned by its range, by the NUG rule only.
+        let byte = ElementType::Int(8);
+        let range = [Attribute::numbers("valid_range", vec![0.0, 255.0])];
+        assert_eq!(
+            CfUnpacking::from_nug_attributes(&byte, &range).unsigned_type(),
+            Some(ElementType::Uint(8))
+        );
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&byte, &range).unsigned_type(),
+            None
+        );
+        // A rule that knows no element type reads nothing as unsigned.
+        assert_eq!(CfUnpacking::from_attributes(&flag).unsigned_type(), None);
     }
 
     /// The range test the netCDF decode shares with the rule (#2596): a

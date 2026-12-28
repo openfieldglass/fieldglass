@@ -1642,6 +1642,19 @@ fn uncanceled_listing(
                     tracking_issue: wire.tracking_issue,
                 }
             });
+            // The rule a slice of the whole variable is read by, for an
+            // integer: a container whose parts unpack by different rules
+            // gives none. Asked of integers alone, as before, since a
+            // float's values are never read as another type and its rule
+            // says nothing `whole_numbers` or `reads_as` use.
+            let rule = matches!(v.element_type, ElementType::Int(_) | ElementType::Uint(_))
+                .then(|| {
+                    let whole: Vec<std::ops::Range<u64>> =
+                        v.dims.iter().map(|d| 0..d.length).collect();
+                    source.unpacking(&v.name, &whole)
+                })
+                .flatten();
+            let dtype = dtype_name(&v.element_type);
             VariableInfo {
                 // Position in *this* list, not anything the reader numbers by: a
                 // host should never have to know that a reader counts every array
@@ -1655,8 +1668,15 @@ fn uncanceled_listing(
                         length: d.length,
                     })
                     .collect(),
-                dtype: dtype_name(&v.element_type),
-                whole_numbers: whole_numbers(source, &v),
+                // As the values read, from the rule that reads them (#2561).
+                // No one rule is no unsigned view: only NetCDF and Zarr read
+                // one, and an integer variable of theirs always has a rule.
+                reads_as: rule
+                    .as_ref()
+                    .and_then(fieldglass_core::CfUnpacking::unsigned_type)
+                    .map_or_else(|| dtype.clone(), |t| dtype_name(&t)),
+                dtype,
+                whole_numbers: whole_numbers(&v, rule.as_ref()),
                 units: array_units(source, &v.name),
                 standard_name: array_text(source, &v.name, "standard_name")
                     .map(|s| s.trim().to_string()),
@@ -1700,18 +1720,19 @@ fn uncanceled_listing(
 /// and offset give integers. The model keeps an attribute's numbers as `f64`
 /// and not its type, so this judges them by value: `2.0` counts as whole,
 /// and the unpacked values are whole numbers either way.
+///
+/// `rule` is the rule over the whole array, asked for an integer array: a
+/// container whose parts unpack by different rules gives none, and then not
+/// every value is whole.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn whole_numbers(source: &dyn ArraySource, array: &RenderableArray) -> bool {
+fn whole_numbers(array: &RenderableArray, rule: Option<&fieldglass_core::CfUnpacking>) -> bool {
     if !matches!(
         array.element_type,
         ElementType::Int(_) | ElementType::Uint(_)
     ) {
         return false;
     }
-    // The rule over the whole array: a container whose parts unpack by
-    // different rules gives none, and then not every value is whole.
-    let whole: Vec<std::ops::Range<u64>> = array.dims.iter().map(|d| 0..d.length).collect();
-    let Some(unpacking) = source.unpacking(&array.name, &whole) else {
+    let Some(unpacking) = rule else {
         return false;
     };
     let whole = |v: f64| v.is_finite() && v.fract() == 0.0;
