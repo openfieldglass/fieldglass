@@ -1136,7 +1136,10 @@ impl Ifd {
     /// (`-9999` or `300` on a `Byte` band, `-1` on a `UInt16` one) or NaN.
     /// GDAL then masks nothing (`GDALNoDataMaskBand::IsNoDataInRange`), so
     /// no stored value is no-data, though an unwritten block
-    /// ([`Block::Sparse`]) still reads as the text clamped to the type.
+    /// ([`Block::Sparse`]) still reads as the text cast to the type, rounded
+    /// and clamped, NaN as 0. Such a text is listed in
+    /// [`Tiff::problems`](crate::Tiff::problems) under the rule
+    /// `gdal.tiff.nodata`.
     #[must_use]
     pub fn nodata(&self) -> Option<SampleValue> {
         self.nodata_both().map(|(rounded, _)| rounded)

@@ -24,6 +24,9 @@ const PREDICTOR_IGNORED: &[u8] =
 /// A `FillOrder` TIFF does not define, in IFD 3: ignored.
 const FILL_ORDER: &[u8] =
     include_bytes!("../../fieldglass-geotiff/tests/fixtures/hand/fill_order.tif");
+/// A no-data text for each cast GDAL makes of one.
+const NODATA_CASTS: &[u8] =
+    include_bytes!("../../fieldglass-geotiff/tests/fixtures/hand/nodata_casts.tif");
 /// No problems at all.
 const CLEAN_TIFF: &[u8] =
     include_bytes!("../../fieldglass-geotiff/tests/fixtures/scaled_i16_3band.tif");
@@ -49,6 +52,33 @@ fn rule_of(f: &Finding) -> Rule {
         .into_iter()
         .find(|r| r.id() == f.rule())
         .unwrap_or_else(|| panic!("{} is not in the rule table", f.rule()))
+}
+
+/// A `GDAL_NODATA` an integer band can't hold is listed, one finding for each
+/// such IFD of the GDAL-read casts fixture, and no other (#2621). Its IFDs
+/// 0, 5, 13 and 15 hold a fraction in range, which is repaired instead;
+/// 16 to 22 are 64-bit and 23 to 31 floating point.
+#[test]
+fn a_no_data_an_integer_band_cannot_hold_is_an_ignored_finding() {
+    let ignored: Vec<_> = findings(NODATA_CASTS)
+        .into_iter()
+        .filter(|f| f.action() == ReaderAction::Ignored)
+        .collect();
+    let ifds: Vec<_> = ignored
+        .iter()
+        .filter_map(|f| f.location().message_index)
+        .collect();
+    assert_eq!(ifds, [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14]);
+    for f in &ignored {
+        assert_eq!(f.rule(), "gdal.tiff.nodata");
+        assert_eq!(f.object(), Some("tag 42113"));
+    }
+    assert_eq!(ignored[0].found(), Some("-2.5"));
+    assert!(
+        ignored[0]
+            .message()
+            .contains("8-bit unsigned integer, cannot hold")
+    );
 }
 
 /// One finding per problem, in the reader's order, each with the problem's

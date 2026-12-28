@@ -276,6 +276,12 @@ pub enum Action {
     /// [`Ifd::entries`](crate::Ifd::entries); the field that reads the tag
     /// says what it would without the tag (`None`, or 1 for the predictor),
     /// or what the tag's first entry says. GDAL ignores the tag too.
+    ///
+    /// Or `GDAL_NODATA` names a value its integer band can't hold.
+    /// [`Ifd::nodata`](crate::Ifd::nodata) is then `None` and no cell is
+    /// masked by it, as in GDAL, though
+    /// [`Ifd::gdal_nodata`](crate::Ifd::gdal_nodata) still gives the text
+    /// and an unwritten block still reads as that value cast to the type.
     TagIgnored,
     /// A next-IFD offset leads to nothing this reader can read: no IFD, an
     /// IFD that can't be read, one already read (a loop), or one past this

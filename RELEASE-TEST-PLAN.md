@@ -2625,6 +2625,12 @@ findings. What no test judges is how the editor shows the values.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2621, a GeoTIFF no-data value an integer band cannot hold is listed.**
+  Only a finding is added, the editor does not show findings, and no cell
+  changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds it for each
+  8-, 16- and 32-bit integer type, and `crates/fieldglass/tests/findings.rs`
+  through a session on the GDAL-read `hand/nodata_casts.tif`.
+
 - **#2570, a fill or valid bound that is no value of its variable's type.**
   The editor does not show findings, and no sample in this plan states such
   a bound where ignoring it changes what is drawn: `mirs_swath_n21.nc`'s

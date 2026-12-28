@@ -1433,10 +1433,39 @@ fn build_ifd<S: ByteSource + ?Sized>(
         ));
     }
 
+    let nodata = ifd.nodata_both();
+
+    // A no-data an integer band can't hold (`Ifd::nodata`, the one way it
+    // is `None` with a text and a sample type) masks nothing, as in GDAL,
+    // and that is said.
+    if let (None, Some(text), Some(sample)) = (
+        nodata,
+        ifd.gdal_nodata().filter(|text| !text.is_empty()),
+        ifd.sample_type(),
+    ) {
+        let mut problem = Found::new(
+            tag::GDAL_NODATA,
+            Action::TagIgnored,
+            &problem::GDAL_NODATA,
+            format!(
+                "tag {} gives the no-data value {text:?}, which the band's type, {}, cannot \
+                 hold; no cells are masked by it (a block the file never wrote reads as \
+                 that value rounded and clamped to the type, NaN as 0, as GDAL reads it)",
+                tag::GDAL_NODATA,
+                sample.words(),
+            ),
+        );
+        problem.values = Some(Box::new(FoundUsed {
+            found: Some(fieldglass_core::bare_text(text.trim())),
+            used: None,
+        }));
+        found.push(problem);
+    }
+
     // An integer band's no-data with a fraction names no value the band
     // holds. GDAL fills with it rounded and masks it truncated, so both are
     // masked, and that repair is said.
-    if let Some((rounded, Some(truncated))) = ifd.nodata_both() {
+    if let Some((rounded, Some(truncated))) = nodata {
         found.push(
             Found::new(
                 tag::GDAL_NODATA,
@@ -1466,7 +1495,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
     // where it writes an infinity (see `Ifd::nodata`). Each IFD has its own
     // tag, and reads its own unwritten blocks with it, so the repair is said
     // for each, as every problem is, located by its IFD.
-    if let Some(SampleValue::F16(half)) = ifd.nodata() {
+    if let Some((SampleValue::F16(half), _)) = nodata {
         let text = ifd.gdal_nodata().unwrap_or_default();
         let stated = cpl_atof_m(text);
         if !stated.is_nan() && f64::from(half) != stated {

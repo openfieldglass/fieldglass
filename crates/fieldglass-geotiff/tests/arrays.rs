@@ -18,6 +18,7 @@ mod common;
 use std::ops::Range;
 
 use common::*;
+use fieldglass_core::ReaderAction;
 use fieldglass_core::array::{ArraySource, AttributeValue, ElementType, LeftOutCause, attribute};
 use fieldglass_core::cf::{SOURCE_ONLY, slice_placement};
 use fieldglass_geotiff::{
@@ -1254,7 +1255,8 @@ fn a_name_that_is_no_array_is_refused() {
 /// A no-data value an integer band can't hold masks nothing, as GDAL masks
 /// nothing (`GDALNoDataMaskBand::IsNoDataInRange`): GDAL 3.12.2 reports
 /// such a band's mask as all valid. Clamped, `-9999` on a `Byte` band would
-/// mask every 0 and `300` every 255 (#1980). An unwritten block still reads
+/// mask every 0 and `300` every 255 (#1980). It is listed, naming the text and
+/// the band's type (#2621). An unwritten block still reads
 /// as the clamped value (`decode.rs`,
 /// `an_unwritten_blocks_no_data_is_cast_as_gdal_casts_it`).
 #[test]
@@ -1267,18 +1269,37 @@ fn a_no_data_outside_an_integer_bands_range_masks_nothing() {
         entries.push(text(42113, nodata));
         open(&build(CLASSIC_LE, &[entries]).bytes)
     };
-    for (bits, format, nodata) in [
-        (8, 1, "-9999"),
-        (8, 1, "300"),
-        (8, 1, "-0.4"),
-        (8, 1, "255.6"),
-        (8, 1, "nan"),
-        (8, 2, "128"),
-        (16, 1, "-1"),
-        (16, 2, "40000"),
-        (32, 1, "-1"),
-        (32, 2, "3e9"),
-        (8, 1, ""),
+    let (u8_, i8_) = ("8-bit unsigned integer", "8-bit signed integer");
+    let (u16_, i16_) = ("16-bit unsigned integer", "16-bit signed integer");
+    let (u32_, i32_) = ("32-bit unsigned integer", "32-bit signed integer");
+    // The band, the text, the text as `found` gives it, and the band's type.
+    for (bits, format, nodata, found, band) in [
+        (8, 1, "-9999", "-9999", u8_),
+        (8, 1, "-1", "-1", u8_),
+        (8, 1, " -1", "-1", u8_),
+        (8, 1, "-1 ", "-1", u8_),
+        (8, 1, "300", "300", u8_),
+        (8, 1, "+300", "+300", u8_),
+        (8, 1, "256e0", "256e0", u8_),
+        (8, 1, "-0.4", "-0.4", u8_),
+        (8, 1, "255.6", "255.6", u8_),
+        (8, 1, "-9999,5", "-9999,5", u8_),
+        (8, 1, "nan", "nan", u8_),
+        (8, 1, "1.#QNAN", "1.#QNAN", u8_),
+        (8, 1, "inf", "inf", u8_),
+        (8, 1, "-inf", "-inf", u8_),
+        (8, 2, "128", "128", i8_),
+        (8, 2, "-129", "-129", i8_),
+        (16, 1, "-1", "-1", u16_),
+        (16, 1, "65536", "65536", u16_),
+        (16, 2, "40000", "40000", i16_),
+        (16, 2, "70000", "70000", i16_),
+        (16, 2, "-32768.5", "-32768.5", i16_),
+        (16, 2, "nan", "nan", i16_),
+        (32, 1, "-1", "-1", u32_),
+        (32, 1, "4294967296", "4294967296", u32_),
+        (32, 2, "3e9", "3e9", i32_),
+        (32, 2, "-inf", "-inf", i32_),
     ] {
         let arrays = read(bits, format, nodata);
         let what = format!("{bits}-bit format {format}, {nodata:?}");
@@ -1292,6 +1313,43 @@ fn a_no_data_outside_an_integer_bands_range_masks_nothing() {
             arrays.read_region_physical(BAND_DATA, &region).unwrap(),
             raw,
             "{what}"
+        );
+        let findings = arrays.findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{what}: {findings:?}");
+        };
+        assert_eq!(finding.rule().id(), "gdal.tiff.nodata", "{what}");
+        assert_eq!(finding.action(), ReaderAction::Ignored, "{what}");
+        assert_eq!(finding.object(), Some("tag 42113"), "{what}");
+        assert_eq!(finding.found(), Some(found), "{what}");
+        assert_eq!(finding.used(), None, "{what}");
+        assert!(finding.byte_length().is_some(), "{what}");
+        let said = format!(
+            "tag 42113 gives the no-data value {nodata:?}, which the band's type, {band}, \
+             cannot hold; no cells are masked by it"
+        );
+        assert!(
+            finding.message().starts_with(&said),
+            "{what}: {}",
+            finding.message()
+        );
+    }
+    // Nothing is said of an empty text, of a value a float band reads (to an
+    // infinity past its range), or of a 64-bit integer band, whose text GDAL
+    // reads as an integer that is always in range.
+    for (bits, format, nodata) in [
+        (8, 1, ""),
+        (32, 3, "1e40"),
+        (64, 3, "nan"),
+        (64, 1, "-1"),
+        (64, 1, "nan"),
+        (64, 2, "99999999999999999999"),
+    ] {
+        let arrays = read(bits, format, nodata);
+        let findings = arrays.findings();
+        assert!(
+            findings.is_empty(),
+            "{bits} {format} {nodata:?}: {findings:?}"
         );
     }
     // In range, the edges among them, it masks the cast value.
@@ -1309,6 +1367,9 @@ fn a_no_data_outside_an_integer_bands_range_masks_nothing() {
             Some(cast),
             "{nodata}"
         );
+        let actions: Vec<_> = arrays.findings().iter().map(|f| f.action()).collect();
+        let repaired = (nodata == "1.5").then_some(ReaderAction::Repaired);
+        assert_eq!(actions, Vec::from_iter(repaired), "{nodata}");
     }
     let arrays = read(8, 1, "2");
     assert_eq!(
