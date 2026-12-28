@@ -737,9 +737,8 @@ impl Agreement {
 /// applies.
 fn agreement_cap(index: Option<&SpatialIndex>) -> f64 {
     let half_spacing = index.map_or(f64::INFINITY, |index| {
-        // A chord on the unit sphere, as an angle; past the diameter (a
-        // grid of one searchable cell has an infinite one) it is half a
-        // turn.
+        // A chord on the unit sphere, as an angle; past the diameter it is
+        // half a turn.
         let chord = (index.max_chord() / 2.0).min(2.0);
         let spacing = 2.0 * (chord / 2.0).asin().to_degrees();
         spacing / 2.0

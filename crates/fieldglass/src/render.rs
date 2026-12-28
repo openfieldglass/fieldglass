@@ -1419,6 +1419,11 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
     )
 }
 
+/// A span of a lookup grid's window, in degrees, under which the cells have
+/// no extent on that axis ([`drawn_window`]).
+#[cfg(feature = "render")]
+const NO_EXTENT_DEG: f64 = 1e-9;
+
 /// The window a grid is drawn over when no bounds are named: its
 /// [`render_window`](GridGeometry::render_window), and for a lookup grid one
 /// that encloses an area even where its cells do not (#2083, #2614). `None`
@@ -1428,12 +1433,16 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
 /// Cells that all share a latitude, or a longitude, have no extent on that
 /// axis, and a single cell has none on either: a list of cells such as an
 /// ICON scan line, or a 2-D grid whose coordinates leave positions on one
-/// parallel or meridian only, or on one cell. A window of that extent encloses no area, and a warp over
-/// it has nothing to draw on: a box target would size its raster from
-/// `ni × nj`, having no proportions to take, and draw every pixel from the
-/// one line of cells. Such a window is widened to a square of its longer side
-/// centered on the cells, or of 1° for a single cell, and kept within the
-/// poles. The raster is sized from the widened window, and the window a draw
+/// parallel or meridian only, or on one cell. A span under [`NO_EXTENT_DEG`]
+/// counts as none: a center's longitude is read back from a unit vector, so
+/// cells on one meridian can come back an ulp apart. A window of that extent
+/// encloses no area, and a warp over it has nothing to draw on: a box target
+/// would size its raster from `ni × nj`, having no proportions to take, and
+/// draw every pixel from the one line of cells. Such a window is widened to
+/// a square of its longer side centered on the cells, or of
+/// [`SINGLE_CELL_SPAN_DEG`](fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG)
+/// (1°) for a single cell, and then clipped at the
+/// poles, so near a pole it is no longer square. The raster is sized from the widened window, and the window a draw
 /// reports ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds))
 /// is the widened one, so the repair shows in the window a host frames.
 #[cfg(feature = "render")]
@@ -1450,11 +1459,18 @@ pub(crate) fn drawn_window(geometry: &GridGeometry) -> Option<LonLatBox> {
     } = window;
     let lat_span = lat_max - lat_min;
     let lon_span = lon_max - lon_min;
-    if !lat_span.is_finite() || !lon_span.is_finite() || (lat_span > 0.0 && lon_span > 0.0) {
+    if !lat_span.is_finite()
+        || !lon_span.is_finite()
+        || (lat_span > NO_EXTENT_DEG && lon_span > NO_EXTENT_DEG)
+    {
         return Some(window);
     }
     let side = lat_span.max(lon_span);
-    let half = if side > 0.0 { side } else { 1.0 } / 2.0;
+    let half = if side > NO_EXTENT_DEG {
+        side
+    } else {
+        fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG
+    } / 2.0;
     let lat_center = (lat_min + lat_max) / 2.0;
     let lon_center = (lon_min + lon_max) / 2.0;
     Some(LonLatBox::new(

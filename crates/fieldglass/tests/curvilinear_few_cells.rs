@@ -11,14 +11,18 @@
 //! Two things went wrong before. A grid on two meridians reported every
 //! meridian as its extent, so the 2 × 2 grid at 20°E and 21°E with one cell
 //! masked was drawn over a band round the globe one degree tall. (The whole
-//! grid escaped only because its longitudes, read back from the index, come
-//! out on three meridians a rounding error apart.)
-//! And cells left on one meridian or one parallel have no extent across it,
+//! grid escaped on master only by rounding: its longitudes are read back
+//! from unit vectors, one of them an ulp off, and that split one meridian in
+//! two. A split under 1e-9° is now one meridian.) And cells left on one meridian or one parallel have no extent across it,
 //! so the window enclosed no area: the box targets took their raster from
 //! `ni × nj`, a 720 × 720 square, and drew every pixel of it from the one
 //! line of cells, while `Session::warp` refused the field. Such a window is
 //! now widened to a square of its longer side, as a list of cells' window is
-//! (#2083), and the window a draw reports is the widened one.
+//! (#2083), and the window a draw reports is the widened one. A span under
+//! 1e-9° counts as none, as cells on one meridian can come back an ulp
+//! apart. A single cell with a position is found within about 0.7° of it,
+//! the corners of its 1° square, so a world map no longer draws it over the
+//! whole globe.
 
 #![cfg(all(feature = "netcdf", feature = "render"))]
 
@@ -154,17 +158,24 @@ fn decode(lats: [f32; 4], lons: [f32; 4]) -> Field {
 /// The equirectangular nearest draw: `(width, height)`, the window it
 /// reports and its opaque pixel count.
 fn draw(field: &Field) -> ((u32, u32), [f64; 4], usize) {
+    let (dims, window, opaque) = draw_on(field, Projection::Equirectangular);
+    (
+        dims,
+        window.expect("a box target reports its window"),
+        opaque,
+    )
+}
+
+/// A nearest draw on `projection`: `(width, height)`, the window it reports,
+/// if any, and its opaque pixel count.
+fn draw_on(field: &Field, projection: Projection) -> ((u32, u32), Option<[f64; 4]>, usize) {
     let cells: Vec<Option<f64>> = (0..field.mask.len())
         .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
         .collect();
-    let options = RenderOptions::new(Projection::Equirectangular, Resampling::Nearest);
+    let options = RenderOptions::new(projection, Resampling::Nearest);
     let drawn = fieldglass::render::project(&field.source(), &cells, &options).expect("draws");
     let opaque = drawn.mask.iter().filter(|&&m| m == 1).count();
-    (
-        (drawn.width, drawn.height),
-        drawn.bounds.expect("a box target reports its window"),
-        opaque,
-    )
+    ((drawn.width, drawn.height), drawn.bounds, opaque)
 }
 
 fn assert_window(label: &str, got: [f64; 4], want: [f64; 4]) {
@@ -264,4 +275,81 @@ fn a_single_cell_with_a_position_is_drawn_over_a_degree_around_it() {
     assert_eq!(dims, (720, 720));
     assert!(opaque > 0, "the cell is drawn");
     assert_window("one cell", warp_window(&field), want);
+}
+
+/// Cells on one meridian whose longitude `atan2` reads back with a one-ulp
+/// span are widened as if the span were none (#2614). At 1.3884242°E the
+/// window came back [36.5, 37.5, 1.3884241580963135, 1.3884241580963137]
+/// and was drawn 360 × 720, every pixel from the one meridian.
+#[test]
+fn cells_on_a_meridian_that_rounds_are_drawn_over_a_square_around_them() {
+    for lon in [1.388_424_2_f32, 2.850_424] {
+        let lons = [lon; 4];
+        let field = decode(masking(SLANTED, &[1, 3]), lons);
+        let (dims, window, _) = draw(&field);
+        let lon = f64::from(lon);
+        let want = [36.5, 37.5, lon - 0.5, lon + 0.5];
+        assert_window("rounded meridian", window, want);
+        assert_eq!(dims, (720, 720), "{lon}");
+        assert_window("rounded meridian", warp_window(&field), want);
+    }
+    // Every longitude a float holds in steps across the turn: `Session::warp`
+    // draws each one over a 1° wide window. Its default raster is the
+    // grid's own 2 × 2, so the sweep is cheap.
+    for k in 0..1440 {
+        let lon = -180.0 + 0.25 * k as f32 + 0.000_123_4;
+        let field = decode(masking(SLANTED, &[1, 3]), [lon; 4]);
+        let [_, _, lon_min, lon_max] = warp_window(&field);
+        assert!(
+            (lon_max - lon_min - 1.0).abs() < 1e-6,
+            "{lon}: {lon_min}..{lon_max}"
+        );
+    }
+}
+
+/// Cells on one parallel either side of the antimeridian are drawn over a
+/// square across it, on every box target and through `Session::warp`.
+/// Master's window there enclosed no area, which Web Mercator and
+/// `Session::warp` refused.
+#[test]
+fn a_row_across_the_antimeridian_is_drawn_over_a_square_across_it() {
+    let field = decode(
+        masking([36.0, 36.0, 37.0, 37.0], &[2, 3]),
+        [179.5, -179.5, 179.5, -179.5],
+    );
+    let want = [35.5, 36.5, -180.5, -179.5];
+    let (dims, window, opaque) = draw(&field);
+    assert_window("equirectangular", window, want);
+    assert_eq!(dims, (720, 720));
+    assert!(opaque > 0);
+    let (_, mercator, opaque) = draw_on(&field, Projection::WebMercator);
+    let mercator = mercator.expect("Web Mercator reports its window");
+    assert_window(
+        "web mercator",
+        [want[0], want[1], mercator[2], mercator[3]],
+        want,
+    );
+    assert!(opaque > 0, "Web Mercator draws the cells");
+    assert_window("warp", warp_window(&field), want);
+}
+
+/// One positioned cell is drawn on a world map within about 0.7° of it, the
+/// corners of the 1° square a lat/lon map draws it over (#2614). Its cutoff
+/// was infinite, so Mollweide drew it over the whole disc (202,676 pixels)
+/// and Robinson over the whole map (225,712).
+#[test]
+fn a_single_cell_is_drawn_near_it_on_a_world_map() {
+    let field = decode(masking(ROWS_ON_PARALLELS, &[0, 1, 2]), TWO_DEGREES_APART);
+    for projection in [Projection::Mollweide, Projection::Robinson] {
+        let (dims, _, opaque) = draw_on(&field, projection);
+        // A pixel of a 720-wide world map is about half a degree, so a disc
+        // 1.4° across covers a handful of them.
+        assert!(
+            opaque > 0 && opaque < 40,
+            "{projection:?} {dims:?}: {opaque} pixels"
+        );
+    }
+    // The lat/lon map still fills the cell's square, corners included.
+    let (_, _, opaque) = draw(&field);
+    assert_eq!(opaque, 720 * 720);
 }

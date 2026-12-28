@@ -6126,7 +6126,8 @@ impl Session {
     /// named, the cells of a lookup grid that have a position and enclose no
     /// area, a single cell or cells that share a latitude or a longitude, are
     /// drawn over a square of their longer side centered on them, or of 1°
-    /// for a single cell, and [`Warped::bounds`] is that square. That holds
+    /// for a single cell, clipped at the poles, and [`Warped::bounds`] is
+    /// that window: one cell at 89.9°N is drawn over 89.4°N to 90°N. That holds
     /// for a list of cells and for a 2-D grid whose coordinates leave
     /// positions on one parallel or meridian only, or on one cell (#2614).
     ///
