@@ -59,6 +59,8 @@ jobs:
             crates/*/Cargo.lock
             tools/check_nested_lockfiles.py
             tools/test_check_nested_lockfiles.py
+            .cargo/config.toml
+            rust-toolchain.toml
             .github/workflows/fuzz.yml
         run: |
           set -euo pipefail
