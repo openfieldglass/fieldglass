@@ -3680,7 +3680,13 @@ signed, are `cf.attribute.value-of-type` findings
 
 Built for #2615 by `tools/build_hdf5_mask_attribute_fixtures.py` (run from
 the repo root, under the 4 GB memory cap) with h5py 3.16.0 (libhdf5 2.0.0),
-`libver="latest"`, reproducible byte for byte: 18,362 and 13,441 bytes.
+`libver="latest"`: 18,358 and 13,364 bytes. The plain file rebuilds byte
+for byte. Object header timestamps are turned off, the committed type's
+too (h5py's `TypeID.commit` takes no creation property list, so the
+builder commits it through libhdf5's `H5Tcommit2`), but libhdf5 still
+writes them in the shared file's superblock extension header, so a rebuild
+of that file differs in those four timestamps and that header's checksum
+(bytes 54 to 69 and 93 to 96).
 A value decode looks up by name the attributes its mask reads, and these
 files hold each of them in every storage an attribute can have.
 

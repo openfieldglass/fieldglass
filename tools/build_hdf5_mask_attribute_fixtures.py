@@ -71,9 +71,33 @@ def hdf5_library() -> ctypes.CDLL:
     return ctypes.CDLL(paths.pop())
 
 
+def commit_untimed(f: h5py.File, name: str, dtype: np.dtype) -> None:
+    """Commit `dtype` as `name` with its object times off, so its header
+    holds no times to differ on a rebuild. h5py's `TypeID.commit` takes no
+    datatype creation property list, and `f[name] = dtype` records times, so
+    the list is made and the type committed through the libhdf5 h5py
+    loaded."""
+    lib = hdf5_library()
+    lib.H5Pcreate.restype = ctypes.c_int64
+    lib.H5Pcreate.argtypes = [ctypes.c_int64]
+    lib.H5Pset_obj_track_times.argtypes = [ctypes.c_int64, ctypes.c_bool]
+    lib.H5Tcommit2.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_int64,
+                               ctypes.c_int64, ctypes.c_int64, ctypes.c_int64]
+    lib.H5Pclose.argtypes = [ctypes.c_int64]
+    tcpl_class = ctypes.c_int64.in_dll(lib, "H5P_CLS_DATATYPE_CREATE_ID_g").value
+    tcpl = lib.H5Pcreate(tcpl_class)
+    assert tcpl >= 0, tcpl
+    assert lib.H5Pset_obj_track_times(tcpl, False) >= 0
+    tid = h5py.h5t.py_create(dtype).copy()
+    # H5P_DEFAULT is 0 for the link creation and access lists.
+    assert lib.H5Tcommit2(f.id.id, name.encode(), tid.id, 0, tcpl, 0) >= 0
+    assert lib.H5Pclose(tcpl) >= 0
+
+
 def sets(f: h5py.File):
     """Each set's name, values and attributes, as (name, value, dtype)."""
-    f["short_t"] = np.dtype("<i2")
+    if "short_t" not in f:
+        commit_untimed(f, "short_t", np.dtype("<i2"))
     short_t = f["short_t"]
     i2 = np.dtype("<i2")
     return [
@@ -123,7 +147,7 @@ def write(f: h5py.File) -> None:
 
 def build(path: Path, shared: bool) -> None:
     fcpl = h5p.create(h5p.FILE_CREATE)
-    # The root group's times, so the file rebuilds byte for byte.
+    # No times in the root group's header either.
     fcpl.set_obj_track_times(False)
     if shared:
         lib = hdf5_library()
