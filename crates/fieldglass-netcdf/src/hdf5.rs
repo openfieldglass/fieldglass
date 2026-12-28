@@ -2880,7 +2880,7 @@ mod declared_tests {
     /// out: a dimension not read, not damage. libhdf5 opening `CLASS` by name
     /// reads that one record too.
     #[test]
-    fn a_declined_scale_with_damaged_attributes_is_damage() {
+    fn a_declined_scale_whose_class_is_past_the_cap_leaves_axes_unnamed() {
         let mut outcomes = Vec::new();
         for which in 0..2 {
             let file = class_past_the_cap(which, false);
