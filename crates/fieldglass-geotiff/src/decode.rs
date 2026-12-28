@@ -836,26 +836,71 @@ impl Sample for Half {
 /// - with no number there, `inf`, `infinity` or `nan` (any case, `-inf`
 ///   and `-infinity` too) is read, and anything else is 0.
 pub(crate) fn cpl_atof_m(text: &str) -> f64 {
+    cpl_strtod(text).value
+}
+
+/// What C's `isspace` takes for white space in the "C" locale, which is
+/// what `strtoll` and `strtoull` skip.
+const C_SPACE: [char; 6] = [' ', '\t', '\n', '\x0b', '\x0c', '\r'];
+
+/// The white space `CPLAtofM` skips at the front of a number.
+const ATOF_SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
+
+/// A number [`cpl_strtod`] read, and how much of the text it is.
+struct Number {
+    value: f64,
+    /// The text holds a number and nothing else but white space around it.
+    whole: bool,
+    /// The number was written in digits, and one before its exponent is not
+    /// 0, so it is neither zero nor infinite, whatever a double made of it.
+    nonzero: bool,
+    /// The number was written in digits.
+    digits: bool,
+}
+
+impl Number {
+    /// `value`, spelled as a name that ends where `rest` starts.
+    fn named(value: f64, rest: &str) -> Self {
+        Self {
+            value,
+            whole: rest.trim_matches(C_SPACE).is_empty(),
+            nonzero: false,
+            digits: false,
+        }
+    }
+}
+
+/// [`cpl_atof_m`], saying how it read the text.
+fn cpl_strtod(text: &str) -> Number {
     let comma = text
         .bytes()
         .take(50)
         .find(|&b| matches!(b, b',' | b'.' | 0))
         .is_some_and(|b| b == b',');
-    let text = text.trim_start_matches([' ', '\t', '\r', '\n']);
+    let text = text.trim_start_matches(ATOF_SPACE);
     let starts = |prefix: &str| text.starts_with(prefix);
     let starts_ci = |prefix: &str| {
         text.get(..prefix.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
     };
-    if starts("-1.#QNAN") || starts("-1.#IND") || starts("1.#QNAN") || starts("1.#SNAN") {
-        return f64::NAN;
+    // Windows pads these with zeros to the precision asked for.
+    let windows = |value: f64, prefix: &str| {
+        let rest = text.get(prefix.len()..).unwrap_or_default();
+        Number::named(value, rest.trim_start_matches('0'))
+    };
+    for prefix in ["-1.#QNAN", "-1.#IND", "1.#QNAN", "1.#SNAN"] {
+        if starts(prefix) {
+            return windows(f64::NAN, prefix);
+        }
     }
     if starts_ci("-1.#INF") {
-        return f64::NEG_INFINITY;
+        return windows(f64::NEG_INFINITY, "-1.#INF");
     }
     if starts_ci("1.#INF") {
-        return f64::INFINITY;
+        return windows(f64::INFINITY, "1.#INF");
     }
+    // `+-5` reads as -5, which is not what it says.
+    let two_signs = text.starts_with("+-") || text.starts_with("++");
     let body = text.strip_prefix('+').unwrap_or(text);
     let point = if comma { b',' } else { b'.' };
     // The longest number at the front, found in one pass in the grammar
@@ -874,20 +919,165 @@ pub(crate) fn cpl_atof_m(text: &str) -> f64 {
         span.parse::<f64>().ok()
     };
     if let Some(value) = number {
-        return value;
+        let mantissa = body[..end].split(['e', 'E']).next().unwrap_or_default();
+        return Number {
+            value,
+            whole: !two_signs && body[end..].trim_matches(C_SPACE).is_empty(),
+            nonzero: mantissa.bytes().any(|b| matches!(b, b'1'..=b'9')),
+            digits: true,
+        };
     }
     let named = |name: &str| {
         body.get(..name.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(name))
     };
-    if named("-infinity") || named("-inf") {
-        f64::NEG_INFINITY
-    } else if named("infinity") || named("inf") {
-        f64::INFINITY
-    } else if named("nan") {
-        f64::NAN
+    for (name, value) in [
+        ("-infinity", f64::NEG_INFINITY),
+        ("-inf", f64::NEG_INFINITY),
+        ("infinity", f64::INFINITY),
+        ("inf", f64::INFINITY),
+        ("nan", f64::NAN),
+    ] {
+        if named(name) {
+            return Number::named(value, &body[name.len()..]);
+        }
+    }
+    Number {
+        value: 0.0,
+        whole: false,
+        nonzero: false,
+        digits: false,
+    }
+}
+
+/// The space GDAL skips before a `GDAL_NODATA` on a band of `sample`: C's
+/// on a 64-bit integer band (`strtoll`), `CPLAtofM`'s on any other.
+pub(crate) fn nodata_space(sample: SampleType) -> &'static [char] {
+    match sample {
+        SampleType::U64 | SampleType::I64 => &C_SPACE,
+        _ => &ATOF_SPACE,
+    }
+}
+
+/// Whether a `GDAL_NODATA` text looks to group thousands with a comma, as
+/// `1,000` does: a whole part that is not zero, one comma and three digits.
+/// GDAL never reads it so.
+pub(crate) fn groups_thousands(text: &str, sample: SampleType) -> bool {
+    thousands(
+        text.trim_start_matches(nodata_space(sample))
+            .trim_end_matches(C_SPACE),
+    )
+}
+
+fn thousands(number: &str) -> bool {
+    let number = number.strip_prefix(['-', '+']).unwrap_or(number);
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    number.split_once(',').is_some_and(|(whole, group)| {
+        digits(whole) && whole.bytes().any(|b| b != b'0') && group.len() == 3 && digits(group)
+    })
+}
+
+/// A `GDAL_METADATA` scale or offset as `CPLAtofM` reads it, and how that
+/// differs from what the text states, in words that follow the text.
+pub(crate) fn number_read(text: &str) -> (f64, Option<&'static str>) {
+    let number = cpl_strtod(text);
+    let why = if thousands(
+        text.trim_start_matches(ATOF_SPACE)
+            .trim_end_matches(C_SPACE),
+    ) {
+        Some("whose comma GDAL reads as a decimal mark, not between thousands")
+    } else if !number.whole {
+        Some("which GDAL does not read whole as a number")
+    } else if number.digits
+        && (number.value.is_infinite() || (number.nonzero && number.value == 0.0))
+    {
+        Some("which a double does not hold")
     } else {
-        0.0
+        None
+    };
+    (number.value, why)
+}
+
+/// How `GDAL_NODATA`'s text is read as other than it states, when `masked`
+/// is the value GDAL reads from it for a band of `sample`, in words that
+/// follow the text. `None` when the two agree.
+///
+/// A float band's rounding to its own precision is no difference: it is the
+/// only way the band can hold the value. Nor is rounding a double makes of
+/// more digits than it holds, on a band that is read through one.
+pub(crate) fn nodata_misread(
+    text: &str,
+    sample: SampleType,
+    masked: SampleValue,
+) -> Option<String> {
+    let other = || {
+        Some(format!(
+            "which the band's type, {}, does not read as written",
+            sample.words()
+        ))
+    };
+    let wide = match masked {
+        SampleValue::U64(v) => Some(i128::from(v)),
+        SampleValue::I64(v) => Some(i128::from(v)),
+        _ => None,
+    };
+    if groups_thousands(text, sample) {
+        let why = match sample {
+            SampleType::U64 | SampleType::I64 => {
+                "which GDAL reads only up to its comma, not across thousands"
+            }
+            _ => "whose comma GDAL reads as a decimal mark, not between thousands",
+        };
+        return Some(why.to_owned());
+    }
+    // A 64-bit integer is checked against the text itself, all 64 bits of
+    // it: a double does not tell one from the next past 2^53.
+    if let Some(wide) = wide
+        && states_integer(text, wide)
+    {
+        return None;
+    }
+    let number = cpl_strtod(text);
+    if !number.whole {
+        return Some("which GDAL does not read whole as a number".to_owned());
+    }
+    if wide.is_some() {
+        return other();
+    }
+    let read = masked.to_f64();
+    // Past the range of a double or of the band, or too near zero for it.
+    let lost = number.digits && (read.is_infinite() || (number.nonzero && read == 0.0));
+    let float = matches!(sample, SampleType::F16 | SampleType::F32 | SampleType::F64);
+    if lost || (!float && read != number.value) {
+        other()
+    } else {
+        None
+    }
+}
+
+/// Whether `text` states `read`, the integer `strtoll` or `strtoull` takes
+/// from its front. It does when it is that whole number, followed by nothing
+/// but a zero fraction and a zero exponent, or when it is a zero written any
+/// way.
+fn states_integer(text: &str, read: i128) -> bool {
+    let text = text.trim_matches(C_SPACE);
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (whole, fraction) = mantissa.split_once(['.', ',']).unwrap_or((mantissa, ""));
+    let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
+    let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+    let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let zeros = |s: &str| s.bytes().all(|b| b == b'0');
+    if !zeros(fraction)
+        || exponent.is_empty()
+        || !all_digits(exponent)
+        || (digits.is_empty() && fraction.is_empty())
+    {
+        return false;
+    }
+    if zeros(digits) {
+        read == 0
+    } else {
+        zeros(exponent) && whole.parse() == Ok(read)
     }
 }
 
@@ -928,9 +1118,9 @@ fn number_end(bytes: &[u8], point: u8) -> usize {
 }
 
 /// The sign and the leading digits of the no-data text, as C's `strtoll`
-/// and `strtoull` read them, with the digits saturated at `u64::MAX`.
-fn nodata_digits(text: &str) -> (bool, u64) {
-    let text = text.trim_start();
+/// and `strtoull` read them; `None` for digits past `u64::MAX`.
+fn nodata_digits(text: &str) -> (bool, Option<u64>) {
+    let text = text.trim_start_matches(C_SPACE);
     let (negative, digits) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
         Some(b'+') => (false, &text[1..]),
@@ -939,8 +1129,8 @@ fn nodata_digits(text: &str) -> (bool, u64) {
     let magnitude = digits
         .bytes()
         .take_while(u8::is_ascii_digit)
-        .fold(0u64, |n, d| {
-            n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+        .try_fold(0u64, |n, d| {
+            n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
         });
     (negative, magnitude)
 }
@@ -949,17 +1139,21 @@ fn nodata_digits(text: &str) -> (bool, u64) {
 /// a double, so all 64 bits survive (`strtoll`, saturating).
 fn nodata_i64(text: &str) -> i64 {
     match nodata_digits(text) {
-        (false, m) => i64::try_from(m).unwrap_or(i64::MAX),
-        (true, m) => 0i64.checked_sub_unsigned(m).unwrap_or(i64::MIN),
+        (false, m) => m.and_then(|m| i64::try_from(m).ok()).unwrap_or(i64::MAX),
+        (true, m) => m
+            .and_then(|m| 0i64.checked_sub_unsigned(m))
+            .unwrap_or(i64::MIN),
     }
 }
 
-/// An unsigned 64-bit band's no-data (`strtoull`, saturating; a minus sign
-/// negates modulo 2^64, as `strtoull` does).
+/// An unsigned 64-bit band's no-data (`strtoull`): digits past `u64::MAX`
+/// give `u64::MAX` whatever the sign, and a minus sign negates any other
+/// value modulo 2^64.
 fn nodata_u64(text: &str) -> u64 {
     match nodata_digits(text) {
-        (false, m) => m,
-        (true, m) => m.wrapping_neg(),
+        (_, None) => u64::MAX,
+        (false, Some(m)) => m,
+        (true, Some(m)) => m.wrapping_neg(),
     }
 }
 
@@ -1109,7 +1303,10 @@ impl Ifd {
     /// `-9999.9` gives `-9999.900390625`, a `Float16` band whose tag says
     /// `-9999` gives -10000, and an `Int16` band whose tag says `-9999.5`
     /// gives -10000. The text is read as GDAL reads it (`CPLAtofM`): a comma
-    /// before any point is the decimal mark, and `1.#QNAN` is NaN.
+    /// before any point is the decimal mark, and `1.#QNAN` is NaN. A text
+    /// read as other than it states, by more than the band's own rounding,
+    /// is listed in [`Tiff::problems`](crate::Tiff::problems) with the value
+    /// given here.
     ///
     /// It is the value a writer that fills with this no-data value stores,
     /// so it is what to compare samples against. For a `Float16` band that
@@ -1136,7 +1333,10 @@ impl Ifd {
     /// (`-9999` or `300` on a `Byte` band, `-1` on a `UInt16` one) or NaN.
     /// GDAL then masks nothing (`GDALNoDataMaskBand::IsNoDataInRange`), so
     /// no stored value is no-data, though an unwritten block
-    /// ([`Block::Sparse`]) still reads as the text clamped to the type.
+    /// ([`Block::Sparse`]) still reads as the text cast to the type, rounded
+    /// and clamped, NaN as 0. Such a text is listed in
+    /// [`Tiff::problems`](crate::Tiff::problems) under the rule
+    /// `gdal.tiff.nodata`.
     #[must_use]
     pub fn nodata(&self) -> Option<SampleValue> {
         self.nodata_both().map(|(rounded, _)| rounded)
