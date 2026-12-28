@@ -1595,7 +1595,8 @@ fn an_image_of_every_band_a_tiff_may_hold_opens_quickly() {
 #[test]
 fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
     let number = "which GDAL does not read whole as a number";
-    let as_written = |band: &str| format!("which a {band} band does not read as written");
+    let as_written =
+        |band: &str| format!("which the band's type, {band}, does not read as written");
     let (f64_, f32_, f16_) = (
         as_written("64-bit floating point"),
         as_written("32-bit floating point"),

@@ -961,7 +961,7 @@ pub(crate) fn nodata_misread(
 ) -> Option<String> {
     let other = || {
         Some(format!(
-            "which a {} band does not read as written",
+            "which the band's type, {}, does not read as written",
             sample.words()
         ))
     };
