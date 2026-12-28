@@ -17,6 +17,11 @@ on:
   push:
     branches: [master]
   pull_request:
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits until it times out. "gated cost tiers + report" is a required check
+  # (#2431), so its name must not change.
+  merge_group:
 
 permissions:
   contents: read

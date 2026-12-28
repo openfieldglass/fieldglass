@@ -14,9 +14,10 @@ What that layout cannot see is the include going away. Nothing fails if the
 `#[path]` line is deleted, or points somewhere else after a file is renamed: the
 shipped crate still builds, `scripts/verify.sh` still verifies whatever is left,
 and the specs in the orphaned file sit there looking like proofs. Nor does it
-see the CI trigger: `.github/workflows/verify.yml` runs only on the paths it
-lists, so a kernel file missing from them is edited without Verus ever running,
-and the job keeps reporting green while guarding nothing.
+see the CI trigger: the jobs of `.github/workflows/verify.yml` run only when a
+path in its `WATCHED` list changed, so a kernel file missing from it is edited
+without Verus ever running, and the jobs keep reporting green while guarding
+nothing.
 
 So this checks these things, and each failure names the file:
 
@@ -31,8 +32,13 @@ So this checks these things, and each failure names the file:
   whatever proofs remain;
 - every such `#[path]` names a file that exists;
 - every kernel file, and every file a kernel's build in the verification crate
-  depends on (`SUPPORT`), matches a `paths:` entry of **both** the `push` and
-  the `pull_request` trigger of `verify.yml`.
+  depends on (`SUPPORT`), matches an entry of the one `WATCHED: |` list in
+  `verify.yml`, the paths its `changes` job compares each run against (#2431);
+- `verify.yml` runs on `push`, `pull_request` and `merge_group`, and no trigger
+  carries a `paths` or `paths-ignore` filter. A filter skips the whole run,
+  which leaves the required `Verify summary` check pending, and GitHub applies
+  none on `merge_group`, so the list would cover a pull request and not the
+  merge queue.
 
 Finding no kernel file at all is a failure rather than a clean run: that is the
 shape this checker exists to catch, reached by the layout moving under it.
@@ -205,16 +211,21 @@ def included_files(repo: Path) -> tuple[set[Path], list[str]]:
     return included, problems
 
 
-def trigger_paths(workflow_text: str) -> dict[str, list[str]]:
-    """The `paths:` list of each `on:` trigger, keyed by trigger name.
+# Every trigger the workflow must have, so a pull request, the merge queue and
+# master all run it.
+TRIGGERS = ("push", "pull_request", "merge_group")
+_WATCHED = re.compile(r"^( *)WATCHED: \|\s*$")
+
+
+def triggers(workflow_text: str) -> dict[str, list[str]]:
+    """The keys under each `on:` trigger, keyed by trigger name.
 
     A small line-based reader rather than a YAML parser, because the workflow's
-    shape is fixed and this keeps the checker free of dependencies: a trigger
-    key at two-space indent, `paths:` beneath it, and `- 'glob'` items.
+    shape is fixed and this keeps the checker free of dependencies: `on:` at
+    column 0, a trigger key at two-space indent, its own keys at four.
     """
-    triggers: dict[str, list[str]] = {}
+    found: dict[str, list[str]] = {}
     current: str | None = None
-    in_paths = False
     in_on = False
     for raw in workflow_text.splitlines():
         line = raw.split("#", 1)[0].rstrip()
@@ -224,24 +235,50 @@ def trigger_paths(workflow_text: str) -> dict[str, list[str]]:
         text = line.strip()
         if indent == 0:
             in_on = text == "on:"
-            current, in_paths = None, False
+            current = None
             continue
         if not in_on:
             continue
-        if indent == 2 and text.endswith(":"):
-            current, in_paths = text[:-1], False
-            triggers.setdefault(current, [])
-        elif current and text == "paths:":
-            in_paths = True
-        elif current and in_paths and text.startswith("- "):
-            triggers[current].append(text[2:].strip().strip("'\""))
-        elif in_paths and not text.startswith("- "):
-            in_paths = False
-    return triggers
+        if indent == 2:
+            current = text.split(":", 1)[0]
+            found.setdefault(current, [])
+        elif indent == 4 and current is not None:
+            found[current].append(text.split(":", 1)[0])
+    return found
+
+
+def watched_paths(workflow_text: str) -> list[list[str]]:
+    """Each `WATCHED: |` block in the workflow, as its list of globs.
+
+    A block runs from the line after the key to the first non-blank line that
+    is not indented deeper than the key, which is where YAML ends a literal
+    block scalar. Blank lines inside are dropped, as the workflow's own
+    reader drops them.
+    """
+    blocks: list[list[str]] = []
+    lines = workflow_text.splitlines()
+    for i, raw in enumerate(lines):
+        key = _WATCHED.match(raw)
+        if not key:
+            continue
+        depth = len(key.group(1))
+        globs: list[str] = []
+        for line in lines[i + 1 :]:
+            if not line.strip():
+                continue
+            if len(line) - len(line.lstrip()) <= depth:
+                break
+            globs.append(line.strip())
+        blocks.append(globs)
+    return blocks
 
 
 def glob_matches(pattern: str, path: str) -> bool:
-    """GitHub's `paths` glob: `**` crosses directories, `*` does not."""
+    """GitHub's `paths` glob: `**` crosses directories, `*` does not.
+
+    The workflow matches with bash's `[[ == ]]`, where `*` crosses `/` too, so
+    every path a glob matches here it matches there as well.
+    """
     regex = ""
     i = 0
     while i < len(pattern):
@@ -273,18 +310,32 @@ def check(repo: Path = REPO) -> list[str]:
 
     workflow = repo / WORKFLOW
     try:
-        triggers = trigger_paths(workflow.read_text(encoding="utf-8"))
+        text = workflow.read_text(encoding="utf-8")
     except OSError as exc:
         return [*problems, f"{WORKFLOW}: cannot read it: {exc}"]
-    for trigger in ("push", "pull_request"):
-        globs = triggers.get(trigger)
-        if not globs:
-            problems.append(f"{WORKFLOW}: no `paths:` list under `{trigger}:`")
-            continue
-        for watched in (*kernels, *SUPPORT):
-            if not any(glob_matches(g, watched.as_posix()) for g in globs):
+    on = triggers(text)
+    for trigger in TRIGGERS:
+        if trigger not in on:
+            problems.append(f"{WORKFLOW}: no `{trigger}:` trigger, so it does not run there")
+    for trigger, keys in on.items():
+        for key in ("paths", "paths-ignore"):
+            if key in keys:
                 problems.append(
-                    f"{WORKFLOW}: `{trigger}` paths do not cover {watched}, so an edit "
+                    f"{WORKFLOW}: `{trigger}` has a `{key}` filter; the `changes` job "
+                    f"decides what runs, and a filtered run leaves the required check pending"
+                )
+    blocks = watched_paths(text)
+    if len(blocks) != 1:
+        problems.append(
+            f"{WORKFLOW}: expected one `WATCHED: |` list of paths, found {len(blocks)}"
+        )
+    elif not blocks[0]:
+        problems.append(f"{WORKFLOW}: the `WATCHED` list is empty")
+    else:
+        for watched in (*kernels, *SUPPORT):
+            if not any(glob_matches(g, watched.as_posix()) for g in blocks[0]):
+                problems.append(
+                    f"{WORKFLOW}: `WATCHED` does not cover {watched}, so an edit "
                     f"to it never runs Verus"
                 )
     return problems

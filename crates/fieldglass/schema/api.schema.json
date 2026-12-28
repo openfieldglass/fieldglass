@@ -6758,6 +6758,10 @@
             "null"
           ]
         },
+        "readsAs": {
+          "description": "The element type the variable's values read as, named as\n[`Self::dtype`] is (#2561). The same as `dtype`, unless the\nreader reads a signed integer's stored bits as unsigned: then it\nis the unsigned type of the same width, `ushort` for a `short`\nthat states `_Unsigned = \"true\"` (NetCDF and Zarr), and `ubyte`\nfor a `byte` the NetCDF reader reads, classic or NetCDF-4, whose\nvalid range is one of unsigned bytes, such as 0 to 255. A Zarr\nstore's byte, a Kerchunk reference's included, has no such\nreading, and its range leaves it `byte`. Decided by the same rule a slice's values are\nread by, so the two agree: a `short` listed as `ushort` has its\nstored values read from 0 to 65535, before any `scale_factor`\nand `add_offset`.",
+          "type": "string"
+        },
         "standardName": {
           "description": "The variable's CF `standard_name`, trimmed, or `None` when it\nstates none or a blank one. What a host passes as\n`PaletteSubject::standard_name` for the variable's default palette\n(#1972).",
           "type": [
@@ -6806,6 +6810,7 @@
         "name",
         "dims",
         "dtype",
+        "readsAs",
         "wholeNumbers",
         "units",
         "standardName",

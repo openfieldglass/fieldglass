@@ -113,7 +113,7 @@ check(
 # Written out, so dropping a file from GUARDED fails here rather than
 # shrinking the loop below with it.
 check(
-    "GUARDED is exactly the files the Public API and npm API checks depend on",
+    "GUARDED is exactly the files the required checks it covers depend on",
     GUARDED
     == (
         ".github/workflows/semver.yml",
@@ -124,6 +124,10 @@ check(
         "tools/check_release_api.py",
         "tools/test_check_release_api.py",
         ".github/workflows/release-api.yml",
+        ".github/workflows/perf.yml",
+        ".github/workflows/fuzz.yml",
+        ".github/workflows/aec-oracle.yml",
+        ".github/workflows/verify.yml",
     ),
     repr(GUARDED),
 )
@@ -292,6 +296,17 @@ NPM_API = "npm API and extension contributions vs last tag"
 SEMVER_YML = ".github/workflows/semver.yml"
 GUARD_YML = ".github/workflows/semver-guard.yml"
 RELEASE_API_YML = ".github/workflows/release-api.yml"
+# Required since #2431 (owner decision, 2026-12-27), each with its workflow.
+SELFTEST = "semver_ci.py self-test"
+PERF = "gated cost tiers + report"
+FUZZ = "Fuzz lockfiles summary"
+AEC = "AEC oracle summary"
+VERIFY = "Verify summary"
+PERF_YML = ".github/workflows/perf.yml"
+FUZZ_YML = ".github/workflows/fuzz.yml"
+AEC_YML = ".github/workflows/aec-oracle.yml"
+VERIFY_YML = ".github/workflows/verify.yml"
+LATER = {SELFTEST: SEMVER_YML, PERF: PERF_YML, FUZZ: FUZZ_YML, AEC: AEC_YML, VERIFY: VERIFY_YML}
 
 # Written out, so dropping a check or moving it to another workflow fails here.
 check(
@@ -301,6 +316,11 @@ check(
         PUBLIC_API: SEMVER_YML,
         GUARD_NAME: GUARD_YML,
         NPM_API: RELEASE_API_YML,
+        SELFTEST: SEMVER_YML,
+        PERF: PERF_YML,
+        FUZZ: FUZZ_YML,
+        AEC: AEC_YML,
+        VERIFY: VERIFY_YML,
     },
     repr(REQUIRED_CHECKS),
 )
@@ -526,7 +546,15 @@ for path in (
 semver_text = (WORKFLOWS / "semver.yml").read_text(encoding="utf-8")
 guard_text = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
 release_api_text = (WORKFLOWS / "release-api.yml").read_text(encoding="utf-8")
-owners = ((SEMVER_YML, semver_text), (GUARD_YML, guard_text), (RELEASE_API_YML, release_api_text))
+later_texts = {
+    path: (REPO_ROOT / path).read_text(encoding="utf-8") for path in (PERF_YML, FUZZ_YML, AEC_YML, VERIFY_YML)
+}
+owners = (
+    (SEMVER_YML, semver_text),
+    (GUARD_YML, guard_text),
+    (RELEASE_API_YML, release_api_text),
+    *later_texts.items(),
+)
 rc, out = run_guard(dict(owners), [LABEL])
 check("the owner workflows as they are pass with the label", rc == 0, out)
 check("...and only for the label", "::error::" not in out, out)
@@ -562,6 +590,24 @@ check_clash(
     RELEASE_API_YML,
     "`second`",
 )
+# The checks required since #2431: each only in its own workflow, once. A
+# summary job of the same name in a sibling workflow, or a second one in its
+# own, fails even with the label.
+for name, owner in LATER.items():
+    for path in (".github/workflows/ci.yml", NEW, *(p for p in later_texts if p != owner)):
+        check_clash(
+            f"a job named '{name}' in {path}, even with the label",
+            run_guard({path: workflow(job("summary", name))}, [LABEL]),
+            path,
+            name,
+        )
+    text = semver_text if owner == SEMVER_YML else later_texts[owner]
+    check_clash(
+        f"a second job named '{name}' in {owner}",
+        run_guard({owner: text + job("second", name)}, [LABEL]),
+        owner,
+        "`second`",
+    )
 check_clash(
     "a rename of the owner workflow keeps its job",
     run_guard(
@@ -601,7 +647,7 @@ check("a non-YAML file beside the workflows is not read", rc == 0, out)
 everything = {
     f".github/workflows/{p.name}": p.read_bytes()
     for p in sorted(WORKFLOWS.iterdir())
-    if p.suffix in (".yml", ".yaml") and p.name not in ("semver.yml", "semver-guard.yml", "release-api.yml")
+    if p.suffix in (".yml", ".yaml") and f".github/workflows/{p.name}" not in REQUIRED_CHECKS.values()
 }
 check("the repository has other workflows", len(everything) >= 5, repr(everything.keys()))
 rc, out = run_guard(everything)
@@ -1489,6 +1535,348 @@ if gate:
         )
         verb = "starts" if runs else "does not start"
         check(f"a change to {path} {verb} the job", (hit.returncode == 0) == runs)
+
+
+print("required workflows (#2431)")
+
+# perf.yml, fuzz.yml, aec-oracle.yml, verify.yml and the self-test became
+# required checks (owner decision on #2431, 2026-12-27). A required check must
+# report on every pull request and in the merge queue, or the queue waits and
+# drops the PR. Pin the shape that makes it report, and run the scripts that
+# decide what runs.
+import yaml  # noqa: E402  (checked above: the guard needs it too)
+
+
+def load_workflow(path: str) -> dict:
+    data = yaml.safe_load((REPO_ROOT / path).read_text(encoding="utf-8"))
+    # PyYAML reads the bare key `on` as the boolean true (YAML 1.1).
+    data["on"] = data.pop(True, data.get("on"))
+    return data
+
+
+def events_of(data: dict) -> dict:
+    on = data["on"]
+    return {k: (v or {}) for k, v in on.items()} if isinstance(on, dict) else {}
+
+
+for path in (PERF_YML, SEMVER_YML):
+    events = events_of(load_workflow(path))
+    check(f"{path} runs in the merge queue", "merge_group" in events, repr(events))
+    check(
+        f"{path} has no path filter",
+        not any("paths" in v or "paths-ignore" in v for v in events.values()),
+        repr(events),
+    )
+perf_jobs = load_workflow(PERF_YML)["jobs"]
+check("perf.yml's required job has no `if:`", "if" not in perf_jobs["perf"] and perf_jobs["perf"]["name"] == PERF)
+selftest = [j for j in load_workflow(SEMVER_YML)["jobs"].values() if j.get("name") == SELFTEST]
+check("semver.yml's self-test job runs on every event", len(selftest) == 1 and "if" not in selftest[0])
+
+# Today's paths, written out (they were each workflow's `on.paths` before
+# #2431), so dropping one fails here and comes past a reviewer.
+WATCHED_PATHS = {
+    FUZZ_YML: [
+        "crates/fieldglass-core/**",
+        "crates/fieldglass-aec/**",
+        "crates/fieldglass-grib1/**",
+        "crates/fieldglass-grib2/**",
+        "crates/fieldglass-netcdf/**",
+        "crates/fieldglass-zarr/**",
+        "crates/fieldglass-geotiff/**",
+        "crates/fieldglass-fetchplan/**",
+        "crates/fieldglass-bufr/**",
+        ".github/workflows/fuzz.yml",
+    ],
+    AEC_YML: [
+        "crates/fieldglass-aec/**",
+        "tools/build_aec_fixtures.py",
+        "tools/aec_oracle.py",
+        ".github/workflows/aec-oracle.yml",
+    ],
+    VERIFY_YML: [
+        "crates/fieldglass-verify/**",
+        "crates/fieldglass-core/src/bits/reader.rs",
+        "crates/fieldglass-core/src/unpacking.rs",
+        "crates/fieldglass-core/src/bitmap.rs",
+        "crates/fieldglass-core/src/packing_groups.rs",
+        "crates/fieldglass-core/src/byte_shuffle.rs",
+        "crates/fieldglass-core/src/spatial_differencing.rs",
+        "crates/fieldglass-netcdf/src/classic/layout.rs",
+        "crates/fieldglass-core/src/bits.rs",
+        "crates/fieldglass-core/src/error.rs",
+        "crates/fieldglass-core/src/lib.rs",
+        "crates/fieldglass-core/Cargo.toml",
+        "scripts/verify.sh",
+        ".github/workflows/verify.yml",
+    ],
+}
+GATE = "needs.changes.outputs.run == 'true'"
+# The one exception to "the summary needs every job": the cargo-fuzz
+# campaigns, which run from random seeds for a fixed time and so are not a
+# check a merge should wait on (orchestrator, following the owner's choice
+# of the lockfile check on #2431). Named one by one, so a new job in
+# fuzz.yml is required unless it is added here, where a reviewer sees it.
+INFORMATIONAL = {
+    FUZZ_YML: {
+        "aec-decode",
+        "aec-sz",
+        "grib1-decode",
+        "grib2-decode",
+        "netcdf-parse",
+        "zarr-decode",
+        "geotiff-parse",
+        "fetchplan-parse",
+        "bufr-scan",
+        "bufr-decode",
+    },
+}
+scripts: dict[str, set[str]] = {"detect": set(), "summary": set()}
+for path, summary_name in ((FUZZ_YML, FUZZ), (AEC_YML, AEC), (VERIFY_YML, VERIFY)):
+    data = load_workflow(path)
+    events = events_of(data)
+    check(f"{path} runs on push, pull_request and merge_group", set(events) == {"push", "pull_request", "merge_group"}, repr(events))
+    check(f"{path} pushes only to master", events.get("push", {}).get("branches") == ["master"], repr(events))
+    check(
+        f"{path} has no path filter, which would leave its check pending",
+        not any(set(v) & {"paths", "paths-ignore", "branches-ignore"} for v in events.values()),
+        repr(events),
+    )
+    jobs = data["jobs"]
+    changes, summary = jobs.get("changes", {}), jobs.get("summary", {})
+    others = [j for j in jobs if j not in ("changes", "summary")]
+    check(f"{path}: the summary job has the required name", summary.get("name") == summary_name, repr(summary.get("name")))
+    check(f"{path}: the summary always runs", summary.get("if") == "always()", repr(summary.get("if")))
+    left_out = INFORMATIONAL.get(path, set())
+    check(f"{path}: every job left out of the summary exists", left_out <= set(others), repr(left_out - set(others)))
+    required = [j for j in others if j not in left_out]
+    check(
+        f"{path}: the summary needs every job but the named campaigns, the changes job included",
+        sorted(summary.get("needs", [])) == sorted(["changes", *required]) and len(required) >= 1,
+        repr(summary.get("needs")),
+    )
+    for j in sorted(left_out & set(others)):
+        check(
+            f"{path}: {j}, left out of the summary, is a time-boxed cargo-fuzz campaign",
+            "(cargo-fuzz, time-boxed)" in str(jobs[j].get("name", ""))
+            and "-max_total_time=" in json.dumps(jobs[j].get("steps", [])),
+            repr(jobs[j].get("name")),
+        )
+    check(f"{path}: the changes job has no `if:` or `needs:`", "if" not in changes and "needs" not in changes)
+    check(
+        f"{path}: the changes job's verdict is its detect step's",
+        changes.get("outputs") == {"run": "${{ steps.detect.outputs.run }}"},
+        repr(changes.get("outputs")),
+    )
+    def needs_of(body: dict) -> list[str]:
+        needs = body.get("needs")
+        return [needs] if isinstance(needs, str) else list(needs or [])
+
+    # Gated directly, or only downstream of gated jobs (fuzz campaigns need
+    # the lockfile job), which GitHub then skips with them.
+    gated = {j for j in others if jobs[j].get("if") == GATE and "changes" in needs_of(jobs[j])}
+    for j in others:
+        needs = needs_of(jobs[j])
+        downstream = "if" not in jobs[j] and needs and all(n in gated for n in needs)
+        check(f"{path}: {j} runs only when the changes job says so", j in gated or bool(downstream), repr(jobs[j].get("if")))
+    check(f"{path}: at least one job is gated directly", bool(gated))
+    for j, body in jobs.items():
+        check(f"{path}: {j} has no continue-on-error, which would hide a failure", "continue-on-error" not in body)
+    detect = [s for s in changes.get("steps", []) if s.get("id") == "detect"]
+    check(f"{path}: one detect step", len(detect) == 1)
+    if detect:
+        env = detect[0].get("env", {})
+        watched = [line for line in env.get("WATCHED", "").splitlines() if line]
+        check(f"{path}: WATCHED is today's path list", watched == WATCHED_PATHS[path], repr(watched))
+        check(
+            f"{path}: the detect step reads each event's base",
+            env.get("EVENT") == "${{ github.event_name }}"
+            and env.get("PR_BASE") == "${{ github.event.pull_request.base.sha }}"
+            and env.get("QUEUE_BASE") == "${{ github.event.merge_group.base_sha }}"
+            and env.get("PUSH_BEFORE") == "${{ github.event.before }}",
+            repr(env),
+        )
+        scripts["detect"].add(detect[0].get("run", ""))
+    checkout = [s for s in changes.get("steps", []) if str(s.get("uses", "")).startswith("actions/checkout@")]
+    check(
+        f"{path}: the changes job checks out the full history",
+        len(checkout) == 1 and checkout[0].get("with", {}).get("fetch-depth") == 0,
+        repr(checkout),
+    )
+    steps = summary.get("steps", [])
+    check(
+        f"{path}: the summary reads the verdict and every result",
+        len(steps) == 1
+        and steps[0].get("env") == {"RUN": "${{ needs.changes.outputs.run }}", "RESULTS": "${{ toJSON(needs) }}"},
+        repr(steps),
+    )
+    if steps:
+        scripts["summary"].add(steps[0].get("run", ""))
+# One script each, so a fix to one copy cannot miss the others.
+check("the three detect scripts are the same", len(scripts["detect"]) == 1)
+check("the three summary scripts are the same", len(scripts["summary"]) == 1)
+DETECT_SCRIPT = next(iter(scripts["detect"]), "")
+SUMMARY_SCRIPT = next(iter(scripts["summary"]), "")
+
+
+def run_detect(root: Path, event: str, base: str = "", watched: str = "crates/a/**\ntools/x.py\n") -> tuple[int, str, str]:
+    """The detect script on `root`'s HEAD, as the step runs it.
+
+    The bases of the other two events are HEAD itself, which has no diff, so
+    a script that read the wrong one would skip the jobs.
+    """
+    decoy = rev_parse(root, "HEAD")
+    out_file = root / "github_output"
+    out_file.write_text("", encoding="utf-8")
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(root),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GITHUB_OUTPUT": str(out_file),
+        # Inside .git, so `git add -A` in the cases never picks the list up.
+        "TMPDIR": str(root / ".git"),
+        "EVENT": event,
+        "PR_BASE": base if event == "pull_request" else decoy,
+        "QUEUE_BASE": base if event == "merge_group" else decoy,
+        "PUSH_BEFORE": base if event == "push" else decoy,
+        "WATCHED": watched,
+    }
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", DETECT_SCRIPT],
+        cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+    )
+    return proc.returncode, out_file.read_text(encoding="utf-8"), proc.stdout + proc.stderr
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    git(root, "init", "-q", "-b", "master")
+    write(root, "crates/a/src/lib.rs", "1\n")
+    write(root, "README.md", "1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    base = rev_parse(root, "HEAD")
+
+    def commit(rel: str, text: str | None) -> str:
+        if text is None:
+            (root / rel).unlink()
+        else:
+            write(root, rel, text)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", rel)
+        return rev_parse(root, "HEAD")
+
+    def reset(to: str) -> None:
+        git(root, "reset", "-q", "--hard", to)
+
+    for event in ("pull_request", "merge_group", "push"):
+        reset(base)
+        commit("README.md", "2\n")
+        rc, out, log = run_detect(root, event, base)
+        check(f"{event}: an unwatched change skips the jobs", rc == 0 and out == "run=false\n", out + log)
+        commit("crates/a/src/deep/mod.rs", "x\n")
+        rc, out, log = run_detect(root, event, base)
+        check(f"{event}: a change deep under a `dir/**` path runs them", rc == 0 and out == "run=true\n", out + log)
+        reset(base)
+        commit("tools/x.py", "x\n")
+        rc, out, log = run_detect(root, event, base)
+        check(f"{event}: a change to an exact watched file runs them", rc == 0 and out == "run=true\n", out + log)
+    # git quotes these paths unless told not to, and a quoted path matches
+    # no pattern.
+    for why, rel in [
+        ("a non-ASCII name", "crates/a/src/\u00e9.rs"),
+        ("a quote in the name", 'crates/a/src/a"b.rs'),
+        ("a newline in the name", "crates/a/src/a\nb.rs"),
+        ("a backslash in the name", "crates/a/src/a\\b.rs"),
+    ]:
+        reset(base)
+        commit(rel, "x\n")
+        rc, out, log = run_detect(root, "pull_request", base)
+        check(f"{why} under a watched path runs them", rc == 0 and out == "run=true\n", out + log)
+    # A newline in a path must not start a log line with it: GitHub reads a
+    # line that starts with `::` as a workflow command.
+    reset(base)
+    commit("crates/a/x\n::error::injected.rs", "x\n")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check(
+        "a path with a workflow command after a newline runs them, and logs no command",
+        rc == 0 and out == "run=true\n" and not any(line.startswith("::") for line in log.splitlines()),
+        out + log,
+    )
+    reset(base)
+    commit("docs/\u00e9.md", "x\n")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check("a non-ASCII name outside the watched paths skips them", rc == 0 and out == "run=false\n", out + log)
+    reset(base)
+    commit("tools/xy.py", "x\n")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check("an exact path does not match a longer name", rc == 0 and out == "run=false\n", out + log)
+    reset(base)
+    git(root, "mv", "crates/a/src/lib.rs", "moved.rs")
+    git(root, "commit", "-qm", "move")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check("a file renamed out of a watched path runs them", rc == 0 and out == "run=true\n", out + log)
+    reset(base)
+    commit("crates/a/src/lib.rs", None)
+    rc, out, log = run_detect(root, "pull_request", base)
+    check("a deleted watched file runs them", rc == 0 and out == "run=true\n", out + log)
+
+    # No usable base: run everything.
+    reset(base)
+    commit("README.md", "3\n")
+    for why, event, b, reason in [
+        ("a push with no previous commit", "push", "0" * 40, "the push has no previous commit"),
+        ("a base missing from the history", "push", "1" * 40, "is not in the fetched history"),
+        ("a pull request with no base", "pull_request", "", "has no base commit"),
+        ("a workflow_dispatch", "workflow_dispatch", base, "a workflow_dispatch event has no base commit"),
+        ("a schedule", "schedule", base, "a schedule event has no base commit"),
+    ]:
+        rc, out, log = run_detect(root, event, b)
+        check(f"{why} runs everything", rc == 0 and out == "run=true\n" and reason in log, out + log)
+    # A force push: the commit before it is no ancestor of the new head.
+    old = commit("README.md", "4\n")
+    reset(base)
+    commit("README.md", "5\n")
+    rc, out, log = run_detect(root, "push", old)
+    check(
+        "a force push runs everything",
+        rc == 0 and out == "run=true\n" and "as after a force push" in log,
+        out + log,
+    )
+    rc, out, log = run_detect(root, "pull_request", base, watched="\n\n")
+    check("an empty WATCHED fails the step", rc != 0 and "WATCHED lists no path" in log, out + log)
+
+
+def run_summary(run: str, results: dict | str) -> tuple[int, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "RUN": run,
+        "RESULTS": results if isinstance(results, str) else json.dumps(
+            {job: {"result": r, "outputs": {}} for job, r in results.items()}
+        ),
+    }
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", SUMMARY_SCRIPT],
+        env=env, capture_output=True, text=True, encoding="utf-8",
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+for why, run, results, passes in [
+    ("every job passed", "true", {"changes": "success", "a": "success", "b": "success"}, True),
+    ("nothing watched changed and the jobs skipped", "false", {"changes": "success", "a": "skipped", "b": "skipped"}, True),
+    ("a job failed", "true", {"changes": "success", "a": "failure", "b": "success"}, False),
+    ("a job was cancelled", "true", {"changes": "success", "a": "cancelled", "b": "success"}, False),
+    ("a job skipped when it should have run", "true", {"changes": "success", "a": "success", "b": "skipped"}, False),
+    ("a job failed though nothing watched changed", "false", {"changes": "success", "a": "failure"}, False),
+    ("the changes job failed", "", {"changes": "failure", "a": "skipped"}, False),
+    ("the changes job was cancelled", "", {"changes": "cancelled", "a": "skipped"}, False),
+    ("a verdict but no changes job result", "false", {"a": "skipped"}, False),
+    ("a verdict that is neither true nor false", "maybe", {"changes": "success", "a": "success"}, False),
+    ("no results at all", "false", {}, False),
+    ("results that are not JSON", "false", "not json", False),
+]:
+    rc, out = run_summary(run, results)
+    check(f"summary: {why} {'passes' if passes else 'fails'}", (rc == 0) == passes, out)
 
 if failures:
     print(f"{failures} failure(s)")
