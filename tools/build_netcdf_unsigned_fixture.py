@@ -5,17 +5,19 @@
 an unsigned integer of the same width: a short holding -32767 means 32769.
 netCDF4-python reads it so, and takes the variable's `_FillValue`,
 `missing_value` and valid bounds, which are stated in the stored type, the
-same way. It masks no default fill for such a variable. Each variable here
-is on `x` (4 cells) and states `_Unsigned = "true"` unless the list says
-otherwise:
+same way. 1.7.4 masks no default fill for such a variable; 1.7.6 masks
+the stored type's, viewed as unsigned (#2612), and NOTICE.md lists the rows
+it reads differently. Each variable here is on `x` (4 cells) and states
+`_Unsigned = "true"` unless the list says otherwise:
 
-  * `su`: a short holding -32767, the signed default fill, which is 32769
-    and data;
+  * `su`: a short holding -32767, the signed default fill, which reads as
+    32769 (masked by 1.7.6 and Fieldglass);
   * `sneg`: a short holding -1 and -2, 65535 (the unsigned short default
     fill) and 65534, both data;
   * `bu`, `iu`: a byte and an int holding their signed default fill and -1;
   * `sf`, `bf`: a short and a byte with a `_FillValue` of -1, in cell 0,
-    and the signed default fill in cell 1, which is data;
+    and the signed default fill in cell 1, which is data, as the
+    `_FillValue` stands in for it;
   * `smv`: a short with a `missing_value` of -2, in cell 0;
   * `svr`: a short with a `valid_range` of 1 and -3, which is 1 to 65533,
     holding -2 (65534, out of range) and -3 (65533, in range);

@@ -272,11 +272,11 @@ fn classic_file() -> Vec<u8> {
                 ("valid_max", Value::Int(vec![70000])),
             ],
         ),
-        // `_Unsigned` has no default fill to mask in the place of a
-        // `_FillValue` that is no value.
+        // An `_Unsigned` short masks its stored default fill, -32767, in the
+        // place of a `_FillValue` that is no value (#2612).
         shorts(
             "u2",
-            [-1, 1, 2, 3],
+            [-32767, 1, 2, 3],
             vec![
                 ("_Unsigned", Value::Text("true")),
                 ("_FillValue", Value::Int(vec![70000])),
@@ -452,7 +452,7 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
             row("vr", "valid_range", "40000", "short", ""),
             row("f", "_FillValue", "1.1", "float", "9.96921e36"),
             row("u", "valid_max", "70000", "short", ""),
-            row("u2", "_FillValue", "70000", "short", ""),
+            row("u2", "_FillValue", "70000", "short", "-32767"),
             row("s2", "_FillValue", "40000", "short", ""),
             row("s3", "_FillValue", "40000", "short", "-32767"),
             row("s3", "_FillValue", "40000", "short", ""),
@@ -527,10 +527,7 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
         .collect();
     assert_eq!(repaired, ["u", "bfill255"]);
     assert_eq!(raw(&source, "ok"), [None, Some(1.0), Some(2.0), Some(3.0)]);
-    assert_eq!(
-        raw(&source, "u2"),
-        [Some(-1.0), Some(1.0), Some(2.0), Some(3.0)]
-    );
+    assert_eq!(raw(&source, "u2"), [None, Some(1.0), Some(2.0), Some(3.0)]);
     assert_eq!(raw(&source, "s2"), [None, Some(2.0), Some(3.0), Some(4.0)]);
     assert_eq!(raw(&source, "s3"), [None, Some(2.0), Some(3.0), Some(4.0)]);
 
