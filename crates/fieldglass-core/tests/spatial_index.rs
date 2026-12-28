@@ -1472,6 +1472,27 @@ fn a_grid_with_its_rows_shuffled_keeps_its_nearest_cutoff() {
     assert!(shuffled.nearest(39.5, 0.95).is_none(), "between two rows");
 }
 
+/// A narrow strip far from the equator is measured as cells (#2650 review).
+/// The middle of a quad on two parallels, read from the unit vectors, sits
+/// poleward of the parallel halfway between them, by about 0.004° for
+/// columns 2° apart at 60°N, here past the strip's top row. The nearest
+/// center to it is then a top-row point a hair nearer than the quad's
+/// corners, so the check that the middle is nearer one of the corners than
+/// any other center allows a hundredth more distance. Without it, only the
+/// top row, under 5% of the cells, was measured.
+#[test]
+fn a_narrow_strip_far_from_the_equator_is_measured_as_cells() {
+    let (lats, lons) = lattice(20, 40, (60.0, 60.00039), (0.0, 38.0));
+    let ix = SpatialIndex::new(20, 40, &lats, &lons).expect("index builds");
+    let rows = 2.0 * 2.0 * (0.00001f64.to_radians() / 2.0).sin();
+    assert!(
+        ix.max_chord() > 1000.0 * rows,
+        "{} for {rows}",
+        ix.max_chord()
+    );
+    assert_eq!(answered_inside(&ix, &lats, &lons), 1.0);
+}
+
 /// A global grid keeps every meridian whatever cutoff is set (#2651). The
 /// tolerance under which two longitudes are one meridian was a hundredth of
 /// the cutoff, so a cutoff set past about fifty spacings took in the grid's
