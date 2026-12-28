@@ -711,7 +711,8 @@ impl Ifd {
     /// Empty for a band it says nothing of, for a band past the last, and
     /// when the tag is absent or not well-formed XML; the last is listed in
     /// [`Tiff::problems`](crate::Tiff::problems), as is each fault in the
-    /// XML that GDAL reads past and this reads past too.
+    /// XML that GDAL reads past and this reads past too, and each scale or
+    /// offset read as other than it states.
     ///
     /// A lookup in a map of the bands the tag names, so asking for every
     /// band of an image of many costs no more per band.

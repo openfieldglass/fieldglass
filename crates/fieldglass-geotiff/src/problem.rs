@@ -317,7 +317,9 @@ pub enum Action {
     /// The tag's value has a fault GDAL reads past, and it was read as GDAL
     /// reads it. In `GDAL_METADATA`: an end tag whose name differs from its
     /// start tag's only in case, an attribute value with no quotes, or text
-    /// outside the root element (skipped). In `GDAL_NODATA` on an integer
+    /// outside the root element (skipped); also a scale or an offset GDAL
+    /// reads as other than it states, such as `abc` (read as 0) or `1,000`
+    /// (read as 1). In `GDAL_NODATA` on an integer
     /// band: a value with a fraction, which masks both the value rounded and
     /// the value truncated. In `GDAL_NODATA` on any band: a text GDAL reads
     /// as other than it states, such as `abc` (read as 0), `-1` on an

@@ -1608,6 +1608,9 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         as_written("64-bit signed integer"),
     );
     let max = "18446744073709551615";
+    let comma = "whose comma GDAL reads as a decimal mark, not between thousands";
+    // `strtoll` and `strtoull` stop at the comma instead.
+    let stops = "which GDAL reads only up to its comma, not across thousands";
     // The band, the text, why it is listed, and the value masked.
     let cases: &[(u64, u64, &str, &str, &str)] = &[
         (64, 3, "abc", number, "0"),
@@ -1621,6 +1624,14 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         (64, 3, "0x10", number, "0"),
         (64, 3, "1e", number, "1"),
         (64, 3, "1.000,5", number, "1"),
+        (64, 3, "1,000", comma, "1"),
+        (64, 3, "-9,999", comma, "-9.999"),
+        (32, 3, "1,500", comma, "1.5"),
+        (16, 3, "1,000", comma, "1"),
+        (8, 1, "1,000", comma, "1"),
+        (64, 1, "1,000", stops, "1"),
+        (64, 1, "1,500", stops, "1"),
+        (64, 2, "-9,999", stops, "-9"),
         (64, 3, "\x0b5", number, "0"),
         (64, 3, "  ", number, "0"),
         (64, 3, "1e400", &f64_, "inf"),
@@ -1636,6 +1647,13 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         (8, 1, "0x10", number, "0"),
         (8, 1, "5abc", number, "5"),
         (8, 1, "  ", number, "0"),
+        // Space GDAL does not skip stays in `found`, where it is the cause.
+        (8, 1, "\u{a0}5", number, "0"),
+        (8, 1, "\u{2003}5", number, "0"),
+        (8, 1, "\x0b5", number, "0"),
+        (8, 1, "\x0c5", number, "0"),
+        (8, 1, "5\u{a0}", number, "5"),
+        (64, 1, "\u{2003}5", number, "0"),
         (8, 1, "0.2", &u8_, "0"),
         (8, 1, "2.4", &u8_, "2"),
         (8, 1, "1e-50", &u8_, "0"),
@@ -1651,6 +1669,9 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         (64, 1, "\u{a0}7", number, "0"),
         (64, 1, "-1", &u64_, max),
         (64, 1, "-18446744073709551615", &u64_, "1"),
+        // Past 2^64 `strtoull` overflows to the largest value, sign or not.
+        (64, 1, "-18446744073709551616", &u64_, max),
+        (64, 1, "-99999999999999999999", &u64_, max),
         (64, 1, "18446744073709551616", &u64_, max),
         (64, 1, "nan", &u64_, "0"),
         (64, 1, "inf", &u64_, "0"),
@@ -1674,10 +1695,18 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         assert_eq!(finding.rule().id(), "gdal.tiff.nodata", "{what}");
         assert_eq!(finding.action(), ReaderAction::Repaired, "{what}");
         assert_eq!(finding.used(), Some(masked), "{what}");
-        let found = if nodata.trim().is_empty() {
+        // Only what GDAL skips is left off: C's white space on a 64-bit
+        // band, and `CPLAtofM`'s four characters on any other.
+        let skipped: &[char] = if bits == 64 && format != 3 {
+            &[' ', '\t', '\n', '\x0b', '\x0c', '\r']
+        } else {
+            &[' ', '\t', '\n', '\r']
+        };
+        let trimmed = nodata.trim_matches(skipped);
+        let found = if trimmed.is_empty() {
             "blank text".to_owned()
         } else {
-            fieldglass_core::bare_text(nodata.trim())
+            fieldglass_core::bare_text(trimmed)
         };
         assert_eq!(finding.found(), Some(found.as_str()), "{what}");
         assert_eq!(
@@ -1705,6 +1734,11 @@ fn a_no_data_read_as_stated_lists_nothing() {
         (64, 3, "1.#INF"),
         (64, 3, "-1.#INF "),
         (64, 3, "-9999,5"),
+        (64, 3, "0,5"),
+        (64, 3, "0,500"),
+        (64, 3, "00,500"),
+        (64, 3, "12,34"),
+        (64, 3, "1,0000"),
         (64, 3, "1."),
         (64, 3, " 5\x0b"),
         (64, 3, "-0.0"),
@@ -1720,6 +1754,7 @@ fn a_no_data_read_as_stated_lists_nothing() {
         (64, 1, "007"),
         (64, 1, "5.0"),
         (64, 1, "5,0"),
+        (64, 1, "0,000"),
         (64, 1, "7e+0"),
         (64, 1, "0e5"),
         (64, 1, "-0"),
@@ -1744,6 +1779,7 @@ fn a_misread_no_data_masks_the_value_it_names() {
         (8, 1, "abc", 0u64, 1u64),
         (8, 1, "2.4", 2, 3),
         (64, 1, "-1", u64::MAX, 1),
+        (64, 1, "-18446744073709551616", u64::MAX, 1),
         (64, 1, "1e40", 1, 0),
         (64, 2, "99999999999999999999", i64::MAX as u64, 1),
         (32, 3, "1e40", f32::INFINITY.to_bits().into(), 0),
@@ -1772,4 +1808,158 @@ fn no_data_band(bits: u64, format: u64, nodata: &str) -> GeoTiffArrays<Vec<u8>> 
     entries.push(e(339, SHORT, &[format]));
     entries.push(text(42113, nodata));
     open(&build(CLASSIC_LE, &[entries]).bytes)
+}
+
+/// A comma between thousands is said in whichever finding the text gets.
+#[test]
+fn a_comma_between_thousands_is_named_in_the_repair_or_refusal_it_comes_with() {
+    let clause = "; its comma is read as a decimal mark, not between thousands";
+    for (bits, format, nodata, action) in [
+        (8, 1, "1,500", ReaderAction::Repaired),
+        (16, 2, "-9,999", ReaderAction::Repaired),
+        (16, 3, "1,001", ReaderAction::Repaired),
+        (8, 1, "-9,999", ReaderAction::Ignored),
+    ] {
+        let findings = no_data_band(bits, format, nodata).findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{nodata}: {findings:?}");
+        };
+        assert_eq!(finding.action(), action, "{nodata}");
+        assert!(finding.message().ends_with(clause), "{}", finding.message());
+    }
+    // No clause on a text without one.
+    for nodata in ["1.5", "-1", "1,5"] {
+        let findings = no_data_band(8, 1, nodata).findings();
+        assert!(!findings[0].message().contains("thousands"), "{nodata}");
+    }
+}
+
+/// A long text is quoted by its start and its length, in every finding that
+/// quotes one, so that findings do not grow with the file's text.
+#[test]
+fn a_long_text_is_quoted_by_its_start() {
+    let long = |start: &str, fill: &str| format!("{start}{}", fill.repeat(5000));
+    let metadata = |value: &str| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+        entries.push(e(258, SHORT, &[8]));
+        entries.push(text(
+            42112,
+            &format!(
+                "<GDALMetadata><Item name=\"SCALE\" sample=\"0\" role=\"scale\">{value}\
+                 </Item></GDALMetadata>"
+            ),
+        ));
+        open(&build(CLASSIC_LE, &[entries]).bytes)
+    };
+    for (what, arrays, value) in [
+        ("out of range", long("", "9"), None),
+        ("not a number", long("5", "\x01"), None),
+        ("fraction", long("2.5", "x"), None),
+        ("half", long("0.1", "x"), None),
+        ("scale", long("5", "x"), Some(())),
+    ]
+    .map(|(what, value, scale)| {
+        let arrays = match (what, scale) {
+            (_, Some(())) => metadata(&value),
+            ("half", _) => no_data_band(16, 3, &value),
+            _ => no_data_band(8, 1, &value),
+        };
+        (what, arrays, value)
+    }) {
+        let findings = arrays.findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{what}: {findings:?}");
+        };
+        let length = format!("... ({} bytes)", value.len());
+        let found = finding.found().unwrap();
+        assert!(found.ends_with(&length), "{what}: {found}");
+        // 64 characters, each at most six escaped.
+        assert!(found.len() <= 64 * 6 + 24, "{what}: {found}");
+        assert!(finding.message().contains(&length), "{what}");
+        assert!(finding.message().len() < 700, "{what}");
+    }
+    // A text of 64 characters is quoted whole.
+    let whole = "5".to_owned() + &"x".repeat(63);
+    let findings = no_data_band(8, 1, &whole).findings();
+    assert_eq!(findings[0].found(), Some(whole.as_str()));
+}
+
+/// `SCALE` and `OFFSET` read as other than stated are listed, each naming
+/// the value used, which is the one rasterio 1.5.2 (GDAL 3.12.2) reports in
+/// `scales` and `offsets` for the same text.
+#[test]
+fn a_scale_or_offset_read_as_other_than_stated_is_listed() {
+    let number = "which GDAL does not read whole as a number";
+    let range = "which a double does not hold";
+    let comma = "whose comma GDAL reads as a decimal mark, not between thousands";
+    let read = |items: &str| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+        entries.push(e(258, SHORT, &[8]));
+        entries.push(text(
+            42112,
+            &format!("<GDALMetadata>{items}</GDALMetadata>"),
+        ));
+        open(&build(CLASSIC_LE, &[entries]).bytes)
+    };
+    let item = |role: &str, value: &str| {
+        format!("<Item name=\"{role}\" sample=\"0\" role=\"{role}\">{value}</Item>")
+    };
+    for (value, why, gdal) in [
+        ("abc", number, 0.0),
+        ("0x10", number, 0.0),
+        ("5abc", number, 5.0),
+        ("+-2", number, -2.0),
+        ("++3", number, 0.0),
+        ("1e", number, 1.0),
+        ("1.5,2", number, 1.5),
+        ("1,000,000", number, 1.0),
+        ("1e400", range, f64::INFINITY),
+        ("-1e400", range, f64::NEG_INFINITY),
+        ("1e-400", range, 0.0),
+        ("1,000", comma, 1.0),
+        ("-9,999", comma, -9.999),
+    ] {
+        for role in ["scale", "offset"] {
+            let arrays = read(&item(role, value));
+            let meta = arrays.ifd(BAND_DATA).unwrap().band_metadata(0);
+            let read_as = if role == "scale" {
+                meta.scale()
+            } else {
+                meta.offset()
+            };
+            assert_eq!(read_as, Some(gdal), "{role} {value}");
+            let findings = arrays.findings();
+            let [finding] = findings.as_slice() else {
+                panic!("{role} {value}: {findings:?}");
+            };
+            assert_eq!(finding.rule().id(), "gdal.tiff.metadata");
+            assert_eq!(finding.action(), ReaderAction::Repaired);
+            assert_eq!(finding.object(), Some("tag 42112"));
+            assert_eq!(finding.found(), Some(value));
+            assert_eq!(finding.used(), Some(gdal.to_string().as_str()));
+            assert_eq!(
+                finding.message(),
+                format!(
+                    "tag 42112 gives sample 0 the {role} {value:?}, {why}; {gdal} is used, as \
+                     GDAL reads it"
+                )
+            );
+        }
+    }
+    for value in [
+        "0,01", "2.5", " 3 ", "  7", "nan", "inf", "-inf", "0,500", "-0",
+    ] {
+        let findings = read(&item("scale", value)).findings();
+        assert!(findings.is_empty(), "{value}: {findings:?}");
+    }
+    // The last item for a band and role is the one read, so only it counts.
+    let later = item("scale", "abc") + &item("scale", "2") + &item("offset", "3");
+    assert!(read(&later).findings().is_empty());
+    let both = item("offset", "x") + &item("scale", "2") + &item("scale", "y");
+    let used: Vec<_> = read(&both)
+        .findings()
+        .iter()
+        .map(|f| f.found().unwrap().to_owned())
+        .collect();
+    assert_eq!(used, ["y", "x"]);
 }

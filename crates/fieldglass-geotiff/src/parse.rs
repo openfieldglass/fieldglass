@@ -13,10 +13,11 @@ use std::collections::BTreeSet;
 use fieldglass_core::bytes::read_exact;
 use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, Rule};
 
-use crate::decode::{SampleValue, cpl_atof_m, nodata_misread};
+use crate::decode::{SampleValue, cpl_atof_m, groups_thousands, nodata_misread, nodata_space};
 use crate::gdal_metadata;
 use crate::ifd::{
-    BlockLayout, Blocks, ByteOrder, Entry, FieldType, GeoTags, Ifd, TiffVariant, ValueLocation,
+    BlockLayout, Blocks, ByteOrder, Entry, FieldType, GeoTags, Ifd, SampleType, TiffVariant,
+    ValueLocation,
 };
 use crate::problem::{self, Action, FoundUsed, Kept, Problem};
 use crate::tag;
@@ -1031,11 +1032,55 @@ struct Layout<'a> {
 }
 
 /// A no-data text as a finding's `found` gives it: without the space around
-/// it, and named when that is all it is.
-fn found_text(text: &str) -> String {
-    match text.trim() {
+/// it that GDAL skips on a band of `sample`, and named when that is all it
+/// is. Other space stays, since it is why such a text is read as it is.
+fn found_text(text: &str, sample: SampleType) -> String {
+    match text.trim_matches(nodata_space(sample)) {
         "" => "blank text".to_owned(),
-        trimmed => fieldglass_core::bare_text(trimmed),
+        trimmed => bare_start(trimmed),
+    }
+}
+
+/// How many characters of a tag's text a finding quotes. A file may give
+/// megabytes, and as many IFDs as it likes may share them.
+const QUOTED_CHARS: usize = 64;
+
+/// The start of `text`, and whether that is less than all of it.
+fn text_start(text: &str) -> (&str, bool) {
+    match text.char_indices().nth(QUOTED_CHARS) {
+        Some((end, _)) => (&text[..end], true),
+        None => (text, false),
+    }
+}
+
+/// A tag's text as a message quotes it, cut short with its length when long.
+fn quoted_start(text: &str) -> String {
+    match text_start(text) {
+        (start, false) => format!("{start:?}"),
+        (start, true) => format!("{start:?}... ({} bytes)", text.len()),
+    }
+}
+
+/// A tag's text as a finding's `found` gives it, cut short as
+/// [`quoted_start`] cuts it.
+fn bare_start(text: &str) -> String {
+    match text_start(text) {
+        (start, false) => fieldglass_core::bare_text(start),
+        (start, true) => format!(
+            "{}... ({} bytes)",
+            fieldglass_core::bare_text(start),
+            text.len()
+        ),
+    }
+}
+
+/// The clause a no-data finding about something else ends with when the
+/// text's comma looks to group thousands.
+fn comma_note(text: &str, sample: SampleType) -> &'static str {
+    if groups_thousands(text, sample) {
+        "; its comma is read as a decimal mark, not between thousands"
+    } else {
+        ""
     }
 }
 
@@ -1356,6 +1401,25 @@ fn build_ifd<S: ByteSource + ?Sized>(
                         ),
                     ));
                 }
+                for misread in read.misread {
+                    let (role, used) = (misread.role, misread.used);
+                    found.push(
+                        Found::new(
+                            tag::GDAL_METADATA,
+                            Action::TagRepaired,
+                            &problem::GDAL_METADATA,
+                            format!(
+                                "tag {} gives sample {} the {role} {}, {}; {used} is used, \
+                                 as GDAL reads it",
+                                tag::GDAL_METADATA,
+                                misread.band,
+                                quoted_start(&misread.text),
+                                misread.why,
+                            ),
+                        )
+                        .values(bare_start(&misread.text), used),
+                    );
+                }
                 read.bands
             }
             Err(why) => {
@@ -1452,20 +1516,24 @@ fn build_ifd<S: ByteSource + ?Sized>(
         ifd.gdal_nodata().filter(|text| !text.is_empty()),
         ifd.sample_type(),
     ) {
+        // What the comma of `1,000` was read as is why a small band refuses
+        // `-9,999`, so it is said.
+        let comma = comma_note(text, sample);
         let mut problem = Found::new(
             tag::GDAL_NODATA,
             Action::TagIgnored,
             &problem::GDAL_NODATA,
             format!(
-                "tag {} gives the no-data value {text:?}, which the band's type, {}, cannot \
+                "tag {} gives the no-data value {}, which the band's type, {}, cannot \
                  hold; no cells are masked by it (a block the file never wrote reads as \
-                 that value rounded and clamped to the type, NaN as 0, as GDAL reads it)",
+                 that value rounded and clamped to the type, NaN as 0, as GDAL reads it){comma}",
                 tag::GDAL_NODATA,
+                quoted_start(text),
                 sample.words(),
             ),
         );
         problem.values = Some(Box::new(FoundUsed {
-            found: Some(found_text(text)),
+            found: Some(found_text(text, sample)),
             used: None,
         }));
         found.push(problem);
@@ -1476,23 +1544,27 @@ fn build_ifd<S: ByteSource + ?Sized>(
     // masked, and that repair is said.
     let said = found.len();
     if let Some((rounded, Some(truncated))) = nodata {
+        let text = ifd.gdal_nodata().unwrap_or_default();
+        let comma = ifd
+            .sample_type()
+            .map_or("", |sample| comma_note(text, sample));
         found.push(
             Found::new(
                 tag::GDAL_NODATA,
                 Action::TagRepaired,
                 &problem::GDAL_NODATA,
                 format!(
-                    "tag {} gives the no-data value {:?}, which has a fraction an integer \
+                    "tag {} gives the no-data value {}, which has a fraction an integer \
                      band cannot hold; both {} (rounded, what an unwritten block reads as) \
-                     and {} (truncated, what GDAL's mask hides) are masked",
+                     and {} (truncated, what GDAL's mask hides) are masked{comma}",
                     tag::GDAL_NODATA,
-                    ifd.gdal_nodata().unwrap_or_default(),
+                    quoted_start(text),
                     rounded.to_f64(),
                     truncated.to_f64(),
                 ),
             )
             .values(
-                fieldglass_core::bare_text(ifd.gdal_nodata().unwrap_or_default()),
+                bare_start(text),
                 format!("{} and {}", rounded.to_f64(), truncated.to_f64()),
             ),
         );
@@ -1515,13 +1587,15 @@ fn build_ifd<S: ByteSource + ?Sized>(
                     Action::TagRepaired,
                     &problem::GDAL_NODATA,
                     format!(
-                        "tag {} gives the no-data value {text:?}, which a half-precision \
+                        "tag {} gives the no-data value {}, which a half-precision \
                          band cannot hold; {half} (the nearest half, by IEEE 754 rounding) \
-                         is masked",
+                         is masked{}",
                         tag::GDAL_NODATA,
+                        quoted_start(text),
+                        comma_note(text, SampleType::F16),
                     ),
                 )
-                .values(fieldglass_core::bare_text(text), half),
+                .values(bare_start(text), half),
             );
         }
     }
@@ -1545,12 +1619,13 @@ fn build_ifd<S: ByteSource + ?Sized>(
                 Action::TagRepaired,
                 &problem::GDAL_NODATA,
                 format!(
-                    "tag {} gives the no-data value {text:?}, {why}; {used} is masked, as \
+                    "tag {} gives the no-data value {}, {why}; {used} is masked, as \
                      GDAL reads it",
                     tag::GDAL_NODATA,
+                    quoted_start(text),
                 ),
             )
-            .values(found_text(text), used),
+            .values(found_text(text, sample), used),
         );
     }
 

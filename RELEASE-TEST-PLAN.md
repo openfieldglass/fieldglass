@@ -2625,10 +2625,10 @@ findings. What no test judges is how the editor shows the values.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
-- **#2621, a GeoTIFF no-data value read as other than stated is listed.**
-  Findings are added, which the editor does not show, and no sample in this
-  plan states a no-data that begins with a non-ASCII space, the one case
-  whose cells change. `crates/fieldglass-geotiff/tests/arrays.rs` holds the
+- **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
+  listed.** Findings are added, which the editor does not show, and no sample
+  in this plan states a no-data that begins with a non-ASCII space, or a
+  negative one past 2^64, the two cases whose cells change. `crates/fieldglass-geotiff/tests/arrays.rs` holds the
   findings and the masked values, and `crates/fieldglass/tests/findings.rs`
   the findings through a session on the GDAL-read `hand/nodata_casts.tif`.
 
