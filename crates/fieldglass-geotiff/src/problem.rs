@@ -276,6 +276,12 @@ pub enum Action {
     /// [`Ifd::entries`](crate::Ifd::entries); the field that reads the tag
     /// says what it would without the tag (`None`, or 1 for the predictor),
     /// or what the tag's first entry says. GDAL ignores the tag too.
+    ///
+    /// Or `GDAL_NODATA` names a value its integer band can't hold.
+    /// [`Ifd::nodata`](crate::Ifd::nodata) is then `None` and no cell is
+    /// masked by it, as in GDAL, though
+    /// [`Ifd::gdal_nodata`](crate::Ifd::gdal_nodata) still gives the text
+    /// and an unwritten block still reads as that value cast to the type.
     TagIgnored,
     /// A next-IFD offset leads to nothing this reader can read: no IFD, an
     /// IFD that can't be read, one already read (a loop), or one past this
@@ -311,9 +317,14 @@ pub enum Action {
     /// The tag's value has a fault GDAL reads past, and it was read as GDAL
     /// reads it. In `GDAL_METADATA`: an end tag whose name differs from its
     /// start tag's only in case, an attribute value with no quotes, or text
-    /// outside the root element (skipped). In `GDAL_NODATA` on an integer
+    /// outside the root element (skipped); also a scale or an offset GDAL
+    /// reads as other than it states, such as `abc` (read as 0) or `1,000`
+    /// (read as 1). In `GDAL_NODATA` on an integer
     /// band: a value with a fraction, which masks both the value rounded and
-    /// the value truncated. In `BitsPerSample` or `SampleFormat`: a count
+    /// the value truncated. In `GDAL_NODATA` on any band: a text GDAL reads
+    /// as other than it states, such as `abc` (read as 0), `-1` on an
+    /// unsigned 64-bit band (the largest value) or `1e40` on a 32-bit float
+    /// band (infinity); the value GDAL reads is masked. In `BitsPerSample` or `SampleFormat`: a count
     /// other than 1 or `SamplesPerPixel`, repaired: the values past the last
     /// sample are ignored, and a short list whose values agree gives the rest
     /// its value.
