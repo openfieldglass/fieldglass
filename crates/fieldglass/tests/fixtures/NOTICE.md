@@ -997,6 +997,61 @@ data stays in the source fixtures, under their own provenance.
 | `kerchunk_grib/ecmwf_lfpw_msg0.grib1.kerchunk.json` | 8110 | `4b31a6fb00f2d5610631d348b1c52a58802acd8bf31e352acbef99e0f1ff36b5` |
 | `kerchunk_grib/ecmwf_lfpw_msg0.grib1.kerchunk.values.json` | 22842 | `052244cbb6d4e8409d991e2a7816130cb894f084b669fdd5e8ec71d08d91b769` |
 
+## kerchunk references to netCDF cells nobody wrote (#2649)
+
+`kerchunk_netcdf/` holds two small netCDF files and reference documents made
+by kerchunk 0.2.10's own translators, `kerchunk.netCDF3.NetCDF3ToZarr` for a
+classic file and `kerchunk.hdf.SingleHdf5ToZarr` for a NetCDF-4 one. Built
+by `tools/build_kerchunk_netcdf_default_fill_fixtures.py` with kerchunk
+0.2.10, zarr 3.3.0, h5py 3.16.0 and netCDF4-python 1.7.6 (netCDF-C 4.10.1,
+libhdf5 2.2.0), in a venv of its own, reproducible byte for byte.
+`tests/kerchunk_netcdf_default_fill.rs` reads them.
+
+- `default_fill_classic.nc` (NETCDF3_CLASSIC) and `default_fill_netcdf4.nc`
+  (NETCDF4) each hold a float `t` on `x` (4 cells) with no `_FillValue`,
+  written as 1, 2 and 3 in cells 0 to 2. Cell 3 was never written and holds
+  `NC_FILL_FLOAT`, 9.969209968386869e36.
+- `netcdf_unsigned_unwritten_classic.nc.kerchunk.json` and
+  `netcdf4_unsigned_unwritten.nc.kerchunk.json` are references to the #2612
+  fixtures of the same names in `fieldglass-netcdf/tests/fixtures` (their
+  `NOTICE.md`), which are not copied here.
+
+Each `<file>.kerchunk.json` is the translator's output with inline thresholds
+of 0, so every chunk is a byte range of the file (kerchunk's defaults inline
+chunks this small, which reads the same values). The one edit: the builder
+moves the URL kerchunk wrote into each range to a template `u` holding the
+bare file name.
+
+kerchunk writes `fill_value: null` and no `_FillValue` for every variable
+here, so the default fill in an unwritten cell reads as data through the
+reference. Read by netCDF4-python from the file, by zarr-python through the
+reference (kerchunk's own read, which applies no `_Unsigned`), and by
+Fieldglass both ways (`_` is missing):
+
+```
+file                                  var  netCDF4-python    zarr-python                  Fieldglass, file    Fieldglass, reference
+default_fill_classic.nc               t    [1, 2, 3, _]      [1, 2, 3, 9.969209968e36]    [1, 2, 3, _]        [1, 2, 3, 9.969209968e36]
+default_fill_netcdf4.nc               t    [1, 2, 3, _]      [1, 2, 3, 9.969209968e36]    [1, 2, 3, _]        [1, 2, 3, 9.969209968e36]
+netcdf_unsigned_unwritten_classic.nc  us   [65535, 1, 2, _]  [-1, 1, 2, -32767]           [65535, 1, 2, _]    [65535, 1, 2, 32769]
+netcdf4_unsigned_unwritten.nc         us   [65535, 1, 2, _]  [-1, 1, 2, -32767]           [65535, 1, 2, _]    [65535, 1, 2, 32769]
+```
+
+Neither Fieldglass read reports a finding. The other variables of the #2612
+files read the same way: `ui`, `ul` and the classic `ur` give their default
+fills as data through the reference, and the byte `ub` reads 129 both ways.
+In the NetCDF-4 file `ur`'s dataset is two records long while its dimension
+`t` is four, and kerchunk gives `ur` the shape of the dataset, `[2]`, beside
+`w` of shape `[4]` on the same dimension.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/default_fill_classic.nc` | 96 | `da4e55a4ac2898d56da302abc5fb769c82e096124bcaefa772bff9ced3dd0fab` |
+| `kerchunk_netcdf/default_fill_classic.nc.kerchunk.json` | 419 | `2600e0e62715defeec08ef034451f221b145b7de718fa8cd42e42203fe61f49d` |
+| `kerchunk_netcdf/default_fill_netcdf4.nc` | 6160 | `e624b71629702d37ad3bde693557bd65993d4942afc56bc6bb0e9f5f7dcd7f2c` |
+| `kerchunk_netcdf/default_fill_netcdf4.nc.kerchunk.json` | 421 | `02728ba863b28565707012034abb88727b6d7a75df2cb619ef0d54a501e9ebfd` |
+| `kerchunk_netcdf/netcdf_unsigned_unwritten_classic.nc.kerchunk.json` | 1902 | `2365428c166c414d2d059a356620a63cf21d5ddab549d4ecb1d27fd60f34dc1d` |
+| `kerchunk_netcdf/netcdf4_unsigned_unwritten.nc.kerchunk.json` | 1972 | `8287321be27db7dd3c41d2f7adbbc7b41bd78f4e82cc7dc50b05f47b7a5a90a1` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so
