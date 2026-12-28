@@ -2721,6 +2721,11 @@ EOF
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2641, a GeoTIFF `GDAL_METADATA` item whose `sample` is not the band it
+  states is listed.** Findings are added, which the editor does not show, and
+  no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
+  the findings and the scales each band reads.
+
 - **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
   listed.** Findings are added, which the editor does not show, and no sample
   in this plan states a no-data that begins with a non-ASCII space, or a

@@ -282,6 +282,12 @@ pub enum Action {
     /// masked by it, as in GDAL, though
     /// [`Ifd::gdal_nodata`](crate::Ifd::gdal_nodata) still gives the text
     /// and an unwritten block still reads as that value cast to the type.
+    ///
+    /// Or a `GDAL_METADATA` scale, offset, units or description item names
+    /// no band of the image in its `sample` (`99`, `-2`, or text GDAL reads
+    /// as one, such as `-1.5`, the dataset's), or a `sample` past a C `int`.
+    /// The item sets nothing, as in GDAL, except that GDAL wraps a `sample`
+    /// past a C `int` to the low 32 bits.
     TagIgnored,
     /// A next-IFD offset leads to nothing this reader can read: no IFD, an
     /// IFD that can't be read, one already read (a loop), or one past this
@@ -319,7 +325,9 @@ pub enum Action {
     /// start tag's only in case, an attribute value with no quotes, or text
     /// outside the root element (skipped); also a scale or an offset GDAL
     /// reads as other than it states, such as `abc` (read as 0) or `1,000`
-    /// (read as 1). In `GDAL_NODATA` on an integer
+    /// (read as 1); and an item whose `sample` is not wholly the band it
+    /// states, such as `x` (band 0) or `1.9` (band 1), which is given to the
+    /// band GDAL reads. In `GDAL_NODATA` on an integer
     /// band: a value with a fraction, which masks both the value rounded and
     /// the value truncated. In `GDAL_NODATA` on any band: a text GDAL reads
     /// as other than it states, such as `abc` (read as 0), `-1` on an

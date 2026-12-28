@@ -1059,7 +1059,7 @@ pub(crate) fn nodata_misread(
 /// from its front. It does when it is that whole number, followed by nothing
 /// but a zero fraction and a zero exponent, or when it is a zero written any
 /// way.
-fn states_integer(text: &str, read: i128) -> bool {
+pub(crate) fn states_integer(text: &str, read: i128) -> bool {
     let text = text.trim_matches(C_SPACE);
     let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
     let (whole, fraction) = mantissa.split_once(['.', ',']).unwrap_or((mantissa, ""));
