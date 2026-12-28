@@ -110,7 +110,10 @@ LABEL = "semver-change"
 # too; it is a file of its own so that the rest of ci.yml is not. The four
 # workflows that #2431 made required are here too, for the same reason: a PR
 # could otherwise drop a job from a summary's `needs:`, or a path from
-# `WATCHED`, and pass the check it changed.
+# `WATCHED`, and pass the check it changed. So is changelog-required.yml,
+# the one workflow that defines the required CHANGELOG check (#1906). The
+# self-test is here too (#1906): it is the required check `semver_ci.py
+# self-test`, and a PR could otherwise edit it and pass the check it changed.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
@@ -124,16 +127,31 @@ GUARDED = (
     ".github/workflows/fuzz.yml",
     ".github/workflows/aec-oracle.yml",
     ".github/workflows/verify.yml",
+    ".github/workflows/changelog-required.yml",
+    "tools/test_semver_ci.py",
 )
 
-# The required checks on master, each with the one workflow that may define a
-# job by that name. Branch protection matches a required check by its name
+# Every required check on master, each with the one workflow that may define
+# a job by that name. Branch protection matches a required check by its name
 # alone, for any GitHub Actions job, so a job of the same name in another
-# workflow could pass in its place (#1825).
+# workflow could pass in its place (#1825, #1906). Only the workflows in
+# GUARDED need the label to change; a change to ci.yml, codeql.yml or
+# semgrep.yml is checked for clashes like any other workflow.
 REQUIRED_CHECKS = {
+    "Lint + test via pre-commit": ".github/workflows/ci.yml",
+    "Build extension": ".github/workflows/ci.yml",
+    # One matrix job, `Analyze (${{ matrix.language }})`, posts both.
+    "Analyze (rust)": ".github/workflows/codeql.yml",
+    "Analyze (javascript-typescript)": ".github/workflows/codeql.yml",
+    "Semgrep SAST": ".github/workflows/semgrep.yml",
     "Public API vs last tag": ".github/workflows/semver.yml",
     "Semver files need the semver-change label": ".github/workflows/semver-guard.yml",
+    "wasm32 build, bundle size, decode benchmark": ".github/workflows/ci.yml",
+    "Published crates' tests from the unpacked .crate": ".github/workflows/ci.yml",
     "npm API and extension contributions vs last tag": ".github/workflows/release-api.yml",
+    "Published crates build on the declared minimum Rust": ".github/workflows/ci.yml",
+    "Color range agrees across hosts": ".github/workflows/ci.yml",
+    "CHANGELOG entry for shipped changes": ".github/workflows/changelog-required.yml",
     # Required since #2431 (owner decision, 2026-12-27).
     "semver_ci.py self-test": ".github/workflows/semver.yml",
     "gated cost tiers + report": ".github/workflows/perf.yml",
@@ -496,7 +514,12 @@ def job_names(doc: object) -> list[tuple[str, str]]:
     """(job id, a name it may run under) for every job in a parsed workflow.
 
     Each job is listed under its id, which GitHub uses when it has no name,
-    and under the value of every key that case-folds to `name`. Raises
+    and under the value of every key that case-folds to `name`. A job with a
+    matrix is listed under each of those followed by MATRIX_SUFFIX as well:
+    GitHub posts a matrix job whose name holds no matrix value as the name
+    followed by its values in parentheses, as in `Analyze (rust)`. The
+    suffix is added whatever the name holds, which takes in more names than
+    GitHub posts, never fewer. Raises
     WorkflowError when the file is not a mapping with a mapping of jobs, has
     more than MAX_JOBS jobs, or a job holds a key or name that is not text.
     """
@@ -524,7 +547,30 @@ def job_names(doc: object) -> list[tuple[str, str]]:
             if id(job) not in names_of:
                 names_of[id(job)] = job_name_values(job_id, job)
             found.extend((job_id, name) for name in names_of[id(job)])
+            if has_matrix(job):
+                for name in (job_id, *names_of[id(job)]):
+                    found.append((job_id, name + MATRIX_SUFFIX))
     return found
+
+
+# What a matrix job's name may gain: its values, in parentheses. The
+# expression renders to anything, so the guard reads it as any text.
+MATRIX_SUFFIX = " (${{ matrix values }})"
+
+
+def has_matrix(job: dict) -> bool:
+    """Whether a job may run as a matrix. A `strategy` that is not a mapping,
+    such as an expression, counts, as does any key that case-folds to
+    `strategy` or `matrix`."""
+    for field, strategy in job.items():
+        if not isinstance(field, str) or field.casefold() != "strategy" or strategy is None:
+            continue
+        if not isinstance(strategy, dict):
+            return True
+        for key, matrix in strategy.items():
+            if (not isinstance(key, str) or key.casefold() == "matrix") and matrix is not None:
+                return True
+    return False
 
 
 def job_name_values(job_id: str, job: dict) -> list[str]:
@@ -567,7 +613,12 @@ def name_clashes(path: str, doc: object) -> list[str]:
             if path == owner:
                 owned.setdefault(check, set()).add(job_id)
                 continue
-            how = "is named" if "${{" not in name else "has a name that could render to"
+            if name.endswith(MATRIX_SUFFIX):
+                how = "runs a matrix, so GitHub may post it as"
+            elif "${{" not in name:
+                how = "is named"
+            else:
+                how = "has a name that could render to"
             clashes.append(
                 f"{path}: job `{job_id}` {how} '{check}', a required check "
                 f"that only {owner} may define. {why}"

@@ -14,7 +14,9 @@ need PyYAML, as the guard does. The baseline cases run against a real git reposi
 real tags, since that is what the job reads. The packages cases (#1712) run
 the script itself on a real git repository holding a small cargo workspace:
 the base commit's manifests against a PR's, for each way a PR's manifests
-could turn the check off. They need `cargo` on the path.
+could turn the check off. They need `cargo` on the path. The last cases
+(#1906) cross-check `REQUIRED_CHECKS` against CONTRIBUTING.md's list of
+required checks and the job names in each owning workflow.
 """
 
 from __future__ import annotations
@@ -128,6 +130,8 @@ check(
         ".github/workflows/fuzz.yml",
         ".github/workflows/aec-oracle.yml",
         ".github/workflows/verify.yml",
+        ".github/workflows/changelog-required.yml",
+        "tools/test_semver_ci.py",
     ),
     repr(GUARDED),
 )
@@ -307,6 +311,25 @@ FUZZ_YML = ".github/workflows/fuzz.yml"
 AEC_YML = ".github/workflows/aec-oracle.yml"
 VERIFY_YML = ".github/workflows/verify.yml"
 LATER = {SELFTEST: SEMVER_YML, PERF: PERF_YML, FUZZ: FUZZ_YML, AEC: AEC_YML, VERIFY: VERIFY_YML}
+# Guarded since #1906: the rest of master's required checks, each with its
+# workflow. Only changelog-required.yml of these is in GUARDED.
+CI_YML = ".github/workflows/ci.yml"
+CODEQL_YML = ".github/workflows/codeql.yml"
+SEMGREP_YML = ".github/workflows/semgrep.yml"
+CHANGELOG_YML = ".github/workflows/changelog-required.yml"
+CHANGELOG = "CHANGELOG entry for shipped changes"
+REST = {
+    "Lint + test via pre-commit": CI_YML,
+    "Build extension": CI_YML,
+    "Analyze (rust)": CODEQL_YML,
+    "Analyze (javascript-typescript)": CODEQL_YML,
+    "Semgrep SAST": SEMGREP_YML,
+    "wasm32 build, bundle size, decode benchmark": CI_YML,
+    "Published crates' tests from the unpacked .crate": CI_YML,
+    "Published crates build on the declared minimum Rust": CI_YML,
+    "Color range agrees across hosts": CI_YML,
+    CHANGELOG: CHANGELOG_YML,
+}
 
 # Written out, so dropping a check or moving it to another workflow fails here.
 check(
@@ -321,9 +344,11 @@ check(
         FUZZ: FUZZ_YML,
         AEC: AEC_YML,
         VERIFY: VERIFY_YML,
+        **REST,
     },
     repr(REQUIRED_CHECKS),
 )
+check("REQUIRED_CHECKS has 18 names", len(REQUIRED_CHECKS) == 18, repr(len(REQUIRED_CHECKS)))
 
 FAKE_GH = """#!{python} -I
 import json, sys
@@ -541,20 +566,27 @@ for path in (
 ):
     check_clash(f"a workflow at {path}", run_guard({path: workflow(job("x", PUBLIC_API))}), path)
 
-# The owner workflows: each name once, in its own file. All are guarded, so
-# the label clears an ordinary change to them, and only that.
+# The owner workflows: each name once, in its own file. Those in GUARDED
+# need the label for an ordinary change, and it clears only that; ci.yml,
+# codeql.yml and semgrep.yml are not guarded, so they need no label.
 semver_text = (WORKFLOWS / "semver.yml").read_text(encoding="utf-8")
 guard_text = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
 release_api_text = (WORKFLOWS / "release-api.yml").read_text(encoding="utf-8")
 later_texts = {
     path: (REPO_ROOT / path).read_text(encoding="utf-8") for path in (PERF_YML, FUZZ_YML, AEC_YML, VERIFY_YML)
 }
+changelog_text = (REPO_ROOT / CHANGELOG_YML).read_text(encoding="utf-8")
 owners = (
     (SEMVER_YML, semver_text),
     (GUARD_YML, guard_text),
     (RELEASE_API_YML, release_api_text),
     *later_texts.items(),
+    (CHANGELOG_YML, changelog_text),
 )
+# The owners that are not guarded: an ordinary change to one needs no label.
+unguarded_texts = {
+    path: (REPO_ROOT / path).read_text(encoding="utf-8") for path in (CI_YML, CODEQL_YML, SEMGREP_YML)
+}
 rc, out = run_guard(dict(owners), [LABEL])
 check("the owner workflows as they are pass with the label", rc == 0, out)
 check("...and only for the label", "::error::" not in out, out)
@@ -608,6 +640,83 @@ for name, owner in LATER.items():
         owner,
         "`second`",
     )
+# The rest of master's required checks (#1906). A job of each name in a new
+# workflow, or in another required check's workflow, fails with or without
+# the label; so does a second job of that name in its own workflow.
+owner_texts = {**dict(owners), **unguarded_texts}
+for name, owner in REST.items():
+    for path in (NEW, CI_YML if owner != CI_YML else CODEQL_YML):
+        for labels in ([], [LABEL]):
+            with_label = " with the label" if labels else ""
+            check_clash(
+                f"a job named '{name}' in {path}{with_label}",
+                run_guard({path: workflow(job("stand-in", name))}, labels),
+                path,
+                name,
+            )
+    check_clash(
+        f"a second job named '{name}' in {owner}",
+        run_guard({owner: owner_texts[owner] + job("second", name)}, [LABEL]),
+        owner,
+        "`second`",
+    )
+# CodeQL's one matrix job posts both Analyze checks. Copied anywhere else, it
+# could post either; beside it in codeql.yml, a plain job of either name is a
+# second job.
+analyze = workflow(
+    "  analyze:\n    name: Analyze (${{ matrix.language }})\n"
+    "    strategy:\n      matrix:\n        language: [rust, javascript-typescript]\n"
+    "    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+)
+rc, out = run_guard({NEW: analyze}, [LABEL])
+check_clash("CodeQL's matrix job in a new workflow", (rc, out), NEW, "Analyze (rust)", "Analyze (javascript-typescript)")
+check("...called an expression", "could render to" in out, out)
+for name in ("Analyze (rust)", "Analyze (javascript-typescript)"):
+    check_clash(
+        f"a plain job named '{name}' beside the matrix job in codeql.yml",
+        run_guard({CODEQL_YML: unguarded_texts[CODEQL_YML] + job("plain", name)}),
+        CODEQL_YML,
+        "`analyze`, `plain`",
+    )
+
+
+def matrix_job(job_id: str, name: str | None, strategy: str = "matrix:\n        language: [rust]") -> str:
+    """A job with a matrix and a name, or none, that reads no matrix value."""
+    named = f"    name: {name}\n" if name is not None else ""
+    return f"  {job_id}:\n{named}    strategy:\n      {strategy}\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+
+
+# GitHub posts a matrix job whose name reads no matrix value as the name
+# followed by its values, `Analyze (rust)`. Each of these could post one of
+# the Analyze checks.
+for why, text in [
+    ("a matrix job with the id `Analyze` and no name", workflow(matrix_job("Analyze", None))),
+    ("a matrix job named `Analyze`", workflow(matrix_job("x", "Analyze"))),
+    ("a matrix job named `Analyze` with an expression for its matrix", workflow(matrix_job("x", "Analyze", "matrix: ${{ fromJSON(inputs.m) }}"))),
+    ("a matrix job named `Analyze` under a `Strategy:` key", workflow(matrix_job("x", "Analyze").replace("    strategy:", "    Strategy:"))),
+]:
+    for labels in ([], [LABEL]):
+        rc, out = run_guard({NEW: text}, labels)
+        check_clash(f"{why}{' with the label' if labels else ''}", (rc, out), NEW, "Analyze (rust)")
+        check(f"{why}: says it runs a matrix", "runs a matrix" in out, out)
+check_clash(
+    "a second matrix job named `Analyze` in codeql.yml",
+    run_guard({CODEQL_YML: unguarded_texts[CODEQL_YML] + matrix_job("extra", "Analyze")}),
+    CODEQL_YML,
+    "`analyze`, `extra`",
+)
+for why, text in [
+    ("a job named `Analyze` with no matrix", workflow(job("x", "Analyze"))),
+    ("a job named `Analyze` with a strategy but no matrix", workflow(matrix_job("x", "Analyze", "fail-fast: false"))),
+]:
+    rc, out = run_guard({NEW: text})
+    check(f"{why} passes", rc == 0, out)
+
+for path, text in unguarded_texts.items():
+    rc, out = run_guard({path: text})
+    check(f"{path} as it is passes with no label", rc == 0, out)
+    check(f"{path}: nothing flagged", "::error::" not in out and "::warning::" not in out, out)
+
 check_clash(
     "a rename of the owner workflow keeps its job",
     run_guard(
@@ -652,6 +761,19 @@ everything = {
 check("the repository has other workflows", len(everything) >= 5, repr(everything.keys()))
 rc, out = run_guard(everything)
 check("every other workflow in the repository passes as a change", rc == 0, out)
+# Master passes the guard: every workflow in the repository at once, as one
+# change, clashes with nothing. Without the label it fails only for the
+# guarded ones.
+whole = {f".github/workflows/{p.name}": p.read_bytes() for p in sorted(WORKFLOWS.iterdir()) if p.suffix in (".yml", ".yaml")}
+check("the whole repository holds every owner workflow", set(REQUIRED_CHECKS.values()) <= set(whole), repr(whole.keys()))
+rc, out = run_guard(whole, [LABEL])
+check("every workflow in the repository passes at once with the label", rc == 0 and "::error::" not in out, out)
+rc, out = run_guard(whole)
+check(
+    "...and without it fails only as guarded files",
+    rc == 1 and "required check" not in out and "That needs the" in out,
+    out,
+)
 
 # A workflow the guard cannot read fails closed, and the label clears it.
 deep = "on: push\njobs:\n  x:\n    name: " + "[" * 20000 + "]" * 20000 + "\n"
@@ -1877,6 +1999,361 @@ for why, run, results, passes in [
 ]:
     rc, out = run_summary(run, results)
     check(f"summary: {why} {'passes' if passes else 'fails'}", (rc == 0) == passes, out)
+
+print("required checks: the list, CONTRIBUTING.md and the workflows (#1906)")
+
+from semver_ci import MATRIX_SUFFIX, could_render_to, has_matrix, name_tokens  # noqa: E402
+
+CONTRIBUTING = REPO_ROOT / "CONTRIBUTING.md"
+# Required since #2431, and in REQUIRED_CHECKS already, but not yet listed in
+# CONTRIBUTING.md, which the owner edits. Each must be missing from it, and
+# none may be listed there wrongly. The change that lists them in
+# CONTRIBUTING.md must empty this set too, or the cross-check fails.
+NOT_YET_IN_CONTRIBUTING = frozenset({SELFTEST, PERF, FUZZ, AEC, VERIFY})
+MATRIX_EXPR = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+# Any expression that reads the matrix context.
+READS_MATRIX = re.compile(r"\$\{\{[^}]*\bmatrix\b")
+
+
+def contributing_checks(text: str) -> tuple[int | None, list[tuple[list[str], str, str]]]:
+    """(stated count, [(names, workflow file, job id)]) from step 4's list.
+
+    The list follows "Master requires N checks" and runs to the first line
+    that is not a list item or its continuation. Raises ValueError when it
+    is not there or an item does not read as `names`: `file`, job `id`."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if "Master requires " in line]
+    if len(starts) != 1:
+        raise ValueError(f"CONTRIBUTING.md says 'Master requires' {len(starts)} times, not once")
+    head = " ".join(lines[starts[0] : starts[0] + 2])
+    stated = re.search(r"Master requires (\d+) checks", head)
+    count = int(stated.group(1)) if stated else None
+    items: list[str] = []
+    for line in lines[starts[0] + 1 :]:
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            items.append(stripped[2:])
+        elif items and stripped and line.startswith("     "):
+            items[-1] += " " + stripped
+        elif items:
+            break
+    if not items:
+        raise ValueError("CONTRIBUTING.md lists no required checks after 'Master requires'")
+    parsed = []
+    item_re = re.compile(r"(?P<names>.+?): `(?P<file>[^`]+\.ya?ml)`, job `(?P<job>[^`]+)`")
+    for item in items:
+        m = item_re.match(item)
+        names = re.findall(r"`([^`]+)`", m.group("names")) if m else []
+        if not m or not names:
+            raise ValueError(f"CONTRIBUTING.md: cannot read the item {item!r:.100}")
+        parsed.append((names, m.group("file"), m.group("job")))
+    return count, parsed
+
+
+def job_renders(job_id: str, job: object) -> tuple[set[str] | None, str]:
+    """(every name the job can post, its name template).
+
+    A name built only from `matrix.<key>` expressions, over a matrix that
+    is one `include:` list or plain lists of values, is rendered for each
+    combination. A matrix job whose name, or id when it has none, reads no
+    matrix value posts that name followed by its values in parentheses; that
+    and any other expression give None, with a template to match instead."""
+    if not isinstance(job, dict):
+        return {job_id}, job_id
+    name = job.get("name")
+    if not isinstance(name, str):
+        name = job_id
+    if has_matrix(job) and not READS_MATRIX.search(name):
+        return None, name + MATRIX_SUFFIX
+    if "${{" not in name:
+        return {name}, name
+    keys = MATRIX_EXPR.findall(name)
+    if "${{" in MATRIX_EXPR.sub("", name) or not keys:
+        return None, name
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return None, name
+    if set(matrix) == {"include"} and isinstance(matrix["include"], list):
+        rows = matrix["include"]
+    elif "include" not in matrix and "exclude" not in matrix and all(isinstance(v, list) for v in matrix.values()):
+        import itertools
+
+        rows = [dict(zip(matrix, combo)) for combo in itertools.product(*matrix.values())]
+    else:
+        return None, name
+    if not all(isinstance(r, dict) and all(k in r for k in keys) for r in rows):
+        return None, name
+    return {MATRIX_EXPR.sub(lambda m, r=r: str(r[m.group(1)]), name) for r in rows}, name
+
+
+def jobs_posting(check_name: str, text: str) -> list[str]:
+    """The ids of the jobs in a workflow that post `check_name`."""
+    doc = yaml.safe_load(text)
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    found = []
+    for job_id, job in (jobs or {}).items():
+        renders, template = job_renders(str(job_id), job)
+        if renders is not None:
+            hit = check_name in renders
+        else:
+            hit = could_render_to(name_tokens(template), check_name)
+        if hit:
+            found.append(str(job_id))
+    return found
+
+
+def required_check_problems(
+    required: dict[str, str],
+    contributing: str,
+    workflow_text: Callable[[str], str],
+    not_yet: frozenset[str] = NOT_YET_IN_CONTRIBUTING,
+) -> list[str]:
+    """Where the list, CONTRIBUTING.md and the owners' job names disagree."""
+    problems = []
+    job_of: dict[str, list[str]] = {}
+    for check_name, owner in required.items():
+        try:
+            ids = jobs_posting(check_name, workflow_text(owner))
+        except (OSError, yaml.YAMLError) as err:
+            problems.append(f"{owner}: cannot read it for '{check_name}': {err}")
+            continue
+        job_of[check_name] = ids
+        if len(ids) != 1:
+            problems.append(f"{owner} has {len(ids)} jobs that post '{check_name}', not one: {ids}")
+    try:
+        count, items = contributing_checks(contributing)
+    except ValueError as err:
+        return problems + [str(err)]
+    listed: dict[str, tuple[str, str]] = {}
+    for names, file, job_id in items:
+        for check_name in names:
+            if check_name in listed:
+                problems.append(f"CONTRIBUTING.md lists '{check_name}' twice")
+            listed[check_name] = (file, job_id)
+    if count != len(listed):
+        problems.append(f"CONTRIBUTING.md says master requires {count} checks and lists {len(listed)}")
+    for check_name, (file, job_id) in sorted(listed.items()):
+        owner = required.get(check_name)
+        if owner is None:
+            problems.append(f"CONTRIBUTING.md lists '{check_name}', which REQUIRED_CHECKS lacks")
+            continue
+        if owner != f".github/workflows/{file}":
+            problems.append(f"CONTRIBUTING.md puts '{check_name}' in {file}; REQUIRED_CHECKS says {owner}")
+        if job_of.get(check_name) != [job_id]:
+            problems.append(
+                f"CONTRIBUTING.md says job `{job_id}` posts '{check_name}'; {owner} has {job_of.get(check_name)}"
+            )
+    for check_name in sorted(set(required) - set(listed) - not_yet):
+        problems.append(f"REQUIRED_CHECKS has '{check_name}', which CONTRIBUTING.md does not list")
+    for check_name in sorted(not_yet & set(listed)):
+        problems.append(
+            f"CONTRIBUTING.md lists '{check_name}' now; drop it from NOT_YET_IN_CONTRIBUTING"
+        )
+    for check_name in sorted(not_yet - set(required)):
+        problems.append(f"'{check_name}' waits for CONTRIBUTING.md but is not in REQUIRED_CHECKS")
+    return problems
+
+
+def repo_workflow(path: str) -> str:
+    return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+contributing_text = CONTRIBUTING.read_text(encoding="utf-8")
+problems = required_check_problems(REQUIRED_CHECKS, contributing_text, repo_workflow)
+check("REQUIRED_CHECKS, CONTRIBUTING.md and the owners' job names agree", problems == [], "\n".join(problems))
+_, items = contributing_checks(contributing_text)
+listed = {n for names, _, _ in items for n in names}
+check(
+    "CONTRIBUTING.md lists every required check but the ones waiting for it",
+    listed == set(REQUIRED_CHECKS) - NOT_YET_IN_CONTRIBUTING,
+    repr(sorted(set(REQUIRED_CHECKS) ^ listed)),
+)
+check(
+    "CodeQL's matrix job posts exactly the two Analyze checks",
+    job_renders("analyze", yaml.safe_load(repo_workflow(CODEQL_YML))["jobs"]["analyze"])[0]
+    == {"Analyze (rust)", "Analyze (javascript-typescript)"},
+)
+
+
+def problems_with(
+    *,
+    required: dict[str, str] | None = None,
+    contributing: str | None = None,
+    edits: dict[str, Callable[[str], str]] | None = None,
+    not_yet: frozenset[str] = NOT_YET_IN_CONTRIBUTING,
+) -> list[str]:
+    def text_of(path: str) -> str:
+        text = repo_workflow(path)
+        return (edits or {}).get(path, lambda t: t)(text)
+
+    return required_check_problems(
+        dict(REQUIRED_CHECKS if required is None else required),
+        contributing_text if contributing is None else contributing,
+        text_of,
+        not_yet,
+    )
+
+
+def synthetic_contributing(names) -> str:
+    """A step 4 that lists `names`, each with its owner and job, so a case
+    does not hang on what the real CONTRIBUTING.md lists today."""
+    lines = [f"   Master requires {len(list(names))} checks, each named here:"]
+    for check_name in names:
+        owner = REQUIRED_CHECKS[check_name]
+        (job_id,) = jobs_posting(check_name, repo_workflow(owner))
+        lines.append(f"   - `{check_name}`: `{owner.rsplit('/', 1)[1]}`, job `{job_id}`.")
+    return "\n".join(lines) + "\n\nAfter the list.\n"
+
+
+check(
+    "a synthetic CONTRIBUTING.md listing every check passes with nothing waiting",
+    problems_with(contributing=synthetic_contributing(REQUIRED_CHECKS), not_yet=frozenset()) == [],
+    "\n".join(problems_with(contributing=synthetic_contributing(REQUIRED_CHECKS), not_yet=frozenset())),
+)
+
+
+def rename(old: str, new: str) -> Callable[[str], str]:
+    def edit(text: str) -> str:
+        assert f"name: {old}\n" in text, old
+        return text.replace(f"name: {old}\n", f"name: {new}\n", 1)
+
+    return edit
+
+
+# Each way the three can disagree is a problem.
+for why, kwargs, needle in [
+    (
+        "a required check renamed in ci.yml but not in the list",
+        {"edits": {CI_YML: rename("Build extension", "Build the extension")}},
+        "0 jobs that post 'Build extension'",
+    ),
+    (
+        "a required check renamed in changelog-required.yml",
+        {"edits": {CHANGELOG_YML: rename(CHANGELOG, "CHANGELOG entry")}},
+        f"0 jobs that post '{CHANGELOG}'",
+    ),
+    (
+        "a CodeQL language renamed in its matrix",
+        {"edits": {CODEQL_YML: lambda t: t.replace("language: rust", "language: rust-lang", 1)}},
+        "0 jobs that post 'Analyze (rust)'",
+    ),
+    (
+        "a matrix added to a job whose name reads no matrix value",
+        {"edits": {SEMGREP_YML: lambda t: t.replace("\n  semgrep:\n", "\n  semgrep:\n    strategy:\n      matrix:\n        os: [a]\n", 1)}},
+        "0 jobs that post 'Semgrep SAST'",
+    ),
+    (
+        "a second matrix job named `Analyze` in codeql.yml",
+        {"edits": {CODEQL_YML: lambda t: t + matrix_job("extra", "Analyze")}},
+        "2 jobs that post 'Analyze (rust)'",
+    ),
+    (
+        "a second job posting a check in its owner",
+        {"edits": {SEMGREP_YML: lambda t: t + job("again", "Semgrep SAST")}},
+        "2 jobs that post 'Semgrep SAST'",
+    ),
+    (
+        "a check moved to another workflow but not in the list",
+        {"required": {**REQUIRED_CHECKS, "Semgrep SAST": CI_YML}},
+        "0 jobs that post 'Semgrep SAST'",
+    ),
+    (
+        "a name in CONTRIBUTING the list lacks",
+        {"required": {k: v for k, v in REQUIRED_CHECKS.items() if k != "Semgrep SAST"}},
+        "CONTRIBUTING.md lists 'Semgrep SAST', which REQUIRED_CHECKS lacks",
+    ),
+    (
+        "a name in CONTRIBUTING no workflow defines",
+        {
+            "contributing": contributing_text.replace(
+                "   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.\n",
+                "   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.\n   - `Docs build`: `docs.yml`, job `docs`.\n",
+            )
+        },
+        "CONTRIBUTING.md lists 'Docs build', which REQUIRED_CHECKS lacks",
+    ),
+    (
+        "a name in the list CONTRIBUTING lacks",
+        {"contributing": contributing_text.replace("   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.\n", "")},
+        "REQUIRED_CHECKS has 'Semgrep SAST', which CONTRIBUTING.md does not list",
+    ),
+    (
+        "a name renamed in CONTRIBUTING only",
+        {"contributing": contributing_text.replace("`Build extension`:", "`Build the extension`:")},
+        "CONTRIBUTING.md lists 'Build the extension', which REQUIRED_CHECKS lacks",
+    ),
+    (
+        "CONTRIBUTING naming the wrong workflow",
+        {"contributing": contributing_text.replace("`Semgrep SAST`: `semgrep.yml`", "`Semgrep SAST`: `ci.yml`")},
+        "CONTRIBUTING.md puts 'Semgrep SAST' in ci.yml",
+    ),
+    (
+        "CONTRIBUTING naming the wrong job",
+        {"contributing": contributing_text.replace("job `range-hosts`", "job `range`")},
+        "CONTRIBUTING.md says job `range` posts 'Color range agrees across hosts'",
+    ),
+    (
+        "a job renamed in the workflow but not in CONTRIBUTING",
+        {"edits": {CI_YML: lambda t: t.replace("\n  range-hosts:\n", "\n  range:\n", 1)}},
+        "CONTRIBUTING.md says job `range-hosts` posts 'Color range agrees across hosts'",
+    ),
+    (
+        "CONTRIBUTING's count out of step with its list",
+        {"contributing": re.sub(r"Master requires \w+ checks", "Master requires 12 checks", contributing_text)},
+        "says master requires 12 checks and lists",
+    ),
+    (
+        "CONTRIBUTING listing a check twice",
+        {
+            "contributing": contributing_text.replace(
+                "   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.\n",
+                "   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.\n" * 2,
+            )
+        },
+        "lists 'Semgrep SAST' twice",
+    ),
+    (
+        "a waiting name dropped from the list",
+        {
+            "required": {k: v for k, v in REQUIRED_CHECKS.items() if k != PERF},
+            "contributing": synthetic_contributing([c for c in REQUIRED_CHECKS if c != PERF]),
+            "not_yet": frozenset({PERF}),
+        },
+        f"'{PERF}' waits for CONTRIBUTING.md but is not in REQUIRED_CHECKS",
+    ),
+    (
+        "a waiting name that CONTRIBUTING lists",
+        {"contributing": synthetic_contributing(REQUIRED_CHECKS), "not_yet": frozenset({PERF})},
+        f"CONTRIBUTING.md lists '{PERF}' now; drop it from NOT_YET_IN_CONTRIBUTING",
+    ),
+    (
+        "a name CONTRIBUTING lacks, with nothing waiting",
+        {
+            "contributing": synthetic_contributing([c for c in REQUIRED_CHECKS if c != PERF]),
+            "not_yet": frozenset(),
+        },
+        f"REQUIRED_CHECKS has '{PERF}', which CONTRIBUTING.md does not list",
+    ),
+    (
+        "CONTRIBUTING without the list",
+        {"contributing": contributing_text.replace("Master requires", "Master needs")},
+        "says 'Master requires' 0 times",
+    ),
+    (
+        "an item CONTRIBUTING lists in another shape",
+        {"contributing": contributing_text.replace("`Semgrep SAST`: `semgrep.yml`, job `semgrep`.", "`Semgrep SAST`, from semgrep.yml.")},
+        "cannot read the item",
+    ),
+]:
+    found = problems_with(**kwargs)
+    check(f"cross-check: {why} is a problem", any(needle in p for p in found), "\n".join(found))
+
+check(
+    "CONTRIBUTING.md's Analyze pair reads as one item of two names",
+    (["Analyze (rust)", "Analyze (javascript-typescript)"], "codeql.yml", "analyze") in items,
+    repr(items),
+)
 
 if failures:
     print(f"{failures} failure(s)")
