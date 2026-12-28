@@ -262,6 +262,17 @@ The URL they name (`s3://example-bucket/temp.bin`) does not resolve and is not
 meant to. It is opaque to the planner, which hands the string back for a host to
 fetch, and the seam test's stand-in host maps it to `temp.bin` beside it.
 
+### `clash_v2.kerchunk.json`
+
+A version 1 reference document of `fieldglass-zarr`'s `clash_v2` store
+(#2459), written by `tools/build_zarr_dimension_clash_fixtures.py` with the
+standard library: each metadata document inline as text and each chunk inline
+as `base64:`, so it names no URL. Its arrays give a dimension of their group
+another length; `tests/kerchunk_object_source.rs` checks that a store over the
+document lists them on anonymous axes with the note, as the directory store
+does. It sits here, not beside the store, because a published crate's tests
+read only the crate's own files (#926).
+
 ### `kerchunk_gen.json`
 
 A document with a `gen` block: references generated from jinja2 expressions over

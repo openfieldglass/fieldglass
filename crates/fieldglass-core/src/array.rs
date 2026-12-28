@@ -2168,16 +2168,29 @@ pub struct PhonyDimension {
 pub struct PhonyDimensions {
     /// The length of `phony_dim_N`, indexed by `N`.
     lengths: Vec<u64>,
-    /// Whether `phony_dim_N` is extensible. netCDF-C carries `H5S_UNLIMITED`
-    /// through to the dimension it invents — `hdf5_ea_chunk_index.h5` reads back
-    /// as `phony_dim_0 = 600 (unlimited)` — so this does too.
-    unlimited: Vec<bool>,
+    /// What `phony_dim_N` is: an axis of fixed length, an extensible one, or
+    /// a reserved number passed over. netCDF-C carries `H5S_UNLIMITED`
+    /// through to the dimension it invents — `hdf5_ea_chunk_index.h5` reads
+    /// back as `phony_dim_0 = 600 (unlimited)` — so this does too.
+    slots: Vec<PhonySlot>,
     /// The numbers [`reserve`](Self::reserve) took out of use: a dimension
     /// the container names itself already has the name.
     reserved: std::collections::BTreeSet<usize>,
-    /// Whether `phony_dim_N` is a reserved number passed over, not an axis.
-    passed: Vec<bool>,
 }
+
+/// What one `phony_dim_N` number of [`PhonyDimensions`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PhonySlot {
+    Fixed,
+    Unlimited,
+    /// A reserved number passed over: no axis.
+    Passed,
+}
+
+/// Past this many axes, [`PhonyDimensions::axes_for`] marks the numbers an
+/// array already uses in a table rather than searching its list of them, so
+/// a crafted rank costs the square of the rank and not its cube (#2459).
+const PHONY_TABLE_RANK: usize = 16;
 
 impl PhonyDimensions {
     /// The ordered axis names for an array of these extents, allocating as it
@@ -2185,10 +2198,21 @@ impl PhonyDimensions {
     /// a fixed axis.
     pub fn axes_for(&mut self, extents: &[u64], unlimited_axes: &[bool]) -> Vec<String> {
         let mut taken: Vec<usize> = Vec::with_capacity(extents.len());
+        // Which numbers `taken` holds, for a large rank only: a small one
+        // searches `taken`, which allocates nothing more.
+        let mut in_use: Vec<bool> = Vec::new();
+        let table = extents.len() > PHONY_TABLE_RANK;
         for (axis, &length) in extents.iter().enumerate() {
             let extensible = unlimited_axes.get(axis).copied().unwrap_or(false);
-            let existing = (0..self.lengths.len())
-                .find(|i| self.lengths[*i] == length && !self.passed[*i] && !taken.contains(i));
+            let existing = (0..self.lengths.len()).find(|i| {
+                self.lengths[*i] == length
+                    && self.slots[*i] != PhonySlot::Passed
+                    && !if table {
+                        in_use.get(*i).copied().unwrap_or(false)
+                    } else {
+                        taken.contains(i)
+                    }
+            });
             let index = match existing {
                 Some(i) => i,
                 None => {
@@ -2198,19 +2222,25 @@ impl PhonyDimensions {
                     // the next one handed out.
                     while self.reserved.contains(&self.lengths.len()) {
                         self.lengths.push(0);
-                        self.unlimited.push(false);
-                        self.passed.push(true);
+                        self.slots.push(PhonySlot::Passed);
                     }
                     self.lengths.push(length);
-                    self.unlimited.push(false);
-                    self.passed.push(false);
+                    self.slots.push(PhonySlot::Fixed);
                     self.lengths.len() - 1
                 }
             };
             // Shared by extent, so two arrays can disagree about whether the
             // axis grows. One writer saying it does is enough: the dimension
             // describes what the container permits, not what any one array uses.
-            self.unlimited[index] |= extensible;
+            if extensible {
+                self.slots[index] = PhonySlot::Unlimited;
+            }
+            if table {
+                if in_use.len() <= index {
+                    in_use.resize(index + 1, false);
+                }
+                in_use[index] = true;
+            }
             taken.push(index);
         }
         taken.iter().map(|i| format!("phony_dim_{i}")).collect()
@@ -2242,11 +2272,11 @@ impl PhonyDimensions {
         self.lengths
             .iter()
             .enumerate()
-            .filter(|(index, _)| !self.passed[*index])
+            .filter(|(index, _)| self.slots[*index] != PhonySlot::Passed)
             .map(|(index, &length)| PhonyDimension {
                 name: format!("phony_dim_{index}"),
                 length,
-                unlimited: self.unlimited[index],
+                unlimited: self.slots[index] == PhonySlot::Unlimited,
             })
             .collect()
     }
@@ -4714,6 +4744,22 @@ mod phony_tests {
         // One handed out stays in use.
         phony.reserve("phony_dim_1");
         assert_eq!(phony.axes_for(&[8], &[]), ["phony_dim_1"]);
+    }
+
+    /// A rank past the table threshold follows the same rule: each axis a
+    /// number of its own, and a second array of the shape reuses them.
+    #[test]
+    fn a_large_rank_is_numbered_by_the_same_rule() {
+        let rank = PHONY_TABLE_RANK + 4;
+        let mut phony = PhonyDimensions::default();
+        let want: Vec<String> = (0..rank).map(|i| format!("phony_dim_{i}")).collect();
+        assert_eq!(phony.axes_for(&vec![8; rank], &[]), want);
+        assert_eq!(phony.axes_for(&vec![8; rank], &[]), want);
+        let mut wider = vec![8; rank];
+        wider.push(8);
+        let mut want_wider = want.clone();
+        want_wider.push(format!("phony_dim_{rank}"));
+        assert_eq!(phony.axes_for(&wider, &[]), want_wider);
     }
 
     #[test]

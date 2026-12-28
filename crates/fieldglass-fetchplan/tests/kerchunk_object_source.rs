@@ -2288,13 +2288,13 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
 /// A reference document goes through the store's own walk, so an array that
 /// gives a dimension of its group another length is listed on anonymous axes
 /// of its own lengths with the note, and reads its own values, as in a
-/// directory (#2459). The document is `fieldglass-zarr`'s
-/// `clash_v2.kerchunk.json`, written by
+/// directory (#2459). The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
+/// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
 /// object is fetched.
 #[test]
 fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
-    let text = include_str!("../../fieldglass-zarr/tests/fixtures/clash_v2.kerchunk.json");
+    let text = include_str!("fixtures/zarr/clash_v2.kerchunk.json");
     let objects: KerchunkObjects<Vec<u8>> =
         KerchunkObjects::new(KerchunkRefs::parse(text).expect("the document parses"));
     assert!(objects.urls().is_empty(), "every chunk is inline");
@@ -2324,7 +2324,7 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
         ),
         (
             "g/q",
-            vec!["phony_dim_0"],
+            vec!["phony_dim_1"],
             Some(note(
                 r#"its dimension "t" has 2 values but this axis has 4"#,
             )),

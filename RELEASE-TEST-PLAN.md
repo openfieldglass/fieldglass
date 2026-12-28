@@ -2634,10 +2634,12 @@ judges is how the editor shows the note.
 **`F: crates/fieldglass-zarr/tests/fixtures/zips/clash_v2.zarr.zip`**
 
 - [ ] **The array is offered, on unnamed axes.** Open the archive. `wide`
-      is in the Variable picker on `phony_dim_3` (3) and `phony_dim_4` (6),
-      and draws a 3 x 6 ramp from 400 to 417. `grid` is on `x` and `y`.
-      Failure looks like `wide` missing, listed under what can't be read,
-      or drawn on `x` and `y`.
+      is in the Variable picker, and the file page's table of variables
+      lists it on `phony_dim_3` and `phony_dim_4`. The file page's
+      Dimensions section gives their lengths: `phony_dim_3` 3 and
+      `phony_dim_4` 6. `wide` draws a 3 x 6 ramp from 400 to 417. `grid` is
+      on `x` and `y`. Failure looks like `wide` missing, listed under what
+      can't be read, or drawn on `x` and `y`.
 - [ ] **The note says why.** Beside `wide`, the note reads `attribute
       "_ARRAY_DIMENSIONS" not read: its dimension "y" has 4 values but this
       axis has 6, so its axes are unnamed.` `grid` has no note. Failure

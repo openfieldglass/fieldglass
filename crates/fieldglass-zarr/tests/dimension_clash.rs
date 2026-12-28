@@ -38,7 +38,7 @@ const STORES: [(&str, &[u8], u8); 4] = [
 
 /// Each array: its axes as listed, the clause of its note if it has one, and
 /// the base of its values.
-const ARRAYS: [(&str, &[&str], Option<&str>, i64); 11] = [
+const ARRAYS: [(&str, &[&str], Option<&str>, i64); 12] = [
     // Sorts before the coordinate `x`, which gives `x` 3 values.
     (
         "a",
@@ -68,7 +68,7 @@ const ARRAYS: [(&str, &[&str], Option<&str>, i64); 11] = [
     ("g/p", &["t"], None, 500),
     (
         "g/q",
-        &["phony_dim_0"],
+        &["phony_dim_1"],
         Some(r#"its dimension "t" has 2 values but this axis has 4"#),
         600,
     ),
@@ -77,26 +77,32 @@ const ARRAYS: [(&str, &[&str], Option<&str>, i64); 11] = [
     ("g/u", &["s"], None, 800),
     (
         "g/v",
-        &["phony_dim_1"],
+        &["phony_dim_2"],
         Some(r#"its dimension "s" has 1 value but this axis has 2"#),
         900,
     ),
+    // No names, and after `g/q`: it keeps the `phony_dim_0` it had when a
+    // clashing array was left out, as the clashing arrays' anonymous axes
+    // are numbered after every other array's.
+    ("g/w", &["phony_dim_0"], None, 1000),
 ];
 
 /// Each group's dimensions, in the order they are listed.
-const DIMENSIONS: [(&str, u64); 12] = [
-    ("phony_dim_1", 5),
+/// The clashing arrays' anonymous axes come last.
+const DIMENSIONS: [(&str, u64); 13] = [
     ("x", 3),
     ("y", 4),
     ("phony_dim_0", 7),
+    ("phony_dim_1", 5),
     ("phony_dim_2", 2),
     ("phony_dim_3", 3),
     ("phony_dim_4", 6),
     ("g/t", 2),
-    ("g/phony_dim_0", 4),
     ("g/x", 9),
     ("g/s", 1),
-    ("g/phony_dim_1", 2),
+    ("g/phony_dim_0", 8),
+    ("g/phony_dim_1", 4),
+    ("g/phony_dim_2", 2),
 ];
 
 fn open(bytes: &[u8]) -> ZarrStore<ZipObjects<Vec<u8>>> {

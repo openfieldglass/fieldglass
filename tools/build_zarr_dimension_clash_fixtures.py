@@ -27,6 +27,9 @@ Group ``g``, which has no coordinate:
     group, so this ``x`` is not the root's.
   * ``g/u`` — 1 value on ``s`` (base 800); ``g/v`` — 2 on ``s`` (base 900),
     for the note's "1 value".
+  * ``g/w`` — 8 values with no names (base 1000). It sorts after ``g/q``,
+    whose axes are anonymous too, and keeps the ``phony_dim_0`` it has
+    without it: a clashing array's axes are numbered last.
 
 Written:
 
@@ -40,9 +43,11 @@ Written:
     per node.
   * ``clash_v3_consolidated.zarr.zip`` — only the root ``zarr.json``, every
     node in its ``consolidated_metadata``, and the chunks.
-  * ``clash_v2.kerchunk.json`` — a kerchunk version 1 reference document of
-    ``clash_v2``: each document inline as text, each chunk inline as
-    ``base64:``.
+  * ``clash_v2.kerchunk.json``, in ``fieldglass-fetchplan``'s
+    ``tests/fixtures/zarr/`` (its test reads it, and a published crate's
+    tests may read only its own files) — a kerchunk version 1 reference
+    document of ``clash_v2``: each document inline as text, each chunk
+    inline as ``base64:``.
 
 No writer the repository pins writes such a store: zarr-python writes
 ``_ARRAY_DIMENSIONS`` only through xarray, which refuses to (and refuses to
@@ -65,9 +70,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 FIXTURES = REPO / "crates" / "fieldglass-zarr" / "tests" / "fixtures"
+FETCHPLAN_FIXTURES = REPO / "crates" / "fieldglass-fetchplan" / "tests" / "fixtures" / "zarr"
 STAMP = (2026, 1, 1, 0, 0, 0)
 
-# (path, shape, dimension names, base of its values)
+# (path, shape, dimension names or None for none, base of its values)
 ARRAYS = [
     ("a", [5], ["x"], 10),
     ("grid", [3, 4], ["x", "y"], 100),
@@ -80,6 +86,7 @@ ARRAYS = [
     ("g/r", [9], ["x"], 700),
     ("g/u", [1], ["s"], 800),
     ("g/v", [2], ["s"], 900),
+    ("g/w", [8], None, 1000),
 ]
 GROUPS = ["g"]
 
@@ -108,8 +115,8 @@ def v2_array(shape: list[int]) -> dict:
     }
 
 
-def v3_array(shape: list[int], names: list[str]) -> dict:
-    return {
+def v3_array(shape: list[int], names: list[str] | None) -> dict:
+    array = {
         "zarr_format": 3,
         "node_type": "array",
         "shape": shape,
@@ -121,6 +128,9 @@ def v3_array(shape: list[int], names: list[str]) -> dict:
         "dimension_names": names,
         "attributes": {},
     }
+    if names is None:
+        del array["dimension_names"]
+    return array
 
 
 V3_GROUP = {"zarr_format": 3, "node_type": "group", "attributes": {}}
@@ -133,7 +143,7 @@ def v2_entries(consolidated: bool) -> list[tuple[str, bytes]]:
         metadata[f"{group}/.zgroup"] = {"zarr_format": 2}
     for path, shape, names, base in ARRAYS:
         metadata[f"{path}/.zarray"] = v2_array(shape)
-        metadata[f"{path}/.zattrs"] = {"_ARRAY_DIMENSIONS": names}
+        metadata[f"{path}/.zattrs"] = {} if names is None else {"_ARRAY_DIMENSIONS": names}
         chunks.append((f"{path}/" + ".".join("0" for _ in shape), values(shape, base)))
     if consolidated:
         documents = [
@@ -190,7 +200,7 @@ def main() -> None:
     write_zip(zips / "clash_v2_consolidated.zarr.zip", v2_entries(consolidated=True))
     write_zip(zips / "clash_v3.zarr.zip", v3_entries(consolidated=False))
     write_zip(zips / "clash_v3_consolidated.zarr.zip", v3_entries(consolidated=True))
-    (FIXTURES / "clash_v2.kerchunk.json").write_bytes(kerchunk(v2_entries(consolidated=False)))
+    (FETCHPLAN_FIXTURES / "clash_v2.kerchunk.json").write_bytes(kerchunk(v2_entries(consolidated=False)))
 
 
 if __name__ == "__main__":
