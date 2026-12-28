@@ -244,12 +244,16 @@ fn ids(findings: &[Finding]) -> Vec<(String, String)> {
 
 /// What a finding is about: its object, and for a path in a v3 root's
 /// `consolidated_metadata`, whose object is the root's `zarr.json`, the path
-/// as its message names it too, `zarr.json: //v` (#2511).
+/// as its message names it too, `zarr.json: //v` (#2511). So too for a key
+/// of a v2 `.zmetadata`, which is the object, `.zmetadata: t/.zarray`
+/// (#2577).
 fn about(finding: &Finding) -> String {
     let object = finding.object().unwrap_or_default();
     let path = [
         "consolidated_metadata entry \"",
         "consolidated_metadata key \"",
+        "the metadata entry \"",
+        ".zmetadata key \"",
     ]
     .iter()
     .find_map(|lead| finding.message().split_once(lead))
@@ -560,7 +564,7 @@ fn both_readers_agree_on_each_arrays_document() {
     ]);
     assert_eq!(refs, store);
     assert_eq!(refs.arrays, root_only(2));
-    assert_eq!(ids(&refs.findings), [below("t/.zarray")]);
+    assert_eq!(ids(&refs.findings), [below(".zmetadata: t/.zarray")]);
     let consolidated = format!(
         r#"{{"consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"t":{V3_ARRAY}}}}},{}"#,
         &V3_ARRAY[1..]
@@ -1281,7 +1285,7 @@ fn both_readers_read_the_consolidated_documents() {
         V2_ROOT,
         ("t/.zarray", V2_ARRAY),
     ]);
-    assert_eq!(found, [format("t/.zarray")]);
+    assert_eq!(found, [format(".zmetadata: t/.zarray")]);
     // The other way round: neither does.
     let found = listed(&[
         (".zmetadata", &zmetadata(V2_ARRAY)),
@@ -1363,8 +1367,8 @@ fn both_readers_read_the_consolidated_documents() {
     assert_eq!(
         rules,
         [
-            ("zarr.key.path", "a//t/.zarray"),
-            ("zarr.metadata.zarr-format", "a//t/.zarray")
+            ("zarr.key.path", ".zmetadata: a//t/.zarray"),
+            ("zarr.metadata.zarr-format", ".zmetadata: a//t/.zarray")
         ]
     );
 }
@@ -1404,7 +1408,10 @@ fn both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored() {
     assert_eq!(ids(&store.findings()), found);
     assert_eq!(
         found,
-        [("zarr.key.path".to_string(), "/t/.zarray".to_string())]
+        [(
+            "zarr.key.path".to_string(),
+            ".zmetadata: /t/.zarray".to_string()
+        )]
     );
 }
 
@@ -1867,7 +1874,7 @@ fn both_readers_ignore_a_node_renamed_below_an_array() {
             [(
                 "zarr.key.path".to_string(),
                 ReaderAction::Ignored,
-                key.to_string()
+                format!(".zmetadata: {key}")
             )]
         );
         let (refs, store) = readings(&documents, &[]);
@@ -2047,7 +2054,7 @@ fn both_readers_tell_the_slash_directory_from_the_root() {
         r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"/.zarray":{longer}}}}}"#
     );
     let documents = [(".zmetadata", zmetadata.as_str())];
-    assert_eq!(listed(&documents), [ignored("/.zarray")]);
+    assert_eq!(listed(&documents), [ignored(".zmetadata: /.zarray")]);
     let refs = inline_refs(&documents);
     assert_eq!(refs.array("").unwrap().grid().shape(), [4]);
     // Under consolidated metadata `/` is listed even when the root, written
@@ -2056,7 +2063,7 @@ fn both_readers_tell_the_slash_directory_from_the_root() {
         r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"/.zattrs":[]}}}}"#
     );
     let documents = [(".zmetadata", zmetadata.as_str()), (".zarray", V2_ARRAY)];
-    assert_eq!(listed(&documents), [ignored("/.zattrs")]);
+    assert_eq!(listed(&documents), [ignored(".zmetadata: /.zattrs")]);
     // Nor is anything under `/` unreached when the `/` beside `.zmetadata`
     // is an array: `/` is ignored for the root's own `.zgroup`, so `/a` is
     // below no array.
@@ -2122,7 +2129,7 @@ fn a_ten_thousand_deep_key_opens_and_both_readers_agree() {
     let cases = [
         (
             vec![(".zmetadata", zmetadata.as_str()), V2_ROOT],
-            format!("{group}/.zgroup"),
+            format!(".zmetadata: {group}/.zgroup"),
         ),
         (
             vec![("zarr.json", v3_root.as_str())],
@@ -2347,4 +2354,72 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
             "{name}"
         );
     }
+}
+
+/// A finding about an entry of a v2 `.zmetadata`, or its key, names the
+/// `.zmetadata` as its object to both readers, with the entry's store key in
+/// its message, whether the store holds only the `.zmetadata` or each
+/// document under its own key too, which neither reads (#2577). With no
+/// `.zmetadata`, each finding names the document's own key.
+#[test]
+fn both_readers_name_the_zmetadata_for_its_entries() {
+    let unstated = V2_ARRAY.replace(r#""zarr_format":2,"#, "");
+    let deep = format!("{}/.zgroup", chain("d", 129));
+    let entries: Vec<(String, String)> = [
+        (".zgroup", "{}"),
+        ("a/.zarray", unstated.as_str()),
+        ("g/.zgroup", r#"{"zarr_format":2}"#),
+        ("g/.zattrs", "5"),
+        ("v/.zgroup", r#"{"zarr_format":3}"#),
+        ("/t/.zarray", V2_ARRAY),
+        ("t/u/.zarray", V2_ARRAY),
+        ("x/.zarray", V2_ARRAY),
+        ("x//.zarray", V2_ARRAY),
+        (deep.as_str(), r#"{"zarr_format":2}"#),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let metadata: Vec<String> = entries
+        .iter()
+        .map(|(k, v)| format!("{}:{v}", serde_json::to_string(k).unwrap()))
+        .collect();
+    let zmetadata = format!(r#"{{"metadata":{{{},"//":{{}}}}}}"#, metadata.join(","));
+    let only = vec![(".zmetadata".to_string(), zmetadata)];
+    let found = agreed_findings(&only);
+    let at = |rule: &str, about: &str| (rule.to_string(), about.to_string());
+    let entry = |rule: &str, key: &str| at(rule, &format!(".zmetadata: {key}"));
+    assert_eq!(
+        ids(&found),
+        [
+            at("zarr.consolidated.format", ".zmetadata"),
+            entry("zarr.key.path", "//"),
+            entry("zarr.metadata.zarr-format", ".zgroup"),
+            entry("zarr.key.path", "/t/.zarray"),
+            entry("zarr.metadata.zarr-format", "a/.zarray"),
+            entry("fieldglass.zarr.depth-limit", &deep),
+            entry("zarr.attributes.object", "g/.zattrs"),
+            entry("zarr.key.path", "t/u/.zarray"),
+            entry("zarr.metadata.zarr-format", "v/.zgroup"),
+            entry("zarr.key.path", "x//.zarray"),
+        ]
+    );
+    assert!(
+        found.iter().all(|f| f.object() == Some(".zmetadata")),
+        "{found:?}"
+    );
+
+    let mut both = only.clone();
+    both.extend(entries.iter().cloned());
+    assert_eq!(agreed_findings(&both), found);
+
+    let walked: Vec<(String, String)> = entries[..4].to_vec();
+    assert_eq!(
+        ids(&agreed_findings(&walked)),
+        [
+            at("zarr.metadata.zarr-format", ".zgroup"),
+            at("zarr.metadata.zarr-format", "a/.zarray"),
+            at("zarr.attributes.object", "g/.zattrs"),
+        ]
+    );
 }

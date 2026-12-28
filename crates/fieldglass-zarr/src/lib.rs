@@ -198,7 +198,7 @@ pub use fieldglass_core::array::{ArrayDescription, ArraySource, Group};
 pub use fieldglass_core::bytes::ByteSource;
 pub use fieldglass_core::bytes::{ByteRange, ObjectSource, RangeOrigin};
 pub use store::{
-    ConsolidatedDocuments, MAX_REGION_ELEMENTS, Passed, ZarrStore, below_leaves,
+    ConsolidatedDocuments, HeldIn, MAX_REGION_ELEMENTS, Passed, ZarrStore, below_leaves,
     consolidated_documents, ignored_prefixes, listed_below_arrays, node_findings,
     node_findings_past, walk_stops_at,
 };
