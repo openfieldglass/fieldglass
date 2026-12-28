@@ -6144,9 +6144,13 @@ impl Session {
     /// edge keeps at least one pixel and at most one a cell, and the raster
     /// is held to [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS).
     /// ICON-D2 warps to 941 × 576 over its own extent (#2083). With no window
-    /// named, cells that enclose no area, a single cell or cells that share a
-    /// latitude or a longitude, are drawn over a square of their longer side
-    /// centered on them, or of 1° for a single cell.
+    /// named, the cells of a lookup grid that have a position and enclose no
+    /// area, a single cell or cells that share a latitude or a longitude, are
+    /// drawn over a square of their longer side centered on them, or of 1°
+    /// for a single cell, clipped at the poles, and [`Warped::bounds`] is
+    /// that window: one cell at 89.9°N is drawn over 89.4°N to 90°N. That holds
+    /// for a list of cells and for a 2-D grid whose coordinates leave
+    /// positions on one parallel or meridian only, or on one cell (#2614).
     ///
     /// A grid nothing places — one whose numbers built no geometry, a slice no
     /// coordinates place, a planar grid with degenerate parameters — is
@@ -7017,9 +7021,10 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // to a different question; `render_window` is the window question, and
         // states once — in `core`, for both hosts — that a periodic grid's
         // window runs the full turn rather than stopping at its last declared
-        // column (#571). A list of cells whose cells enclose no area, a single
-        // cell or cells on one latitude, is given a window that does (#2083).
-        None => crate::render::list_window(geometry, field.ni, field.nj).ok_or_else(|| {
+        // column (#571). A lookup grid whose cells with a position enclose no
+        // area, a single cell or cells on one latitude, is given a window that
+        // does (#2083, #2614).
+        None => crate::render::drawn_window(geometry).ok_or_else(|| {
             Error::unsupported(format!(
                 "a {} grid states no extent to warp onto",
                 geometry.label()
