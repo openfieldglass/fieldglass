@@ -2490,7 +2490,7 @@ Zarr Store…)
 - [ ] **The toast.** It reads "Nothing in this store can be drawn as a
       map." and says `"names" holds text, not numbers` and `"bz", "ok",
       "x1" and "x2" have only one dimension`, every variable's name in
-      quotes. `x2` is listed since #2459 (section 49). Failure looks like
+      quotes. `x2` is listed since #2459 (section 50). Failure looks like
       "array" as the noun, a bare name, or "yet".
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
@@ -2622,7 +2622,27 @@ findings. What no test judges is how the editor shows the values.
 
 ---
 
-## 49. A Zarr array on a dimension of another length is listed (#2459)
+## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614)
+
+`crates/fieldglass/tests/curvilinear_few_cells.rs` holds the windows and
+raster sizes of a 2 × 2 curvilinear grid, whole and with its latitude
+masking one cell, a row, a diagonal, a column or three cells, through
+`render::project` and `Session::warp`, and
+`crates/fieldglass-core/tests/spatial_index.rs` the extent of a grid on two
+meridians. What no test judges is how the editor frames it. **Priority**:
+the cells are placed by a lookup.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_nug_byte_classic.nc`**
+
+- [ ] **Three cells fill a map of their own extent.** Draw `c` in
+      Equirectangular. The map spans about 36 to 37 N and 20 to 21 E, and
+      the three cells with a position fill it, with no empty band. Failure
+      looks like a strip one degree tall running round the whole globe,
+      with the data a small patch in it.
+
+---
+
+## 50. A Zarr array on a dimension of another length is listed (#2459)
 
 `crates/fieldglass-zarr/tests/dimension_clash.rs` checks every array's
 axes, notes and values in the four `clash_` archives (v2 and v3, walked

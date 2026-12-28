@@ -12,30 +12,128 @@ name: AEC oracle
 # job runs the same way locally.
 #
 # Not a pre-commit or pre-push hook: it needs cmake, a C compiler and the
-# network. Path-filtered, because nothing outside these paths can change
-# either side of the comparison.
+# network. Its job runs only when one of the `WATCHED` paths in the `changes`
+# job changed, because nothing outside them can change either side of the
+# comparison. `AEC oracle summary` is the check branch protection requires.
 
 on:
   push:
     branches: [master]
-    paths:
-      - 'crates/fieldglass-aec/**'
-      - 'tools/build_aec_fixtures.py'
-      - 'tools/aec_oracle.py'
-      - '.github/workflows/aec-oracle.yml'
   pull_request:
-    paths:
-      - 'crates/fieldglass-aec/**'
-      - 'tools/build_aec_fixtures.py'
-      - 'tools/aec_oracle.py'
-      - '.github/workflows/aec-oracle.yml'
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits until it times out. Path filters do not apply to `merge_group`, and
+  # a required check that a filter skips stays pending, so there is no filter
+  # here: the `changes` job below decides whether the jobs run (#2431).
+  merge_group:
 
 permissions:
   contents: read
 
 jobs:
+  # Which jobs this run needs (#2431). It diffs this run's commit against
+  # its base: the pull request's base commit, the merge group's base commit,
+  # or the commit before a push. When there is no usable base (a push with no
+  # previous commit, a base not in the history, as after a force push, or any
+  # other event) it runs everything. The jobs run when any changed file
+  # matches one of `WATCHED`, which holds the paths the `on.paths` filter
+  # used to.
+  changes:
+    name: Changed paths for AEC oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.detect.outputs.run }}
+    steps:
+      # Full history, for the base commit; trees only, as the diff reads no
+      # file contents.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Did a watched path change?
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          WATCHED: |
+            crates/fieldglass-aec/**
+            tools/build_aec_fixtures.py
+            tools/aec_oracle.py
+            .github/workflows/aec-oracle.yml
+        run: |
+          set -euo pipefail
+          # The commit this run is measured against.
+          case "${EVENT}" in
+            pull_request) base="${PR_BASE}" ;;
+            merge_group) base="${QUEUE_BASE}" ;;
+            push) base="${PUSH_BEFORE}" ;;
+            *) base="" ;;
+          esac
+          everything() {
+            echo "Running every job: $1"
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          }
+          if [[ -z "${base}" ]]; then
+            everything "a ${EVENT} event has no base commit to compare with"
+          fi
+          if [[ "${base}" =~ ^0+$ ]]; then
+            everything "the push has no previous commit"
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            everything "${base} is not in the fetched history"
+          fi
+          if ! git merge-base --is-ancestor "${base}" HEAD; then
+            everything "${base} is not an ancestor of HEAD, as after a force push"
+          fi
+          # `--no-renames` lists both sides of a rename, so a file moved out
+          # of a watched path still counts. `-z` and `core.quotePath=false`
+          # give each path verbatim: git otherwise quotes a path with a
+          # non-ASCII byte or a quote in it, and the quoted form matches no
+          # pattern. The list goes to a file so a git failure fails the step.
+          changed="$(mktemp)"
+          git -c core.quotePath=false diff --name-only -z --no-renames "${base}" HEAD > "${changed}"
+          patterns=()
+          while IFS= read -r line; do
+            if [[ -n "${line}" ]]; then
+              patterns+=("${line}")
+            fi
+          done <<< "${WATCHED}"
+          if (( ${#patterns[@]} == 0 )); then
+            echo "::error::WATCHED lists no path"
+            exit 1
+          fi
+          while IFS= read -r -d '' file; do
+            if [[ -z "${file}" ]]; then
+              continue
+            fi
+            for pattern in "${patterns[@]}"; do
+              # The right-hand side is unquoted on purpose: it is a pattern,
+              # and bash's `*` also crosses `/`, so `dir/**` covers the tree.
+              # shellcheck disable=SC2053
+              if [[ "${file}" == ${pattern} ]]; then
+                # `%q` escapes the path onto one line that does not start
+                # with it, so no part of a path, even after a newline in
+                # it, can be read as a workflow command.
+                printf 'Changed: %q matches %s: running the jobs\n' "${file}" "${pattern}"
+                echo "run=true" >> "${GITHUB_OUTPUT}"
+                exit 0
+              fi
+            done
+          done < "${changed}"
+          echo "No changed file matches a watched path: the jobs are skipped"
+          echo "run=false" >> "${GITHUB_OUTPUT}"
+
+
   oracle:
     name: libaec regenerated and compared
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -61,3 +159,50 @@ jobs:
 
       - name: Regenerate, diff, and compare with libaec
         run: python3 tools/aec_oracle.py
+
+  # The one check of this workflow that branch protection requires (#2431),
+  # so its name must not change. It always runs, so it reports on every run,
+  # and it passes when every job passed or was skipped because no watched
+  # path changed.
+  summary:
+    name: AEC oracle summary
+    if: always()
+    needs: [changes, oracle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or was skipped with nothing to check
+        env:
+          RUN: ${{ needs.changes.outputs.run }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          # A job passes this when it succeeded, or when it was skipped and
+          # the changes job said nothing it reads changed. The changes job
+          # itself must succeed and give a verdict. Anything else (failed,
+          # cancelled, or skipped when it should have run) fails.
+          case "${RUN}" in
+            true | false) ;;
+            *)
+              echo "::error::the changes job gave no verdict (run='${RUN}')"
+              exit 1
+              ;;
+          esac
+          entries="$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "${RESULTS}")"
+          if ! grep -qx 'changes success' <<< "${entries}"; then
+            echo "::error::the changes job did not succeed"
+            exit 1
+          fi
+          bad=0
+          while read -r job result; do
+            echo "${job}: ${result}"
+            if [[ "${result}" == success ]]; then
+              continue
+            fi
+            if [[ "${result}" == skipped && "${RUN}" == false ]]; then
+              continue
+            fi
+            echo "::error::${job} ended ${result}"
+            bad=1
+          done <<< "${entries}"
+          exit "${bad}"

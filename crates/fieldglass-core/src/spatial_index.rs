@@ -107,6 +107,22 @@ impl PartialEq for SpatialIndex {
 /// couple of cells off the edge is refused.
 const EDGE_SLACK: f64 = 2.0;
 
+/// The side, in degrees of latitude and of longitude, of the square a single
+/// cell with a position is drawn over (#2614), and of the square a line of
+/// cells with no extent across it is widened to when the line is a point.
+///
+/// A grid of one searchable cell has no spacing to measure a cutoff from, so
+/// its cutoff is the half diagonal of this square, about 0.707°: a world map
+/// draws the cell over the disc that covers the square a lat/lon map draws it
+/// over, rather than over the whole globe.
+pub const SINGLE_CELL_SPAN_DEG: f64 = 1.0;
+
+/// Two longitudes, in degrees, closer than this are one meridian. A center's
+/// longitude is read back from its unit vector through `atan2`, which can
+/// land a column's centers an ulp or two apart; counted as two meridians,
+/// they put gaps of 1e-14° beside the grid's real ones (#2614).
+const SAME_MERIDIAN_DEG: f64 = 1e-9;
+
 /// Cells sampled when measuring the grid's own spacing. Deterministic (a
 /// stride, not a random draw) so the same grid always yields the same cutoff.
 const SPACING_SAMPLES: usize = 1024;
@@ -201,7 +217,9 @@ impl SpatialIndex {
             fingerprint: 0,
             bbox: std::sync::Arc::default(),
         };
-        index.max_chord = index.measure_spacing() * EDGE_SLACK;
+        index.max_chord = index
+            .measure_spacing()
+            .map_or_else(single_cell_chord, |spacing| spacing * EDGE_SLACK);
         index.fingerprint = index.measure_fingerprint();
         Some(index)
     }
@@ -221,8 +239,10 @@ impl SpatialIndex {
     /// grid, as [`nearest`](Self::nearest) applies it.
     ///
     /// Twice the grid's own spacing, unless
-    /// [`with_max_distance`](Self::with_max_distance) set it; infinite for a
-    /// grid of one searchable cell. Zero when most centers share their place
+    /// [`with_max_distance`](Self::with_max_distance) set it. For a grid of
+    /// one searchable cell, which has no spacing, the chord of half the
+    /// diagonal of a [`SINGLE_CELL_SPAN_DEG`] square, about 0.707° (it was
+    /// infinite before 0.7.0, #2614). Zero when most centers share their place
     /// with another, so the centers measure no spacing: such an index finds a
     /// cell only at its exact center, and a caller placing a field on it
     /// should refuse it (#420).
@@ -471,17 +491,14 @@ impl SpatialIndex {
     /// meridian more than `POLE_CUTOFFS` cutoffs from either pole.
     ///
     /// `false` when the zone this leaves out round the poles takes in the
-    /// whole meridian, under a cutoff of 22.5° or more. That includes the
-    /// infinite cutoff of a grid of one searchable cell, which is infinite
-    /// because the grid has no spacing to measure, not because it reaches
-    /// everywhere.
+    /// whole meridian, under a cutoff of 22.5° or more.
     fn reaches_meridian(&self, lon: f64) -> bool {
         /// Cutoffs from a pole inside which a point of the meridian does not
         /// count. A grid reaching the pole from one side keeps its arc when
         /// its gap is wider than 2·acot(`POLE_CUTOFFS`), about 28°.
         const POLE_CUTOFFS: f64 = 4.0;
-        // The cutoff as an angle. A chord past the sphere's diameter, the
-        // infinite one included, is taken as half a turn.
+        // The cutoff as an angle. A chord past the sphere's diameter is
+        // taken as half a turn.
         let cutoff = 2.0 * (self.max_chord.min(2.0) / 2.0).asin();
         let pole_zone = POLE_CUTOFFS * cutoff;
         if pole_zone >= std::f64::consts::FRAC_PI_2 {
@@ -504,8 +521,9 @@ impl SpatialIndex {
 
     /// The 95th percentile of the distance from a sampled center to its nearest
     /// other center — the grid's own spacing, robust to a few outliers but not
-    /// so tight that a sparse region is refused.
-    fn measure_spacing(&self) -> f64 {
+    /// so tight that a sparse region is refused. `None` for a grid of one
+    /// searchable cell, which has no other center to measure against.
+    fn measure_spacing(&self) -> Option<f64> {
         let stride = (self.tree.len() / SPACING_SAMPLES).max(1);
         let mut spacings: Vec<f64> = self
             .tree
@@ -520,13 +538,20 @@ impl SpatialIndex {
             })
             .collect();
         if spacings.is_empty() {
-            // One searchable cell: nothing to measure a spacing against, so any
-            // query near it should find it and the cutoff must not refuse.
-            return f64::INFINITY;
+            // One searchable cell: nothing to measure a spacing against.
+            return None;
         }
         spacings.sort_by(|a, b| a.partial_cmp(b).expect("chords are finite"));
-        spacings[(spacings.len() * 95 / 100).min(spacings.len() - 1)]
+        Some(spacings[(spacings.len() * 95 / 100).min(spacings.len() - 1)])
     }
+}
+
+/// The cutoff of a grid of one searchable cell: the chord of half the
+/// diagonal of a [`SINGLE_CELL_SPAN_DEG`] square, so the cell is found over
+/// the square a lat/lon map draws it over and no further (#2614).
+fn single_cell_chord() -> f64 {
+    let reach = (SINGLE_CELL_SPAN_DEG * std::f64::consts::FRAC_1_SQRT_2).to_radians();
+    2.0 * (reach / 2.0).sin()
 }
 
 /// `(lat, lon)` in degrees to a unit vector. A non-finite input yields a
@@ -715,10 +740,10 @@ fn meridians_have_a_real_gap(lons: &mut [f64]) -> bool {
     let mut gaps: Vec<f64> = lons
         .windows(2)
         .map(|w| w[1] - w[0])
-        .filter(|g| *g > 0.0)
+        .filter(|g| *g > SAME_MERIDIAN_DEG)
         .collect();
     let wrap = lons[0] + 360.0 - lons[lons.len() - 1];
-    if wrap > 0.0 {
+    if wrap > SAME_MERIDIAN_DEG {
         gaps.push(wrap);
     }
     if gaps.len() < 2 {
@@ -727,6 +752,9 @@ fn meridians_have_a_real_gap(lons: &mut [f64]) -> bool {
     }
     let widest = gaps.iter().copied().fold(0.0f64, f64::max);
     gaps.sort_by(|a, b| a.total_cmp(b));
-    let median = gaps[gaps.len() / 2];
+    // The lower median, for an even count of gaps. With two, the upper one
+    // is the widest itself, which no gap can be four times, so a grid on two
+    // meridians a degree apart reported every meridian (#2614).
+    let median = gaps[(gaps.len() - 1) / 2];
     widest > GAP_FACTOR * median
 }

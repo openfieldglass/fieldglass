@@ -5,7 +5,7 @@
 //! lat/lon-space search would go wrong: the antimeridian, the poles, and a fold
 //! where index-adjacent cells are far apart on the ground.
 
-use fieldglass_core::projection::{GridGeometry, GridResampling, LonLatBox};
+use fieldglass_core::projection::{GridGeometry, GridIndex, GridResampling, LonLatBox};
 use fieldglass_core::spatial_index::SpatialIndex;
 
 /// Great-circle angle between two `(lat, lon)` pairs, in radians. The metric
@@ -868,8 +868,8 @@ fn a_curvilinear_box_across_the_antimeridian_keeps_its_span() {
     assert!(lon_min < -180.0 || lon_max > 180.0, "{lon_min}..{lon_max}");
 }
 
-/// One cell's box is the cell. Its cutoff is infinite because it has no
-/// spacing to measure, which is not a reach over every meridian.
+/// One cell's box is the cell. Its cutoff is set, not measured, since it has
+/// no spacing to measure, and it is no reach over every meridian.
 #[test]
 fn one_cell_is_boxed_at_its_own_center() {
     let ix = SpatialIndex::new(1, 1, &[10.0], &[20.0]).expect("index builds");
@@ -1006,7 +1006,7 @@ fn an_index_over_some_cells_round_trips_with_its_cells() {
 }
 
 /// `max_chord` reports the cutoff `nearest` applies: twice the spacing for a
-/// lattice, infinite for one cell, the override when one is set, and zero
+/// lattice, half the diagonal of a 1° square for one cell, the override when one is set, and zero
 /// when every center shares its place, which a caller refuses (#420).
 #[test]
 fn max_chord_reports_the_cutoff() {
@@ -1015,10 +1015,109 @@ fn max_chord_reports_the_cutoff() {
     let chord = ix.max_chord();
     assert!(chord.is_finite() && chord > 0.0, "{chord}");
     let one = SpatialIndex::new(1, 1, &[10.0], &[20.0]).expect("index builds");
-    assert_eq!(one.max_chord(), f64::INFINITY);
+    let half_diagonal = (0.5f64 * std::f64::consts::SQRT_2).to_radians();
+    assert!((one.max_chord() - 2.0 * (half_diagonal / 2.0).sin()).abs() < 1e-15);
     let set = ix.with_max_distance(1000.0, 6_371_000.0);
     let want = 2.0 * (1000.0 / 6_371_000.0_f64 / 2.0).sin();
     assert!((set.max_chord() - want).abs() < 1e-15);
     let same = SpatialIndex::new(4, 1, &[50.0; 4], &[10.0; 4]).expect("index builds");
     assert_eq!(same.max_chord(), 0.0);
+}
+
+/// A grid on two meridians keeps the arc between them (#2614). Its centers
+/// leave two gaps, the degree between the meridians and the rest of the
+/// turn, so the median of the gaps was the wider one, no gap could be four
+/// times it, and a 2 × 2 grid at 20°E and 21°E reported every meridian, as
+/// did the three centers a masked latitude left of a slanted one.
+#[test]
+fn a_grid_on_two_meridians_keeps_its_arc() {
+    let lons = [20.0, 21.0, 20.0, 21.0];
+    for lats in [[36.0, 36.0, 37.0, 37.0], [f64::NAN, 37.0, 36.5, 36.0]] {
+        let ix = SpatialIndex::new(2, 2, &lats, &lons).expect("index builds");
+        let LonLatBox {
+            lon_min, lon_max, ..
+        } = ix.lonlat_bbox().expect("a box");
+        assert!(
+            (lon_min - 20.0).abs() < 1e-9 && (lon_max - 21.0).abs() < 1e-9,
+            "{lats:?}: {lon_min}..{lon_max}"
+        );
+    }
+}
+
+/// Two meridians half a turn apart leave two equal gaps, neither of them a
+/// hole in the data, so a grid on them still covers every meridian.
+#[test]
+fn a_grid_on_two_opposite_meridians_covers_every_meridian() {
+    let ix = SpatialIndex::new(2, 2, &[80.0, 80.0, 85.0, 85.0], &[0.0, 180.0, 0.0, 180.0])
+        .expect("index builds");
+    let LonLatBox {
+        lon_min, lon_max, ..
+    } = ix.lonlat_bbox().expect("a box");
+    assert_eq!((lon_min, lon_max), (-180.0, 180.0));
+}
+
+/// One cell is found over the 1° square a lat/lon map draws it over, the
+/// corners included, and not past it (#2614). Its cutoff was infinite, so a
+/// world map drew it over the whole globe.
+#[test]
+fn one_cell_is_found_only_over_its_own_square() {
+    let ix = SpatialIndex::new(
+        2,
+        2,
+        &[f64::NAN, f64::NAN, 36.0, f64::NAN],
+        &[0.0, 0.0, 20.0, 0.0],
+    )
+    .expect("index builds");
+    let cell = Some(GridIndex { i: 0.0, j: 1.0 });
+    for (lat, lon) in [
+        (36.0, 20.0),
+        (36.5, 20.5),
+        (35.5, 19.5),
+        (36.5, 19.5),
+        (35.5, 20.5),
+    ] {
+        assert_eq!(ix.nearest(lat, lon), cell, "({lat}, {lon})");
+    }
+    for (lat, lon) in [(37.0, 20.0), (36.0, 21.0), (-36.0, -160.0)] {
+        assert_eq!(ix.nearest(lat, lon), None, "({lat}, {lon})");
+    }
+}
+
+/// The extent of a 2 × 2 grid with its rows at `lats` on the meridians
+/// `lon` and `lon + apart`.
+fn two_meridian_box(lats: [f64; 2], lon: f64, apart: f64) -> LonLatBox {
+    let lons = [lon, lon + apart, lon, lon + apart];
+    let lats = [lats[0], lats[0], lats[1], lats[1]];
+    SpatialIndex::new(2, 2, &lats, &lons)
+        .expect("index builds")
+        .lonlat_bbox()
+        .expect("a box")
+}
+
+/// Offsets round the turn, most of which `atan2` reads back an ulp or two
+/// off, so one column's centers land on two longitudes a hair apart.
+fn offsets() -> impl Iterator<Item = f64> {
+    (0..973).map(|k| -180.0 + f64::from(k) * 0.37)
+}
+
+/// A grid on two meridians a degree apart keeps its 1° arc at every
+/// offset, and one on opposite meridians covers every meridian at every
+/// offset (#2614). Counting an ulp-wide split of one meridian as a gap made
+/// the opposite pair's answer depend on the offset: the lower median of its
+/// gaps was then one of the hair-wide ones.
+#[test]
+fn a_grid_on_two_meridians_answers_alike_at_every_offset() {
+    for lon in offsets() {
+        let near = two_meridian_box([10.0, 60.0], lon, 1.0);
+        assert!(
+            (near.lon_max - near.lon_min - 1.0).abs() < 1e-9,
+            "1° apart at {lon}: {near:?}"
+        );
+        let opposite = two_meridian_box([10.0, 60.0], lon, 180.0);
+        assert_eq!(
+            (opposite.lon_min, opposite.lon_max),
+            (-180.0, 180.0),
+            "opposite at {lon}"
+        );
+    }
 }

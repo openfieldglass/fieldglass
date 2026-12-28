@@ -1195,7 +1195,7 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// keeping its aspect ([`fit_derived_raster`], #918). A grid that is a list
 /// of cells sizes from [`sizing_shape`] and, on the box targets, from
 /// [`list_raster_dims`] over the box, in place of its `ni × nj`, which is a
-/// cell count by one; its own window is [`list_window`] (#2083).
+/// cell count by one. A lookup grid's own window is [`drawn_window`] (#2083).
 ///
 /// [`ResolvedOptions::size`] is the caller's own raster when they named one
 /// (#465), and it replaces both of those rules for the two box targets: the
@@ -1230,10 +1230,11 @@ fn build_warp_target(
     // five expressions and had to keep agreeing about them: the warp, the
     // overlay projection and the pixel probe must build *byte-identical*
     // geometry or a coastline lands off the map it is drawn over.
-    // A list of cells has no shape of its own to size from, and its window
-    // is widened where its cells enclose no area (#2083).
+    // A list of cells has no shape of its own to size from (#2083), and a
+    // lookup grid's window is widened where its cells enclose no area
+    // (`drawn_window`, #2614).
     let list_of = lists_cells(geometry, ni, nj).then(|| u64::from(ni) * u64::from(nj));
-    let window_of_source = || source_window(geometry, ni, nj);
+    let window_of_source = || source_window(geometry);
     let (ni, nj) = sizing_shape(geometry, ni, nj);
     let bounds_override = resolved.bounds;
     let lon_periodic = geometry.is_periodic_x();
@@ -1389,10 +1390,7 @@ pub(crate) fn sizing_shape(geometry: &GridGeometry, ni: u32, nj: u32) -> (u32, u
     if !lists_cells(geometry, ni, nj) {
         return (ni, nj);
     }
-    list_raster_dims(
-        u64::from(ni) * u64::from(nj),
-        source_window(geometry, ni, nj),
-    )
+    list_raster_dims(u64::from(ni) * u64::from(nj), source_window(geometry))
 }
 
 /// The raster a list of `cells` cells ([`lists_cells`]) is drawn at over
@@ -1421,20 +1419,36 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
     )
 }
 
-/// The window a grid is drawn over when no bounds are named: its
-/// [`render_window`](GridGeometry::render_window), and for a list of cells
-/// ([`lists_cells`]) one that encloses an area even where the cells do not
-/// (#2083). `None` for a grid that states no extent.
-///
-/// Cells that all share a latitude, or a longitude, have no extent on that
-/// axis, and a single cell has none on either, so a window of their extent
-/// encloses no area and a warp over it has nothing to draw on. Such a window
-/// is widened to a square of its longer side centered on the cells, or of 1°
-/// for a single cell, and kept within the poles.
+/// A span of a lookup grid's window, in degrees, under which the cells have
+/// no extent on that axis ([`drawn_window`]).
 #[cfg(feature = "render")]
-pub(crate) fn list_window(geometry: &GridGeometry, ni: u32, nj: u32) -> Option<LonLatBox> {
+const NO_EXTENT_DEG: f64 = 1e-9;
+
+/// The window a grid is drawn over when no bounds are named: its
+/// [`render_window`](GridGeometry::render_window), and for a lookup grid one
+/// that encloses an area even where its cells do not (#2083, #2614). `None`
+/// for a grid that states no extent.
+///
+/// A lookup grid's window is the extent of the cells that have a position.
+/// Cells that all share a latitude, or a longitude, have no extent on that
+/// axis, and a single cell has none on either: a list of cells such as an
+/// ICON scan line, or a 2-D grid whose coordinates leave positions on one
+/// parallel or meridian only, or on one cell. A span under [`NO_EXTENT_DEG`]
+/// counts as none: a center's longitude is read back from a unit vector, so
+/// cells on one meridian can come back an ulp apart. A window of that extent
+/// encloses no area, and a warp over it has nothing to draw on: a box target
+/// would size its raster from `ni × nj`, having no proportions to take, and
+/// draw every pixel from the one line of cells. Such a window is widened to
+/// a square of its longer side centered on the cells, or of
+/// [`SINGLE_CELL_SPAN_DEG`](fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG)
+/// (1°) for a single cell, and then clipped at the
+/// poles, so near a pole it is no longer square. The raster is sized from the widened window, and the window a draw
+/// reports ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds))
+/// is the widened one, so the repair shows in the window a host frames.
+#[cfg(feature = "render")]
+pub(crate) fn drawn_window(geometry: &GridGeometry) -> Option<LonLatBox> {
     let window = geometry.render_window()?;
-    if !lists_cells(geometry, ni, nj) {
+    if !matches!(geometry, GridGeometry::Lookup(_)) {
         return Some(window);
     }
     let LonLatBox {
@@ -1445,11 +1459,18 @@ pub(crate) fn list_window(geometry: &GridGeometry, ni: u32, nj: u32) -> Option<L
     } = window;
     let lat_span = lat_max - lat_min;
     let lon_span = lon_max - lon_min;
-    if !lat_span.is_finite() || !lon_span.is_finite() || (lat_span > 0.0 && lon_span > 0.0) {
+    if !lat_span.is_finite()
+        || !lon_span.is_finite()
+        || (lat_span > NO_EXTENT_DEG && lon_span > NO_EXTENT_DEG)
+    {
         return Some(window);
     }
     let side = lat_span.max(lon_span);
-    let half = if side > 0.0 { side } else { 1.0 } / 2.0;
+    let half = if side > NO_EXTENT_DEG {
+        side
+    } else {
+        fieldglass_core::spatial_index::SINGLE_CELL_SPAN_DEG
+    } / 2.0;
     let lat_center = (lat_min + lat_max) / 2.0;
     let lon_center = (lon_min + lon_max) / 2.0;
     Some(LonLatBox::new(
@@ -1460,11 +1481,11 @@ pub(crate) fn list_window(geometry: &GridGeometry, ni: u32, nj: u32) -> Option<L
     ))
 }
 
-/// [`list_window`], or for a grid that states no extent the frame
+/// [`drawn_window`], or for a grid that states no extent the frame
 /// [`geometry_render_window`] gives it.
 #[cfg(feature = "render")]
-fn source_window(geometry: &GridGeometry, ni: u32, nj: u32) -> LonLatBox {
-    list_window(geometry, ni, nj).unwrap_or_else(|| geometry_render_window(geometry))
+fn source_window(geometry: &GridGeometry) -> LonLatBox {
+    drawn_window(geometry).unwrap_or_else(|| geometry_render_window(geometry))
 }
 
 /// Refuse to paint a grid that is a list of cells ([`lists_cells`]) as it is

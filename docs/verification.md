@@ -170,14 +170,14 @@ kernel rounds up with the first (clippy rejects the hand-written forms).
 Two things keep the arrangement from failing silently, and
 `tools/check_verified_kernels.py` (pre-commit) checks both: every file under
 `crates/` that carries `verus_spec` must be `#[path]`-included by the
-verification crate, and must be listed in the `push` and `pull_request` path
-filters of `.github/workflows/verify.yml`. Without the first, a deleted include
-leaves specs that look like proofs and are never checked; without the second, an
-edit to a kernel never runs Verus and the job stays green. Only a live include
-counts: one that is commented out, or that sits on a `mod` item carrying a
-`cfg` or nested in a block, is reported. The path filters must also cover the
-core files a kernel's build in the verification crate reads (`bits.rs`,
-`error.rs`, and core's `lib.rs` and `Cargo.toml`).
+verification crate, and must be covered by the `WATCHED` list in
+`.github/workflows/verify.yml`, the paths whose change runs the Verus jobs.
+Without the first, a deleted include leaves specs that look like proofs and are
+never checked; without the second, an edit to a kernel never runs Verus and the
+job stays green. Only a live include counts: one that is commented out, or that
+sits on a `mod` item carrying a `cfg` or nested in a block, is reported. The
+list must also cover the core files a kernel's build in the verification crate
+reads (`bits.rs`, `error.rs`, and core's `lib.rs` and `Cargo.toml`).
 
 ### What is proved, and what is trusted
 
@@ -552,11 +552,11 @@ Incremental by design. Most of the codebase is not verified and does not need to
 be. What is not allowed is regression: once a function carries a proof, a change
 that breaks it must fix the proof rather than delete it.
 
-The CI job is **non-blocking** for now (`continue-on-error: true`), because a
-suite this small cannot yet distinguish a real regression from a toolchain
-hiccup. Remove that once the proofs are broad enough that red always means
-something. Until then, treat a red Verus run as you would a failing test that
-someone has not gotten to yet — not as noise.
+The CI job blocks the merge (#2431). It used to be non-blocking, because a
+suite this small could not yet tell a real regression from a toolchain hiccup,
+and #2385 merged with a red run: no decode proof ran again until #2461. Its
+result now reaches the merge queue through `Verify summary`, the workflow's
+required check.
 
 Two things that make a proof worth having, both learned bootstrapping this:
 
