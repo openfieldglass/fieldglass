@@ -133,3 +133,47 @@ fn a_message_open_names_a_zip_archive() {
     let err = Session::open_message_at(archive("v2_nested"), 0).expect_err("not a message");
     assert!(err.to_string().contains("ZIP archive"), "{err}");
 }
+
+/// An array that gives a dimension of its group another length is offered
+/// on anonymous axes of its own lengths, with the note beside it, and draws
+/// its own values (#2459). `clash_v2` is written by
+/// `tools/build_zarr_dimension_clash_fixtures.py`: `wide`, 3 x 6, names
+/// `x` and `y`, where `y` has 4 values.
+#[test]
+fn an_array_on_a_dimension_of_another_length_is_offered_on_its_own_axes() {
+    let session = Session::open(archive("clash_v2")).expect("the store opens");
+    assert!(session.left_out().is_empty(), "{:?}", session.left_out());
+    let variables = session.variables();
+    let wide = variables
+        .iter()
+        .find(|v| v.name == "wide")
+        .expect("offered");
+    let dims: Vec<(&str, u64)> = wide
+        .dims
+        .iter()
+        .map(|d| (d.name.as_str(), d.length))
+        .collect();
+    assert_eq!(dims, [("phony_dim_3", 3), ("phony_dim_4", 6)]);
+    assert_eq!(
+        wide.attributes_not_read.as_deref(),
+        Some(
+            "attribute \"_ARRAY_DIMENSIONS\" not read: its dimension \"y\" has 4 values but \
+             this axis has 6, so its axes are unnamed."
+        )
+    );
+    let grid = variables
+        .iter()
+        .find(|v| v.name == "grid")
+        .expect("offered");
+    assert_eq!(grid.attributes_not_read, None);
+    let zeros = Selection::from_indices(&wide.dims, &[0, 1], &[0, 0]).expect("one index per axis");
+    let field = session
+        .decode_slice(wide.index, 0, 1, &zeros, &DecodeOptions::default())
+        .expect("draws");
+    assert_eq!((field.ni, field.nj), (6, 3));
+    let want: Vec<f32> = (400..418).map(|v| v as f32).collect();
+    assert_eq!(
+        format!("{:?}", field.values),
+        format!("{:?}", fieldglass::Values::F32(want))
+    );
+}

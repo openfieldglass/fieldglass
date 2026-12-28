@@ -1322,11 +1322,14 @@ impl<S: ByteSource> Grib2Reader<S> {
         let ds_payload =
             parse_data_section_body(&ds_bytes, ds_header).map_err(|e| msg.data_refusal(e))?;
         // A constant field's values are one number at every point the bit map
-        // sets, read from §5 alone, so every check its decode makes is above,
-        // but for the scanning-mode refusal below, which this makes too. A
-        // complex field's decode refuses nothing its groups do not state
-        // (#2314), so when they hold, so does every check of its decode.
+        // sets, read from §5 alone, so every check its decode makes is above
+        // or here: a flat template 5.1 field's count of coded values (#2611),
+        // and the scanning-mode refusal below. A complex field's decode
+        // refuses nothing its groups do not state (#2314), so when they hold,
+        // so does every check of its decode.
         if fill == Fill::ForChecks {
+            crate::ds::matrix_count_holds(&msg.drs.template, bitmap, expected_count)
+                .map_err(|e| msg.data_refusal(e))?;
             let checked = crate::ds::is_constant_field(&msg.drs.template)
                 || crate::ds::complex_structure_holds(
                     ds_payload,
@@ -3387,11 +3390,41 @@ fn read_field<S: ByteSource + ?Sized>(
             ),
         ));
     }
-    let drs = parse_data_representation_with_header(section_bytes(cursor, drs_header)?, drs_header)
-        .map_err(|e| rules::in_section(e, DRS_SECTION_NUMBER, drs_offset))?;
+    let grid_points = inherited.gds.as_ref().map(|g| g.num_data_points);
+    let drs = parse_data_representation_with_header(
+        section_bytes(cursor, drs_header)?,
+        drs_header,
+        grid_points,
+    )
+    .map_err(|e| rules::in_section(e, DRS_SECTION_NUMBER, drs_offset))?;
     if let Some(f) = reserved_template(tables, DRS_SECTION_NUMBER, drs_offset, drs.template_number)
     {
         repairs.push(f);
+    }
+    // A template 5.1 section of eccodes' length, without WMO's octet 21, is
+    // read in that layout (#2611, ADR-0025), and said so.
+    if let Some((message, wmo)) = crate::drs::matrix_layout_repair(
+        drs.template_number,
+        section_bytes(cursor, drs_header)?
+            .get(11..)
+            .unwrap_or_default(),
+        crate::drs::MatrixCounts {
+            values: drs.num_data_points,
+            points: grid_points,
+        },
+    ) {
+        repairs.push(
+            Finding::new(
+                &rules::SECTION_LENGTH,
+                ReaderAction::Repaired,
+                FieldglassErrorLocation::section(DRS_SECTION_NUMBER, drs_offset),
+                message,
+            )
+            .with_byte_length(u64::from(drs_header.length))
+            .with_found(format!("{} octets", drs_header.length))
+            .with_expected(format!("{wmo} octets"))
+            .with_used("eccodes' layout"),
+        );
     }
     cursor.skip(drs_header.length as usize)?;
 

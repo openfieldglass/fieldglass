@@ -47,8 +47,9 @@ fn the_arrays_a_read_cannot_decode_are_named_with_its_refusal() {
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    // The same arrays either way: `names` and `x2` are left out, not listed.
-    assert_eq!(listed, ["bz", "ok", "x1"]);
+    // The same arrays either way: `names` is left out, not listed, and
+    // `x2`, which gives `x` a second length, is listed (#2459).
+    assert_eq!(listed, ["bz", "ok", "x1", "x2"]);
 
     let named = store.undecodable();
     for entry in &named {
@@ -89,6 +90,7 @@ fn the_arrays_a_read_cannot_decode_are_named_with_its_refusal() {
                 ("bz", &LeftOutCause::Unsupported),
                 ("ok", &LeftOutCause::Unsupported),
                 ("x1", &LeftOutCause::Unsupported),
+                ("x2", &LeftOutCause::Unsupported),
             ]
         );
         assert!(

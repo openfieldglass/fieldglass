@@ -135,8 +135,9 @@ fn a_cf_zarr_store_and_its_netcdf_twin_read_the_same() {
 /// only reason to have the list at all.
 ///
 /// The Zarr store used is `v2_problems`, whose whole purpose is to hold arrays
-/// this build declines: one of text, one whose dimension is
-/// given two lengths. A container that leaves nothing out reports an empty list,
+/// this build declines: one of text. (Its `x2`, whose dimension is given two
+/// lengths, was left out too, and is listed on an anonymous axis since #2459.)
+/// A container that leaves nothing out reports an empty list,
 /// and both twins do — which is the other half of the claim.
 #[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
@@ -147,7 +148,7 @@ fn both_containers_report_what_they_left_out_in_one_shape() {
         .expect("the store opens even so");
     let left = problems.left_out();
     assert!(
-        left.len() >= 2,
+        !left.is_empty(),
         "v2_problems exists to leave arrays out: {left:?}"
     );
     for entry in &left {
@@ -188,8 +189,9 @@ fn both_containers_report_what_they_left_out_in_one_shape() {
 }
 
 /// Every array `v2_problems` holds is accounted for, with a code (#1129): none
-/// is drawable, two are left out, and the three it reads are lines rather than
-/// maps. Before #1129 `bz`, `ok` and `x1` were in none of the lists.
+/// is drawable, one is left out, and the four it reads are lines rather than
+/// maps. Before #1129 `bz`, `ok` and `x1` were in none of the lists. `x2`,
+/// which gives `x` a second length, was left out until #2459.
 #[test]
 fn every_array_a_store_does_not_offer_says_why_in_a_code() {
     let problems = Session::open_store(load(&format!("{FIXTURES}/stores/v2_problems")))
@@ -198,13 +200,9 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
     let codes = |list: Vec<fieldglass::LeftOutArray>| -> Vec<(String, LeftOutCause)> {
         list.into_iter().map(|l| (l.name, l.cause)).collect()
     };
-    let x2 = LeftOutCause::dimension_clash("x", 5, "x1", 3);
     assert_eq!(
         codes(problems.left_out()),
-        [
-            ("names".to_string(), LeftOutCause::Text),
-            ("x2".to_string(), x2)
-        ]
+        [("names".to_string(), LeftOutCause::Text)]
     );
     let line = LeftOutCause::too_few_dimensions(1);
     assert_eq!(
@@ -212,7 +210,8 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
         [
             ("bz".to_string(), line.clone()),
             ("ok".to_string(), line.clone()),
-            ("x1".to_string(), line),
+            ("x1".to_string(), line.clone()),
+            ("x2".to_string(), line),
         ]
     );
 }
