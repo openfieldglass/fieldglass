@@ -1057,10 +1057,17 @@ fn sample_placed(placed: &gdal_metadata::Placed, bands: u16, action: Action) -> 
             None,
         ),
         Placement::PastInt { wrapped } => (
-            format!(
-                "{start}, which is past a C int; no sample is given it, where GDAL wraps it \
-                 to {wrapped}"
-            ),
+            match u16::try_from(wrapped) {
+                Ok(band) if band < bands => format!(
+                    "{start}, which is past a C int; no sample is given it, where GDAL wraps \
+                     it to {wrapped}"
+                ),
+                _ => format!(
+                    "{start}, which is past a C int; no sample is given it, as GDAL gives \
+                     none, wrapping it to {wrapped}{}",
+                    if wrapped == -1 { ", the dataset" } else { "" }
+                ),
+            },
             None,
         ),
     };

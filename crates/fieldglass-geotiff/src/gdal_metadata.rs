@@ -54,7 +54,10 @@
 //! defect: an escape that names no character (`&bogus;`) is kept as it is
 //! written, where GDAL cuts the text short at it; and a `sample` past the
 //! range of a C `int` (`4294967296`) is past every band and skipped, and
-//! listed, where GDAL wraps it (to band 0).
+//! listed, where GDAL wraps it (to band 0). The band GDAL wraps to is the
+//! low 32 bits of `strtol`'s reading on a 64-bit C `long` (Linux and
+//! macOS); on Windows, whose `long` is 32 bits, `strtol` saturates there
+//! instead.
 //!
 //! No XML crate: this is a reader for the one shape GDAL writes, with no
 //! recursion, in time and memory in proportion to the document's length.
@@ -475,8 +478,9 @@ fn start_tag<'a>(text: &'a str, repairs: &mut Repairs) -> Result<(Event, &'a str
     }
 }
 
-/// C's `atoi`: leading whitespace, a sign, then digits, 0 when there are
-/// none; saturated rather than overflowing, which only matters past any band.
+/// C's `atoi` before its cast to `int`, which is `strtol` on a 64-bit
+/// `long`: leading whitespace, a sign, then digits, 0 when there are none;
+/// saturated at `i64::MAX`, or `i64::MIN` when negative, as `strtol` is.
 fn atoi(text: &str) -> i64 {
     let text = text.trim_start_matches(c_space);
     let (negative, digits) = match text.as_bytes().first() {
@@ -484,13 +488,19 @@ fn atoi(text: &str) -> i64 {
         Some(b'+') => (false, &text[1..]),
         _ => (false, text),
     };
-    let magnitude = digits
+    // Built toward its sign, so `i64::MIN` is reached rather than lost.
+    digits
         .bytes()
         .take_while(u8::is_ascii_digit)
         .fold(0i64, |n, d| {
-            n.saturating_mul(10).saturating_add(i64::from(d - b'0'))
-        });
-    if negative { -magnitude } else { magnitude }
+            let d = i64::from(d - b'0');
+            let n = n.saturating_mul(10);
+            if negative {
+                n.saturating_sub(d)
+            } else {
+                n.saturating_add(d)
+            }
+        })
 }
 
 /// The per-band metadata of a `GDAL_METADATA` document for an image of

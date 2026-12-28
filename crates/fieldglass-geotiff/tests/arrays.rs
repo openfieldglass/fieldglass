@@ -2007,14 +2007,44 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
             "-4294967295",
             ", which is past a C int; no sample is given it, where GDAL wraps it to 1".to_owned(),
         ),
+        // `strtol` saturates at a 64-bit `long`, whose low 32 bits are the
+        // band: `i64::MIN`'s are 0, one above it 1.
+        (
+            "-99999999999999999999",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
+        ),
+        (
+            "-9223372036854775808",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
+        ),
+        (
+            "-9223372036854775807",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 1".to_owned(),
+        ),
+        // GDAL gives these no band either.
+        (
+            "4294967298",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to 2"
+                .to_owned(),
+        ),
         (
             "2147483648",
-            ", which is past a C int; no sample is given it, where GDAL wraps it to -2147483648"
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to -2147483648"
+                .to_owned(),
+        ),
+        (
+            "-2147483649",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to 2147483647"
                 .to_owned(),
         ),
         (
             "99999999999999999999",
-            ", which is past a C int; no sample is given it, where GDAL wraps it to -1".to_owned(),
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to -1, the dataset"
+                .to_owned(),
         ),
     ] {
         let arrays = read(&item(sample, "scale", "3"));
