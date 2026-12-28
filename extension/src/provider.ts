@@ -5989,6 +5989,7 @@ const NO_VARIABLE: VariableInfo = {
   name: "",
   dims: [],
   dtype: "",
+  readsAs: "",
   wholeNumbers: false,
   units: null,
   standardName: null,

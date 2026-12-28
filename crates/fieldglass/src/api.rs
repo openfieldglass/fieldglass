@@ -351,6 +351,17 @@ api_type! {
         /// samples' size and format in words (`12-bit unsigned integer`),
         /// worded for showing; it may be reworded.
         pub dtype: String,
+        /// The element type the variable's values read as, named as
+        /// [`Self::dtype`] is (#2561). The same as `dtype`, unless the
+        /// reader reads a signed integer's stored bits as unsigned: then it
+        /// is the unsigned type of the same width, `ushort` for a `short`
+        /// that states `_Unsigned = "true"` (NetCDF and Zarr), and `ubyte`
+        /// for a NetCDF `byte` whose valid range is one of unsigned bytes,
+        /// such as 0 to 255. Decided by the same rule a slice's values are
+        /// read by, so the two agree: a `short` listed as `ushort` has its
+        /// stored values read from 0 to 65535, before any `scale_factor`
+        /// and `add_offset`.
+        pub reads_as: String,
         /// Whether the variable's values are whole numbers as a reader sees
         /// them (#1950): its element type is an integer and any
         /// `scale_factor` and `add_offset` are whole numbers, so a slice's
