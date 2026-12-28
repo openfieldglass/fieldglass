@@ -2821,8 +2821,8 @@ netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/equirectangular/nearest	e
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/source/nearest	ok w=5 h=3 opaque=15	c4533badc393cf83
 netcdf/netcdf4_nug_byte.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf4_nug_byte.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
-netcdf/netcdf4_nug_byte.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	10501d69bc3d4a8a
-netcdf/netcdf4_nug_byte.nc#c	render/equirectangular/nearest	ok w=720 h=360 opaque=4309	cbe3df4104b9d89b
+netcdf/netcdf4_nug_byte.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	ee023003d8f3bf35
+netcdf/netcdf4_nug_byte.nc#c	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	aeb771d680ff6dae
 netcdf/netcdf4_nug_byte.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf4_nug_byte.nc#c3	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf4_nug_byte.nc#c3	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	5100ae40273eb6e6
@@ -2987,8 +2987,8 @@ netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: nothing to draw
 netcdf/netcdf_default_fill_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf_nug_byte_classic.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_nug_byte_classic.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
-netcdf/netcdf_nug_byte_classic.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	10501d69bc3d4a8a
-netcdf/netcdf_nug_byte_classic.nc#c	render/equirectangular/nearest	ok w=720 h=360 opaque=4309	cbe3df4104b9d89b
+netcdf/netcdf_nug_byte_classic.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	ee023003d8f3bf35
+netcdf/netcdf_nug_byte_classic.nc#c	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	aeb771d680ff6dae
 netcdf/netcdf_nug_byte_classic.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf_nug_byte_classic.nc#c3	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf_nug_byte_classic.nc#c3	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	5100ae40273eb6e6
