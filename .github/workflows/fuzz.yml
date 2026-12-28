@@ -54,6 +54,11 @@ jobs:
             crates/fieldglass-geotiff/**
             crates/fieldglass-fetchplan/**
             crates/fieldglass-bufr/**
+            Cargo.toml
+            crates/*/Cargo.toml
+            crates/*/Cargo.lock
+            tools/check_nested_lockfiles.py
+            tools/test_check_nested_lockfiles.py
             .github/workflows/fuzz.yml
         run: |
           set -euo pipefail
@@ -131,14 +136,15 @@ jobs:
   # The check itself lives in `tools/check_nested_lockfiles.py`, which is also a
   # commit-stage pre-commit hook: one implementation, so the gate a contributor
   # runs and the gate that blocks the merge cannot disagree. It covers every
-  # crate carrying its own lockfile, `crates/fieldglass-verify` included, which
-  # is wider than this workflow's `WATCHED` paths ever bring it here for. This job
-  # is the fuzz jobs' own precondition, not the only place the check runs: the
-  # `pre-commit` job in `ci.yml` has no path filter and runs the checker and its
-  # self-test on every pull request, which is what covers `fieldglass-verify`
-  # and an edit to the checker itself. Adding those paths here instead would
-  # start every fuzz campaign, each its own job, for a change that cannot reach
-  # a fuzz target.
+  # crate carrying its own lockfile, `crates/fieldglass-verify` and
+  # `crates/fieldglass-perf` included. This job's summary is a required check,
+  # so `WATCHED` lists everything that can change its verdict (#2631): the
+  # root manifest, whose `[workspace.dependencies]` the crates inherit, every
+  # crate manifest and nested lockfile, and the checker and its self-test.
+  # tools/test_semver_ci.py fails when one is missing. A change to one of them
+  # also starts every fuzz campaign, since they need this job. The `pre-commit`
+  # job in `ci.yml` has no path filter and runs the checker and its self-test
+  # on every pull request as well.
   #
   # The fuzz jobs depend on this, which does mean a bumped dependency whose
   # fuzz lock was not refreshed blocks fuzzing until someone runs

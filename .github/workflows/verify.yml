@@ -20,7 +20,10 @@ name: Verify
 # declares the bit reader's kernel file and re-exports `BitReader` from it;
 # `error.rs`, for `FieldglassError`; and core's `lib.rs` and `Cargo.toml`,
 # which decide what the `default-features = false` build of core that the
-# verification crate takes compiles.
+# verification crate takes compiles. The root manifest and lockfile and every
+# crate manifest are watched too (#2631): the isolation job reads the whole
+# workspace graph, so `vstd` added to any crate must run it, and
+# tools/test_semver_ci.py fails when one is missing.
 on:
   push:
     branches: [master]
@@ -82,6 +85,9 @@ jobs:
             crates/fieldglass-core/src/lib.rs
             crates/fieldglass-core/Cargo.toml
             scripts/verify.sh
+            Cargo.toml
+            Cargo.lock
+            crates/*/Cargo.toml
             .github/workflows/verify.yml
         run: |
           set -euo pipefail
