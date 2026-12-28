@@ -44,7 +44,11 @@
 //!   which `_FillValue` it presented
 //!   ([`ArraySource::presents_attribute`]), so CF placement can leave a
 //!   coordinate unmasked by it: zarr-python writes a `fill_value` of 0 by
-//!   default, and 0° is a real longitude (#1305).
+//!   default, and 0° is a real longitude (#1305). The fill value is the one
+//!   an absent chunk reads as, a value of the data type: a `float32`'s is
+//!   the nearest `float32` to the number stated (#2620), and one that is no
+//!   value of the type, such as 40000 on an `int16`, is no fill value, so an
+//!   absent chunk reads as missing and the store lists a finding (#2619).
 //! * **Zarr v3 float `_FillValue`s are base64.** xarray writes the bytes of a
 //!   little-endian float, because JSON has no NaN. They are decoded to the
 //!   number, or a `-9999` sentinel would never match a stored `-9999`.
@@ -562,13 +566,52 @@ impl<O: ObjectSource> ZarrStore<O> {
         }
         fieldglass_core::listed(
             &each,
-            |_| {
-                (
-                    &fieldglass_core::array::VALUE_OF_TYPE,
-                    ReaderAction::Ignored,
-                )
+            |(_, _, entry)| {
+                // A bound or a sentinel read as the nearest `float32` is
+                // repaired (#2620).
+                let action = if entry.read_as().is_some() {
+                    ReaderAction::Repaired
+                } else {
+                    ReaderAction::Ignored
+                };
+                (&fieldglass_core::array::VALUE_OF_TYPE, action)
             },
             |(name, type_name, entry)| entry.finding(name, type_name, None),
+        )
+    }
+
+    /// The [`FILL_VALUE`](crate::rules::FILL_VALUE) findings, one for each
+    /// array whose `fill_value` is no value of its data type (#2619), which
+    /// [`ArraySource::findings`] lists last. Built from the listing, so it
+    /// reads nothing.
+    fn fill_findings(&self) -> Vec<fieldglass_core::Finding> {
+        let each: Vec<(&str, &StoredArray, &str)> = self
+            .arrays
+            .iter()
+            .filter_map(|(name, stored)| {
+                Some((name.as_str(), stored, stored.meta.fill_out_of_type()?))
+            })
+            .collect();
+        fieldglass_core::listed(
+            &each,
+            |_| (&crate::rules::FILL_VALUE, ReaderAction::Ignored),
+            |&(name, stored, stated)| {
+                let prefix = &stored.prefix;
+                // Where the walk read the document, as its other findings
+                // name it (#2511, #2577).
+                let key = match (stored.meta.zarr_format(), stored.consolidated) {
+                    (3, true) => DocKey::Entry(name.to_string()),
+                    (3, false) => DocKey::Stored(format!("{prefix}{V3_ROOT}")),
+                    (_, true) => DocKey::Zmetadata(format!("{prefix}.zarray")),
+                    _ => DocKey::Stored(format!("{prefix}.zarray")),
+                };
+                crate::rules::fill_out_of_type(
+                    &key,
+                    crate::rules::array_named(name, true),
+                    zarr_type_name(stored.meta.dtype()),
+                    stated,
+                )
+            },
         )
     }
 
@@ -864,11 +907,22 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// is no value of its data type, as
     /// [`CfUnpacking::out_of_type`](fieldglass_core::array::CfUnpacking::out_of_type)
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
-    /// stored value. Located at the array, by the name the store lists it
+    /// stored value, but for one on a `float32` inside its range, such as a
+    /// `missing_value` of 0.1, which is read as the nearest `float32` and is
+    /// a repair (#2620). Located at the array, by the name the store lists it
     /// under, with `attribute "_FillValue"` and the rest as its object; one
     /// about an array at the root is at no variable. The `_FillValue` a v2
     /// array's `fill_value` is presented as is not one of these: it is not
     /// an attribute the array states. At most
+    /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), the last
+    /// counting the rest.
+    ///
+    /// Then one `zarr.metadata.fill-value` finding for each array whose
+    /// `fill_value` is no value of its data type, such as 40000 on an
+    /// `int16` (#2619), which an absent chunk reads as missing in place of.
+    /// Located at the array as above, with the document that states it as
+    /// its object, as the walk's findings name it, and the value as stated
+    /// as its `found`. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), the last
     /// counting the rest.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
@@ -877,6 +931,7 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
             out.extend(notes.found.findings());
         }
         out.extend(self.out_of_type_findings());
+        out.extend(self.fill_findings());
         out
     }
 
@@ -3337,6 +3392,23 @@ fn attributes_of(object: &Map<String, Value>) -> Vec<Attribute> {
 }
 
 /// The model's element type for a Zarr dtype.
+/// The v3 name of a data type, as a finding names it: `int16`, `float32`.
+fn zarr_type_name(dtype: DType) -> &'static str {
+    match (dtype.kind, dtype.size) {
+        (ScalarKind::Bool, _) => "bool",
+        (ScalarKind::Int, 1) => "int8",
+        (ScalarKind::Int, 2) => "int16",
+        (ScalarKind::Int, 4) => "int32",
+        (ScalarKind::Int, _) => "int64",
+        (ScalarKind::Uint, 1) => "uint8",
+        (ScalarKind::Uint, 2) => "uint16",
+        (ScalarKind::Uint, 4) => "uint32",
+        (ScalarKind::Uint, _) => "uint64",
+        (ScalarKind::Float, 4) => "float32",
+        (ScalarKind::Float, _) => "float64",
+    }
+}
+
 fn element_type(dtype: DType) -> ElementType {
     let bits = u8::try_from(dtype.size * 8).unwrap_or(u8::MAX);
     match dtype.kind {

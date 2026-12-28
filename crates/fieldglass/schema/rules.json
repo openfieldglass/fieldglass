@@ -642,6 +642,22 @@
       "title": "A metadata key is a path from the store's root: normalized, with no leading / in v2, and naming one node, once"
     },
     {
+      "id": "zarr.metadata.fill-value",
+      "references": [
+        {
+          "edition": "Zarr storage specification version 2",
+          "label": "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the array, or null",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
+        },
+        {
+          "edition": "Zarr core specification version 3.0, data types",
+          "label": "Zarr v3 data types, Permitted fill values: an integer type's is a JSON number with no fraction or exponent part within the representable range of the data type",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/data-types/index.html"
+        }
+      ],
+      "title": "An array's fill_value is a value of its data type: for an integer type, a whole number in its range"
+    },
+    {
       "id": "zarr.metadata.node-type",
       "references": [
         {

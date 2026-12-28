@@ -61,6 +61,18 @@ const V3_ATTRIBUTES: Reference = Reference::new(
     V3,
     "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-attributes",
 );
+const V2_FILL_VALUE: Reference = Reference::new(
+    "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the \
+     array, or null",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata",
+);
+const V3_FILL_VALUE: Reference = Reference::new(
+    "Zarr v3 data types, Permitted fill values: an integer type's is a JSON number with no \
+     fraction or exponent part within the representable range of the data type",
+    "Zarr core specification version 3.0, data types",
+    "https://zarr-specs.readthedocs.io/en/latest/v3/data-types/index.html",
+);
 const V3_PATHS: Reference = Reference::new(
     "Zarr v3 core, Concepts, Path: each node has one path, and a non-root path names a node",
     V3,
@@ -168,6 +180,46 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
     &[V3_NODE_TYPE, V3_GROUP],
 );
 
+/// An array's `fill_value` is a value of its data type: for an integer
+/// type, a whole number in its range; for a float type, a number or one of
+/// the strings both editions spell NaN, the infinities and v3's bit
+/// patterns with. Ignored when it is not, such as 40000 on an `int16`
+/// (#2619): a chunk the store never wrote reads as missing, not as that
+/// value, which no stored element holds. zarr-python 3.3.0 refuses to open
+/// such an array.
+pub(crate) static FILL_VALUE: Rule = Rule::new(
+    "zarr.metadata.fill-value",
+    "An array's fill_value is a value of its data type: for an integer type, a whole number \
+     in its range",
+    &[V2_FILL_VALUE, V3_FILL_VALUE],
+);
+
+/// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
+/// root), of type `type_name` (`int16`), whose document `key` states the
+/// `fill_value` `stated`, as a finding's `found` gives it.
+pub(crate) fn fill_out_of_type(
+    key: &DocKey,
+    array: Option<&str>,
+    type_name: &str,
+    stated: &str,
+) -> Finding {
+    let named = array.map_or_else(|| " array".to_string(), |name| format!(" {}", quoted(name)));
+    finding_in(
+        &FILL_VALUE,
+        ReaderAction::Ignored,
+        key.object(),
+        array,
+        format!(
+            "the fill_value {stated} in {doc} of the {type_name}{named} is no value of its \
+             data type, so a chunk the store never wrote reads as missing",
+            doc = key.shown()
+        ),
+    )
+    .with_found(stated.to_string())
+    .with_expected(format!("a value of {type_name}"))
+    .with_used("missing")
+}
+
 /// Every rule this crate's findings can cite, each once: its own, and
 /// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
 /// another reader may cite too.
@@ -180,6 +232,7 @@ pub static RULES: &[&Rule] = &[
     &KEY_PATH,
     &ATTRIBUTES,
     &NODE_TYPE,
+    &FILL_VALUE,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,
 ];

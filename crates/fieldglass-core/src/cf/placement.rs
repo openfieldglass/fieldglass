@@ -983,7 +983,18 @@ fn masked(
     if fill.is_empty() && missing.is_empty() {
         return Ok(values);
     }
-    let states = |v: f64| fill.contains(&v) || missing.contains(&v);
+    // A `float` sentinel that is no `float`, such as 0.1, is the nearest one
+    // where the container's rule reads it so (#2620). Empty, so allocating
+    // nothing, for every other array.
+    let narrowed: Vec<f64> = if source.reads_byte_ranges_as_unsigned() {
+        Vec::new()
+    } else {
+        fill.iter()
+            .chain(missing)
+            .filter_map(|&v| crate::array::narrowed_sentinel(&entry.array.element_type, v))
+            .collect()
+    };
+    let states = |v: f64| fill.contains(&v) || missing.contains(&v) || narrowed.contains(&v);
     // A sentinel stated as the unsigned value of a stored one, such as 65535
     // on an `_Unsigned` short or 255 on a netCDF byte read as unsigned by
     // its range, is that stored value when the container's own rule reads

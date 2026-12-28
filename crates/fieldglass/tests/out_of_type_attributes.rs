@@ -686,3 +686,147 @@ fn a_netcdf4_entry_of_no_value_of_its_type_is_said() {
         ]
     );
 }
+
+/// A netCDF attribute has a type of its own, so a `double` `missing_value`
+/// of 0.1 on a `float` is kept as stated, matching no stored value, and is
+/// reported as not used (#2620). netCDF4-python 1.7.4 warns "missing_value
+/// not used since it cannot be safely cast to variable data type" and masks
+/// nothing, and xarray 2026.7.0 compares it as a `double` and masks nothing,
+/// in a classic and a NetCDF-4 file alike. A Zarr store, whose numbers have
+/// no type, reads such a sentinel as the nearest `float32`
+/// (`zarr_float32_sentinels_and_fill_values_through_a_session`).
+#[test]
+fn a_netcdf_double_sentinel_on_a_float_is_kept_as_stated() {
+    let tenth = f64::from(0.1_f32);
+    let file = classic(&[floats(
+        "fmv",
+        [0.1, 2.0, 3.0, 4.0],
+        vec![("missing_value", Value::Double(vec![0.1]))],
+    )]);
+    let source = arrays(&file);
+    let values = [tenth, 2.0, 3.0, 4.0].map(Some).to_vec();
+    assert_eq!(physical(&source, "fmv"), values);
+    assert_eq!(raw(&source, "fmv"), values);
+    assert_eq!(
+        out_of_type(&source),
+        [row("fmv", "missing_value", "0.1", "float", "")]
+    );
+
+    // Placement reads a coordinate's so too: the stored 0.1 is a latitude.
+    let file = classic_on(
+        &[("y", 2), ("x", 2)],
+        &[Var {
+            dims: vec![0, 1],
+            ..floats(
+                "lat",
+                [0.1, 10.0, 20.0, 30.0],
+                vec![
+                    ("units", Value::Text("degrees_north")),
+                    ("missing_value", Value::Double(vec![0.1])),
+                ],
+            )
+        }],
+    );
+    let placed = fieldglass_core::cf::coordinate_plane(&arrays(&file), "lat").expect("placed");
+    assert_eq!(placed, [tenth, 10.0, 20.0, 30.0]);
+}
+
+/// The Zarr fixes of #2619 and #2620 as a host reads them, through a
+/// `Session`: a `fill_value` that is no value of an `int16` leaves the
+/// absent chunk missing and is a finding, a `float32` `fill_value` of 0.1
+/// presented as the v2 `_FillValue` masks the stored 0.1, and a v3
+/// `missing_value` of 0.1 on a `float32` masks the stored 0.1 and is a
+/// repair.
+#[cfg(feature = "zarr")]
+#[test]
+fn zarr_float32_sentinels_and_fill_values_through_a_session() {
+    use fieldglass::{DecodeOptions, Selection, Values};
+    let zarray = |dtype: &str, fill: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":[2,2],"chunks":[1,2],"dtype":"{dtype}",
+                "compressor":null,"fill_value":{fill},"filters":null,"order":"C"}}"#
+        )
+        .into_bytes()
+    };
+    let zattrs = |more: &str| format!(r#"{{"_ARRAY_DIMENSIONS":["y","x"]{more}}}"#).into_bytes();
+    let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let session = Session::open_store(fieldglass::MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("s/.zarray".to_string(), zarray("<i2", "40000")),
+        ("s/.zattrs".to_string(), zattrs("")),
+        (
+            "s/0.0".to_string(),
+            [1_i16, 2].iter().flat_map(|x| x.to_le_bytes()).collect(),
+        ),
+        ("f/.zarray".to_string(), zarray("<f4", "0.1")),
+        ("f/.zattrs".to_string(), zattrs("")),
+        ("f/0.0".to_string(), f32s(&[0.1, 2.0])),
+        ("m/.zarray".to_string(), zarray("<f4", "null")),
+        ("m/.zattrs".to_string(), zattrs(r#","missing_value":0.1"#)),
+        ("m/0.0".to_string(), f32s(&[0.1, 2.0])),
+        ("m/1.0".to_string(), f32s(&[3.0, 0.1])),
+    ]))
+    .expect("opens");
+    let plane = |name: &str| {
+        let index = session
+            .variables()
+            .iter()
+            .position(|v| v.name == name)
+            .map(|i| u32::try_from(i).expect("few"))
+            .unwrap_or_else(|| panic!("{name} is listed"));
+        let field = session
+            .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
+            .expect("decodes");
+        let values = match field.values {
+            Values::F32(v) => v.into_iter().map(f64::from).collect::<Vec<_>>(),
+            Values::F64(v) => v,
+            other => panic!("{other:?}"),
+        };
+        // An absent cell still has a slot: the mask says which.
+        values
+            .into_iter()
+            .zip(field.mask)
+            .map(|(v, present)| (present == 1).then_some(v))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(plane("s"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(plane("f"), [None, Some(2.0), None, None]);
+    assert_eq!(plane("m"), [None, Some(2.0), Some(3.0), None]);
+    let wire: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().starts_with("zarr.metadata.fill") || f.rule().starts_with("cf."))
+        .map(|f| {
+            (
+                f.rule().to_string(),
+                f.action(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        wire,
+        [
+            (
+                "cf.attribute.value-of-type".to_string(),
+                ReaderAction::Repaired,
+                "attribute \"missing_value\"".to_string(),
+                "0.1".to_string(),
+            ),
+            (
+                "zarr.metadata.fill-value".to_string(),
+                ReaderAction::Ignored,
+                "s/.zarray".to_string(),
+                "40000".to_string(),
+            ),
+        ]
+    );
+    assert_eq!(
+        fieldglass::rules()
+            .iter()
+            .filter(|r| r.id() == "zarr.metadata.fill-value")
+            .count(),
+        1
+    );
+}
