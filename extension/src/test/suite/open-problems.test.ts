@@ -181,22 +181,22 @@ suite("Open problems (#1040)", () => {
       toast.message,
     );
     // Every array is named with why, in plain words from its code (#1129):
-    // the two the reader left out, and the three it read that are lines.
-    // x2 is readable and only gives `x` a second length, so "couldn't read"
-    // would be wrong for it.
+    // the one the reader left out, and the four it read that are lines.
+    // x2 gives `x` a second length, and is listed on an anonymous axis of
+    // its own (#2459), so it is one of the lines.
     assert.strictEqual(
       toast.message,
       "Fieldglass: Nothing in this store can be drawn as a map. A map needs a variable of numbers " +
         'with at least two dimensions, such as latitude and longitude. In this store, "names" holds ' +
-        'text, not numbers; "x2" gives its "x" dimension a different length from "x1"; and ' +
-        '"bz", "ok" and "x1" have only one dimension.',
+        'text, not numbers; and "bz", "ok", "x1" and "x2" have only one dimension.',
     );
     assert.doesNotMatch(toast.message, /couldn't read/);
     assertPlain(toast.message);
     // The reader's reasons are behind Details, word for word.
     assert.ok(dialog.detail?.includes(store), String(dialog.detail));
     assert.match(dialog.detail ?? "", /- names: .*"<U4"/);
-    assert.match(dialog.detail ?? "", /- x2: dimension "x" has length 5/);
+    assert.doesNotMatch(dialog.detail ?? "", /- x2: dimension/);
+    assert.match(dialog.detail ?? "", /\n- x2: has 1 dimension/);
     assert.match(dialog.detail ?? "", /Variables read but not drawable as a map:\n- bz: has 1 dimension/);
     assertNoNewTab(before, "no empty panel should have opened");
   });

@@ -544,9 +544,13 @@ def element(dtype) -> dict:
     return {"kind": kind, "bits": dtype.itemsize * 8}
 
 
-def describe_store(root: Path, edition: int, *, left_out=(), unreadable=(), physical=False) -> dict:
+def describe_store(
+    root: Path, edition: int, *, left_out=(), unreadable=(), unnamed=(), physical=False
+) -> dict:
     """What zarr-python sees in a store: its groups, and each array's layout,
-    attributes and values, plus a region that crosses chunk boundaries."""
+    attributes and values, plus a region that crosses chunk boundaries.
+    ``unnamed`` are the arrays Fieldglass lists on anonymous axes, as their
+    names give a dimension another length (#2459)."""
     group = zarr.open_group(str(root), mode="r", zarr_format=edition, use_consolidated=False)
     groups = {"": {k: attribute_entry(v) for k, v in dict(group.attrs).items()}}
     arrays = {}
@@ -591,6 +595,7 @@ def describe_store(root: Path, edition: int, *, left_out=(), unreadable=(), phys
         "arrays": arrays,
         "left_out": sorted(left_out),
         "unreadable": sorted(unreadable),
+        "unnamed": sorted(unnamed),
     }
 
 
@@ -719,8 +724,9 @@ def write_store_fixtures() -> None:
 
     # What fails, and how far: a codec this crate refuses (bz2), a type it does
     # not read (`<U4`), and two arrays giving dimension `x` different lengths.
-    # The first is listed and fails on read; the other two are left out; `ok`
-    # beside them is unaffected.
+    # The first is listed and fails on read; the second is left out; of the
+    # two on `x`, `x2` is listed on an anonymous axis of its own length
+    # (#2459); `ok` beside them is unaffected.
     root = STORES / "v2_problems"
     group = zarr.open_group(str(root), mode="w", zarr_format=2)
     ok = group.create_array("ok", shape=(4,), chunks=(2,), dtype="<f4", fill_value=0.0)
@@ -737,7 +743,7 @@ def write_store_fixtures() -> None:
         clash[...] = length
     zarr.consolidate_metadata(str(root))
     oracle["v2_problems"] = describe_store(
-        root, 2, left_out={"names", "x2"}, unreadable={"bz"}
+        root, 2, left_out={"names"}, unreadable={"bz"}, unnamed={"x2"}
     )
 
     # xarray's CF encoding, in both editions: a packed int16 with a scale,

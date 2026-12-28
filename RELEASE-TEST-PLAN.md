@@ -2488,9 +2488,10 @@ with `cat`.**
 Zarr Store…)
 
 - [ ] **The toast.** It reads "Nothing in this store can be drawn as a
-      map." and says `"x2" gives its "x" dimension a different length from
-      "x1"`, every variable's name in quotes. Failure looks like "array" as
-      the noun, a bare name, or "yet".
+      map." and says `"names" holds text, not numbers` and `"bz", "ok",
+      "x1" and "x2" have only one dimension`, every variable's name in
+      quotes. `x2` is listed since #2459 (section 50). Failure looks like
+      "array" as the noun, a bare name, or "yet".
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
 (open it as `packed.nc`)
@@ -2638,6 +2639,31 @@ the cells are placed by a lookup.
       the three cells with a position fill it, with no empty band. Failure
       looks like a strip one degree tall running round the whole globe,
       with the data a small patch in it.
+
+---
+
+## 50. A Zarr array on a dimension of another length is listed (#2459)
+
+`crates/fieldglass-zarr/tests/dimension_clash.rs` checks every array's
+axes, notes and values in the four `clash_` archives (v2 and v3, walked
+and consolidated), `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+the same store as a kerchunk reference document, and
+`crates/fieldglass/tests/zarr_zip.rs` what `Session` offers. What no test
+judges is how the editor shows the note.
+
+**`F: crates/fieldglass-zarr/tests/fixtures/zips/clash_v2.zarr.zip`**
+
+- [ ] **The array is offered, on unnamed axes.** Open the archive. `wide`
+      is in the Variable picker, and the file page's table of variables
+      lists it on `phony_dim_3` and `phony_dim_4`. The file page's
+      Dimensions section gives their lengths: `phony_dim_3` 3 and
+      `phony_dim_4` 6. `wide` draws a 3 x 6 ramp from 400 to 417. `grid` is
+      on `x` and `y`. Failure looks like `wide` missing, listed under what
+      can't be read, or drawn on `x` and `y`.
+- [ ] **The note says why.** Beside `wide`, the note reads `attribute
+      "_ARRAY_DIMENSIONS" not read: its dimension "y" has 4 values but this
+      axis has 6, so its axes are unnamed.` `grid` has no note. Failure
+      looks like no note, or the note on `grid`.
 
 ---
 
