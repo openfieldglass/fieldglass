@@ -2006,6 +2006,10 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
             format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
         ),
         (
+            "-1,0",
+            format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
+        ),
+        (
             "4294967296",
             ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
         ),
