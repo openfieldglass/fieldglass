@@ -27,7 +27,8 @@
 //! - `sample` is read as C's `atoi` reads it (so text that isn't a number
 //!   is band 0), and an item past the last band is skipped;
 //! - a scale, offset, units or description item whose `sample` is not
-//!   wholly the band it states (`x`, `1.9`), or that names no band (`99`,
+//!   wholly the band it states (`x`, `1.9`, `1,000`, whose comma `atoi`
+//!   stops at), or that names no band (`99`,
 //!   `-2`), is listed among the file's problems, naming the band it is
 //!   given to, if any; another spelling of the band (` 1`, `+1`, `01`,
 //!   `1.0`) is not;

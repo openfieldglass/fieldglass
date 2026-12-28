@@ -1055,14 +1055,18 @@ pub(crate) fn nodata_misread(
     }
 }
 
-/// Whether `text` states `read`, the integer `strtoll` or `strtoull` takes
-/// from its front. It does when it is that whole number, followed by nothing
-/// but a zero fraction and a zero exponent, or when it is a zero written any
-/// way.
+/// Whether `text` states `read`, the integer C's `atoi`, `strtoll` or
+/// `strtoull` takes from its front. It does when it is that whole number,
+/// followed by nothing but a zero fraction and a zero exponent, or when it is
+/// a zero written any way.
+///
+/// The decimal mark is a point only. These readers stop at a comma, so
+/// `1,0` and `0,000` do not state 1 and 0 here, unlike in `CPLAtofM`, which
+/// reads a comma as a decimal mark.
 pub(crate) fn states_integer(text: &str, read: i128) -> bool {
     let text = text.trim_matches(C_SPACE);
     let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
-    let (whole, fraction) = mantissa.split_once(['.', ',']).unwrap_or((mantissa, ""));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
     let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());

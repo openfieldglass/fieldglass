@@ -1683,6 +1683,9 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
         (64, 1, "10e-1", &u64_, "10"),
         (64, 1, "1.9", &u64_, "1"),
         (64, 1, "1,5", &u64_, "1"),
+        (64, 1, "5,0", &u64_, "5"),
+        (64, 1, "0,000", &u64_, "0"),
+        (64, 2, "-5,0", &i64_, "-5"),
         (64, 1, ".5", &u64_, "0"),
         (64, 2, "1e3", &i64_, "1"),
         (64, 2, "99999999999999999999", &i64_, "9223372036854775807"),
@@ -1726,7 +1729,8 @@ fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
 
 /// A text that states the value GDAL reads from it lists nothing, however it
 /// is written. A float band's rounding to its own precision is not a
-/// difference, and a comma is GDAL's decimal mark.
+/// difference, and a comma is GDAL's decimal mark on any band but a 64-bit
+/// integer one, where `strtoll` and `strtoull` stop at it.
 #[test]
 fn a_no_data_read_as_stated_lists_nothing() {
     for (bits, format, nodata) in [
@@ -1758,8 +1762,6 @@ fn a_no_data_read_as_stated_lists_nothing() {
         (64, 1, "+7"),
         (64, 1, "007"),
         (64, 1, "5.0"),
-        (64, 1, "5,0"),
-        (64, 1, "0,000"),
         (64, 1, "7e+0"),
         (64, 1, "0e5"),
         (64, 1, "-0"),
@@ -1941,6 +1943,10 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
         ("\u{a0}1", 0, (Some(3.0), None)),
         ("1.9", 1, (None, Some(3.0))),
         ("1abc", 1, (None, Some(3.0))),
+        // `atoi` stops at a comma, which is no decimal mark to it.
+        ("1,000", 1, (None, Some(3.0))),
+        ("1,0", 1, (None, Some(3.0))),
+        ("0,000", 0, (Some(3.0), None)),
     ] {
         let arrays = read(&item(sample, "scale", "3"));
         assert_eq!(scales(&arrays), want, "{sample:?}");
