@@ -151,11 +151,13 @@ library_benchmark_group!(name = scenarios, benchmarks = [run]);
 /// 8-way L1 and 8 MiB 16-way last-level, 64-byte lines.
 const CACHE: [&str; 3] = ["--I1=32768,8,64", "--D1=32768,8,64", "--LL=8388608,16,64"];
 
-/// The Callgrind process gets the corpus and `fixed_seed.c` preloaded.
+/// The measured command gets the corpus and `fixed_seed.c` preloaded.
 ///
 /// Gungraun clears the environment of the process it measures, so the preload
-/// is set there by name rather than passed through. Only that process loads
-/// it: the bench binary, cargo and the runner keep the system's `getrandom`.
+/// is set there by name rather than passed through. Gungraun sets it on the
+/// command it spawns, so `setarch`, the Valgrind wrapper and the measured
+/// process load it; cargo, the bench binary and the runner keep the system's
+/// `getrandom`.
 fn config() -> LibraryBenchmarkConfig {
     let fixed_seed = std::env::var_os("FIELDGLASS_PERF_FIXED_SEED").expect(
         "FIELDGLASS_PERF_FIXED_SEED names the built benches/fixed_seed.c; \

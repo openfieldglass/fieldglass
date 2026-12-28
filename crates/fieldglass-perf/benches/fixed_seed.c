@@ -1,11 +1,13 @@
 /*
  * A fixed `getrandom` for the instruction bench, loaded with LD_PRELOAD into
- * the Callgrind process only (#2634). `run.sh` builds it; the bench passes it.
+ * the command Gungraun spawns to measure (#2634). `run.sh` builds it; the
+ * bench passes it.
  *
  * std seeds every `HashMap` from `getrandom` (through a weak libc symbol, so
  * a preloaded definition wins), and the seed changes the heap layout the
  * measured operation starts from. Fixed, every run counts the same. This
- * replaces no randomness anywhere else: nothing outside that process loads it.
+ * replaces no randomness elsewhere: only the command Gungraun spawns to measure
+ * (`setarch`, the Valgrind wrapper, the measured process) loads it.
  * The bench checks the seed it gets and panics when this is not in effect.
  */
 #include <errno.h>
