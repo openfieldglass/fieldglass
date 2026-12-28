@@ -96,18 +96,23 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
    section's counts: in the flat form (bit map indicator 0) it equals §5
    octets 6-9 or §3's number of points (the second is what eccodes writes
    for a field with a bit map); in the matrix form (1) NR and NC are at least
-   1 and the count is between one value and NR × NC values for each point
-   with data; any other indicator fits nothing. A one-octet shift moves the
+   1 and the count is at most NR × NC values for each point; any other
+   indicator fits nothing. A one-octet shift moves the
    count by a factor of 256 or more (496 becomes 126,976 or 1), so a misread
    does not agree. Where only WMO's fits, it is WMO's. Where only eccodes'
    fits, the section is read as eccodes wrote it, with `original_field_type`
    `None`, and gives a `repaired` finding of `grib2.section.length` covering
-   §5 (ADR-0022). Where both fit, the layout the section is exactly as long
-   as decides (the two exact lengths differ by 1 modulo 4, so at most one
-   is), and WMO's otherwise. Where neither fits, the section is refused with
+   §5 (ADR-0022). Where both fit, the layout whose count agrees closely
+   decides: in the matrix form, a close count is also at least one value for
+   each point §5 counts, which a misread count of 1 is not. Then the layout
+   the section is exactly as long as (the two exact lengths differ by 1
+   modulo 4, so at most one is), and WMO's otherwise. The close count only
+   breaks that tie, because WMO's note 3 gives each point with data a
+   matrix bit map without requiring it to set anything. Where neither fits, the section is refused with
    both reasons. A flat field is also held to its count when decoded: one
    whose count is neither the points its bit map sets nor every point is
-   refused under `grib2.data.count`. This is the same kind of reading by
+   refused under `grib2.data.count`, by the decode and by the validator,
+   which skips a constant field's decode but makes this check. This is the same kind of reading by
    form as 4.44's four-octet forecast time (ADR-0017 decision 3).
 3. **The divergence is recorded where it is tested.**
    `crates/fieldglass-grib2/tests/fixtures/NOTICE.md` records what eccodes
@@ -136,11 +141,14 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
   this record: eccodes' layout needs more octets than it has, and WMO's reads
   126,976 coded values for 496 points
   (`the_wheels_section_without_its_second_array_is_refused`). Not every
-  eccodes-written 5.1 message opens.
-- A true matrix that sets fewer secondary bits than it has points with data
-  fits neither layout's matrix check and is refused. WMO's note 3 has one
-  matrix bit map for each point with data, which this reads as at least one
-  value each.
+  eccodes-written 5.1 message opens. The refusal cites
+  `grib2.section.other`, not `grib2.section.length`, because the section is
+  long enough for WMO's layout: what fails there is its count, and the
+  length rule is cited only when the section is short in both layouts.
+- A true matrix in which some points set no secondary bit, with fewer
+  coded values than points, opens and decodes, those points' cells missing
+  (`a_true_matrix_with_points_that_set_no_cell_decodes`, with 495 and 392
+  coded values for 496 points).
 - If eccodes adopts WMO's layout, the eccodes-layout fixture
   `matrix_simple_eccodes_layout.grib2` stays as a case of what older eccodes
   wrote, and the NOTICE entry for the WMO-layout fixtures changes.

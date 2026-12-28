@@ -1322,11 +1322,14 @@ impl<S: ByteSource> Grib2Reader<S> {
         let ds_payload =
             parse_data_section_body(&ds_bytes, ds_header).map_err(|e| msg.data_refusal(e))?;
         // A constant field's values are one number at every point the bit map
-        // sets, read from §5 alone, so every check its decode makes is above,
-        // but for the scanning-mode refusal below, which this makes too. A
-        // complex field's decode refuses nothing its groups do not state
-        // (#2314), so when they hold, so does every check of its decode.
+        // sets, read from §5 alone, so every check its decode makes is above
+        // or here: a flat template 5.1 field's count of coded values (#2611),
+        // and the scanning-mode refusal below. A complex field's decode
+        // refuses nothing its groups do not state (#2314), so when they hold,
+        // so does every check of its decode.
         if fill == Fill::ForChecks {
+            crate::ds::matrix_count_holds(&msg.drs.template, bitmap, expected_count)
+                .map_err(|e| msg.data_refusal(e))?;
             let checked = crate::ds::is_constant_field(&msg.drs.template)
                 || crate::ds::complex_structure_holds(
                     ds_payload,

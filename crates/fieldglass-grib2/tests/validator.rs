@@ -1831,3 +1831,52 @@ fn validate_starting_at_does_not_read_what_is_before_its_start() {
         assert_eq!(none.len(), 1, "{none:#?}");
     }
 }
+
+/// A flat template 5.1 constant field (8 bits per value set to 0) whose §6
+/// bit map sets 425 of 496 points, while §5 octets 6-9 and template 5.1's
+/// octets 23-26 both count 424. The decode refuses it under
+/// `grib2.data.count`; the validator, which skips a constant field's decode,
+/// makes the same check (#2611 review).
+#[test]
+fn a_constant_matrix_field_of_the_wrong_count_is_refused_by_the_validator() {
+    let base = read("tests/fixtures/matrix_simple_regular_latlon.grib2");
+    let s5 = 143;
+    let s6 = s5 + 36;
+    assert_eq!(&base[s6..s6 + 6], &[0, 0, 0, 6, 6, 255]);
+    let mut file = base[..s6].to_vec();
+    file[s5 + 5..s5 + 9].copy_from_slice(&424u32.to_be_bytes());
+    file[s5 + 22..s5 + 26].copy_from_slice(&424u32.to_be_bytes());
+    file[s5 + 19] = 0; // bits per value: a constant field
+    let mut bits = [0u8; 62];
+    for point in 0..425 {
+        bits[point / 8] |= 0x80 >> (point % 8);
+    }
+    file.extend_from_slice(&68u32.to_be_bytes());
+    file.extend_from_slice(&[6, 0]);
+    file.extend_from_slice(&bits);
+    file.extend_from_slice(&base[s6 + 6..]);
+    let total = file.len() as u64;
+    file[8..16].copy_from_slice(&total.to_be_bytes());
+
+    let reader = Grib2Reader::from_bytes(file.clone()).expect("opens");
+    let err = reader
+        .decode_message_values(0)
+        .expect_err("the decode refuses it");
+    assert_eq!(
+        err.rule().map(|r| r.id()),
+        Some("grib2.data.count"),
+        "{err}"
+    );
+
+    let findings = Grib2Reader::validate(file).expect("in memory");
+    let counts: Vec<&Finding> = findings
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.data.count")
+        .collect();
+    assert!(
+        counts.iter().any(|f| f
+            .message()
+            .contains("octets 23-26, its number of coded values, state 424")),
+        "{findings:#?}"
+    );
+}

@@ -99,6 +99,48 @@ pub(crate) fn is_constant_field(template: &DataRepresentationTemplate) -> bool {
     }
 }
 
+/// A flat template 5.1 field's number of coded values counts the values §7
+/// carries: the points the bit map sets, as WMO defines it, or every point,
+/// as eccodes writes it (#2611). A count that is neither was misread or is
+/// damaged, and is not passed over. The decode and the reader's checks of a
+/// constant field, which skip the decode, both call this. Any other template,
+/// and the matrix form, pass.
+pub(crate) fn matrix_count_holds(
+    template: &DataRepresentationTemplate,
+    bitmap: Option<&[bool]>,
+    expected_count: usize,
+) -> Result<(), FieldglassError> {
+    match template {
+        DataRepresentationTemplate::MatrixSimple(t) if t.matrix_bitmaps_present == 0 => {
+            flat_matrix_count_holds(t, bitmap, expected_count)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn flat_matrix_count_holds(
+    t: &crate::drs::MatrixSimplePackingTemplate,
+    bitmap: Option<&[bool]>,
+    expected_count: usize,
+) -> Result<(), FieldglassError> {
+    let present = bitmap.map_or(expected_count, count_present);
+    let coded = t.number_of_coded_values as usize;
+    if coded == present || coded == expected_count {
+        return Ok(());
+    }
+    // WMO's octets 23-26; eccodes' layout, without octet 21, has them at 22-25.
+    let octets = if t.original_field_type.is_some() {
+        "23-26"
+    } else {
+        "22-25"
+    };
+    Err(FieldglassError::Parse(format!(
+        "template 5.1 octets {octets}, its number of coded values, state {coded}, where \
+         Section 7 carries {present} of {expected_count} points"
+    ))
+    .citing(&crate::rules::DATA_COUNT))
+}
+
 /// Decode the §7 packed bytes for a message using the dispatch already
 /// captured in the §5 DRS. Returns one entry per grid point in scan order:
 /// `Some(value)` for present points, `None` for points masked out by the
@@ -138,19 +180,8 @@ pub(crate) fn decode_values(
             }
             // matrixBitmapsPresent = 0: §7 is plain simple packing, one value
             // per grid point (NR/NC are descriptive metadata) — decode it
-            // exactly like template 5.0. Its number of coded values counts
-            // them: the points the bit map sets, as WMO defines it, or every
-            // point, as eccodes writes it (#2611). A count that is neither
-            // was misread or is damaged, and is not passed over.
-            let present = bitmap.map_or(expected_count, count_present);
-            let coded = t.number_of_coded_values as usize;
-            if coded != present && coded != expected_count {
-                return Err(FieldglassError::Parse(format!(
-                    "template 5.1 states {coded} coded values, where Section 7 carries {present} \
-                     of {expected_count} points"
-                ))
-                .citing(&crate::rules::DATA_COUNT));
-            }
+            // exactly like template 5.0.
+            flat_matrix_count_holds(&t, bitmap, expected_count)?;
             let simple = SimplePackingTemplate {
                 reference_value: t.reference_value,
                 binary_scale_factor: t.binary_scale_factor,
@@ -2746,8 +2777,8 @@ mod tests {
         let err = decode_values(&packed, matrix_template(0, 8), None, 5).expect_err("5 points");
         assert_eq!(
             err.to_string(),
-            "parse error: template 5.1 states 4 coded values, where Section 7 carries 5 of 5 \
-             points"
+            "parse error: template 5.1 octets 23-26, its number of coded values, state 4, \
+             where Section 7 carries 5 of 5 points"
         );
         assert_eq!(err.rule().map(|r| r.id()), Some("grib2.data.count"));
         let four_of_five = [true, true, false, true, true];

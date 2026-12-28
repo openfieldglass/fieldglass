@@ -193,6 +193,13 @@ fn the_wheels_section_without_its_second_array_is_refused() {
     let err =
         Grib2Reader::from_bytes(with_section_5(MATRIX_ECCODES, 35, &wheel)).expect_err("refused");
     assert!(err.to_string().contains("fits neither layout"), "{err}");
+    assert!(
+        err.to_string().contains(
+            "126976 coded values, which do not agree with the 496 data points Section 5 \
+             states or the 496 Section 3 states"
+        ),
+        "{err}"
+    );
     let at = err.location().expect("placed");
     assert_eq!((at.section, at.byte_offset), (Some(5), Some(143)));
 }
@@ -211,7 +218,11 @@ fn a_flat_field_of_the_wrong_count_is_refused() {
         Some("grib2.data.count"),
         "{err}"
     );
-    assert!(err.to_string().contains("495 coded values"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("template 5.1 octets 23-26, its number of coded values, state 495"),
+        "{err}"
+    );
 }
 
 /// eccodes writes a flat field with a bit map with §3's number of points as

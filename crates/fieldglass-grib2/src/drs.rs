@@ -1077,10 +1077,14 @@ struct LayoutReading {
     indicator: Option<u8>,
     /// That count agrees with the section's: in the flat form (bit map
     /// indicator 0) it equals §5's or §3's count of points; in the matrix
-    /// form (1) NR and NC are at least 1 and it is at least one value for
-    /// each point with data and at most NR × NC. Any other indicator agrees
-    /// with nothing.
+    /// form (1) NR and NC are at least 1 and it is at most NR × NC values for
+    /// each point. Any other indicator agrees with nothing.
     consistent: bool,
+    /// The count agrees closely: as [`consistent`](Self::consistent), and in
+    /// the matrix form at least one value for each point §5 counts. WMO's
+    /// note 3 allows a point whose secondary bit map sets nothing, so this
+    /// only breaks a tie between two layouts that are both consistent.
+    close: bool,
 }
 
 impl LayoutReading {
@@ -1096,6 +1100,7 @@ impl LayoutReading {
                 coded: None,
                 indicator: None,
                 consistent: false,
+                close: false,
             };
         }
         let p = |i: usize| payload[i + shift];
@@ -1103,15 +1108,16 @@ impl LayoutReading {
         let nr = u64::from(u16::from_be_bytes([p(14), p(15)]));
         let nc = u64::from(u16::from_be_bytes([p(16), p(17)]));
         let points = u64::from(counts.values.max(counts.points.unwrap_or(0)));
-        let consistent = match p(9) {
-            0 => coded == counts.values || Some(coded) == counts.points,
-            1 => {
-                nr >= 1
-                    && nc >= 1
-                    && u64::from(coded) >= u64::from(counts.values)
-                    && u64::from(coded) <= points * nr * nc
+        let (consistent, close) = match p(9) {
+            0 => {
+                let agrees = coded == counts.values || Some(coded) == counts.points;
+                (agrees, agrees)
             }
-            _ => false,
+            1 => {
+                let agrees = nr >= 1 && nc >= 1 && u64::from(coded) <= points * nr * nc;
+                (agrees, agrees && coded >= counts.values)
+            }
+            _ => (false, false),
         };
         Self {
             fixed,
@@ -1119,6 +1125,7 @@ impl LayoutReading {
             coded: Some(coded),
             indicator: Some(p(9)),
             consistent,
+            close,
         }
     }
 
@@ -1137,11 +1144,17 @@ impl LayoutReading {
             (Some(need), _, _) if len < need => {
                 format!("needs {} octets for its NC1 and NC2 values", 11 + need)
             }
-            (Some(_), Some(coded), Some(indicator)) => format!(
-                "states matrix bit map indicator {indicator} and {coded} coded values, which \
-                 do not agree with the {} data points Section 5 states",
-                counts.values
-            ),
+            (Some(_), Some(coded), Some(indicator)) => {
+                let points = match counts.points {
+                    Some(points) => format!(" or the {points} Section 3 states"),
+                    None => String::new(),
+                };
+                format!(
+                    "states matrix bit map indicator {indicator} and {coded} coded values, \
+                     which do not agree with the {} data points Section 5 states{points}",
+                    counts.values
+                )
+            }
             _ => format!("needs at least {} octets", 11 + self.fixed),
         }
     }
@@ -1154,8 +1167,9 @@ impl LayoutReading {
 /// read from its own octets, and the number of coded values it reads agrees
 /// with the section's counts ([`LayoutReading::consistent`]): a one-octet
 /// shift moves that count by a factor of 256 or more. Where both fit, the one
-/// the payload is exactly as long as decides, and WMO's otherwise. Where
-/// neither fits, the section is refused with both reasons.
+/// whose count agrees closely ([`LayoutReading::close`]) decides, then the
+/// one the payload is exactly as long as, and WMO's otherwise. Where neither
+/// fits, the section is refused with both reasons.
 pub(crate) fn template_5_1_layout(
     payload: &[u8],
     counts: MatrixCounts,
@@ -1166,6 +1180,11 @@ pub(crate) fn template_5_1_layout(
     match (wmo.fits(len), eccodes.fits(len)) {
         (true, false) => Ok(MatrixLayout::Wmo),
         (false, true) => Ok(MatrixLayout::Eccodes),
+        (true, true) if eccodes.close != wmo.close => Ok(if eccodes.close {
+            MatrixLayout::Eccodes
+        } else {
+            MatrixLayout::Wmo
+        }),
         (true, true) if eccodes.exact(len) && !wmo.exact(len) => Ok(MatrixLayout::Eccodes),
         (true, true) => Ok(MatrixLayout::Wmo),
         (false, false) => {
@@ -2000,6 +2019,25 @@ mod tests {
         );
         assert_eq!(with(29, 1), MatrixLayout::Wmo, "both fit, WMO's exactly");
         assert_eq!(with(32, 0), MatrixLayout::Wmo, "both fit, neither exactly");
+        // Both read as matrices that fit 496 points: eccodes' as 16777216
+        // values in 65535 × 65535 cells, WMO's as 255 in 65535 × 65281. Only
+        // eccodes' count is at least one value a point, and that decides over
+        // WMO's exact length.
+        let mut payload = [0u8; 25];
+        payload[9..19].copy_from_slice(&[1, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]);
+        let c496 = MatrixCounts {
+            values: 496,
+            points: None,
+        };
+        for layout in [MatrixLayout::Wmo, MatrixLayout::Eccodes] {
+            let r = LayoutReading::of(&payload, layout, c496);
+            assert!(r.fits(25), "{layout:?}");
+            assert_eq!(r.close, layout == MatrixLayout::Eccodes, "{layout:?}");
+        }
+        assert_eq!(
+            template_5_1_layout(&payload, c496).unwrap(),
+            MatrixLayout::Eccodes
+        );
         let err = template_5_1_layout(&[0u8; 20], none).expect_err("too short");
         assert!(
             err.to_string().contains("needs at least 36 octets"),
@@ -2017,13 +2055,18 @@ mod tests {
     /// than 0 or 1 agrees with nothing.
     #[test]
     fn a_layouts_count_is_held_to_the_sections_counts() {
-        let with_count = |bmp: u8, nr: u16, nc: u16, coded: u32, counts: MatrixCounts| {
+        let read = |bmp: u8, nr: u16, nc: u16, coded: u32, counts: MatrixCounts| {
             let mut bytes = build_drs_5_1_laid_out(Some(0), bmp, nr, nc, 0, 0);
             bytes[11 + 11..11 + 15].copy_from_slice(&coded.to_be_bytes());
-            LayoutReading::of(&bytes[11..], MatrixLayout::Wmo, counts).consistent
+            LayoutReading::of(&bytes[11..], MatrixLayout::Wmo, counts)
+        };
+        let with_count = |bmp: u8, nr: u16, nc: u16, coded: u32, counts: MatrixCounts| {
+            read(bmp, nr, nc, coded, counts).consistent
         };
         let reading =
             |bmp: u8, nr: u16, nc: u16, counts: MatrixCounts| with_count(bmp, nr, nc, 496, counts);
+        let close =
+            |bmp: u8, nr: u16, nc: u16, counts: MatrixCounts| read(bmp, nr, nc, 496, counts).close;
         // A matrix of no values for no points agrees only if NR and NC are
         // at least 1.
         let empty = MatrixCounts {
@@ -2044,7 +2087,13 @@ mod tests {
         assert!(reading(1, 1, 2, c(248, None)));
         assert!(reading(1, 1, 2, c(496, None)));
         assert!(!reading(1, 1, 2, c(247, None)));
-        assert!(!reading(1, 1, 2, c(497, None)));
+        // Points whose secondary bit maps set nothing (WMO's note 3): fewer
+        // values than points agrees, but not closely.
+        assert!(reading(1, 1, 2, c(497, None)));
+        assert!(close(1, 1, 2, c(496, None)));
+        assert!(!close(1, 1, 2, c(497, None)));
+        assert!(close(0, 1, 1, c(496, None)));
+        assert!(!close(1, 0, 2, c(1, None)));
         assert!(!reading(1, 0, 2, c(496, None)));
         assert!(!reading(1, 2, 0, c(496, None)));
         assert!(!reading(2, 1, 1, c(496, None)));
