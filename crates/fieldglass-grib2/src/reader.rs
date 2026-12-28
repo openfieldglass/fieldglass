@@ -3387,8 +3387,13 @@ fn read_field<S: ByteSource + ?Sized>(
             ),
         ));
     }
-    let drs = parse_data_representation_with_header(section_bytes(cursor, drs_header)?, drs_header)
-        .map_err(|e| rules::in_section(e, DRS_SECTION_NUMBER, drs_offset))?;
+    let grid_points = inherited.gds.as_ref().map(|g| g.num_data_points);
+    let drs = parse_data_representation_with_header(
+        section_bytes(cursor, drs_header)?,
+        drs_header,
+        grid_points,
+    )
+    .map_err(|e| rules::in_section(e, DRS_SECTION_NUMBER, drs_offset))?;
     if let Some(f) = reserved_template(tables, DRS_SECTION_NUMBER, drs_offset, drs.template_number)
     {
         repairs.push(f);
@@ -3400,6 +3405,10 @@ fn read_field<S: ByteSource + ?Sized>(
         section_bytes(cursor, drs_header)?
             .get(11..)
             .unwrap_or_default(),
+        crate::drs::MatrixCounts {
+            values: drs.num_data_points,
+            points: grid_points,
+        },
     ) {
         repairs.push(
             Finding::new(

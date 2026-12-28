@@ -138,7 +138,19 @@ pub(crate) fn decode_values(
             }
             // matrixBitmapsPresent = 0: §7 is plain simple packing, one value
             // per grid point (NR/NC are descriptive metadata) — decode it
-            // exactly like template 5.0.
+            // exactly like template 5.0. Its number of coded values counts
+            // them: the points the bit map sets, as WMO defines it, or every
+            // point, as eccodes writes it (#2611). A count that is neither
+            // was misread or is damaged, and is not passed over.
+            let present = bitmap.map_or(expected_count, count_present);
+            let coded = t.number_of_coded_values as usize;
+            if coded != present && coded != expected_count {
+                return Err(FieldglassError::Parse(format!(
+                    "template 5.1 states {coded} coded values, where Section 7 carries {present} \
+                     of {expected_count} points"
+                ))
+                .citing(&crate::rules::DATA_COUNT));
+            }
             let simple = SimplePackingTemplate {
                 reference_value: t.reference_value,
                 binary_scale_factor: t.binary_scale_factor,
@@ -2725,6 +2737,33 @@ mod tests {
         );
     }
 
+    /// A flat 5.1 field's number of coded values counts the points §7
+    /// carries, the bit map's or every point (eccodes' count), and any other
+    /// count is refused (#2611): here 4 coded values.
+    #[test]
+    fn matrix_simple_flat_holds_its_count_to_section_7() {
+        let packed = pack_bits(&[0, 5, 10, 20], 8);
+        let err = decode_values(&packed, matrix_template(0, 8), None, 5).expect_err("5 points");
+        assert_eq!(
+            err.to_string(),
+            "parse error: template 5.1 states 4 coded values, where Section 7 carries 5 of 5 \
+             points"
+        );
+        assert_eq!(err.rule().map(|r| r.id()), Some("grib2.data.count"));
+        let four_of_five = [true, true, false, true, true];
+        let decoded = decode_values(&packed, matrix_template(0, 8), Some(&four_of_five), 5)
+            .expect("the bit map sets 4");
+        assert_eq!(decoded[2], None);
+        let all = [true; 4];
+        decode_values(&packed, matrix_template(0, 8), Some(&all[..]), 4).expect("4 of 4");
+        let three_of_four = [true, true, false, true];
+        let packed3 = pack_bits(&[0, 5, 10], 8);
+        decode_values(&packed3, matrix_template(0, 8), Some(&three_of_four), 4)
+            .expect("4 is every point, as eccodes counts");
+        let err = decode_values(&[], matrix_template(0, 0), None, 5).expect_err("constant too");
+        assert_eq!(err.rule().map(|r| r.id()), Some("grib2.data.count"));
+    }
+
     #[test]
     fn matrix_simple_with_secondary_bitmaps_is_rejected() {
         // matrixBitmapsPresent = 1 is the eccodes-unsupported true-matrix variant.
@@ -4840,8 +4879,8 @@ mod tests {
         ];
         for template in constant {
             assert!(is_constant_field(&template), "{template:?}");
-            let values = decode_values(&[], template.clone(), None, 5).expect("decodes");
-            assert_eq!(values.len(), 5, "{template:?}");
+            let values = decode_values(&[], template.clone(), None, 4).expect("decodes");
+            assert_eq!(values.len(), 4, "{template:?}");
             assert!(
                 values.iter().all(|v| v.is_some() && *v == values[0]),
                 "{template:?}"
@@ -4945,8 +4984,9 @@ mod reduced_jpeg2000_tests {
             match bytes[offset + 4] {
                 5 => {
                     let header = parse_section_header(section).expect("§5 header");
-                    let drs = crate::drs::parse_data_representation_with_header(section, header)
-                        .expect("§5 parses");
+                    let drs =
+                        crate::drs::parse_data_representation_with_header(section, header, None)
+                            .expect("§5 parses");
                     template = drs.jpeg2000().cloned();
                 }
                 7 => {

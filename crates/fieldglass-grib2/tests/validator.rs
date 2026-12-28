@@ -1292,8 +1292,9 @@ fn a_grid_past_the_point_cap_is_refused_and_not_repaired() {
 /// a template 5.1 matrix of 1 x 2 values at each of 496 points, with §5
 /// octets 27-30, NR and NC as WMO's table places them (#2611), set to 65535,
 /// and a §6 bit map setting no point. Built here,
-/// not by the fixture script, because eccodes crashes on this template's
-/// matrix bit maps and so has no `grib_dump` to record. Its sections hold
+/// not by the fixture script, because eccodes has no `grib_dump` of it to
+/// record: it crashes on a true matrix in its own layout and misreads this
+/// one, in WMO's, as flat (#2611). Its sections hold
 /// all they state, so the refusal is the reader's limit, covering §5, whose
 /// NR and NC size the matrix.
 #[test]
@@ -1308,6 +1309,7 @@ fn a_matrix_past_the_cell_cap_is_refused_at_section_5() {
     }
     let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
     let mut file = base[..s6.start].to_vec();
+    file[s5.start + 5..s5.start + 9].copy_from_slice(&0u32.to_be_bytes()); // no point has values
     file[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
     file[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     file.extend_from_slice(&(6u32 + 62).to_be_bytes());

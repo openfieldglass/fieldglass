@@ -4209,8 +4209,10 @@ findings. What no test judges is how the editor shows the values.
   `crates/fieldglass-grib2/tests` checks the WMO-layout fixture's octets and
   fields and that the eccodes-layout one decodes to the same values with one
   `repaired` finding; `decode_matrix_reshape.rs` checks the true-matrix form
-  against the GRIB1 decoder; the `drs.rs` unit tests check every field's
-  octet and that no section length fits both layouts.
+  against the GRIB1 decoder, and that a padded WMO section is not taken for
+  eccodes' layout and the wheel's section short of its coefficients is
+  refused; the `drs.rs` unit tests check every field's octet and how a
+  layout is chosen from the section's counts.
 
 ## Recording the outcome
 

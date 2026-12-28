@@ -622,8 +622,20 @@ octet early and a §5 one octet short (35 octets here). The builder keeps that
 output as `matrix_simple_eccodes_layout.grib2`, the known divergence, and
 inserts octet 21 (0, floating point) to make `matrix_simple_regular_latlon.grib2`.
 The two differ only in that octet and the §5 and §0 lengths, and share §7, so
-the one value oracle serves both. Fieldglass reads the eccodes-layout file by
-its length, which no WMO section can have, with a `repaired` finding.
+the one value oracle serves both. Fieldglass reads the eccodes-layout file in
+eccodes' layout, with a `repaired` finding, because only there does its count
+of coded values (496) agree with its 496 points; read as WMO's it would be
+126,976.
+
+The wheel's 5.1 encoder is faulty in other ways too, so not every
+eccodes-written 5.1 opens. Asked for `NC1 = 2`, `NC2 = 1` coefficients it
+writes a 43-octet §5 with only the first array, where its own layout needs
+47 (and 47 octets for `NC1 = 1`, `NC2 = 3`, where it needs 51); neither
+layout fits such a section, and Fieldglass refuses it, as it did before
+#2611. On a flat field with a bit map it writes `numberOfCodedValues` as
+§3's 496 points where §5 counts 396 values; Fieldglass accepts either count
+in the flat form. The 43-octet section is the one in
+`the_wheels_section_without_its_second_array_is_refused` (`decode_matrix.rs`).
 
 eccodes 2.34.1 reads the WMO-layout file one octet off: `grib_dump -O` reports
 `matrixBitmapsPresent = 0` (octet 21, the type), `numberOfCodedValues = 1`,

@@ -1,7 +1,10 @@
 //! GRIB2 matrix-of-values reshape (template 5.1, `matrixBitmapsPresent = 1`):
 //! end-to-end decode of a true per-point `NR × NC` matrix.
 //!
-//! Stock eccodes crashes on this variant, so there is no eccodes oracle. The
+//! eccodes has no oracle for this variant: it crashes on a true matrix in its
+//! own layout (`matrixBitmapsPresent = 1` at octet 21), and it misreads this
+//! fixture, laid out as WMO defines it, as a flat field, taking octet 21 (the
+//! type of original field values, 0) for the bit map indicator (#2611). The
 //! fixture is hand-assembled by `tools/build_grib2_matrix_reshape_fixture.py`
 //! (an eccodes `matrixBitmapsPresent = 0` skeleton with §5 and §7 written whole
 //! in WMO's layout, independently of the Rust decoder) to encode the SAME logical field as the GRIB1
@@ -67,8 +70,8 @@ fn matrix_reshape_matches_hand_computed_oracle() {
 }
 
 /// #802, the GRIB2 twin of GRIB1's hostile matrix: an inline §6 bitmap that
-/// marks every point absent, an empty §7, `numberOfCodedValues = 0` and
-/// NR = NC = 0xFFFF. Every length check on the payload passes, so only the cell
+/// marks every point absent, an empty §7, `numberOfCodedValues = 0`, a §5
+/// count of 0 points with values, and NR = NC = 0xFFFF. Every length check on the payload passes, so only the cell
 /// cap stands between this and a multi-terabyte allocation. The sections hold
 /// all they state, so it is the reader's limit, as it is for GRIB1 (#2572),
 /// and the validator reports it as that rule's finding at §5, in the same
@@ -87,6 +90,7 @@ fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
     let points = 16 * 31;
 
     let mut hostile = FIXTURE[..s6.start].to_vec();
+    hostile[s5.start + 5..s5.start + 9].copy_from_slice(&0u32.to_be_bytes()); // no point has values
     hostile[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
     hostile[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     let bitmap_len = 6 + points / 8;

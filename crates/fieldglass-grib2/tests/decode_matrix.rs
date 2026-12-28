@@ -102,14 +102,15 @@ fn eccodes_layout_reads_as_eccodes_wrote_it_and_says_so() {
     assert_eq!(f.expected(), Some("36 octets"));
     assert_eq!(f.used(), Some("eccodes' layout"));
     assert!(
-        f.message().contains("is 36 octets; this one is 35"),
+        f.message().contains("this section of 35 octets"),
         "{}",
         f.message()
     );
 }
 
-/// The eccodes-layout file is refused by a WMO-only reading: WMO's 5.1 needs
-/// 36 octets where it has 35. Reading it by its length is what opens it.
+/// The eccodes-layout file is one octet short of WMO's layout: a 35-octet §5
+/// for NC1 = NC2 = 0, where WMO's needs 36, with the bit map indicator at
+/// octet 21 and the count at 22-25.
 #[test]
 fn eccodes_layout_is_one_octet_short_of_wmo() {
     let s5 = 143;
@@ -139,4 +140,109 @@ fn matrix_simple_flat_decodes_matching_eccodes() {
             "value {i}: got {got}, expected {want}",
         );
     }
+}
+
+/// `bytes` with its §5 (at 143, `old` octets long) replaced by `s5`, and the
+/// §0 length fixed.
+fn with_section_5(bytes: &[u8], old: usize, s5: &[u8]) -> Vec<u8> {
+    let mut out = bytes[..143].to_vec();
+    out.extend_from_slice(s5);
+    out.extend_from_slice(&bytes[143 + old..]);
+    let total = out.len() as u64;
+    out[8..16].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+/// A WMO §5 padded by three octets, whose first coordinate definition
+/// (octet 31) is 1, is exactly as long as eccodes' layout of the same
+/// octets says. Read that way its count is 1 coded value for 496 points, so
+/// it is read as WMO's: no repair, the same values, with type 0 and type 1
+/// (#2611 review).
+#[test]
+fn a_padded_wmo_section_is_not_taken_for_eccodes_layout() {
+    let wmo = Grib2Reader::from_bytes(MATRIX_FLAT.to_vec()).expect("parse");
+    for type_octet in [0u8, 1] {
+        let mut s5 = MATRIX_FLAT[143..143 + 36].to_vec();
+        s5[20] = type_octet;
+        s5[30] = 1; // octet 31
+        s5.extend_from_slice(&[0, 0, 0]);
+        s5[0..4].copy_from_slice(&39u32.to_be_bytes());
+        let bytes = with_section_5(MATRIX_FLAT, 36, &s5);
+        let reader = Grib2Reader::from_bytes(bytes).expect("parse");
+        let t = reader.messages()[0].drs().matrix_simple().expect("5.1");
+        assert_eq!(t.original_field_type, Some(type_octet));
+        assert_eq!((t.number_of_coded_values, t.nr, t.nc), (496, 2, 3));
+        assert!(reader.findings().is_empty(), "{:#?}", reader.findings());
+        assert_eq!(
+            reader.decode_message_values(0).expect("decodes"),
+            wmo.decode_message_values(0).expect("decodes")
+        );
+    }
+}
+
+/// The eccodes 2.48 wheel asked for NC1 = 2 and NC2 = 1 writes a 43-octet
+/// §5 holding only the first array (its §5 as written, coefficients 1.5).
+/// Neither layout fits it, so the message is refused as it was before
+/// #2611, rather than opened with NR, NC and a count read one octet off.
+#[test]
+fn the_wheels_section_without_its_second_array_is_refused() {
+    let wheel: [u8; 43] = [
+        0, 0, 0, 0x2b, 5, 0, 0, 1, 0xf0, 0, 1, 0, 0, 0, 0, 0x80, 0x15, 0, 0, 0x18, 0, 0, 0, 1,
+        0xf0, 0, 2, 0, 3, 0, 2, 0, 1, 0, 0, 0x3f, 0xc0, 0, 0, 0x3f, 0xc0, 0, 0,
+    ];
+    let err =
+        Grib2Reader::from_bytes(with_section_5(MATRIX_ECCODES, 35, &wheel)).expect_err("refused");
+    assert!(err.to_string().contains("fits neither layout"), "{err}");
+    let at = err.location().expect("placed");
+    assert_eq!((at.section, at.byte_offset), (Some(5), Some(143)));
+}
+
+/// A flat field whose number of coded values is neither the points its bit
+/// map sets nor every point is refused when decoded: here 495.
+#[test]
+fn a_flat_field_of_the_wrong_count_is_refused() {
+    let mut bytes = MATRIX_FLAT.to_vec();
+    bytes[143 + 5..143 + 9].copy_from_slice(&495u32.to_be_bytes());
+    bytes[143 + 22..143 + 26].copy_from_slice(&495u32.to_be_bytes());
+    let reader = Grib2Reader::from_bytes(bytes).expect("opens: §5 agrees with itself");
+    let err = reader.decode_message_values(0).expect_err("refused");
+    assert_eq!(
+        err.rule().map(|r| r.id()),
+        Some("grib2.data.count"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("495 coded values"), "{err}");
+}
+
+/// eccodes writes a flat field with a bit map with §3's number of points as
+/// its count of coded values, not §5's count of values (#2611): here the
+/// eccodes-layout fixture with §5 counting 495 values and a §6 setting all
+/// but the last point, its count left at 496. It opens in eccodes' layout,
+/// as only §3's count makes it agree, and decodes with the last point
+/// masked.
+#[test]
+fn eccodes_counts_a_bit_mapped_field_at_its_points() {
+    let s6 = 143 + 35;
+    assert_eq!(&MATRIX_ECCODES[s6..s6 + 6], &[0, 0, 0, 6, 6, 255]);
+    let mut bytes = MATRIX_ECCODES[..s6].to_vec();
+    bytes[143 + 5..143 + 9].copy_from_slice(&495u32.to_be_bytes());
+    bytes.extend_from_slice(&68u32.to_be_bytes());
+    bytes.extend_from_slice(&[6, 0]);
+    bytes.extend_from_slice(&[0xFF; 61]);
+    bytes.push(0xFE); // the last of 496 points has no value
+    bytes.extend_from_slice(&MATRIX_ECCODES[s6 + 6..]);
+    let total = bytes.len() as u64;
+    bytes[8..16].copy_from_slice(&total.to_be_bytes());
+    let reader = Grib2Reader::from_bytes(bytes).expect("opens");
+    let t = reader.messages()[0].drs().matrix_simple().expect("5.1");
+    assert_eq!(
+        (t.original_field_type, t.number_of_coded_values),
+        (None, 496)
+    );
+    let values = reader.decode_message_values(0).expect("decodes");
+    assert_eq!(values.len(), 496);
+    assert_eq!(values[495], None);
+    let all = Grib2Reader::from_bytes(MATRIX_ECCODES.to_vec()).expect("parse");
+    let want = all.decode_message_values(0).expect("decodes");
+    assert_eq!(values[..495], want[..495]);
 }

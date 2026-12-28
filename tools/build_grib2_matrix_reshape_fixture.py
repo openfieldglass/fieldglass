@@ -2,7 +2,8 @@
 """Build a GRIB2 matrix-of-values (DRT 5.1, matrixBitmapsPresent=1) fixture.
 
 Stock eccodes cannot represent the true per-point matrix — it divides by zero
-and *crashes* on `matrixBitmapsPresent=1` — so this cannot go through the
+and *crashes* on `matrixBitmapsPresent=1` in its own layout, and reads this
+file, in WMO's layout, as a flat field — so this cannot go through the
 eccodes encoder. Instead it takes a valid `matrixBitmapsPresent=0` skeleton from
 the eccodes wheel (valid §0–§4), byte-edits §3, and writes §5 and §7 whole to
 hand-assemble the true-matrix form, independently of the Rust decoder. §5 is

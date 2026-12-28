@@ -133,6 +133,7 @@ fn a_grib2_matrix_past_the_cell_cap_names_the_validators_finding() {
     }
     let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
     let mut bytes = base[..s6.start].to_vec();
+    bytes[s5.start + 5..s5.start + 9].copy_from_slice(&0u32.to_be_bytes()); // no point has values
     bytes[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
     bytes[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     bytes.extend_from_slice(&(6u32 + 62).to_be_bytes());

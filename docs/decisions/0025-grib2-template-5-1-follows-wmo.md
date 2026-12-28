@@ -62,6 +62,14 @@ The evidence, all read on 2026-12-28:
   between the simple-packing block and `matrix_bitmap_present`.
 - **eccodes** 2.34.1 (the pin), 2.45.0 and the `develop` branch all omit the
   octet. The 2.48 PyPI wheel writes a 35-octet §5 for `NC1 = NC2 = 0`.
+- **eccodes' 5.1 encoder has other faults.** Asked for coefficients, the
+  2.48 wheel writes a section short of them: for `NC1 = 2`, `NC2 = 1` a
+  43-octet §5 holding only the two first-dimension values, where its own
+  layout needs 47 (and for `NC1 = 1`, `NC2 = 3`, 47 octets where it needs
+  51). On a flat field with a bit map it writes `numberOfCodedValues` as
+  §3's number of points (496) where WMO's octets 23-26 are "number of data
+  values encoded in Section 7" (396, §5's count). Its decoder divides by zero
+  on a true matrix (`matrixBitmapsPresent = 1`) in its own layout.
 
 No 5.1 message from a producer other than eccodes was found. Searched: the
 eccodes tests (`grib_secondary_bitmap.sh`, `grib_change_packing.sh` and
@@ -80,17 +88,27 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
    (conventions, "Correctness comes first"). NCEP's documentation, g2c and
    ECMWF's own template page agree with WMO. `MatrixSimplePackingTemplate`
    gains `original_field_type`.
-2. **A section of the length eccodes writes is read in eccodes' layout, and
-   the reader says so.** WMO's layout fixes the section at 36 + 4 (NC1 + NC2)
-   octets, NC1 and NC2 read at octets 32 and 34; eccodes' at
-   35 + 4 (NC1 + NC2), read at 31 and 33. The two differ by 1 modulo 4, so no
-   section fits both. A section that fits WMO's is WMO's. One that fits only
-   eccodes' is read as eccodes wrote it, with `original_field_type` `None`,
-   and gives a `repaired` finding of `grib2.section.length` covering §5
-   (ADR-0022). Any other length is read as WMO's, whose length checks refuse
-   it if it is short. This is the same kind of reading by length as 4.44's
-   four-octet forecast time (ADR-0017 decision 3), and it keeps every 5.1
-   message known to exist readable, since eccodes wrote all of them.
+2. **A section that agrees with itself only in eccodes' layout is read in
+   that layout, and the reader says so.** Each layout is read in turn, and
+   fits when the section holds its fixed octets and its NC1 + NC2 values (NC1
+   and NC2 read from that layout's octets, 32 and 34 in WMO's, 31 and 33 in
+   eccodes') and the number of coded values it reads there agrees with the
+   section's counts: in the flat form (bit map indicator 0) it equals §5
+   octets 6-9 or §3's number of points (the second is what eccodes writes
+   for a field with a bit map); in the matrix form (1) NR and NC are at least
+   1 and the count is between one value and NR × NC values for each point
+   with data; any other indicator fits nothing. A one-octet shift moves the
+   count by a factor of 256 or more (496 becomes 126,976 or 1), so a misread
+   does not agree. Where only WMO's fits, it is WMO's. Where only eccodes'
+   fits, the section is read as eccodes wrote it, with `original_field_type`
+   `None`, and gives a `repaired` finding of `grib2.section.length` covering
+   §5 (ADR-0022). Where both fit, the layout the section is exactly as long
+   as decides (the two exact lengths differ by 1 modulo 4, so at most one
+   is), and WMO's otherwise. Where neither fits, the section is refused with
+   both reasons. A flat field is also held to its count when decoded: one
+   whose count is neither the points its bit map sets nor every point is
+   refused under `grib2.data.count`. This is the same kind of reading by
+   form as 4.44's four-octet forecast time (ADR-0017 decision 3).
 3. **The divergence is recorded where it is tested.**
    `crates/fieldglass-grib2/tests/fixtures/NOTICE.md` records what eccodes
    2.34.1 reads from the WMO-layout fixtures, and `eccodes_reference.rs`
@@ -106,10 +124,23 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
   them. On `matrix_reshape_16x31.grib2` (true-matrix form) it reads octet 21,
   the type, as the matrix bit map indicator, takes the field as flat, and
   decodes the secondary bit maps and values as 496 numbers.
-- A WMO-layout section damaged by losing exactly its last octet can fit
-  eccodes' length (when its coordinate definitions sum to its NC1 + NC2, as
-  they do when all four are 0). It is then read in eccodes' layout, with the
-  repair finding saying so, rather than refused.
+- Length alone does not tell the layouts apart. A WMO section padded by
+  3 + 4k octets whose coordinate definitions sum to NC1 + NC2 + 1 + k is
+  exactly as long as eccodes' layout of its octets says; read that way its
+  count is 1 for 496 points, so it is read as WMO's, with no finding
+  (`a_padded_wmo_section_is_not_taken_for_eccodes_layout`).
+- A section can still be read in the wrong layout where the wrong layout's
+  count happens to agree. The matrix form's check is a range, so it is the
+  weaker one. No such case is known.
+- The wheel's section short of its coefficients is refused, as before
+  this record: eccodes' layout needs more octets than it has, and WMO's reads
+  126,976 coded values for 496 points
+  (`the_wheels_section_without_its_second_array_is_refused`). Not every
+  eccodes-written 5.1 message opens.
+- A true matrix that sets fewer secondary bits than it has points with data
+  fits neither layout's matrix check and is refused. WMO's note 3 has one
+  matrix bit map for each point with data, which this reads as at least one
+  value each.
 - If eccodes adopts WMO's layout, the eccodes-layout fixture
   `matrix_simple_eccodes_layout.grib2` stays as a case of what older eccodes
   wrote, and the NOTICE entry for the WMO-layout fixtures changes.
