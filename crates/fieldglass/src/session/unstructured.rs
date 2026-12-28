@@ -731,7 +731,8 @@ impl Agreement {
 /// would otherwise let a copy a cell off agree with the real one, so the
 /// spacing bounds what any packing is allowed. The spacing is the index's
 /// own: the 95th percentile of the distance from a sampled cell to its
-/// nearest neighbor ([`SpatialIndex::max_chord`] is twice it), so half of
+/// nearest neighbor ([`SpatialIndex::max_chord`] is twice it for a grid
+/// that is a list of cells, as these are), so half of
 /// it stays under the nearest spacing of a grid whose cells vary in size by
 /// less than double, as ICON's do. Without an index the fixed limit alone
 /// applies.

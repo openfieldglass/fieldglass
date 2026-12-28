@@ -71,6 +71,13 @@ pub struct SpatialIndex {
     tree: std::sync::Arc<[u32]>,
     /// Chord beyond which a query is off the grid rather than near its edge.
     max_chord: f64,
+    /// The cutoff the grid's own nearest spacing gives, [`EDGE_SLACK`] times
+    /// it, whatever [`with_max_distance`](Self::with_max_distance) set or
+    /// the grid's coarser direction widened [`max_chord`](Self::max_chord)
+    /// to. What [`same_place_deg`](Self::same_place_deg) is a fraction of
+    /// (#2651). It follows from the centers, so it is not compared, hashed
+    /// or written out.
+    own_chord: f64,
     /// [`fingerprint`](Self::fingerprint)'s answer, computed when the centers
     /// or the cutoff are set, so asking it is free.
     fingerprint: u64,
@@ -105,6 +112,13 @@ impl PartialEq for SpatialIndex {
 /// the entire map with its edge cells. Two is loose enough not to punch holes
 /// where a curvilinear grid's spacing varies, and tight enough that a point a
 /// couple of cells off the edge is refused.
+///
+/// The spacing it multiplies is each sampled center's distance to its
+/// nearest other center, or half the diagonal of its cell where that is
+/// longer ([`SpatialIndex::max_chord`], #2650). A point inside a grid is at
+/// most half a cell's diagonal from a center, and on a grid whose rows are
+/// much closer than its columns that is about half the column spacing,
+/// which the nearest spacing, the row spacing, says nothing about.
 const EDGE_SLACK: f64 = 2.0;
 
 /// The side, in degrees of latitude and of longitude, of the square a single
@@ -118,9 +132,19 @@ const EDGE_SLACK: f64 = 2.0;
 /// over, rather than over the whole globe.
 pub(crate) const SINGLE_CELL_SPAN_DEG: f64 = 1.0;
 
-/// The fraction of the cutoff ([`SpatialIndex::max_chord`], as an angle)
-/// under which two centers' latitudes, or longitudes, are taken as one
-/// (#2630): a hundredth of it, a fiftieth of the grid's own spacing.
+/// The fraction of the cutoff the grid's own nearest spacing gives
+/// ([`EDGE_SLACK`] times it, as an angle) under which two centers'
+/// latitudes, or longitudes, are taken as one (#2630): a hundredth of it, a
+/// fiftieth of that spacing.
+///
+/// It is that cutoff, not [`SpatialIndex::max_chord`], because the
+/// tolerance must stay under the gaps between the grid's own cells (#2651).
+/// A cutoff set by [`SpatialIndex::with_max_distance`] can be any size, and
+/// a hundredth of 6,000 km is more than a 0.5° grid's spacing: every gap
+/// between its meridians counted as none, and a global grid reported 359.5°.
+/// And the cutoff of a grid whose rows are much closer than its columns
+/// follows the columns (#2650), while a span across its rows is still one
+/// of its own.
 ///
 /// It is relative because the noise it absorbs is. A center's longitude is
 /// read back from its unit vector through `atan2`, which can put one
@@ -228,12 +252,13 @@ impl SpatialIndex {
             cells,
             tree,
             max_chord: f64::INFINITY,
+            own_chord: f64::INFINITY,
             fingerprint: 0,
             bbox: std::sync::Arc::default(),
         };
-        index.max_chord = index
-            .measure_spacing()
-            .map_or_else(single_cell_chord, |spacing| spacing * EDGE_SLACK);
+        let spacing = index.measure_spacing();
+        index.own_chord = spacing.map_or_else(single_cell_chord, |s| s.nearest * EDGE_SLACK);
+        index.max_chord = spacing.map_or_else(single_cell_chord, |s| s.reach * EDGE_SLACK);
         index.fingerprint = index.measure_fingerprint();
         Some(index)
     }
@@ -253,25 +278,37 @@ impl SpatialIndex {
     /// grid, as [`nearest`](Self::nearest) applies it.
     ///
     /// Twice the grid's own spacing, unless
-    /// [`with_max_distance`](Self::with_max_distance) set it. For a grid of
-    /// one searchable cell, which has no spacing, the chord of half the
-    /// diagonal of a 1° square, about 0.707° (it was infinite before 0.7.0,
-    /// #2614). Zero when nearly all centers, about 95% or more of those sampled,
-    /// share their place
-    /// with another, so the centers measure no spacing: such an index finds a
-    /// cell only at its exact center, and a caller placing a field on it
-    /// should refuse it (#420).
+    /// [`with_max_distance`](Self::with_max_distance) set it. That spacing
+    /// is a 95th percentile over sampled centers: of the distance from each
+    /// to its nearest other center, or of half its cell's diagonal where
+    /// that is longer (#2650). A center's cell is measured on a 2-D grid
+    /// whose array neighbors are where its nearest center is, the side of
+    /// the cell along each array axis being the distance to the nearer of
+    /// its two neighbors on that axis. So a grid whose rows are much closer
+    /// than its columns is answered halfway between two columns. A list of
+    /// cells (one row or one column), and a 2-D array whose neighbors are
+    /// not each other's nearest centers, are measured by the nearest
+    /// distance alone. A grid whose spacing is about the same both ways,
+    /// under √3 to one, has the cutoff of its nearest distance.
+    ///
+    /// For a grid of one searchable cell, which has no spacing, the chord of
+    /// half the diagonal of a 1° square, about 0.707° (it was infinite before
+    /// 0.7.0, #2614). Zero when nearly all centers, about 95% or more of
+    /// those sampled, share their place with another, so the centers measure
+    /// no spacing: such an index finds a cell only at its exact center, and a
+    /// caller placing a field on it should refuse it (#420).
     pub fn max_chord(&self) -> f64 {
         self.max_chord
     }
 
     /// The span, in degrees, under which two centers' latitudes or
-    /// longitudes are one: [`SAME_PLACE_FRACTION`] of the cutoff, and never
-    /// under [`SAME_PLACE_FLOOR_DEG`].
+    /// longitudes are one: [`SAME_PLACE_FRACTION`] of the cutoff the grid's
+    /// own nearest spacing gives, whatever cutoff is set, and never under
+    /// [`SAME_PLACE_FLOOR_DEG`].
     fn same_place_deg(&self) -> f64 {
-        // The cutoff as an angle. A chord past the sphere's diameter is taken
-        // as half a turn.
-        let cutoff = 2.0 * (self.max_chord.min(2.0) / 2.0).asin();
+        // That cutoff as an angle. A chord past the sphere's diameter is
+        // taken as half a turn.
+        let cutoff = 2.0 * (self.own_chord.min(2.0) / 2.0).asin();
         (SAME_PLACE_FRACTION * cutoff.to_degrees()).max(SAME_PLACE_FLOOR_DEG)
     }
 
@@ -284,8 +321,8 @@ impl SpatialIndex {
     /// that axis, and a single center has none on either: a list of cells
     /// such as an ICON scan line, or a 2-D grid whose coordinates leave
     /// positions on one parallel or meridian, or on one cell. A span under
-    /// [`same_place_deg`](Self::same_place_deg), a hundredth of the cutoff,
-    /// counts as none, so a column stored as float32, whose longitudes are a
+    /// [`same_place_deg`](Self::same_place_deg), a fiftieth of the grid's
+    /// own nearest spacing, counts as none, so a column stored as float32, whose longitudes are a
     /// float step apart, is framed as an exact column is. A window with no
     /// area has nothing to draw on: a box target has no proportions to size
     /// its raster from, and draws every pixel from the one line of cells.
@@ -312,8 +349,8 @@ impl SpatialIndex {
         }
         let side = lat_span.max(lon_span);
         // A point is given the single cell's square, and never one narrower
-        // than the centers' own span: a cutoff set past 100° by
-        // `with_max_distance` makes a span of several degrees "none".
+        // than the centers' own span, which a tolerance over 1° (cells about
+        // 50° apart) could leave "none".
         let half = if side >= none {
             side
         } else {
@@ -598,31 +635,109 @@ impl SpatialIndex {
         })
     }
 
-    /// The 95th percentile of the distance from a sampled center to its nearest
-    /// other center — the grid's own spacing, robust to a few outliers but not
-    /// so tight that a sparse region is refused. `None` for a grid of one
-    /// searchable cell, which has no other center to measure against.
-    fn measure_spacing(&self) -> Option<f64> {
+    /// The grid's own spacing, as two 95th percentiles over sampled
+    /// centers: of the distance from each to its nearest other center, and
+    /// of that distance or half the center's cell diagonal
+    /// ([`cell_reach`](Self::cell_reach)), whichever is longer. Robust to a
+    /// few outliers but not so tight that a sparse region is refused. `None`
+    /// for a grid of one searchable cell, which has no other center to
+    /// measure against.
+    ///
+    /// Where the nearest spacing is zero, nearly all the sampled centers
+    /// sharing their place with another, the reach is zero too, so the index
+    /// measures no spacing and [`max_chord`](Self::max_chord) says so.
+    fn measure_spacing(&self) -> Option<Spacing> {
         let stride = (self.tree.len() / SPACING_SAMPLES).max(1);
-        let mut spacings: Vec<f64> = self
+        let (mut nearest, mut reach): (Vec<f64>, Vec<f64>) = self
             .tree
             .iter()
             .step_by(stride)
-            .filter_map(|&cell| {
-                let target = self.xyz[cell as usize];
+            .filter_map(|&slot| {
+                let target = self.xyz[slot as usize];
                 let mut best = (f64::INFINITY, u32::MAX);
                 // Exclude the sample itself, which is at distance zero.
-                search_excluding(&self.tree, &self.xyz, target, cell, 0, &mut best);
-                (best.1 != u32::MAX).then(|| best.0.sqrt())
+                search_excluding(&self.tree, &self.xyz, target, slot, 0, &mut best);
+                (best.1 != u32::MAX).then(|| {
+                    let near = best.0.sqrt();
+                    let cell = self.cell_reach(slot, best.1).unwrap_or(0.0);
+                    (near, near.max(cell))
+                })
             })
-            .collect();
-        if spacings.is_empty() {
+            .unzip();
+        if nearest.is_empty() {
             // One searchable cell: nothing to measure a spacing against.
             return None;
         }
-        spacings.sort_by(|a, b| a.partial_cmp(b).expect("chords are finite"));
-        Some(spacings[(spacings.len() * 95 / 100).min(spacings.len() - 1)])
+        let p95 = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).expect("chords are finite"));
+            v[(v.len() * 95 / 100).min(v.len() - 1)]
+        };
+        let nearest = p95(&mut nearest);
+        let reach = if nearest > 0.0 { p95(&mut reach) } else { 0.0 };
+        Some(Spacing { nearest, reach })
     }
+
+    /// Half the diagonal of the cell of the center in `slot`, as a chord:
+    /// half the length of the pair of distances to its nearest array
+    /// neighbor along `i` and along `j` (#2650). The farthest a point in the
+    /// cell is from a center of the grid, on a regular grid of any aspect.
+    ///
+    /// `None` unless `nearest`, the slot of the center nearest it, is one of
+    /// its array neighbors, sides or corners: an array whose neighbors are
+    /// not the centers nearest each other, a mesh stored in no spatial
+    /// order, says nothing about the size of a cell. `None` too for a grid
+    /// with one row or column, a list of cells, and where a center has no
+    /// neighbor with a position along one of the axes.
+    fn cell_reach(&self, slot: u32, nearest: u32) -> Option<f64> {
+        let (ni, nj) = (i64::from(self.ni), i64::from(self.nj));
+        if ni < 2 || nj < 2 {
+            return None;
+        }
+        let cell = |slot: u32| -> i64 {
+            i64::from(match &self.cells {
+                Some(cells) => cells[slot as usize],
+                None => slot,
+            })
+        };
+        let (here, there) = (cell(slot), cell(nearest));
+        let (i, j) = (here % ni, here / ni);
+        if (there % ni - i).abs() > 1 || (there / ni - j).abs() > 1 {
+            return None;
+        }
+        let center = self.xyz[slot as usize];
+        // The distance to the center of cell `(i, j)`, if it has one.
+        let to = |i: i64, j: i64| -> Option<f64> {
+            if !(0..ni).contains(&i) || !(0..nj).contains(&j) {
+                return None;
+            }
+            // Under `ni × nj`, which is a `u32`.
+            let cell = (j * ni + i) as u32;
+            let slot = match &self.cells {
+                Some(cells) => cells.binary_search(&cell).ok()?,
+                None => cell as usize,
+            };
+            let v = self.xyz[slot];
+            v[0].is_finite().then(|| dist2(v, center).sqrt())
+        };
+        let closer = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let along_i = closer(to(i - 1, j), to(i + 1, j))?;
+        let along_j = closer(to(i, j - 1), to(i, j + 1))?;
+        Some(along_i.hypot(along_j) / 2.0)
+    }
+}
+
+/// The grid's own spacing, as chords on the unit sphere
+/// ([`SpatialIndex::measure_spacing`]).
+#[derive(Clone, Copy)]
+struct Spacing {
+    /// The 95th percentile of the distance to the nearest other center.
+    nearest: f64,
+    /// The 95th percentile of that or half the cell's diagonal, whichever
+    /// is longer.
+    reach: f64,
 }
 
 /// The cutoff of a grid of one searchable cell: the chord of half the
