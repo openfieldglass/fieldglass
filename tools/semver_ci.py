@@ -102,10 +102,12 @@ from pathlib import Path
 LABEL = "semver-change"
 
 # Every file that decides what the Public API check measures, or that judges
-# a change to one of them. This script is here because both workflows run it.
+# a change to one of them. This script is here because the workflows run it.
 # The npm API checker and its self-test are here too (#1913): that check is
 # required, and a PR could otherwise edit the script and its self-test and
-# pass the check it changed.
+# pass the check it changed. The workflow that runs them is here as well
+# (#2223), so the steps, flags and baseline source of that job are guarded
+# too; it is a file of its own so that the rest of ci.yml is not.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
@@ -114,6 +116,7 @@ GUARDED = (
     "tools/semver_ci.py",
     "tools/check_release_api.py",
     "tools/test_check_release_api.py",
+    ".github/workflows/release-api.yml",
 )
 
 # The required checks on master, each with the one workflow that may define a
@@ -123,6 +126,7 @@ GUARDED = (
 REQUIRED_CHECKS = {
     "Public API vs last tag": ".github/workflows/semver.yml",
     "Semver files need the semver-change label": ".github/workflows/semver-guard.yml",
+    "npm API and extension contributions vs last tag": ".github/workflows/release-api.yml",
 }
 # A larger workflow file is not read, and fails closed. The largest in the
 # repository is under 20 KiB.

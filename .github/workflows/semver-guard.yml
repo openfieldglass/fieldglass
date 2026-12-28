@@ -3,9 +3,9 @@ name: Semver guard
 # Fails a pull request that changes how the Public API check works unless it
 # carries the `semver-change` label (#1699). The guarded files are listed in
 # tools/semver_ci.py (`GUARDED`): semver.yml, this workflow, the script itself,
-# tools/semver-release-type, tools/semver-baseline and the npm API checker with
+# tools/semver-release-type, tools/semver-baseline, the npm API checker with
 # its self-test (tools/check_release_api.py, tools/test_check_release_api.py,
-# #1913).
+# #1913) and release-api.yml, the workflow that runs them (#2223).
 #
 # semver.yml runs on `pull_request`, which runs the PR's own copy, so a PR
 # could edit the check and pass it. This guard runs on `pull_request_target`

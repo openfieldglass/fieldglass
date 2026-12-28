@@ -337,8 +337,8 @@ publishes anything; only pushing a `v*` tag does.
    - `wasm32 build, bundle size, decode benchmark`: `ci.yml`, job `wasm`.
    - `Published crates' tests from the unpacked .crate`: `ci.yml`, job
      `packaged-crate-tests`.
-   - `npm API and extension contributions vs last tag`: `ci.yml`, job
-     `release-api`.
+   - `npm API and extension contributions vs last tag`: `release-api.yml`,
+     job `release-api`.
    - `Published crates build on the declared minimum Rust`: `ci.yml`, job
      `msrv`.
    - `Color range agrees across hosts`: `ci.yml`, job `range-hosts`.
