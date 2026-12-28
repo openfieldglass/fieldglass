@@ -2077,6 +2077,19 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
     // in full.
     let cap = fieldglass_core::FINDINGS_PER_RULE;
     let many = item("0", "scale", "abc") + &item("99", "scale", "3").repeat(cap + 20);
+    // One band is one sample.
+    let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+    entries.push(e(258, SHORT, &[8]));
+    entries.push(text(
+        42112,
+        &format!("<GDALMetadata>{}</GDALMetadata>", item("1", "scale", "3")),
+    ));
+    let findings = open(&build(CLASSIC_LE, &[entries]).bytes).findings();
+    assert_eq!(
+        findings[0].message(),
+        "tag 42112 gives a scale to sample \"1\", and the image has 1 sample; no sample is \
+         given it, as GDAL gives none"
+    );
     let findings = read(&many).findings();
     assert_eq!(findings.len(), cap);
     assert_eq!(findings[0].found(), Some("abc"));

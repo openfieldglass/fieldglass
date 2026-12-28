@@ -136,9 +136,9 @@ pub(crate) struct Metadata {
 }
 
 /// An item of a role read here whose `sample` GDAL does not read as the
-/// band it states, or that names no band of the image. Only an item that
-/// still sets its band's value is kept: one a later item for that band and
-/// role replaces is dropped, as its value is.
+/// band it states, or that names no band of the image. One given to a band
+/// is kept only while it still sets that band's value: a later item for the
+/// band and role drops it, as it replaces its value.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Placed {
     /// What the item gives, in words: `a scale`, `an offset`, `units` or

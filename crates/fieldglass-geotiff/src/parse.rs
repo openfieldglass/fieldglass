@@ -1029,6 +1029,10 @@ fn sample_placed(placed: &gdal_metadata::Placed, bands: u16, action: Action) -> 
     let (tag, what, text) = (tag::GDAL_METADATA, placed.what, &placed.text);
     let start = format!("tag {tag} gives {what} to sample {}", quoted_start(text));
     let misread = "which GDAL does not read whole as a number";
+    let has = match bands {
+        1 => "the image has 1 sample".to_owned(),
+        n => format!("the image has {n} samples"),
+    };
     let (message, used) = match placed.placement {
         Placement::Band(band) => (
             format!("{start}, {misread}; sample {band} is given it, as GDAL reads it"),
@@ -1043,14 +1047,11 @@ fn sample_placed(placed: &gdal_metadata::Placed, bands: u16, action: Action) -> 
         ),
         Placement::NoBand { read, stated } => (
             if stated {
-                format!(
-                    "{start}, and the image has {bands} samples; no sample is given it, as \
-                     GDAL gives none"
-                )
+                format!("{start}, and {has}; no sample is given it, as GDAL gives none")
             } else {
                 format!(
-                    "{start}, {misread}; GDAL reads it as {read}, and the image has {bands} \
-                     samples, so no sample is given it"
+                    "{start}, {misread}; GDAL reads it as {read}, and {has}, so no \
+                     sample is given it"
                 )
             },
             None,
