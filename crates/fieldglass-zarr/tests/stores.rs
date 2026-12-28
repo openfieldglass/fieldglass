@@ -856,26 +856,38 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
         };
         // The root group, then a group below it, in each layout: listed,
         // the refused one without its attributes, and g/a read.
+        // `true` for a document read from the `.zmetadata`, which a
+        // finding names, and the key in its message (#2577).
         let cases = [
-            (".zgroup", true, v2, walked2(v2, good2)),
+            (".zgroup", false, true, v2, walked2(v2, good2)),
             (
                 ".zgroup",
+                true,
                 true,
                 v2,
                 consolidated(&v2_group(v2), &v2_group(good2)),
             ),
-            ("zarr.json", true, v3, walked3(v3, good3)),
-            ("g/.zgroup", false, v2, walked2(good2, v2)),
+            ("zarr.json", false, true, v3, walked3(v3, good3)),
+            ("g/.zgroup", false, false, v2, walked2(good2, v2)),
             (
                 "g/.zgroup",
+                true,
                 false,
                 v2,
                 consolidated(&v2_group(good2), &v2_group(v2)),
             ),
-            ("g/zarr.json", false, v3, walked3(good3, v3)),
+            ("g/zarr.json", false, false, v3, walked3(good3, v3)),
         ];
-        for (key, root, stated, objects) in cases {
+        for (key, in_zmetadata, root, stated, objects) in cases {
             let what = format!("{key} {label}");
+            let (object, shown) = if in_zmetadata {
+                (
+                    ".zmetadata",
+                    format!("the metadata entry \"{key}\" of \".zmetadata\""),
+                )
+            } else {
+                (key, format!("\"{key}\""))
+            };
             let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{what}: {e}"));
             let group = if root {
                 store.group()
@@ -893,7 +905,7 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
                 "fieldglass.zarr.edition-limit"
             };
             assert_eq!(f.rule().id(), rule, "{what}");
-            assert_eq!(f.object(), Some(key), "{what}");
+            assert_eq!(f.object(), Some(object), "{what}");
             if stated.is_none() {
                 // Read as 2, which `.zgroup` fixes, keeping its attributes.
                 assert_eq!(f.action(), ReaderAction::Repaired, "{what}");
@@ -909,7 +921,7 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
                 // opens with (#2408).
                 let words = f.message();
                 assert!(
-                    words.starts_with(&format!("\"{key}\" is not read (")),
+                    words.starts_with(&format!("{shown} is not read (")),
                     "{what}: {words}"
                 );
                 assert!(

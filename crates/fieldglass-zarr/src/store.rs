@@ -159,7 +159,7 @@ use crate::metadata::{
 };
 use crate::rules::{
     ATTRIBUTES, CONSOLIDATED_FORMAT, DEPTH_LIMIT, DocKey, EDITION_LIMIT, Found, KEY_PATH,
-    MAX_NODE_DEPTH, V3_ROOT, ZARR_FORMAT,
+    MAX_NODE_DEPTH, V2_CONSOLIDATED, V3_ROOT, ZARR_FORMAT,
 };
 use fieldglass_core::ReaderAction;
 
@@ -606,7 +606,16 @@ pub fn node_findings(
     passed: Passed<'_>,
     document: impl Fn(&str) -> Option<Result<Value, String>>,
 ) -> Vec<fieldglass_core::Finding> {
-    node_findings_past(prefix, zarr_format, passed, document, &[], false, None).0
+    node_findings_past(
+        prefix,
+        zarr_format,
+        passed,
+        document,
+        &[],
+        false,
+        HeldIn::Store,
+    )
+    .0
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan.
@@ -621,10 +630,11 @@ pub fn node_findings(
 /// from consolidated metadata: a walk lists nothing below it, and its
 /// finding says so (#2479).
 ///
-/// `entry` is the key a v3 root's `consolidated_metadata` gives the node
-/// under, when its `zarr.json` was read from there. Its findings then name
-/// the root's `zarr.json` as their object, and the entry in their message,
-/// as a walk names it (#2511).
+/// `held` says where the node's documents were read from. From a v3
+/// root's `consolidated_metadata`, the node's findings name the root's
+/// `zarr.json` as their object, and the entry in their message (#2511);
+/// from a v2 `.zmetadata`, they name the `.zmetadata`, and the entry's
+/// store key in their message (#2577); as a walk names them.
 #[doc(hidden)]
 pub fn node_findings_past(
     prefix: &str,
@@ -633,39 +643,36 @@ pub fn node_findings_past(
     document: impl Fn(&str) -> Option<Result<Value, String>>,
     full: &[&'static fieldglass_core::Rule],
     walked: bool,
-    entry: Option<&str>,
+    held: HeldIn<'_>,
 ) -> (
     Vec<fieldglass_core::Finding>,
     Vec<(&'static fieldglass_core::Rule, u64)>,
 ) {
     let mut found = Found::past(full);
     let key = |file: &str| format!("{prefix}{file}");
-    let named = |file: &str| match entry {
-        Some(entry) => DocKey::Entry(entry.to_string()),
-        None => DocKey::Stored(key(file)),
-    };
+    let named = |file: &str| held.key(prefix, file);
     let files: &[&str] = match zarr_format {
         2 => &V2_DOCS,
         3 => &["zarr.json"],
         _ => return (Vec::new(), Vec::new()),
     };
-    let mut held = [None, None, None];
-    for (slot, file) in held.iter_mut().zip(files) {
+    let mut documents = [None, None, None];
+    for (slot, file) in documents.iter_mut().zip(files) {
         *slot = document(&key(file));
     }
     let present = || {
         files
             .iter()
-            .zip(&held)
+            .zip(&documents)
             .filter_map(|(f, h)| h.as_ref().map(|_| *f))
     };
     // A group past the depth limit is ignored whole, as the walk ignores it.
     let group = match zarr_format {
-        2 => held[1].is_none(),
-        _ => matches!(&held[0], Some(Ok(document)) if !is_v3_array(document)),
+        2 => documents[1].is_none(),
+        _ => matches!(&documents[0], Some(Ok(document)) if !is_v3_array(document)),
     };
     let name = node_name(prefix);
-    if passed.ignore(prefix, present(), &mut found) {
+    if passed.ignore(prefix, present(), held, &mut found) {
         // What the walk says of a directory it does not read is all.
     } else if group && too_deep(&name) {
         for file in present() {
@@ -675,13 +682,13 @@ pub fn node_findings_past(
         // Read as an array's, as the walk reads it: a v2 directory with a
         // `.zarray`, JSON or not, and a v3 `zarr.json` of an array.
         let array = match zarr_format {
-            2 => held[1].is_some(),
-            _ => matches!(&held[0], Some(Ok(document)) if is_v3_array(document)),
+            2 => documents[1].is_some(),
+            _ => matches!(&documents[0], Some(Ok(document)) if is_v3_array(document)),
         };
-        rename(prefix, "store", present(), array, &mut found);
-        let [first, second, third] = held;
+        rename(prefix, held, present(), array, &mut found);
+        let [first, second, third] = documents;
         if zarr_format == 2 {
-            v2_dir_node(prefix, first, second, third.as_ref(), &mut found);
+            v2_dir_node(prefix, held, first, second, third.as_ref(), &mut found);
         } else if let Some(Ok(stored)) = first {
             let key = || named("zarr.json");
             let stored = stated_v3(stored, &name, key, &mut found);
@@ -823,11 +830,16 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// not an object, not read; a group whose stated version is refused, listed without its
     /// attributes; a group whose path has more than 128 segments, not read
     /// (a reader limit, #2473); and a v3 node with no `node_type`, or one v3
-    /// does not have, read as a group. Each walk finding names, as its `object`, the
-    /// store key of the document, as the store or its `.zmetadata` names it.
-    /// One about an entry of a v3 root's `consolidated_metadata`, or its path,
-    /// names the root's `zarr.json`, where the entry is, and the path as
-    /// written there in its message (#2511). One about a document the walk reads as an array's (a v2
+    /// does not have, read as a group. Each walk finding names, as its
+    /// `object`, the store key of the document the walk read, or of the
+    /// document whose key it is about. One about an entry of a v2
+    /// `.zmetadata`, or its key, names the `.zmetadata`, where the entry is,
+    /// and the entry's key in its message (#2577): when a store holds a
+    /// `.zmetadata`, the walk reads every v2 document from there, the root's
+    /// included, and not from the store's own keys. One about an entry of a
+    /// v3 root's `consolidated_metadata`, or its path, names the root's
+    /// `zarr.json`, where the entry is, and the path as written there in its
+    /// message (#2511). One about a document the walk reads as an array's (a v2
     /// directory's `.zarray` or `.zattrs` beside a `.zarray`, a v3
     /// `zarr.json` whose `node_type` is `array`, or the store key it is
     /// under, in a `.zmetadata` too, or its path in a v3 root's
@@ -1027,11 +1039,12 @@ fn attributes_unread(found: &mut Found, key: &DocKey, array: Option<&str>, value
 /// is not an object is (#2415).
 fn zattrs_of(
     prefix: &str,
+    held: HeldIn<'_>,
     is_array: bool,
     zattrs: Option<&Doc>,
     found: &mut Found,
 ) -> (Map<String, Value>, Option<String>) {
-    let key = || format!("{prefix}.zattrs");
+    let key = || held.key(prefix, ".zattrs");
     let name = || node_name(prefix);
     match zattrs {
         None => (Map::new(), None),
@@ -1040,7 +1053,7 @@ fn zattrs_of(
             if unread.is_some() {
                 let name = name();
                 let array = crate::rules::array_named(&name, is_array);
-                attributes_unread(found, &DocKey::Stored(key()), array, Some(value));
+                attributes_unread(found, &key(), array, Some(value));
             }
             (attributes, unread)
         }
@@ -1051,11 +1064,11 @@ fn zattrs_of(
                 crate::rules::finding_in(
                     &ATTRIBUTES,
                     ReaderAction::Ignored,
-                    &key,
+                    key.object(),
                     crate::rules::array_named(&name, is_array),
                     format!(
                         "the attributes in {} are not JSON ({why}), so none of them were read",
-                        quoted(&key)
+                        key.shown()
                     ),
                 )
                 .with_found("not JSON")
@@ -1341,7 +1354,7 @@ fn v3_read_met(
             Some((node, unread)) => Passed::Below(node, *unread),
             None => Passed::Read,
         };
-        if passed.ignore(&dir, ["zarr.json"], found) {
+        if passed.ignore(&dir, ["zarr.json"], HeldIn::Store, found) {
             continue;
         }
         let path = node_name(&dir).into_owned();
@@ -1351,7 +1364,7 @@ fn v3_read_met(
         }
         if !is_plain_prefix(&dir) {
             let array = v3_leaf(&document) == Some(false);
-            rename(&dir, "store", ["zarr.json"], array, found);
+            rename(&dir, HeldIn::Store, ["zarr.json"], array, found);
             prefixes.insert(path.clone(), dir.clone());
         }
         let node = match document {
@@ -1681,11 +1694,11 @@ fn key_taken(from: &str, key: &str, used: &str) -> fieldglass_core::Finding {
 
 /// A repair in `found` for each of `files` under `prefix`, when the node
 /// whose documents sit there is named otherwise ([`node_name`], #2402), at
-/// that name when the node `is_array`. The walk and [`node_findings`] both
-/// list a node's repairs so.
+/// that name when the node `is_array`, each naming the key as `held` says.
+/// The walk and [`node_findings`] both list a node's repairs so.
 fn rename<'f>(
     prefix: &str,
-    from: &str,
+    held: HeldIn<'_>,
     files: impl IntoIterator<Item = &'f str>,
     is_array: bool,
     found: &mut Found,
@@ -1700,7 +1713,8 @@ fn rename<'f>(
         let key = format!("{prefix}{file}");
         let fault = path_fault(&key);
         let array = crate::rules::array_named(&name, is_array);
-        found.push(key_renamed(from, &key, &key_in(&name, file), fault, array));
+        let renamed = key_renamed(held.from(), &key, &key_in(&name, file), fault, array);
+        found.push(held.about(renamed));
     }
 }
 
@@ -1787,8 +1801,14 @@ fn prefetch_keys<O: ObjectSource>(objects: &O, keys: &[String]) -> Result<(), Fi
 }
 
 /// A v2 node from the documents its directory, under `prefix`, holds.
-fn v2_node(prefix: &str, zarray: Option<Value>, zattrs: Option<&Doc>, found: &mut Found) -> Node {
-    let (attributes, unread) = zattrs_of(prefix, zarray.is_some(), zattrs, found);
+fn v2_node(
+    prefix: &str,
+    held: HeldIn<'_>,
+    zarray: Option<Value>,
+    zattrs: Option<&Doc>,
+    found: &mut Found,
+) -> Node {
+    let (attributes, unread) = zattrs_of(prefix, held, zarray.is_some(), zattrs, found);
     match zarray {
         Some(document) => Node::Array {
             document,
@@ -1822,9 +1842,11 @@ fn v2_slot(file: &str) -> usize {
 }
 
 /// The node of one v2 directory, under `prefix`, from the documents it
-/// holds, with what a walk says of them pushed to `found`.
+/// holds, with what a walk says of them pushed to `found`, each naming the
+/// document as `held` says.
 fn v2_dir_node(
     prefix: &str,
+    held: HeldIn<'_>,
     zgroup: Option<Doc>,
     zarray: Option<Doc>,
     zattrs: Option<&Doc>,
@@ -1835,7 +1857,7 @@ fn v2_dir_node(
     // beside any `.zarray`. What is wrong in its `.zattrs` is still said.
     let (zgroup, zarray) = match (zgroup, zarray) {
         (_, Some(Err(why))) => {
-            zattrs_of(prefix, true, zattrs, found);
+            zattrs_of(prefix, held, true, zattrs, found);
             return unreadable(".zarray", &why);
         }
         (_, Some(Ok(zarray))) => (None, Some(zarray)),
@@ -1843,17 +1865,18 @@ fn v2_dir_node(
             // A group whose `.zgroup` is not JSON is read as one whose
             // version is refused: listed without its attributes.
             let why = FieldglassError::Parse(format!("not JSON: {why}"));
-            return refused_group(&why, &DocKey::Stored(format!("{prefix}.zgroup")), found);
+            return refused_group(&why, &held.key(prefix, ".zgroup"), found);
         }
         (Some(Ok(zgroup)), None) => (Some(zgroup), None),
         (None, None) => (None, None),
     };
-    v2_read_node(prefix, zgroup, zarray, zattrs, found)
+    v2_read_node(prefix, held, zgroup, zarray, zattrs, found)
 }
 
 /// [`v2_dir_node`] of documents that are JSON, but for the `.zattrs`.
 fn v2_read_node(
     prefix: &str,
+    held: HeldIn<'_>,
     mut zgroup: Option<Value>,
     mut zarray: Option<Value>,
     zattrs: Option<&Doc>,
@@ -1873,7 +1896,7 @@ fn v2_read_node(
             document,
             2,
             crate::rules::array_named(&name, is_array),
-            || DocKey::Stored(format!("{prefix}{file}")),
+            || held.key(prefix, file),
         )
     {
         found.push(finding);
@@ -1885,8 +1908,8 @@ fn v2_read_node(
         _ => None,
     };
     match refused {
-        Some(why) => refused_group(&why, &DocKey::Stored(format!("{prefix}.zgroup")), found),
-        None => v2_node(prefix, zarray, zattrs, found),
+        Some(why) => refused_group(&why, &held.key(prefix, ".zgroup"), found),
+        None => v2_node(prefix, held, zarray, zattrs, found),
     }
 }
 
@@ -1971,6 +1994,13 @@ fn v2_gather(
         };
     let mut nodes = BTreeMap::new();
     let mut prefixes = BTreeMap::new();
+    // A document out of a `.zmetadata` is that entry, which its findings
+    // name (#2577).
+    let read_from = if walked {
+        HeldIn::Store
+    } else {
+        HeldIn::Zmetadata
+    };
     for (DirPrefix(prefix), [zgroup, zarray, zattrs]) in dirs {
         let held = [&zgroup, &zarray, &zattrs].map(Option::is_some);
         let files = || {
@@ -1987,18 +2017,24 @@ fn v2_gather(
         } else {
             Passed::Read
         };
-        if passed.ignore(&prefix, files(), &mut found) {
+        if passed.ignore(&prefix, files(), read_from, &mut found) {
             continue;
         }
         if zarray.is_none() && too_deep(&path) {
             for file in files() {
-                let key = || DocKey::Stored(format!("{prefix}{file}"));
-                deep_group(key, &path, walked, &mut found);
+                deep_group(|| read_from.key(&prefix, file), &path, walked, &mut found);
             }
             continue;
         }
-        rename(&prefix, "store", files(), zarray.is_some(), &mut found);
-        let node = v2_dir_node(&prefix, zgroup, zarray, zattrs.as_ref(), &mut found);
+        rename(&prefix, read_from, files(), zarray.is_some(), &mut found);
+        let node = v2_dir_node(
+            &prefix,
+            read_from,
+            zgroup,
+            zarray,
+            zattrs.as_ref(),
+            &mut found,
+        );
         if !is_plain_prefix(&prefix) {
             prefixes.insert(path.clone(), prefix);
         }
@@ -2032,11 +2068,13 @@ pub enum Passed<'a> {
 
 impl Passed<'_> {
     /// For a directory under `prefix` holding `files`, push the finding for
-    /// each that a walk ignores, and whether it ignores them.
+    /// each that a walk ignores, and whether it ignores them. Each names the
+    /// key as `held` says.
     fn ignore<'f>(
         self,
         prefix: &str,
         files: impl IntoIterator<Item = &'f str>,
+        held: HeldIn<'_>,
         found: &mut Found,
     ) -> bool {
         if self == Passed::Read {
@@ -2049,12 +2087,64 @@ impl Passed<'_> {
             }
             let key = format!("{prefix}{file}");
             let used = key_in(&name, file);
-            found.push(match self {
-                Passed::Below(node, unread) => key_below("store", &key, &used, node, unread),
-                _ => key_taken("store", &key, &used),
-            });
+            let from = held.from();
+            found.push(held.about(match self {
+                Passed::Below(node, unread) => key_below(from, &key, &used, node, unread),
+                _ => key_taken(from, &key, &used),
+            }));
         }
         true
+    }
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Where a walk read a node's documents, which decides what its findings
+/// name as their `object` and how their message names the document.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HeldIn<'a> {
+    /// Each under its own store key, which a finding names.
+    Store,
+    /// In the store's `.zmetadata`, each under its store key. A finding
+    /// names the `.zmetadata`, and the key in its message (#2577).
+    Zmetadata,
+    /// In a v3 root's `consolidated_metadata`, under this path as written
+    /// there. A finding names the root's `zarr.json`, and the path in its
+    /// message (#2511).
+    Consolidated(&'a str),
+}
+
+impl HeldIn<'_> {
+    /// The document `file` of the directory under `prefix`, as a finding
+    /// names it.
+    fn key(self, prefix: &str, file: &str) -> DocKey {
+        match self {
+            Self::Store => DocKey::Stored(format!("{prefix}{file}")),
+            Self::Zmetadata => DocKey::Zmetadata(format!("{prefix}{file}")),
+            Self::Consolidated(entry) => DocKey::Entry(entry.to_string()),
+        }
+    }
+
+    /// What a finding about a key calls the keys it is one of: `the store
+    /// key`, `the .zmetadata key`, `the consolidated_metadata key`.
+    fn from(self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::Zmetadata => V2_CONSOLIDATED,
+            Self::Consolidated(_) => "consolidated_metadata",
+        }
+    }
+
+    /// `finding`, about a key, naming the document that holds the key: the
+    /// key itself when it is a store's.
+    fn about(self, finding: fieldglass_core::Finding) -> fieldglass_core::Finding {
+        match self {
+            Self::Store => finding,
+            Self::Zmetadata => finding.with_object(V2_CONSOLIDATED),
+            Self::Consolidated(_) => finding.with_object(V3_ROOT),
+        }
     }
 }
 
@@ -2336,7 +2426,7 @@ fn v2_consolidated_entries(
                 crate::rules::finding(
                     &KEY_PATH,
                     ReaderAction::Ignored,
-                    &key,
+                    V2_CONSOLIDATED,
                     format!(
                         "ignored the .zmetadata key {key}: it names no node of its own",
                         key = quoted(&key)
@@ -3746,26 +3836,32 @@ mod tests {
 
     /// A v2 slash repair is a finding of what was read as what, and a key
     /// that collides is ignored with one. Nothing for a key spelled as the
-    /// specs spell it.
+    /// specs spell it. Each names the `.zmetadata` that holds the key, and
+    /// the key in its message (#2577).
     #[test]
     fn a_v2_leading_slash_is_a_finding_and_a_collision_is_ignored_with_one() {
         let store = ZarrStore::open(consolidated(&["/v/.zarray"])).unwrap();
         assert_eq!(
             found(&store),
-            [("zarr.key.path", "repaired", "/v/.zarray".into())]
+            [("zarr.key.path", "repaired", ".zmetadata".into())]
         );
         let f = &store.findings()[0];
         assert_eq!(
             (f.found(), f.used()),
             (Some("/v/.zarray"), Some("v/.zarray"))
         );
-        assert!(f.message().contains("\"v/.zarray\""), "{}", f.message());
+        assert_eq!(
+            f.message(),
+            "read the .zmetadata key \"/v/.zarray\" as \"v/.zarray\": a store path does not \
+             begin with `/`"
+        );
 
         let store = ZarrStore::open(consolidated(&["/v/.zarray", "v/.zarray"])).unwrap();
         assert_eq!(
             found(&store),
-            [("zarr.key.path", "ignored", "/v/.zarray".into())]
+            [("zarr.key.path", "ignored", ".zmetadata".into())]
         );
+        assert_eq!(store.findings()[0].found(), Some("/v/.zarray"));
         assert!(store.findings()[0].message().contains("ignored"));
 
         let store = ZarrStore::open(consolidated(&["v/.zarray"])).unwrap();
@@ -3786,7 +3882,11 @@ mod tests {
     #[test]
     fn a_key_of_only_slashes_is_ignored_with_one_finding() {
         let store = ZarrStore::open(consolidated(&["v/.zarray", "/"])).unwrap();
-        assert_eq!(found(&store), [("zarr.key.path", "ignored", "/".into())]);
+        assert_eq!(
+            found(&store),
+            [("zarr.key.path", "ignored", ".zmetadata".into())]
+        );
+        assert_eq!(store.findings()[0].found(), Some("/"));
         assert!(
             store.findings()[0]
                 .message()
@@ -4015,15 +4115,19 @@ mod tests {
         let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
         assert_eq!(keys[0].1, "//t/0.0");
 
-        // A v2 `.zmetadata` takes the same one.
+        // A v2 `.zmetadata` takes the same one. Its findings name it, and
+        // each key in `found` (#2577).
         let store = ZarrStore::open(consolidated(&["/t/.zarray", "//t/.zarray"])).unwrap();
         assert_eq!(
             found(&store),
             [
-                ("zarr.key.path", "repaired", "//t/.zarray".into()),
-                ("zarr.key.path", "ignored", "/t/.zarray".into()),
+                ("zarr.key.path", "repaired", ".zmetadata".into()),
+                ("zarr.key.path", "ignored", ".zmetadata".into()),
             ]
         );
+        let found = store.findings();
+        let keys: Vec<_> = found.iter().map(|f| f.found()).collect();
+        assert_eq!(keys, [Some("//t/.zarray"), Some("/t/.zarray")]);
         let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
         assert_eq!(keys[0].1, "//t/0.0");
 
@@ -4172,12 +4276,16 @@ mod tests {
                 at("/t/.zarray", None),
             ]
         );
-        // So it is from a `.zmetadata`, which is read the same way.
+        // So it is from a `.zmetadata`, which is read the same way, and
+        // which each finding names, with the key in `found` (#2577).
         let zmetadata = ZarrStore::open(consolidated(&["/t/.zarray", "g//.zgroup"])).unwrap();
         assert_eq!(
             placed(&zmetadata),
-            [at("/t/.zarray", Some("t")), at("g//.zgroup", None)]
+            [at(".zmetadata", Some("t")), at(".zmetadata", None)]
         );
+        let found = zmetadata.findings();
+        let keys: Vec<_> = found.iter().map(|f| f.found()).collect();
+        assert_eq!(keys, [Some("/t/.zarray"), Some("g//.zgroup")]);
 
         // An array at the root has no name in the store, so its documents
         // are the root's.
@@ -4470,6 +4578,206 @@ mod tests {
             said(&walked)[0],
             "\"a/zarr.json\" states no zarr_format; read as 3, the only edition that writes a \
              zarr.json"
+        );
+    }
+
+    /// v2 documents, by store key, behind every finding a walk makes of a
+    /// `.zmetadata` entry or its key (#2577).
+    fn zmetadata_entries() -> Vec<(String, String)> {
+        let array = r#"{"zarr_format": 2, "shape": [2], "chunks": [2], "dtype": "<i2",
+            "compressor": null, "fill_value": 0, "order": "C", "filters": null}"#;
+        let deep = vec!["d"; MAX_NODE_DEPTH + 1].join("/");
+        [
+            (".zgroup", "{}"),
+            ("a/.zarray", &array.replace(r#""zarr_format": 2, "#, "")),
+            ("g/.zgroup", r#"{"zarr_format": 2}"#),
+            ("g/.zattrs", "5"),
+            ("v/.zgroup", r#"{"zarr_format": 3}"#),
+            ("/t/.zarray", array),
+            ("t/u/.zarray", array),
+            ("x/.zarray", array),
+            ("x//.zarray", array),
+            (&format!("{deep}/.zgroup"), r#"{"zarr_format": 2}"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+    }
+
+    /// A finding about an entry of a v2 `.zmetadata`, or its key, names the
+    /// `.zmetadata` as its object, and the entry's store key in its message
+    /// (#2577), as a v3 entry names the root's `zarr.json` (#2511). The walk
+    /// reads the documents from there, so in a store that holds only the
+    /// `.zmetadata` no key of the store holds the entry on its own. A store
+    /// that also holds each document under its own key says the same, as
+    /// those are not read. A walked store names each document's own key.
+    #[test]
+    fn a_finding_about_a_zmetadata_entry_names_the_zmetadata() {
+        let entries = zmetadata_entries();
+        let mut metadata: serde_json::Map<String, Value> = entries
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::from_str(v).expect("JSON")))
+            .collect();
+        metadata.insert("//".to_string(), serde_json::json!({}));
+        let zmetadata = serde_json::json!({ "metadata": metadata }).to_string();
+        let all = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| {
+            store
+                .findings()
+                .iter()
+                .map(|f| {
+                    (
+                        f.rule().id(),
+                        f.object().unwrap_or_default().to_string(),
+                        f.location().variable.clone(),
+                        f.message().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let entry = |key: &str| format!("the metadata entry \"{key}\" of \".zmetadata\"");
+        let at = |rule, variable: Option<&str>, message: String| {
+            (
+                rule,
+                ".zmetadata".to_string(),
+                variable.map(str::to_string),
+                message,
+            )
+        };
+        let deep = format!("{}/.zgroup", vec!["d"; MAX_NODE_DEPTH + 1].join("/"));
+        let expected = [
+            at(
+                "zarr.consolidated.format",
+                None,
+                "\".zmetadata\" states no zarr_consolidated_format; read as 1, the only version"
+                    .to_string(),
+            ),
+            at(
+                "zarr.key.path",
+                None,
+                "ignored the .zmetadata key \"//\": it names no node of its own".to_string(),
+            ),
+            at(
+                "zarr.metadata.zarr-format",
+                None,
+                format!(
+                    "{} states no zarr_format; read as 2, the only edition that writes a .zgroup",
+                    entry(".zgroup")
+                ),
+            ),
+            at(
+                "zarr.key.path",
+                Some("t"),
+                "read the .zmetadata key \"/t/.zarray\" as \"t/.zarray\": a store path does not \
+                 begin with `/`"
+                    .to_string(),
+            ),
+            at(
+                "zarr.metadata.zarr-format",
+                Some("a"),
+                format!(
+                    "{} states no zarr_format; read as 2, the only edition that writes a .zarray",
+                    entry("a/.zarray")
+                ),
+            ),
+            at(
+                "fieldglass.zarr.depth-limit",
+                None,
+                format!(
+                    "ignored {}: the group's path has 129 segments, more than the 128 this \
+                     reader reads",
+                    entry(&deep)
+                ),
+            ),
+            at(
+                "zarr.attributes.object",
+                None,
+                format!(
+                    "the attributes in {} are a number, not an object, so none of them were read",
+                    entry("g/.zattrs")
+                ),
+            ),
+            at(
+                "zarr.key.path",
+                None,
+                "ignored the .zmetadata key \"t/u/.zarray\": it is below the array \"t\", and an \
+                 array has no children"
+                    .to_string(),
+            ),
+            at(
+                "zarr.metadata.zarr-format",
+                None,
+                format!(
+                    "{} is not read (this .zgroup states zarr_format 3, not 2), so the group is \
+                     listed without its attributes",
+                    entry("v/.zgroup")
+                ),
+            ),
+            at(
+                "zarr.key.path",
+                None,
+                "ignored the .zmetadata key \"x//.zarray\": read as \"x/.zarray\", it names a \
+                 node another key already gave"
+                    .to_string(),
+            ),
+        ];
+        let only = open_with(&[(".zmetadata", &zmetadata)]);
+        assert_eq!(all(&only), expected);
+
+        // Beside the documents under their own keys, the walk still reads
+        // the `.zmetadata`, and says the same.
+        let mut both: Vec<(&str, &str)> = vec![(".zmetadata", &zmetadata)];
+        both.extend(entries.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        assert_eq!(all(&open_with(&both)), expected);
+
+        // Without it, each document is read from its own key, which its
+        // finding names.
+        let walked: Vec<(&str, &str)> = entries
+            .iter()
+            .filter(|(k, _)| {
+                ["", "a/", "g/"]
+                    .iter()
+                    .any(|d| k.strip_prefix(d).is_some_and(|f| !f.contains('/')))
+            })
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let walked = open_with(&walked);
+        assert_eq!(
+            found(&walked),
+            [
+                ("zarr.metadata.zarr-format", "repaired", ".zgroup".into()),
+                ("zarr.metadata.zarr-format", "repaired", "a/.zarray".into()),
+                ("zarr.attributes.object", "ignored", "g/.zattrs".into()),
+            ]
+        );
+        assert_eq!(
+            said(&walked)[2],
+            "the attributes in \"g/.zattrs\" are a number, not an object, so none of them were read"
+        );
+
+        // An array's note names its `.zattrs`, which the entry is keyed by,
+        // and its finding is at the array.
+        let array = &entries[5].1;
+        let zmetadata = format!(
+            r#"{{"zarr_consolidated_format": 1, "metadata": {{".zgroup": {{"zarr_format": 2}},
+                "a/.zarray": {array}, "a/.zattrs": 5}}}}"#
+        );
+        let store = open_with(&[(".zmetadata", &zmetadata)]);
+        assert_eq!(
+            store.attributes_not_read("a").as_deref(),
+            Some(
+                "its .zattrs holds a number, not an object, so none of the attributes in it were read"
+            )
+        );
+        assert_eq!(
+            all(&store),
+            [at(
+                "zarr.attributes.object",
+                Some("a"),
+                format!(
+                    "the attributes in {} are a number, not an object, so none of them were read",
+                    entry("a/.zattrs")
+                ),
+            )]
         );
     }
 
@@ -4822,6 +5130,22 @@ mod tests {
         assert!(store.left_out().is_empty());
 
         // v2's `.zmetadata` the same, for a plain key and a renamed one.
+        // Each names the `.zmetadata`, and the key in `found` (#2577).
+        let in_zmetadata = |store: &ZarrStore<_>| {
+            store
+                .findings()
+                .iter()
+                .map(|f| {
+                    assert_eq!(f.object(), Some(".zmetadata"), "{}", f.message());
+                    (
+                        f.rule().id(),
+                        f.action().name(),
+                        f.found().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let ignored = |key: &str| ("zarr.key.path", "ignored", key.to_string());
         let store = ZarrStore::open(consolidated(&[
             ".zgroup",
             "t/.zarray",
@@ -4833,7 +5157,7 @@ mod tests {
         .unwrap();
         assert_eq!(names(&store), ["t", "t-u"]);
         assert_eq!(
-            found(&store),
+            in_zmetadata(&store),
             [
                 ignored("/t/v/.zarray"),
                 ignored("t/g/.zgroup"),
@@ -4842,18 +5166,18 @@ mod tests {
         );
         assert_eq!(
             store.findings()[2].message(),
-            "ignored the store key \"t/u/.zarray\": it is below the array \"t\", and an \
+            "ignored the .zmetadata key \"t/u/.zarray\": it is below the array \"t\", and an \
              array has no children"
         );
         let store = ZarrStore::open(consolidated(&[".zarray", "t/.zarray"])).unwrap();
         assert_eq!(names(&store), [""]);
-        assert_eq!(found(&store), [ignored("t/.zarray")]);
+        assert_eq!(in_zmetadata(&store), [ignored("t/.zarray")]);
         // So is a root array read from `/`, as one is when the root has no
         // document of its own (#2415).
         let slashed = ZarrStore::open(consolidated(&["/.zarray", "/t/.zarray"])).unwrap();
         assert_eq!(names(&slashed), [""]);
         assert_eq!(
-            found(&slashed),
+            in_zmetadata(&slashed),
             [
                 ("zarr.key.path", "repaired", "/.zarray".into()),
                 ignored("/t/.zarray")

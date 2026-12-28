@@ -70,7 +70,9 @@ fn row(rule: &str, action: &str, object: &str) -> (String, String, String) {
 
 /// A consolidated v2 store with every v2 repair, in a ZIP archive whose names
 /// use `\`: each is a finding, the archive's first, and the store still
-/// reads the array as written.
+/// reads the array as written. The archive holds only the `.zmetadata`, so
+/// each finding about an entry of it names it, and the entry's store key in
+/// its message (#2577).
 #[test]
 fn every_v2_repair_is_a_finding() {
     let store = zipped("repairs_v2");
@@ -79,11 +81,32 @@ fn every_v2_repair_is_a_finding() {
         [
             row("zip.name.separator", "repaired", "/t/0"),
             row("zarr.consolidated.format", "repaired", ".zmetadata"),
-            row("zarr.metadata.zarr-format", "repaired", ".zgroup"),
-            row("zarr.key.path", "repaired", "/t/.zarray"),
-            row("zarr.metadata.zarr-format", "repaired", "/t/.zarray"),
-            row("zarr.metadata.zarr-format", "ignored", "g/.zgroup"),
-            row("zarr.attributes.object", "ignored", "h/.zattrs"),
+            row("zarr.metadata.zarr-format", "repaired", ".zmetadata"),
+            row("zarr.key.path", "repaired", ".zmetadata"),
+            row("zarr.metadata.zarr-format", "repaired", ".zmetadata"),
+            row("zarr.metadata.zarr-format", "ignored", ".zmetadata"),
+            row("zarr.attributes.object", "ignored", ".zmetadata"),
+        ]
+    );
+    let said: Vec<String> = store
+        .findings()
+        .iter()
+        .skip(2)
+        .map(|f| f.message().to_string())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "the metadata entry \".zgroup\" of \".zmetadata\" states no zarr_format; read as 2, \
+             the only edition that writes a .zgroup",
+            "read the .zmetadata key \"/t/.zarray\" as \"t/.zarray\": a store path does not \
+             begin with `/`",
+            "the metadata entry \"/t/.zarray\" of \".zmetadata\" states no zarr_format; read as \
+             2, the only edition that writes a .zarray",
+            "the metadata entry \"g/.zgroup\" of \".zmetadata\" is not read (this .zgroup states \
+             zarr_format 3, not 2), so the group is listed without its attributes",
+            "the attributes in the metadata entry \"h/.zattrs\" of \".zmetadata\" are a list, \
+             not an object, so none of them were read",
         ]
     );
     assert_eq!(
