@@ -14,9 +14,11 @@ need PyYAML, as the guard does. The baseline cases run against a real git reposi
 real tags, since that is what the job reads. The packages cases (#1712) run
 the script itself on a real git repository holding a small cargo workspace:
 the base commit's manifests against a PR's, for each way a PR's manifests
-could turn the check off. They need `cargo` on the path. The last cases
-(#1906) cross-check `REQUIRED_CHECKS` against CONTRIBUTING.md's list of
-required checks and the job names in each owning workflow.
+could turn the check off. They need `cargo` on the path. The #1906 cases
+cross-check `REQUIRED_CHECKS` against CONTRIBUTING.md's list of required
+checks and the job names in each owning workflow. The last cases (#2637)
+find every repo script the `REQUIRED_CHECKS` workflows run, and fail when
+one is not in `GUARDED`.
 """
 
 from __future__ import annotations
@@ -133,6 +135,34 @@ check(
         ".github/workflows/verify.yml",
         ".github/workflows/changelog-required.yml",
         "tools/test_semver_ci.py",
+        # The scripts the required checks run (#2637).
+        "tools/check_changelog_required.py",
+        "tools/test_check_changelog_required.py",
+        "tools/release_notes.py",
+        "tools/check_nested_lockfiles.py",
+        "tools/test_check_nested_lockfiles.py",
+        "tools/aec_oracle.py",
+        "tools/build_aec_fixtures.py",
+        "scripts/verify.sh",
+        "crates/fieldglass-perf/run.sh",
+        "tools/check_perf_gate.py",
+        "tools/fetch_perf_data.py",
+        "crates/fieldglass-perf/corpus/generate.py",
+        "crates/fieldglass-perf/report.py",
+        "crates/fieldglass-perf/wasm/measure.mjs",
+        "tools/check_packaged_crate_tests.py",
+        "crates/fieldglass-wasm/build.sh",
+        "crates/fieldglass-wasm/pack.sh",
+        "tools/check_js_api.py",
+        "tools/check_wasm_bundle_size.py",
+        "tools/check_native_declarations.py",
+        "tools/with-window-manager.sh",
+        # Hook scripts that hold a guarded gate, and a cargo config that can
+        # redirect what the guarded perf harness runs (#2637 review).
+        "tools/check_verified_kernels.py",
+        "tools/test_check_verified_kernels.py",
+        "tools/check_binaryen_pin.py",
+        ".cargo/config.toml",
     ),
     repr(GUARDED),
 )
@@ -2507,6 +2537,221 @@ check(
     (["Analyze (rust)", "Analyze (javascript-typescript)"], "codeql.yml", "analyze") in items,
     repr(items),
 )
+
+
+print("scripts the required checks run (#2637)")
+
+# A required check that runs a script from the PR's own checkout passes on
+# whatever that copy says, so a PR could edit the script to pass and need no
+# label. Every such script is in GUARDED. Here they are found, not written
+# out: every step of every job in each REQUIRED_CHECKS workflow, then every
+# repo script a found shell script runs and every sibling module a found
+# Python script imports. So a new step, or a new call inside run.sh, that
+# names an unguarded script fails here.
+#
+# This is a drift detector, not a defense. It catches a required check that
+# comes to run a new script in the plain ways the workflows run them today.
+# Someone who sets out to run an unguarded script can get past it, and only
+# review stops that. It does not follow npm scripts (`npm run`, `npm test`),
+# `python -m`, a `cd` before a relative path, `subprocess` calls, `.mjs`
+# imports, globs or paths built from variables, or `cargo run` of a repo
+# binary. GUARDED also holds files this search cannot find (hook scripts
+# that hold a guarded gate, `.cargo/config.toml`); the tuple above pins
+# those.
+#
+# A path counts when it names a file in the repository, tried from the
+# step's working directory (or the script's own directory) and then from the
+# root. A directory variable in front of it (`$REPO_ROOT/`, `"$CRATE_DIR"/`,
+# `${{ github.workspace }}/`) is dropped, and the path tried the same way.
+# A shell script is read whole, comments included, which can only ask for
+# more. A Python script is followed by its imports only: its strings and
+# docstrings name many paths it never runs. A `.mjs` or `.js` script is not
+# followed.
+#
+# Left out on purpose: the test programs under `crates/*/tests/` that the
+# wasm and range-hosts jobs run. They are code under review, as the Rust
+# tests that `cargo test` runs are, and they change with most features.
+# Also left out: the hooks `pre-commit run` runs. The workflow step names
+# pre-commit, and `.pre-commit-config.yaml` names the hooks.
+SCRIPT_SUFFIXES = "py|sh|mjs|cjs|js"
+DIR_VARIABLE = re.compile(r'"?\$(?:\{\{[^}]*\}\}|\{\w+\}|\w+)"?/')
+SCRIPT_PATH = re.compile(rf"(?<![\w.$/-])((?:[\w.-]+/)*[\w-][\w.-]*\.(?:{SCRIPT_SUFFIXES}))(?![\w.-])")
+TEST_PROGRAM = re.compile(r"^crates/[^/]+/tests/")
+REPO_REAL = REPO_ROOT.resolve()
+
+
+def repo_script(token: str, base: str) -> str | None:
+    """The repo-relative file `token` names from `base`, or None."""
+    for start in (REPO_REAL / base, REPO_REAL):
+        candidate = (start / token).resolve()
+        if candidate.is_relative_to(REPO_REAL) and candidate.is_file():
+            return candidate.relative_to(REPO_REAL).as_posix()
+    return None
+
+
+def scripts_named(text: str, base: str) -> set[str]:
+    text = DIR_VARIABLE.sub("./", text)
+    return {found for token in SCRIPT_PATH.findall(text) if (found := repo_script(token, base))}
+
+
+def local_imports(path: str) -> set[str]:
+    """The sibling modules a repo Python script imports, as repo paths."""
+    import ast
+
+    here = Path(path).parent
+    names = set()
+    for node in ast.walk(ast.parse((REPO_REAL / path).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.add(node.module.split(".")[0])
+    return {(here / f"{n}.py").as_posix() for n in names if (REPO_REAL / here / f"{n}.py").is_file()}
+
+
+def working_directory(owner: object, default: str) -> str:
+    run = ((owner.get("defaults") or {}).get("run") or {}) if isinstance(owner, dict) else {}
+    return str(run.get("working-directory", default))
+
+
+def required_scripts(workflows: dict[str, dict]) -> dict[str, set[str]]:
+    """Every repo script the workflows' steps reach, each with what reaches it."""
+    found: dict[str, set[str]] = {}
+    for path, doc in workflows.items():
+        top = working_directory(doc, "")
+        for job_id, job in (doc.get("jobs") or {}).items():
+            in_job = working_directory(job, top)
+            for i, step in enumerate(job.get("steps") or []):
+                if "run" not in step:
+                    continue
+                where = f"{path}, job {job_id}, step {step.get('name', i)!r}"
+                for script in scripts_named(str(step["run"]), str(step.get("working-directory", in_job))):
+                    found.setdefault(script, set()).add(where)
+    queue = sorted(found)
+    while queue:
+        script = queue.pop()
+        if script.endswith(".sh"):
+            reached = scripts_named((REPO_REAL / script).read_text(encoding="utf-8"), str(Path(script).parent))
+        elif script.endswith(".py"):
+            reached = local_imports(script)
+        else:
+            continue
+        for other in sorted(reached - {script}):
+            if other not in found:
+                queue.append(other)
+            found.setdefault(other, set()).add(f"run by {script}")
+    return found
+
+
+def unguarded(found: dict[str, set[str]], guarded) -> list[str]:
+    return [
+        f"{script} is not in GUARDED; reached from {', '.join(sorted(found[script]))}"
+        for script in sorted(found)
+        if script not in guarded and not TEST_PROGRAM.match(script)
+    ]
+
+
+def local_uses(workflows: dict[str, dict]) -> list[str]:
+    """Each job or step that runs a local action or reusable workflow."""
+    return [
+        f"{path}, job {job_id}: {owner['uses']}"
+        for path, doc in workflows.items()
+        for job_id, job in (doc.get("jobs") or {}).items()
+        for owner in [job, *(job.get("steps") or [])]
+        if str(owner.get("uses", "")).startswith("./")
+    ]
+
+
+REQUIRED_WORKFLOWS = {path: load_workflow(path) for path in sorted(set(REQUIRED_CHECKS.values()))}
+FOUND = required_scripts(REQUIRED_WORKFLOWS)
+# The discovery reads `run:` steps only. A local action or reusable workflow
+# would run steps it cannot see, so none may be used until it can.
+check("no required workflow uses a local action or workflow", local_uses(REQUIRED_WORKFLOWS) == [], repr(local_uses(REQUIRED_WORKFLOWS)))
+NOW_UNGUARDED = unguarded(FOUND, GUARDED)
+check("every script a required check runs is in GUARDED", NOW_UNGUARDED == [], "\n".join(NOW_UNGUARDED))
+# The cases below compare with NOW_UNGUARDED, so a miss above fails there
+# once, not in each of them too.
+
+# The discovery must reach each kind of call, or the check above passes over
+# a short list.
+for script, via in [
+    ("tools/check_changelog_required.py", "changelog-required.yml"),
+    ("scripts/verify.sh", "verify.yml"),
+    ("crates/fieldglass-perf/run.sh", "perf.yml"),
+    ("tools/check_perf_gate.py", "run by crates/fieldglass-perf/run.sh"),
+    ("crates/fieldglass-perf/corpus/generate.py", "run by crates/fieldglass-perf/run.sh"),
+    ("crates/fieldglass-wasm/build.sh", "run by crates/fieldglass-perf/run.sh"),
+    ("tools/build_aec_fixtures.py", "run by tools/aec_oracle.py"),
+    ("tools/release_notes.py", "run by tools/check_changelog_required.py"),
+    ("tools/with-window-manager.sh", "job build-extension"),
+    ("crates/fieldglass-wasm/tests/node/range_hosts.mjs", "job range-hosts"),
+]:
+    check(f"the discovery reaches {script}", any(via in w for w in FOUND.get(script, ())), repr(FOUND.get(script)))
+check(
+    "the discovery skips what a Python script only mentions",
+    "tools/gen_api_declarations.py" not in FOUND and "extension/scripts/copy-package-files.cjs" not in FOUND,
+    repr(sorted(FOUND)),
+)
+
+# Every entry the discovery requires is load-bearing: drop any one and the
+# check fails, naming it.
+for script in sorted(s for s in FOUND if not TEST_PROGRAM.match(s)):
+    problems = [p for p in unguarded(FOUND, tuple(g for g in GUARDED if g != script)) if p not in NOW_UNGUARDED]
+    check(f"dropping {script} from GUARDED fails", len(problems) == 1 and problems[0].startswith(f"{script} is not"), repr(problems))
+
+
+def with_step(run: str, working_dir: str | None = None, job_dir: str | None = None) -> dict[str, dict]:
+    """The real required workflows, with one more step in ci.yml."""
+    docs = {path: json.loads(json.dumps(doc)) for path, doc in REQUIRED_WORKFLOWS.items()}
+    step: dict = {"name": "Added", "run": run}
+    if working_dir is not None:
+        step["working-directory"] = working_dir
+    job: dict = {"runs-on": "ubuntu-24.04", "steps": [step]}
+    if job_dir is not None:
+        job["defaults"] = {"run": {"working-directory": job_dir}}
+    docs[CI_YML]["jobs"]["added"] = job
+    return docs
+
+
+# An added step that runs an unguarded repo script fails the check, however
+# the step spells the call. tools/check_workspace_lints.py and
+# tools/check_unused_dependencies.py are real scripts outside GUARDED.
+LINTS = "tools/check_workspace_lints.py"
+for why, docs, expected in [
+    ("python3 and a path", with_step(f"python3 {LINTS}"), LINTS),
+    ("python3 -I and a ./ path", with_step(f"python3 -I ./{LINTS} --check"), LINTS),
+    ("bash and a path", with_step("bash tools/with-window-manager.sh && bash tools/fetch_samples.sh"), "tools/fetch_samples.sh"),
+    ("a bare executable path", with_step("./tools/fetch_samples.sh"), "tools/fetch_samples.sh"),
+    ("a later line of a run: | block", with_step(f"set -euo pipefail\necho start\n  python3 \\\n    {LINTS} \\\n    --flag\n"), LINTS),
+    ("a quoted path", with_step(f'python3 "{LINTS}"'), LINTS),
+    ("a directory variable", with_step(f'python3 "$GITHUB_WORKSPACE/{LINTS}"'), LINTS),
+    ("a workflow expression", with_step(f"python3 ${{{{ github.workspace }}}}/{LINTS}"), LINTS),
+    ("the step's working directory", with_step(f"python3 ../{LINTS}", working_dir="extension"), LINTS),
+    ("the job's default working directory", with_step("python3 check_workspace_lints.py", job_dir="tools"), LINTS),
+    ("a script under crates/ that is not a test", with_step("python3 crates/fieldglass-perf/manifests/build_era5.py"), "crates/fieldglass-perf/manifests/build_era5.py"),
+    ("a module the added Python script imports", with_step("python3 tools/test_check_publish_list.py"), "tools/check_publish_list.py"),
+]:
+    problems = unguarded(required_scripts(docs), GUARDED)
+    check(f"an unguarded script in an added step fails: {why}", any(p.startswith(f"{expected} is not") for p in problems), repr(problems))
+
+for why, run in [
+    ("a path that is not in the repository", "python3 tools/json.py"),
+    ("a JSON file", "cat crates/fieldglass-perf/manifests/era5.json"),
+    ("a guarded script", "python3 -I tools/semver_ci.py guard"),
+    ("a test program", "node crates/fieldglass-wasm/tests/node/conformance.mjs"),
+]:
+    problems = unguarded(required_scripts(with_step(run)), GUARDED)
+    check(f"an added step is fine with {why}", problems == NOW_UNGUARDED, repr(problems))
+added = with_step("true")
+added[CI_YML]["jobs"]["added"]["steps"].append({"uses": "./.github/actions/local"})
+check("a local action in a required workflow is refused", local_uses(added) == [f"{CI_YML}, job added: ./.github/actions/local"], repr(local_uses(added)))
+added[CI_YML]["jobs"]["called"] = {"uses": "./.github/workflows/called.yml"}
+check("a local reusable workflow in a required workflow is refused", len(local_uses(added)) == 2, repr(local_uses(added)))
+with tempfile.TemporaryDirectory() as tmp:
+    outside = Path(tmp).resolve() / "outside.sh"
+    outside.write_text("true\n", encoding="utf-8")
+    run = f"bash {os.path.relpath(outside, REPO_REAL)}"
+    problems = unguarded(required_scripts(with_step(run)), GUARDED)
+    check("an added step is fine with a path outside the repository", problems == NOW_UNGUARDED, f"{run}: {problems!r}")
 
 if failures:
     print(f"{failures} failure(s)")

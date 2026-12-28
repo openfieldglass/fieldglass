@@ -114,6 +114,15 @@ LABEL = "semver-change"
 # the one workflow that defines the required CHANGELOG check (#1906). The
 # self-test is here too (#1906): it is the required check `semver_ci.py
 # self-test`, and a PR could otherwise edit it and pass the check it changed.
+# The entries after it are every script a required check runs from the PR's
+# own checkout, and every script those reach (#2637): a PR could otherwise
+# edit one so that its check always passes, with no label. Each is named by
+# a step of a `REQUIRED_CHECKS` workflow, run by a guarded shell script, or
+# imported by a guarded Python script. The self-test finds them the same way
+# and fails when one is missing. It leaves out the test programs those
+# workflows run (`crates/*/tests/`), which are code under review like the
+# Rust tests, and the hooks pre-commit runs, which `.pre-commit-config.yaml`
+# names, not a workflow step.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
@@ -129,6 +138,52 @@ GUARDED = (
     ".github/workflows/verify.yml",
     ".github/workflows/changelog-required.yml",
     "tools/test_semver_ci.py",
+    # changelog-required.yml, "CHANGELOG entry for shipped changes"; the
+    # checker imports release_notes.py.
+    "tools/check_changelog_required.py",
+    "tools/test_check_changelog_required.py",
+    "tools/release_notes.py",
+    # fuzz.yml, "Fuzz lockfiles summary" (job `lockfiles`).
+    "tools/check_nested_lockfiles.py",
+    "tools/test_check_nested_lockfiles.py",
+    # aec-oracle.yml, "AEC oracle summary" (job `oracle`); the oracle imports
+    # and runs the fixture builder.
+    "tools/aec_oracle.py",
+    "tools/build_aec_fixtures.py",
+    # verify.yml, "Verify summary" (job `verus`).
+    "scripts/verify.sh",
+    # perf.yml, "gated cost tiers + report", and every script run.sh runs.
+    "crates/fieldglass-perf/run.sh",
+    "tools/check_perf_gate.py",
+    "tools/fetch_perf_data.py",
+    "crates/fieldglass-perf/corpus/generate.py",
+    "crates/fieldglass-perf/report.py",
+    "crates/fieldglass-perf/wasm/measure.mjs",
+    # ci.yml's required jobs: "Published crates' tests from the unpacked
+    # .crate", "wasm32 build, bundle size, decode benchmark" (which also runs
+    # pack.sh, and build.sh, which perf's run.sh runs too) and "Build
+    # extension".
+    "tools/check_packaged_crate_tests.py",
+    "crates/fieldglass-wasm/build.sh",
+    "crates/fieldglass-wasm/pack.sh",
+    "tools/check_js_api.py",
+    "tools/check_wasm_bundle_size.py",
+    "tools/check_native_declarations.py",
+    "tools/with-window-manager.sh",
+    # Not run by a required check's step, but each holds one that is. The
+    # verified-kernel checker and its self-test (pre-commit hooks) keep
+    # verify.yml's WATCHED list complete and the kernels' `#[path]` includes
+    # live; without them a PR could drop an include and "Verify summary"
+    # would stay green over fewer proofs. The binaryen pin checker (a hook)
+    # holds perf.yml's wasm-opt pin equal to ci.yml's.
+    "tools/check_verified_kernels.py",
+    "tools/test_check_verified_kernels.py",
+    "tools/check_binaryen_pin.py",
+    # Absent today; the guard matches the PR's paths, so adding it counts. A
+    # root cargo config can set a `runner` for the host target, which
+    # replaces what `cargo run --bin measure` in run.sh prints, and that is
+    # what check_perf_gate.py judges.
+    ".cargo/config.toml",
 )
 
 # Every required check on master, each with the one workflow that may define
