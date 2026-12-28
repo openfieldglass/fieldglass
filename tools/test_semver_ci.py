@@ -678,6 +678,40 @@ for name in ("Analyze (rust)", "Analyze (javascript-typescript)"):
         CODEQL_YML,
         "`analyze`, `plain`",
     )
+
+
+def matrix_job(job_id: str, name: str | None, strategy: str = "matrix:\n        language: [rust]") -> str:
+    """A job with a matrix and a name, or none, that reads no matrix value."""
+    named = f"    name: {name}\n" if name is not None else ""
+    return f"  {job_id}:\n{named}    strategy:\n      {strategy}\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+
+
+# GitHub posts a matrix job whose name reads no matrix value as the name
+# followed by its values, `Analyze (rust)`. Each of these could post one of
+# the Analyze checks.
+for why, text in [
+    ("a matrix job with the id `Analyze` and no name", workflow(matrix_job("Analyze", None))),
+    ("a matrix job named `Analyze`", workflow(matrix_job("x", "Analyze"))),
+    ("a matrix job named `Analyze` with an expression for its matrix", workflow(matrix_job("x", "Analyze", "matrix: ${{ fromJSON(inputs.m) }}"))),
+    ("a matrix job named `Analyze` under a `Strategy:` key", workflow(matrix_job("x", "Analyze").replace("    strategy:", "    Strategy:"))),
+]:
+    for labels in ([], [LABEL]):
+        rc, out = run_guard({NEW: text}, labels)
+        check_clash(f"{why}{' with the label' if labels else ''}", (rc, out), NEW, "Analyze (rust)")
+        check(f"{why}: says it runs a matrix", "runs a matrix" in out, out)
+check_clash(
+    "a second matrix job named `Analyze` in codeql.yml",
+    run_guard({CODEQL_YML: unguarded_texts[CODEQL_YML] + matrix_job("extra", "Analyze")}),
+    CODEQL_YML,
+    "`analyze`, `extra`",
+)
+for why, text in [
+    ("a job named `Analyze` with no matrix", workflow(job("x", "Analyze"))),
+    ("a job named `Analyze` with a strategy but no matrix", workflow(matrix_job("x", "Analyze", "fail-fast: false"))),
+]:
+    rc, out = run_guard({NEW: text})
+    check(f"{why} passes", rc == 0, out)
+
 for path, text in unguarded_texts.items():
     rc, out = run_guard({path: text})
     check(f"{path} as it is passes with no label", rc == 0, out)
@@ -1968,14 +2002,17 @@ for why, run, results, passes in [
 
 print("required checks: the list, CONTRIBUTING.md and the workflows (#1906)")
 
-from semver_ci import could_render_to, name_tokens  # noqa: E402
+from semver_ci import MATRIX_SUFFIX, could_render_to, has_matrix, name_tokens  # noqa: E402
 
 CONTRIBUTING = REPO_ROOT / "CONTRIBUTING.md"
 # Required since #2431, and in REQUIRED_CHECKS already, but not yet listed in
-# CONTRIBUTING.md, which the owner edits. Each may be missing from it; none
-# may be listed there wrongly. Empty this once CONTRIBUTING lists them.
+# CONTRIBUTING.md, which the owner edits. Each must be missing from it, and
+# none may be listed there wrongly. The change that lists them in
+# CONTRIBUTING.md must empty this set too, or the cross-check fails.
 NOT_YET_IN_CONTRIBUTING = frozenset({SELFTEST, PERF, FUZZ, AEC, VERIFY})
 MATRIX_EXPR = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+# Any expression that reads the matrix context.
+READS_MATRIX = re.compile(r"\$\{\{[^}]*\bmatrix\b")
 
 
 def contributing_checks(text: str) -> tuple[int | None, list[tuple[list[str], str, str]]]:
@@ -2018,12 +2055,16 @@ def job_renders(job_id: str, job: object) -> tuple[set[str] | None, str]:
 
     A name built only from `matrix.<key>` expressions, over a matrix that
     is one `include:` list or plain lists of values, is rendered for each
-    combination. For any other expression the set is None."""
+    combination. A matrix job whose name, or id when it has none, reads no
+    matrix value posts that name followed by its values in parentheses; that
+    and any other expression give None, with a template to match instead."""
     if not isinstance(job, dict):
         return {job_id}, job_id
     name = job.get("name")
     if not isinstance(name, str):
-        return {job_id}, job_id
+        name = job_id
+    if has_matrix(job) and not READS_MATRIX.search(name):
+        return None, name + MATRIX_SUFFIX
     if "${{" not in name:
         return {name}, name
     keys = MATRIX_EXPR.findall(name)
@@ -2105,6 +2146,10 @@ def required_check_problems(
             )
     for check_name in sorted(set(required) - set(listed) - not_yet):
         problems.append(f"REQUIRED_CHECKS has '{check_name}', which CONTRIBUTING.md does not list")
+    for check_name in sorted(not_yet & set(listed)):
+        problems.append(
+            f"CONTRIBUTING.md lists '{check_name}' now; drop it from NOT_YET_IN_CONTRIBUTING"
+        )
     for check_name in sorted(not_yet - set(required)):
         problems.append(f"'{check_name}' waits for CONTRIBUTING.md but is not in REQUIRED_CHECKS")
     return problems
@@ -2150,6 +2195,24 @@ def problems_with(
     )
 
 
+def synthetic_contributing(names) -> str:
+    """A step 4 that lists `names`, each with its owner and job, so a case
+    does not hang on what the real CONTRIBUTING.md lists today."""
+    lines = [f"   Master requires {len(list(names))} checks, each named here:"]
+    for check_name in names:
+        owner = REQUIRED_CHECKS[check_name]
+        (job_id,) = jobs_posting(check_name, repo_workflow(owner))
+        lines.append(f"   - `{check_name}`: `{owner.rsplit('/', 1)[1]}`, job `{job_id}`.")
+    return "\n".join(lines) + "\n\nAfter the list.\n"
+
+
+check(
+    "a synthetic CONTRIBUTING.md listing every check passes with nothing waiting",
+    problems_with(contributing=synthetic_contributing(REQUIRED_CHECKS), not_yet=frozenset()) == [],
+    "\n".join(problems_with(contributing=synthetic_contributing(REQUIRED_CHECKS), not_yet=frozenset())),
+)
+
+
 def rename(old: str, new: str) -> Callable[[str], str]:
     def edit(text: str) -> str:
         assert f"name: {old}\n" in text, old
@@ -2174,6 +2237,16 @@ for why, kwargs, needle in [
         "a CodeQL language renamed in its matrix",
         {"edits": {CODEQL_YML: lambda t: t.replace("language: rust", "language: rust-lang", 1)}},
         "0 jobs that post 'Analyze (rust)'",
+    ),
+    (
+        "a matrix added to a job whose name reads no matrix value",
+        {"edits": {SEMGREP_YML: lambda t: t.replace("\n  semgrep:\n", "\n  semgrep:\n    strategy:\n      matrix:\n        os: [a]\n", 1)}},
+        "0 jobs that post 'Semgrep SAST'",
+    ),
+    (
+        "a second matrix job named `Analyze` in codeql.yml",
+        {"edits": {CODEQL_YML: lambda t: t + matrix_job("extra", "Analyze")}},
+        "2 jobs that post 'Analyze (rust)'",
     ),
     (
         "a second job posting a check in its owner",
@@ -2242,12 +2315,24 @@ for why, kwargs, needle in [
     ),
     (
         "a waiting name dropped from the list",
-        {"required": {k: v for k, v in REQUIRED_CHECKS.items() if k != PERF}},
+        {
+            "required": {k: v for k, v in REQUIRED_CHECKS.items() if k != PERF},
+            "contributing": synthetic_contributing([c for c in REQUIRED_CHECKS if c != PERF]),
+            "not_yet": frozenset({PERF}),
+        },
         f"'{PERF}' waits for CONTRIBUTING.md but is not in REQUIRED_CHECKS",
     ),
     (
-        "a waiting name that is not waiting any more",
-        {"not_yet": frozenset()},
+        "a waiting name that CONTRIBUTING lists",
+        {"contributing": synthetic_contributing(REQUIRED_CHECKS), "not_yet": frozenset({PERF})},
+        f"CONTRIBUTING.md lists '{PERF}' now; drop it from NOT_YET_IN_CONTRIBUTING",
+    ),
+    (
+        "a name CONTRIBUTING lacks, with nothing waiting",
+        {
+            "contributing": synthetic_contributing([c for c in REQUIRED_CHECKS if c != PERF]),
+            "not_yet": frozenset(),
+        },
         f"REQUIRED_CHECKS has '{PERF}', which CONTRIBUTING.md does not list",
     ),
     (

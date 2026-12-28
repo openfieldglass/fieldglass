@@ -514,7 +514,12 @@ def job_names(doc: object) -> list[tuple[str, str]]:
     """(job id, a name it may run under) for every job in a parsed workflow.
 
     Each job is listed under its id, which GitHub uses when it has no name,
-    and under the value of every key that case-folds to `name`. Raises
+    and under the value of every key that case-folds to `name`. A job with a
+    matrix is listed under each of those followed by MATRIX_SUFFIX as well:
+    GitHub posts a matrix job whose name holds no matrix value as the name
+    followed by its values in parentheses, as in `Analyze (rust)`. The
+    suffix is added whatever the name holds, which takes in more names than
+    GitHub posts, never fewer. Raises
     WorkflowError when the file is not a mapping with a mapping of jobs, has
     more than MAX_JOBS jobs, or a job holds a key or name that is not text.
     """
@@ -542,7 +547,30 @@ def job_names(doc: object) -> list[tuple[str, str]]:
             if id(job) not in names_of:
                 names_of[id(job)] = job_name_values(job_id, job)
             found.extend((job_id, name) for name in names_of[id(job)])
+            if has_matrix(job):
+                for name in (job_id, *names_of[id(job)]):
+                    found.append((job_id, name + MATRIX_SUFFIX))
     return found
+
+
+# What a matrix job's name may gain: its values, in parentheses. The
+# expression renders to anything, so the guard reads it as any text.
+MATRIX_SUFFIX = " (${{ matrix values }})"
+
+
+def has_matrix(job: dict) -> bool:
+    """Whether a job may run as a matrix. A `strategy` that is not a mapping,
+    such as an expression, counts, as does any key that case-folds to
+    `strategy` or `matrix`."""
+    for field, strategy in job.items():
+        if not isinstance(field, str) or field.casefold() != "strategy" or strategy is None:
+            continue
+        if not isinstance(strategy, dict):
+            return True
+        for key, matrix in strategy.items():
+            if (not isinstance(key, str) or key.casefold() == "matrix") and matrix is not None:
+                return True
+    return False
 
 
 def job_name_values(job_id: str, job: dict) -> list[str]:
@@ -585,7 +613,12 @@ def name_clashes(path: str, doc: object) -> list[str]:
             if path == owner:
                 owned.setdefault(check, set()).add(job_id)
                 continue
-            how = "is named" if "${{" not in name else "has a name that could render to"
+            if name.endswith(MATRIX_SUFFIX):
+                how = "runs a matrix, so GitHub may post it as"
+            elif "${{" not in name:
+                how = "is named"
+            else:
+                how = "has a name that could render to"
             clashes.append(
                 f"{path}: job `{job_id}` {how} '{check}', a required check "
                 f"that only {owner} may define. {why}"
