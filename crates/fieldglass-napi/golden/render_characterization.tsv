@@ -2127,6 +2127,8 @@ netcdf/hdf5_lz4_first_chunk_skipped.h5#fa_first_skipped	combine/a_minus_b/render
 netcdf/hdf5_lz4_first_chunk_skipped.h5#fa_first_skipped	meta	family=source ni=6 nj=4 reprojectable=false supports=source_view	62a98410185f5f73
 netcdf/hdf5_lz4_first_chunk_skipped.h5#fa_first_skipped	render/equirectangular/nearest	err: unsupported: HDF# filter id # is not supported (only deflate, shuffle, fletcher#, zstd, and szip are decoded) (at variable "fa_first_skipped")	d8bf52dde6a2fa85
 netcdf/hdf5_lz4_first_chunk_skipped.h5#fa_first_skipped	render/source/nearest	err: unsupported: HDF# filter id # is not supported (only deflate, shuffle, fletcher#, zstd, and szip are decoded) (at variable "fa_first_skipped")	d8bf52dde6a2fa85
+netcdf/hdf5_mask_attributes.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_mask_attributes_shared.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_no_userblock_earliest.h5	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/hdf5_no_userblock_earliest.h5#c	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	44b98f3d44cb7880
 netcdf/hdf5_no_userblock_earliest.h5#c	meta	family=source ni=8 nj=6 reprojectable=false supports=source_view	bc0a22be9660ea6f

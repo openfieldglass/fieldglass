@@ -243,6 +243,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_local_heap_unterminated.h5"),
     ),
     (
+        "hdf5_mask_attributes.h5",
+        include_bytes!("fixtures/hdf5_mask_attributes.h5"),
+    ),
+    (
+        "hdf5_mask_attributes_shared.h5",
+        include_bytes!("fixtures/hdf5_mask_attributes_shared.h5"),
+    ),
+    (
         "hdf5_no_userblock_earliest.h5",
         include_bytes!("fixtures/hdf5_no_userblock_earliest.h5"),
     ),
