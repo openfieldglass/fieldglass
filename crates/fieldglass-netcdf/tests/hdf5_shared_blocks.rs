@@ -230,6 +230,27 @@ fn datasets_sharing_one_dense_attribute_store_are_refused() {
     assert!(peak < 4 * MB, "peak {peak}");
 }
 
+/// A decode looks up the attributes its mask reads by name, in the dense
+/// name index, so it reads no attribute of another name (#2615). Each of the
+/// 257 decodes here listed all 64 of `owner`'s attributes before, loading
+/// every block of the heap: 63.6 MB for this 329 KB file.
+#[test]
+fn a_decode_reads_no_dense_attribute_its_mask_does_not_name() {
+    let reader = open(ATTRIBUTES);
+    let source = reader.source();
+    let count = list(&reader).unwrap();
+    assert_eq!(count, 257);
+    source.clear();
+    for index in 0..count {
+        let values = reader.decode_variable_raw(index).expect("decodes");
+        assert_eq!(values, [Some(0.0)], "{index}");
+    }
+    let bytes: u64 = source.reads().iter().map(|r| r.len).sum();
+    // Before: 63,582,828 bytes.
+    assert!(bytes < 4 << 20, "{bytes} bytes read");
+    assert_eq!(reads_of(source, 3000), 0, "no heap block is read");
+}
+
 #[test]
 fn groups_sharing_one_dense_link_store_are_refused() {
     let reader = open(LINKS);

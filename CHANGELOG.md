@@ -225,6 +225,7 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 - **GRIB and NetCDF files no longer show up as languages.** The language ids `fieldglass-grib1`, `fieldglass-grib2` and `fieldglass-netcdf` are gone from VS Code's language picker, so a `files.associations` entry that names one no longer applies. The catch-all Open With entry now reads "Fieldglass Viewer (any file)".
 - **`fieldglass-bufr`: `Identification::centre()` and `sub_centre()` take the WMO spelling of the field names.** They replace `center()` and `sub_center()`, which were never released.
 - **The workspace builds without warnings under Rust 1.101's clippy.** No behavior changes.
+- **Reading a NetCDF-4 or HDF5 variable reads only the attributes that decide which of its values are missing.** A read used to list every attribute of the variable to find its `_FillValue`, `missing_value`, `_Unsigned` and valid range. It now looks those up by name, as libhdf5 does when it opens an attribute by name, and passes over the rest before reading them. In a test file of 257 variables that share one store of 64 large attributes, reading every variable went from 63.6 MB read to 0.4 MB. A damaged block of attribute storage that holds none of these attributes no longer stops `NetcdfReader::decode_variable_raw` from reading the variable's values, as h5py reads them; the variable is still left out of the listing. Closes #2615.
 
 ### Rust and JavaScript API
 
