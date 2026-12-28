@@ -2750,6 +2750,11 @@ reads. What no test judges is the editor's file page.
   `a_decode_reads_no_dense_attribute_its_mask_does_not_name`
   (`crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`).
 
+- **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
+  Findings are added, which the editor does not show, and no value read
+  changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and
+  the scales each band reads.
+
 - **#2641, a GeoTIFF `GDAL_METADATA` item whose `sample` is not the band it
   states is listed.** Findings are added, which the editor does not show, and
   no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
@@ -4266,6 +4271,16 @@ reads. What no test judges is the editor's file page.
   suite's `zarr/left_out_consolidated_v3/left_out` and `.../findings`
   cases. The two readers' agreement is pinned by
   `both_readers_place_a_finding_at_its_array`.
+- **#2577, a finding about a v2 `.zmetadata` entry names the `.zmetadata`.**
+  No manual check: the change is a finding's `object` and words, which the
+  extension does not match on. The store is pinned by
+  `a_finding_about_a_zmetadata_entry_names_the_zmetadata`
+  (`crates/fieldglass-zarr/src/store.rs`), over a store of only the
+  `.zmetadata`, one that holds the documents under their own keys too, and a
+  walked one; the two readers' agreement by
+  `both_readers_name_the_zmetadata_for_its_entries`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`); and every
+  host by the conformance suite's `zarr/repairs_v2/findings` case.
 
 - **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
   manual check: the change is the words of a reason, and no sample is such a

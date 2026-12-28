@@ -109,12 +109,19 @@ fn deep_findings(store: &dyn ArraySource) -> (Vec<String>, u64) {
 /// What a finding is about: its object, and for an entry of a v3 root's
 /// `consolidated_metadata`, whose object is the root's `zarr.json`, the
 /// entry's path as its message names it too, `zarr.json: d/d/...` (#2511).
+/// So too for an entry of a v2 `.zmetadata`, which is its object, with the
+/// entry's store key, `.zmetadata: d/d/.../.zgroup` (#2577).
 fn about(finding: &fieldglass_core::Finding) -> String {
     let object = finding.object().unwrap_or_default();
-    let entry = finding
-        .message()
+    let message = finding.message();
+    let entry = message
         .split_once("the consolidated_metadata entry \"")
-        .and_then(|(_, rest)| rest.split_once("\" of \"zarr.json\""));
+        .and_then(|(_, rest)| rest.split_once("\" of \"zarr.json\""))
+        .or_else(|| {
+            message
+                .split_once("the metadata entry \"")
+                .and_then(|(_, rest)| rest.split_once("\" of \".zmetadata\""))
+        });
     match entry {
         Some((path, _)) => format!("{object}: {path}"),
         None => object.to_string(),
@@ -174,8 +181,8 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
         } else {
             let key = match edition {
                 "v3" => format!("zarr.json: {deep}"),
-                "v2" => format!("{deep}/.zgroup"),
-                _ => format!("{deep}/.zattrs"),
+                "v2" => format!(".zmetadata: {deep}/.zgroup"),
+                _ => format!(".zmetadata: {deep}/.zattrs"),
             };
             assert_eq!(found, [key], "{edition}");
             assert!(store.left_out().is_empty(), "{edition}");
@@ -271,15 +278,20 @@ fn the_limit_is_128_segments() {
         assert_eq!(left_out_deep(&store), std::slice::from_ref(&past), "{what}");
         let reason = &store.left_out()[0].reason;
         assert!(reason.contains("129 segments"), "{what}: {reason}");
-        // A v3 consolidated group is an entry of the root's `zarr.json`.
+        // A v3 consolidated group is an entry of the root's `zarr.json`,
+        // and a v2 consolidated document an entry of the `.zmetadata`.
+        let held = |key: String| match what {
+            "v2 consolidated" => format!(".zmetadata: {key}"),
+            _ => key,
+        };
         let key = |path: &str| match what {
             "v3 consolidated" => format!("zarr.json: {path}"),
-            _ => format!("{path}{file}"),
+            _ => held(format!("{path}{file}")),
         };
         let mut expected = vec![key(&group_past)];
         if zattrs {
-            expected.push(format!("{group_past}/.zattrs"));
-            expected.push(format!("{attrs_past}/.zattrs"));
+            expected.push(held(format!("{group_past}/.zattrs")));
+            expected.push(held(format!("{attrs_past}/.zattrs")));
         }
         if !walked {
             expected.push(key(&deeper));

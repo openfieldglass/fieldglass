@@ -196,10 +196,20 @@ pub(crate) enum DocKey {
     /// document on its own: a store built from references may hold only the
     /// root's. The message names the entry.
     Entry(String),
+    /// The document a v2 `.zmetadata` holds under this store key (#2577).
+    /// Its bytes are in the `.zmetadata`, which is the `object`, as #2511
+    /// has it for a v3 entry: the walk reads the document from there, and a
+    /// store may hold no key of that name. The message names the entry by
+    /// its key, which is the document's store key, so it still says what
+    /// kind of document it is.
+    Zmetadata(String),
 }
 
 /// The key of a v3 root's document, which holds its `consolidated_metadata`.
 pub(crate) const V3_ROOT: &str = "zarr.json";
+
+/// The key of a v2 store's consolidated metadata.
+pub(crate) const V2_CONSOLIDATED: &str = ".zmetadata";
 
 /// What a refusal calls a [`DocKey::Entry`] after "this", where a stored
 /// document is called by its file name (#2579).
@@ -214,11 +224,12 @@ impl DocKey {
         match self {
             Self::Stored(key) => key,
             Self::Entry(_) => V3_ROOT,
+            Self::Zmetadata(_) => V2_CONSOLIDATED,
         }
     }
 
     /// How a message names the document: its key, quoted, or the entry of
-    /// the root's `zarr.json`.
+    /// the root's `zarr.json` or of the `.zmetadata` that holds it.
     pub(crate) fn shown(&self) -> String {
         match self {
             Self::Stored(key) => quoted(key),
@@ -227,32 +238,40 @@ impl DocKey {
                 quoted(key),
                 quoted(V3_ROOT)
             ),
+            Self::Zmetadata(key) => format!(
+                "the metadata entry {} of {}",
+                quoted(key),
+                quoted(V2_CONSOLIDATED)
+            ),
         }
     }
 
     /// The file name of the document's kind: the key's last segment, or
-    /// `zarr.json` for an entry, which holds what a node's `zarr.json` does.
+    /// `zarr.json` for a v3 entry, which holds what a node's `zarr.json`
+    /// does. A `.zmetadata` entry is keyed by its store key, which names it.
     pub(crate) fn file(&self) -> &str {
         match self {
-            Self::Stored(key) => key.rsplit('/').next().unwrap_or(key),
+            Self::Stored(key) | Self::Zmetadata(key) => key.rsplit('/').next().unwrap_or(key),
             Self::Entry(_) => V3_ROOT,
         }
     }
 
     /// What a refusal of the document calls it after "this": its file name,
-    /// or `entry` for one with no file of its own (#2579).
+    /// or `entry` for a v3 entry, which has no file of its own (#2579).
     pub(crate) fn this(&self) -> &str {
         match self {
-            Self::Stored(_) => self.file(),
+            Self::Stored(_) | Self::Zmetadata(_) => self.file(),
             Self::Entry(_) => ENTRY,
         }
     }
 
     /// How a note on the node names the document it read: `its zarr.json`,
-    /// or its entry, as the node has no document of its own (#2511).
+    /// or a v3 node's entry, as such a node has no document of its own
+    /// (#2511). A `.zmetadata` entry is keyed by the document's store key,
+    /// so the note names the document, `its .zattrs`, as a walk's does.
     pub(crate) fn its(&self) -> String {
         match self {
-            Self::Stored(_) => format!("its {}", self.file()),
+            Self::Stored(_) | Self::Zmetadata(_) => format!("its {}", self.file()),
             Self::Entry(_) => ITS_ENTRY.to_string(),
         }
     }
@@ -483,7 +502,9 @@ pub(crate) fn no_zarr_format(key: &DocKey, edition: u8, array: Option<&str>) -> 
             key = key.shown(),
             // An entry's edition is the root's, which holds it.
             why = match key {
-                DocKey::Stored(_) => format!("the only edition that writes a {}", key.file()),
+                DocKey::Stored(_) | DocKey::Zmetadata(_) => {
+                    format!("the only edition that writes a {}", key.file())
+                }
                 DocKey::Entry(_) => format!("the edition of the {V3_ROOT} that holds it"),
             },
         ),
