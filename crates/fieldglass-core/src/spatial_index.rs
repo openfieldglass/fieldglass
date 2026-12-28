@@ -108,20 +108,34 @@ impl PartialEq for SpatialIndex {
 const EDGE_SLACK: f64 = 2.0;
 
 /// The side, in degrees of latitude and of longitude, of the square a single
-/// cell with a position is drawn over (#2614), and of the square a line of
-/// cells with no extent across it is widened to when the line is a point.
+/// cell with a position is framed over (#2614), and of the square a line of
+/// cells with no extent across it is widened to when the line is a point
+/// ([`SpatialIndex::render_window`]).
 ///
 /// A grid of one searchable cell has no spacing to measure a cutoff from, so
 /// its cutoff is the half diagonal of this square, about 0.707°: a world map
 /// draws the cell over the disc that covers the square a lat/lon map draws it
 /// over, rather than over the whole globe.
-pub const SINGLE_CELL_SPAN_DEG: f64 = 1.0;
+pub(crate) const SINGLE_CELL_SPAN_DEG: f64 = 1.0;
 
-/// Two longitudes, in degrees, closer than this are one meridian. A center's
-/// longitude is read back from its unit vector through `atan2`, which can
-/// land a column's centers an ulp or two apart; counted as two meridians,
-/// they put gaps of 1e-14° beside the grid's real ones (#2614).
-const SAME_MERIDIAN_DEG: f64 = 1e-9;
+/// The fraction of the cutoff ([`SpatialIndex::max_chord`], as an angle)
+/// under which two centers' latitudes, or longitudes, are taken as one
+/// (#2630): a hundredth of it, a fiftieth of the grid's own spacing.
+///
+/// It is relative because the noise it absorbs is. A center's longitude is
+/// read back from its unit vector through `atan2`, which can put one
+/// column's centers an ulp apart, and coordinates stored as float32 put them
+/// a float step apart, 1.9e-6° at 21°E and 3e-5° past 256°. A column or
+/// row whose spread across it is that small is a line, not a grid one
+/// float step wide. Against the spacing, a 2 × 2 grid on rows a degree
+/// apart takes any spread under about 0.02° as none, while a grid whose cells
+/// really are 1e-3° apart has a cutoff of 2e-3° and keeps that spread.
+const SAME_PLACE_FRACTION: f64 = 0.01;
+
+/// The floor under that tolerance, in degrees, for an index whose cutoff is
+/// zero or was set that small ([`SpatialIndex::with_max_distance`]): the
+/// rounding of `atan2` and `asin`, which no spacing can be finer than.
+const SAME_PLACE_FLOOR_DEG: f64 = 1e-9;
 
 /// Cells sampled when measuring the grid's own spacing. Deterministic (a
 /// stride, not a random draw) so the same grid always yields the same cutoff.
@@ -241,13 +255,78 @@ impl SpatialIndex {
     /// Twice the grid's own spacing, unless
     /// [`with_max_distance`](Self::with_max_distance) set it. For a grid of
     /// one searchable cell, which has no spacing, the chord of half the
-    /// diagonal of a [`SINGLE_CELL_SPAN_DEG`] square, about 0.707° (it was
-    /// infinite before 0.7.0, #2614). Zero when most centers share their place
+    /// diagonal of a 1° square, about 0.707° (it was infinite before 0.7.0,
+    /// #2614). Zero when nearly all centers, about 95% or more of those sampled,
+    /// share their place
     /// with another, so the centers measure no spacing: such an index finds a
     /// cell only at its exact center, and a caller placing a field on it
     /// should refuse it (#420).
     pub fn max_chord(&self) -> f64 {
         self.max_chord
+    }
+
+    /// The span, in degrees, under which two centers' latitudes or
+    /// longitudes are one: [`SAME_PLACE_FRACTION`] of the cutoff, and never
+    /// under [`SAME_PLACE_FLOOR_DEG`].
+    fn same_place_deg(&self) -> f64 {
+        // The cutoff as an angle. A chord past the sphere's diameter is taken
+        // as half a turn.
+        let cutoff = 2.0 * (self.max_chord.min(2.0) / 2.0).asin();
+        (SAME_PLACE_FRACTION * cutoff.to_degrees()).max(SAME_PLACE_FLOOR_DEG)
+    }
+
+    /// The window a render frames this grid with: its
+    /// [`lonlat_bbox`](Self::lonlat_bbox), or, where its centers enclose no
+    /// area, a square around them (#2083, #2614, #2630). `None` for an index
+    /// with no extent.
+    ///
+    /// Centers that all share a latitude, or a longitude, have no extent on
+    /// that axis, and a single center has none on either: a list of cells
+    /// such as an ICON scan line, or a 2-D grid whose coordinates leave
+    /// positions on one parallel or meridian, or on one cell. A span under
+    /// [`same_place_deg`](Self::same_place_deg), a hundredth of the cutoff,
+    /// counts as none, so a column stored as float32, whose longitudes are a
+    /// float step apart, is framed as an exact column is. A window with no
+    /// area has nothing to draw on: a box target has no proportions to size
+    /// its raster from, and draws every pixel from the one line of cells.
+    ///
+    /// Such a window is widened to a square of its longer side, centered on
+    /// the centers, or of 1° for a point (a span under the tolerance that is
+    /// wider than 1° keeps its own length, so no center falls outside), and
+    /// then clipped at the poles, so
+    /// near a pole it is no longer square. The widening is the window's, not
+    /// the data's, so `lonlat_bbox` keeps the centers' own extent.
+    pub(crate) fn render_window(&self) -> Option<LonLatBox> {
+        let window = self.lonlat_bbox()?;
+        let LonLatBox {
+            lat_min,
+            lat_max,
+            lon_min,
+            lon_max,
+        } = window;
+        let (lat_span, lon_span) = (lat_max - lat_min, lon_max - lon_min);
+        let none = self.same_place_deg();
+        if !lat_span.is_finite() || !lon_span.is_finite() || (lat_span >= none && lon_span >= none)
+        {
+            return Some(window);
+        }
+        let side = lat_span.max(lon_span);
+        // A point is given the single cell's square, and never one narrower
+        // than the centers' own span: a cutoff set past 100° by
+        // `with_max_distance` makes a span of several degrees "none".
+        let half = if side >= none {
+            side
+        } else {
+            side.max(SINGLE_CELL_SPAN_DEG)
+        } / 2.0;
+        let lat_center = (lat_min + lat_max) / 2.0;
+        let lon_center = (lon_min + lon_max) / 2.0;
+        Some(LonLatBox::new(
+            (lat_center - half).max(-90.0),
+            (lat_center + half).min(90.0),
+            lon_center - half,
+            lon_center + half,
+        ))
     }
 
     /// The source grid's `(ni, nj)`, which the returned cell indices address.
@@ -473,7 +552,7 @@ impl SpatialIndex {
         if lons.is_empty() {
             return None;
         }
-        if !meridians_have_a_real_gap(&mut lons) {
+        if !meridians_have_a_real_gap(&mut lons, self.same_place_deg()) {
             return Some(LonLatBox::new(lat_min, lat_max, -180.0, 180.0));
         }
         let (lon_min, lon_max) = crate::projection::enclosing_lon_arc_of_samples(&mut lons);
@@ -723,7 +802,14 @@ impl TryFrom<IndexCoords> for SpatialIndex {
 /// everywhere and a 3600-column one has 0.1°, and any fixed slack is wrong for
 /// one of them. Fewer than three centers have no median to speak of, so they
 /// are treated as having a real gap and left to the arc.
-fn meridians_have_a_real_gap(lons: &mut [f64]) -> bool {
+///
+/// Longitudes closer than `same_meridian` degrees are one meridian, the
+/// index's [`same_place_deg`](SpatialIndex::same_place_deg). Counted as two,
+/// the ulp `atan2` leaves, or the float step of a column stored as float32,
+/// is a gap far under the grid's spacing, and the lower median can pick it:
+/// two meridians half a turn apart then reported half the turn (#2614,
+/// #2630).
+fn meridians_have_a_real_gap(lons: &mut [f64], same_meridian: f64) -> bool {
     /// How many times the median spacing a gap must exceed to count as real.
     /// Four is well clear of the variation in an ordinary grid's spacing and
     /// well below the hundreds-fold gap a regional grid leaves.
@@ -740,10 +826,10 @@ fn meridians_have_a_real_gap(lons: &mut [f64]) -> bool {
     let mut gaps: Vec<f64> = lons
         .windows(2)
         .map(|w| w[1] - w[0])
-        .filter(|g| *g > SAME_MERIDIAN_DEG)
+        .filter(|g| *g >= same_meridian)
         .collect();
     let wrap = lons[0] + 360.0 - lons[lons.len() - 1];
-    if wrap > SAME_MERIDIAN_DEG {
+    if wrap >= same_meridian {
         gaps.push(wrap);
     }
     if gaps.len() < 2 {

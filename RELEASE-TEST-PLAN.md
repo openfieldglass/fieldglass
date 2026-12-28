@@ -2622,14 +2622,17 @@ findings. What no test judges is how the editor shows the values.
 
 ---
 
-## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614)
+## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614, #2630)
 
 `crates/fieldglass/tests/curvilinear_few_cells.rs` holds the windows and
 raster sizes of a 2 × 2 curvilinear grid, whole and with its latitude
 masking one cell, a row, a diagonal, a column or three cells, through
-`render::project` and `Session::warp`, and
-`crates/fieldglass-core/tests/spatial_index.rs` the extent of a grid on two
-meridians. What no test judges is how the editor frames it. **Priority**:
+`render::project` and `Session::warp`, with columns and rows a float32 step
+or 1e-4° off one line, a grid whose rows really are 0.001° apart, and the
+refusal of two cells at one place (#2630).
+`crates/fieldglass-core/tests/spatial_index.rs` holds the extent of a grid on
+two meridians, exact and stored as float32, and the window `render_window`
+frames a lookup grid with. What no test judges is how the editor frames it. **Priority**:
 the cells are placed by a lookup.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_nug_byte_classic.nc`**
