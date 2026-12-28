@@ -494,6 +494,22 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_nug_byte.nc"),
     ),
     (
+        "netcdf4_phony_name_taken.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_ahead.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_ahead.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_by_child.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_by_child.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_in_child.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_in_child.nc"),
+    ),
+    (
         "netcdf4_string_attributes.nc",
         include_bytes!("fixtures/netcdf4_string_attributes.nc"),
     ),

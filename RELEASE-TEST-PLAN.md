@@ -2713,6 +2713,24 @@ EOF
 
 ---
 
+## 52. An unnamed axis does not take the name of a dimension called `phony_dim_0` (#2640)
+
+`crates/fieldglass-netcdf/tests/phony_name_taken.rs` checks each fixture's
+dimensions and axes against netCDF-C, and
+`crates/fieldglass/tests/phony_name_taken.rs` what `Session` offers and
+reads. What no test judges is the editor's file page.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_phony_name_taken.nc`**
+
+- [ ] **`b` is on axes of its own lengths.** Open the file. The file page's
+      Dimensions section lists `phony_dim_0` 7, `phony_dim_1` 5 and
+      `phony_dim_2` 4, each once. `b` is on `phony_dim_1` and
+      `phony_dim_2` and draws a ramp 4 cells wide and 5 high, from 0 to 19.
+      Failure looks like `phony_dim_0` listed twice, or `b` drawn with more
+      than 20 cells.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.

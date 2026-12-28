@@ -1,0 +1,4 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "error": "AttributeError: 'NoneType' object has no attribute 'dimensions'"
+}
