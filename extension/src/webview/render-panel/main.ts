@@ -5211,43 +5211,59 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   if (!line) { svg.classList.remove('profile'); fit(); caption.textContent = keepDot(emptyText); return; }
 
   const n = line.values.length;
-  // Position each point by its coordinate when the axis has one, and by
-  // its index otherwise — an axis with a hole in its coordinates arrives
-  // without them, rather than with a gap to invent across.
+  // Position each point by its coordinate when the axis has every one,
+  // and by its index otherwise, rather than invent a value across a gap.
   const indices = line.values.map((_: number, i: number) => i);
   const hasCoordinates = !!(line.coordinates && line.coordinates.length === n);
   // An axis with gaps keeps its points at their indices, since a gap has
   // no position to plot at, and is labeled at the values it has, as a
-  // cross-section's rail labels it (#2559).
+  // cross-section's rail labels it (#2559). A vertical one is the
+  // exception, drawn as a profile below (#2616).
   const withGaps = !hasCoordinates && line.coordinatesWithGaps;
   const gaps = withGaps && withGaps.values.length === n ? gappedAxis(withGaps) : null;
-  const xs = hasCoordinates ? line.coordinates! : indices;
-  const present = [];
-  for (let i = 0; i < n; i++) {
-    if (line.mask[i] === 1 && Number.isFinite(line.values[i])) present.push(i);
-  }
-  const lineUnits = displayUnits(line.units);
-  const units = lineUnits ? ' ' + lineUnits : '';
-  const alongUnits = displayUnits(gaps ? gaps.units : line.coordinateUnits);
-  const along = line.dimension + (alongUnits ? ' (' + alongUnits + ')' : '');
   // A vertical axis (CF §4.3) is drawn as a profile: the coordinate up
   // the page and the value across it, the way up its positive attribute says
   // (#1043). A pressure is spaced by its logarithm, so the upper
   // levels are not squeezed into the top of the plot.
-  const vertical = hasCoordinates ? line.coordinateVertical || null : null;
+  const vertical = hasCoordinates ? line.coordinateVertical || null : (gaps && gaps.vertical) || null;
+  // A profile places each point by its coordinate. Along a vertical axis
+  // with gaps (#2616) the coordinates it has place their points and set
+  // the order up the page; a point with none has no place, so it is left
+  // out, the line broken there as at missing data, and the caption says
+  // how many were.
+  const gappedProfile = !!(vertical && gaps);
+  const xs = hasCoordinates ? line.coordinates! : gappedProfile ? gaps!.coordinates : indices;
+  const placed = (i: number) => Number.isFinite(xs[i]);
+  const placedXs = xs.filter((x: number) => Number.isFinite(x));
+  const unplaced = n - placedXs.length;
+  const withData = [];
+  for (let i = 0; i < n; i++) {
+    if (line.mask[i] === 1 && Number.isFinite(line.values[i])) withData.push(i);
+  }
+  const present = withData.filter(placed);
+  const lineUnits = displayUnits(line.units);
+  const units = lineUnits ? ' ' + lineUnits : '';
+  const alongUnits = displayUnits(gaps ? gaps.units : line.coordinateUnits);
+  const along = line.dimension + (alongUnits ? ' (' + alongUnits + ')' : '');
+  const unplacedNote = unplaced
+    ? ' · ' + counted(unplaced, 'point') + ' with no ' + line.dimension + ' value ' +
+      (unplaced === 1 ? 'is' : 'are') + ' not drawn'
+    : '';
   svg.classList.toggle('profile', !!vertical);
   fit();
   if (!present.length) {
-    caption.textContent = keepDot(lead + (line.variable || 'Values') + ' across ' + along + ': no data at this cell.');
+    caption.textContent = keepDot(lead + (line.variable || 'Values') + ' across ' + along + ': ' +
+      (withData.length ? 'no data where ' + line.dimension + ' has a value' : 'no data at this cell') +
+      unplacedNote + '.');
     return;
   }
 
   const width = svg.clientWidth || 400;
   const height = svg.clientHeight || 160;
   svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-  const logScale = !!(vertical && vertical.logPressure && xs.every((x: number) => x > 0));
+  const logScale = !!(vertical && vertical.logPressure && placedXs.every((x: number) => x > 0));
   const scaled = (x: number) => (logScale ? Math.log(x) : x);
-  let cmin = Math.min.apply(null, xs.map(scaled)), cmax = Math.max.apply(null, xs.map(scaled));
+  let cmin = Math.min.apply(null, placedXs.map(scaled)), cmax = Math.max.apply(null, placedXs.map(scaled));
   let vmin = line.min!, vmax = line.max!;
   if (!(Number.isFinite(vmin) && Number.isFinite(vmax))) {
     vmin = Math.min.apply(null, present.map((i) => line.values[i]));
@@ -5301,6 +5317,8 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   const roomFor = (sizes: { w: number; h: number }[]) => (vertical
     ? Math.max(...sizes.map((s) => s.h)) + 6
     : Math.max(...sizes.map((s) => s.w)) + 24);
+  // A profile with gaps takes round ticks from the coordinates it has,
+  // as the same axis with every one does.
   const coordinateAxis = hasCoordinates
     ? {
       coordinates: xs,
@@ -5309,7 +5327,9 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
       notDated: line.coordinateNotDated,
       vertical: vertical,
     }
-    : null;
+    : gappedProfile
+      ? { coordinates: placedXs, units: gaps!.units, calendar: gaps!.calendar, notDated: gaps!.notDated, vertical: vertical }
+      : null;
   // Round coordinates: the most whose labels fit between their
   // neighbors, judged by the closest two, since months are not all
   // one length. Failing that, the fewest there are.
@@ -5327,9 +5347,11 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
     candidates = candidates.map((t) => ({ at: t.value, text: t.text }));
   } else if (gaps) {
     // The points it has, as many as fit judged by the two at its ends,
-    // each at its index (railTicks): a gap is not labeled.
+    // each at its index (railTicks), or on a profile at its value: a gap
+    // is not labeled.
     const room = roomFor(railTicks(gaps, n, 2).map((t) => measure(t.text)));
-    candidates = railTicks(gaps, n, Math.max(2, Math.floor(extent / room))).map((t) => ({ at: t.index, text: t.text }));
+    candidates = railTicks(gaps, n, Math.max(2, Math.floor(extent / room)))
+      .map((t) => ({ at: gappedProfile ? scaled(xs[t.index]) : t.index, text: t.text }));
   } else {
     // Points of the line, judged by the end labels, each to the
     // decimals that keep it apart from the others labeled (#1459);
@@ -5404,8 +5426,9 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
 
   // The slice on screen, marked where it sits along this axis: across
   // a profile, upright on any other line.
+  // A slice at a point with no place on a profile has nowhere to be marked.
   const here = markIndex;
-  if (here != null && here < n) {
+  if (here != null && here < n && placed(here)) {
     if (vertical) {
       const y = point(here).y;
       svg.appendChild(svgEl('line', { class: 'rule', x1: pad.l, x2: pad.l + plotW, y1: y, y2: y }));
@@ -5420,7 +5443,7 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   let d = '';
   let open = false;
   for (let i = 0; i < n; i++) {
-    if (line.mask[i] !== 1 || !Number.isFinite(line.values[i])) { open = false; continue; }
+    if (line.mask[i] !== 1 || !Number.isFinite(line.values[i]) || !placed(i)) { open = false; continue; }
     const p = point(i);
     d += (open ? ' L ' : ' M ') + p.x.toFixed(1) + ' ' + p.y.toFixed(1);
     open = true;
@@ -5445,7 +5468,7 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   // "across" as the axis picker's label has it.
   caption.textContent = keepDot(lead + (line.variable || 'Values') + ' across ' + along + ' · ' +
     range + units +
-    ' · ' + present.length + ' of ' + counted(n, 'point'));
+    ' · ' + present.length + ' of ' + counted(n, 'point') + unplacedNote);
 }
 
 // Stroke the projected runs onto the overlay canvas. The overlay's
