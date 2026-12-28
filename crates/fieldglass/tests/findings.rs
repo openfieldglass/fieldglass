@@ -55,7 +55,7 @@ fn rule_of(f: &Finding) -> Rule {
 }
 
 /// A `GDAL_NODATA` an integer band can't hold is listed, one finding for each
-/// such IFD of the GDAL-read casts fixture, and no other (#2621). Its IFDs
+/// such IFD of the GDAL-read casts fixture (#2621). Its IFDs
 /// 0, 5, 13 and 15 hold a fraction in range, which is repaired instead;
 /// 16 to 22 are 64-bit and 23 to 31 floating point.
 #[test]
@@ -78,6 +78,36 @@ fn a_no_data_an_integer_band_cannot_hold_is_an_ignored_finding() {
         ignored[0]
             .message()
             .contains("8-bit unsigned integer, cannot hold")
+    );
+
+    // The casts GDAL reads as other than stated, with the value masked.
+    let repaired: Vec<_> = findings(NODATA_CASTS)
+        .into_iter()
+        .filter(|f| f.action() == ReaderAction::Repaired)
+        .map(|f| {
+            assert_eq!(f.rule(), "gdal.tiff.nodata");
+            (
+                f.location().message_index.unwrap(),
+                f.used().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let repaired: Vec<_> = repaired.iter().map(|(i, v)| (*i, v.as_str())).collect();
+    assert_eq!(
+        repaired,
+        [
+            (0, "3 and 2"),
+            (5, "-3 and -2"),
+            (13, "1 and 0"),
+            (15, "-3 and -2"),
+            (17, "18446744073709551615"),
+            (18, "1"),
+            (20, "-9223372036854775808"),
+            (21, "1"),
+            (23, "inf"),
+            (24, "-inf"),
+            (28, "0"),
+        ]
     );
 }
 

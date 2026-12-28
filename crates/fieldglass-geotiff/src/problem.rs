@@ -319,7 +319,10 @@ pub enum Action {
     /// start tag's only in case, an attribute value with no quotes, or text
     /// outside the root element (skipped). In `GDAL_NODATA` on an integer
     /// band: a value with a fraction, which masks both the value rounded and
-    /// the value truncated. In `BitsPerSample` or `SampleFormat`: a count
+    /// the value truncated. In `GDAL_NODATA` on any band: a text GDAL reads
+    /// as other than it states, such as `abc` (read as 0), `-1` on an
+    /// unsigned 64-bit band (the largest value) or `1e40` on a 32-bit float
+    /// band (infinity); the value GDAL reads is masked. In `BitsPerSample` or `SampleFormat`: a count
     /// other than 1 or `SamplesPerPixel`, repaired: the values past the last
     /// sample are ignored, and a short list whose values agree gives the rest
     /// its value.

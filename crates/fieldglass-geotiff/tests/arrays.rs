@@ -1334,17 +1334,8 @@ fn a_no_data_outside_an_integer_bands_range_masks_nothing() {
             finding.message()
         );
     }
-    // Nothing is said of an empty text, of a value a float band reads (to an
-    // infinity past its range), or of a 64-bit integer band, whose text GDAL
-    // reads as an integer that is always in range.
-    for (bits, format, nodata) in [
-        (8, 1, ""),
-        (32, 3, "1e40"),
-        (64, 3, "nan"),
-        (64, 1, "-1"),
-        (64, 1, "nan"),
-        (64, 2, "99999999999999999999"),
-    ] {
+    // Nothing is said of an empty text, or of a NaN on a float band.
+    for (bits, format, nodata) in [(8, 1, ""), (64, 3, "nan")] {
         let arrays = read(bits, format, nodata);
         let findings = arrays.findings();
         assert!(
@@ -1401,7 +1392,6 @@ fn a_fractional_no_data_on_an_integer_band_masks_rounded_and_truncated() {
         (16, 2, "-2,5", -3.0, Some(-2.0)),
         (8, 1, "2", 2.0, None),
         (8, 1, "2.0", 2.0, None),
-        (8, 1, "2.4", 2.0, None),
     ] {
         let bytes = read(bits, format, nodata);
         let arrays = open(&bytes);
@@ -1597,4 +1587,185 @@ fn an_image_of_every_band_a_tiff_may_hold_opens_quickly() {
     check(&big, 65_535);
     let (small, big) = alternating(9, 36, || open(&small), || open(&big));
     assert_scales_linearly("the bands of an image", 8, small, big);
+}
+
+/// A `GDAL_NODATA` text GDAL reads as other than it states is listed as a
+/// repair, naming the text and the value masked, and that value is masked as
+/// GDAL 3.12.2 masks it (#2621).
+#[test]
+fn a_no_data_read_as_other_than_stated_names_the_value_masked() {
+    let number = "which GDAL does not read whole as a number";
+    let as_written = |band: &str| format!("which a {band} band does not read as written");
+    let (f64_, f32_, f16_) = (
+        as_written("64-bit floating point"),
+        as_written("32-bit floating point"),
+        as_written("16-bit floating point"),
+    );
+    let (u8_, u64_, i64_) = (
+        as_written("8-bit unsigned integer"),
+        as_written("64-bit unsigned integer"),
+        as_written("64-bit signed integer"),
+    );
+    let max = "18446744073709551615";
+    // The band, the text, why it is listed, and the value masked.
+    let cases: &[(u64, u64, &str, &str, &str)] = &[
+        (64, 3, "abc", number, "0"),
+        (64, 3, "-nan", number, "0"),
+        (64, 3, "-nan(ind)", number, "0"),
+        (64, 3, "nanx", number, "NaN"),
+        (64, 3, "infx", number, "inf"),
+        (64, 3, "1.#QNAN1", number, "NaN"),
+        (64, 3, "+-5", number, "-5"),
+        (64, 3, "- 5", number, "0"),
+        (64, 3, "0x10", number, "0"),
+        (64, 3, "1e", number, "1"),
+        (64, 3, "1.000,5", number, "1"),
+        (64, 3, "\x0b5", number, "0"),
+        (64, 3, "  ", number, "0"),
+        (64, 3, "1e400", &f64_, "inf"),
+        (64, 3, "1e-400", &f64_, "0"),
+        (32, 3, "1e40", &f32_, "inf"),
+        (32, 3, "-1e40", &f32_, "-inf"),
+        (32, 3, "3.5e38", &f32_, "inf"),
+        (32, 3, "1e-50", &f32_, "0"),
+        (16, 3, "abc", number, "0"),
+        (16, 3, "nanx", number, "NaN"),
+        (16, 3, "1e-400", &f16_, "0"),
+        (8, 1, "abc", number, "0"),
+        (8, 1, "0x10", number, "0"),
+        (8, 1, "5abc", number, "5"),
+        (8, 1, "  ", number, "0"),
+        (8, 1, "0.2", &u8_, "0"),
+        (8, 1, "2.4", &u8_, "2"),
+        (8, 1, "1e-50", &u8_, "0"),
+        (8, 1, "1e-400", &u8_, "0"),
+        (64, 1, "abc", number, "0"),
+        (64, 1, "0x10", number, "0"),
+        (64, 1, "+-7", number, "0"),
+        (64, 1, "1e", number, "1"),
+        // No-break space is no space to `strtoull`, which GDAL reads with.
+        (64, 1, "\u{a0}7", number, "0"),
+        (64, 1, "-1", &u64_, max),
+        (64, 1, "-18446744073709551615", &u64_, "1"),
+        (64, 1, "18446744073709551616", &u64_, max),
+        (64, 1, "nan", &u64_, "0"),
+        (64, 1, "inf", &u64_, "0"),
+        (64, 1, "1e40", &u64_, "1"),
+        (64, 1, "10e-1", &u64_, "10"),
+        (64, 1, "1.9", &u64_, "1"),
+        (64, 1, "1,5", &u64_, "1"),
+        (64, 1, ".5", &u64_, "0"),
+        (64, 2, "1e3", &i64_, "1"),
+        (64, 2, "99999999999999999999", &i64_, "9223372036854775807"),
+        (64, 2, "-9223372036854775809", &i64_, "-9223372036854775808"),
+        (64, 2, "nan", &i64_, "0"),
+    ];
+    for &(bits, format, nodata, why, masked) in cases {
+        let what = format!("{bits}-bit format {format}, {nodata:?}");
+        let arrays = no_data_band(bits, format, nodata);
+        let findings = arrays.findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{what}: {findings:?}");
+        };
+        assert_eq!(finding.rule().id(), "gdal.tiff.nodata", "{what}");
+        assert_eq!(finding.action(), ReaderAction::Repaired, "{what}");
+        assert_eq!(finding.used(), Some(masked), "{what}");
+        let found = if nodata.trim().is_empty() {
+            "blank text".to_owned()
+        } else {
+            fieldglass_core::bare_text(nodata.trim())
+        };
+        assert_eq!(finding.found(), Some(found.as_str()), "{what}");
+        assert_eq!(
+            finding.message(),
+            format!(
+                "tag 42113 gives the no-data value {nodata:?}, {why}; {masked} is masked, as \
+                 GDAL reads it"
+            ),
+            "{what}"
+        );
+    }
+}
+
+/// A text that states the value GDAL reads from it lists nothing, however it
+/// is written. A float band's rounding to its own precision is not a
+/// difference, and a comma is GDAL's decimal mark.
+#[test]
+fn a_no_data_read_as_stated_lists_nothing() {
+    for (bits, format, nodata) in [
+        (64, 3, "NaN"),
+        (64, 3, "+inf"),
+        (64, 3, "-Infinity"),
+        (64, 3, "1.#QNAN000"),
+        (64, 3, "-1.#IND"),
+        (64, 3, "1.#INF"),
+        (64, 3, "-1.#INF "),
+        (64, 3, "-9999,5"),
+        (64, 3, "1."),
+        (64, 3, " 5\x0b"),
+        (64, 3, "-0.0"),
+        (32, 3, "0.1"),
+        (32, 3, "16777217"),
+        (32, 3, "-3.4028234663853e+38"),
+        (16, 3, "-10000"),
+        (8, 1, "+7"),
+        (8, 1, "007 "),
+        (8, 1, "2.0"),
+        (8, 1, "0e5"),
+        (64, 1, "+7"),
+        (64, 1, "007"),
+        (64, 1, "5.0"),
+        (64, 1, "5,0"),
+        (64, 1, "7e+0"),
+        (64, 1, "0e5"),
+        (64, 1, "-0"),
+        (64, 1, "\x0b7\n"),
+        (64, 1, "18446744073709551615"),
+        (64, 2, " -42"),
+        (64, 2, "-9223372036854775808"),
+        (64, 2, "9007199254740993"),
+    ] {
+        let findings = no_data_band(bits, format, nodata).findings();
+        assert!(
+            findings.is_empty(),
+            "{bits} {format} {nodata:?}: {findings:?}"
+        );
+    }
+}
+
+/// The value named is the value the mask hides, and no other.
+#[test]
+fn a_misread_no_data_masks_the_value_it_names() {
+    for (bits, format, nodata, masked, kept) in [
+        (8, 1, "abc", 0u64, 1u64),
+        (8, 1, "2.4", 2, 3),
+        (64, 1, "-1", u64::MAX, 1),
+        (64, 1, "1e40", 1, 0),
+        (64, 2, "99999999999999999999", i64::MAX as u64, 1),
+        (32, 3, "1e40", f32::INFINITY.to_bits().into(), 0),
+    ] {
+        let width = usize::try_from(bits / 8).unwrap();
+        let mut entries = strip_image(CLASSIC_LE, 2, 1, 2 * bits / 8);
+        entries.push(e(258, SHORT, &[bits]));
+        entries.push(e(339, SHORT, &[format]));
+        entries.push(text(42113, nodata));
+        let mut bytes = build(CLASSIC_LE, &[entries]).bytes;
+        let at = usize::try_from(data(false)).unwrap();
+        bytes[at..at + width].copy_from_slice(&masked.to_le_bytes()[..width]);
+        bytes[at + width..at + 2 * width].copy_from_slice(&kept.to_le_bytes()[..width]);
+        let cells = open(&bytes)
+            .read_region_physical(BAND_DATA, &[0..1, 0..1, 0..2])
+            .unwrap();
+        assert_eq!(cells[0], None, "{nodata}");
+        assert!(cells[1].is_some(), "{nodata}");
+    }
+}
+
+/// A 4 x 1 strip with a `GDAL_NODATA`.
+fn no_data_band(bits: u64, format: u64, nodata: &str) -> GeoTiffArrays<Vec<u8>> {
+    let mut entries = strip_image(CLASSIC_LE, 4, 1, 4 * bits / 8);
+    entries.push(e(258, SHORT, &[bits]));
+    entries.push(e(339, SHORT, &[format]));
+    entries.push(text(42113, nodata));
+    open(&build(CLASSIC_LE, &[entries]).bytes)
 }

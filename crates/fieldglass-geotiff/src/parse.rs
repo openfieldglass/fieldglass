@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use fieldglass_core::bytes::read_exact;
 use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, Rule};
 
-use crate::decode::{SampleValue, cpl_atof_m};
+use crate::decode::{SampleValue, cpl_atof_m, nodata_misread};
 use crate::gdal_metadata;
 use crate::ifd::{
     BlockLayout, Blocks, ByteOrder, Entry, FieldType, GeoTags, Ifd, TiffVariant, ValueLocation,
@@ -1030,6 +1030,15 @@ struct Layout<'a> {
     shape: &'a Shape,
 }
 
+/// A no-data text as a finding's `found` gives it: without the space around
+/// it, and named when that is all it is.
+fn found_text(text: &str) -> String {
+    match text.trim() {
+        "" => "blank text".to_owned(),
+        trimmed => fieldglass_core::bare_text(trimmed),
+    }
+}
+
 fn build_ifd<S: ByteSource + ?Sized>(
     v: &Values<'_, S>,
     at: &Layout<'_>,
@@ -1456,7 +1465,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
             ),
         );
         problem.values = Some(Box::new(FoundUsed {
-            found: Some(fieldglass_core::bare_text(text.trim())),
+            found: Some(found_text(text)),
             used: None,
         }));
         found.push(problem);
@@ -1465,6 +1474,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
     // An integer band's no-data with a fraction names no value the band
     // holds. GDAL fills with it rounded and masks it truncated, so both are
     // masked, and that repair is said.
+    let said = found.len();
     if let Some((rounded, Some(truncated))) = nodata {
         found.push(
             Found::new(
@@ -1514,6 +1524,34 @@ fn build_ifd<S: ByteSource + ?Sized>(
                 .values(fieldglass_core::bare_text(text), half),
             );
         }
+    }
+
+    // Any other text GDAL reads as other than it states: the value it reads
+    // is masked, as in GDAL, and that repair is said. One repair a tag, so
+    // none when one of the two above names what is masked.
+    if found.len() == said
+        && let (Some((masked, _)), Some(text), Some(sample)) =
+            (nodata, ifd.gdal_nodata(), ifd.sample_type())
+        && let Some(why) = nodata_misread(text, sample, masked)
+    {
+        let used = match masked {
+            SampleValue::U64(v) => v.to_string(),
+            SampleValue::I64(v) => v.to_string(),
+            other => other.to_f64().to_string(),
+        };
+        found.push(
+            Found::new(
+                tag::GDAL_NODATA,
+                Action::TagRepaired,
+                &problem::GDAL_NODATA,
+                format!(
+                    "tag {} gives the no-data value {text:?}, {why}; {used} is masked, as \
+                     GDAL reads it",
+                    tag::GDAL_NODATA,
+                ),
+            )
+            .values(found_text(text), used),
+        );
     }
 
     // The entries past the end of the file come first; `read_ifd` lists
