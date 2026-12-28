@@ -1083,7 +1083,8 @@ struct LayoutReading {
     /// The count agrees closely: as [`consistent`](Self::consistent), and in
     /// the matrix form at least one value for each point §5 counts. WMO's
     /// note 3 allows a point whose secondary bit map sets nothing, so this
-    /// only breaks a tie between two layouts that are both consistent.
+    /// only breaks a tie between two layouts that are both consistent, where
+    /// the section is not exactly WMO's length.
     close: bool,
 }
 
@@ -1167,8 +1168,9 @@ impl LayoutReading {
 /// read from its own octets, and the number of coded values it reads agrees
 /// with the section's counts ([`LayoutReading::consistent`]): a one-octet
 /// shift moves that count by a factor of 256 or more. Where both fit, the one
-/// whose count agrees closely ([`LayoutReading::close`]) decides, then the
-/// one the payload is exactly as long as, and WMO's otherwise. Where neither
+/// the payload is exactly WMO's length is WMO's; otherwise the one whose
+/// count agrees closely ([`LayoutReading::close`]) decides, then eccodes'
+/// exact length, and WMO's otherwise. Where neither
 /// fits, the section is refused with both reasons.
 pub(crate) fn template_5_1_layout(
     payload: &[u8],
@@ -1180,6 +1182,7 @@ pub(crate) fn template_5_1_layout(
     match (wmo.fits(len), eccodes.fits(len)) {
         (true, false) => Ok(MatrixLayout::Wmo),
         (false, true) => Ok(MatrixLayout::Eccodes),
+        (true, true) if wmo.exact(len) => Ok(MatrixLayout::Wmo),
         (true, true) if eccodes.close != wmo.close => Ok(if eccodes.close {
             MatrixLayout::Eccodes
         } else {
@@ -2021,22 +2024,30 @@ mod tests {
         assert_eq!(with(32, 0), MatrixLayout::Wmo, "both fit, neither exactly");
         // Both read as matrices that fit 496 points: eccodes' as 16777216
         // values in 65535 × 65535 cells, WMO's as 255 in 65535 × 65281. Only
-        // eccodes' count is at least one value a point, and that decides over
-        // WMO's exact length.
-        let mut payload = [0u8; 25];
+        // eccodes' count is at least one value a point, but WMO's exact
+        // length outranks that (a WMO matrix of integers with empty points
+        // reads this way, #2611 review). One octet longer, neither layout is
+        // exact, and the close count decides.
+        let mut payload = [0u8; 26];
         payload[9..19].copy_from_slice(&[1, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]);
         let c496 = MatrixCounts {
             values: 496,
             points: None,
         };
         for layout in [MatrixLayout::Wmo, MatrixLayout::Eccodes] {
-            let r = LayoutReading::of(&payload, layout, c496);
+            let r = LayoutReading::of(&payload[..25], layout, c496);
             assert!(r.fits(25), "{layout:?}");
             assert_eq!(r.close, layout == MatrixLayout::Eccodes, "{layout:?}");
         }
         assert_eq!(
+            template_5_1_layout(&payload[..25], c496).unwrap(),
+            MatrixLayout::Wmo,
+            "WMO's exact length"
+        );
+        assert_eq!(
             template_5_1_layout(&payload, c496).unwrap(),
-            MatrixLayout::Eccodes
+            MatrixLayout::Eccodes,
+            "neither exact"
         );
         let err = template_5_1_layout(&[0u8; 20], none).expect_err("too short");
         assert!(

@@ -102,13 +102,14 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
    does not agree. Where only WMO's fits, it is WMO's. Where only eccodes'
    fits, the section is read as eccodes wrote it, with `original_field_type`
    `None`, and gives a `repaired` finding of `grib2.section.length` covering
-   §5 (ADR-0022). Where both fit, the layout whose count agrees closely
-   decides: in the matrix form, a close count is also at least one value for
-   each point §5 counts, which a misread count of 1 is not. Then the layout
-   the section is exactly as long as (the two exact lengths differ by 1
-   modulo 4, so at most one is), and WMO's otherwise. The close count only
-   breaks that tie, because WMO's note 3 gives each point with data a
-   matrix bit map without requiring it to set anything. Where neither fits, the section is refused with
+   §5 (ADR-0022). Where both fit, a section exactly as long as WMO's
+   layout says is WMO's (the two exact lengths differ by 1 modulo 4, so at
+   most one layout is exact). Otherwise the layout whose count agrees
+   closely decides: in the matrix form, a close count is also at least one
+   value for each point §5 counts, which a misread count of 1 is not. Then
+   eccodes' exact length, and WMO's otherwise. The close count only breaks
+   ties, because WMO's note 3 gives each point with data a matrix bit map
+   without requiring it to set anything. Where neither fits, the section is refused with
    both reasons. A flat field is also held to its count when decoded: one
    whose count is neither the points its bit map sets nor every point is
    refused under `grib2.data.count`, by the decode and by the validator,
@@ -136,7 +137,14 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
   (`a_padded_wmo_section_is_not_taken_for_eccodes_layout`).
 - A section can still be read in the wrong layout where the wrong layout's
   count happens to agree. The matrix form's check is a range, so it is the
-  weaker one. No such case is known.
+  weaker one. One such case was found in review: a WMO true matrix of
+  integers (type of original field values 1) with fewer coded values than
+  points. Read in eccodes' layout, its octet 21 is a matrix bit map
+  indicator of 1 and its count, read one octet early, over 16 million,
+  which is within the range and close; the WMO reading agrees but is not
+  close. Putting WMO's exact length ahead of the close count reads it as
+  WMO's. A section of neither exact length can still be misread this way;
+  none is known.
 - The wheel's section short of its coefficients is refused, as before
   this record: eccodes' layout needs more octets than it has, and WMO's reads
   126,976 coded values for 496 points
@@ -146,9 +154,18 @@ only, no sample messages) and a web search for 5.1 samples and decoders.
   long enough for WMO's layout: what fails there is its count, and the
   length rule is cited only when the section is short in both layouts.
 - A true matrix in which some points set no secondary bit, with fewer
-  coded values than points, opens and decodes, those points' cells missing
-  (`a_true_matrix_with_points_that_set_no_cell_decodes`, with 495 and 392
-  coded values for 496 points).
+  coded values than points, opens and decodes, those points' cells missing,
+  whether its type of original field values is 0 or 1
+  (`a_true_matrix_with_points_that_set_no_cell_decodes`: 495 and 392 coded
+  values for 496 points, and 165 for a §6 bit map setting 100).
+- eccodes does write the matrix form. `grib_set -s matrixBitmapsPresent=1`
+  (2.34.1) and the 2.48 wheel's `codes_set_long` both write a 213-octet §5
+  with indicator 1 at octet 21 from `matrix_simple_eccodes_layout.grib2`
+  (the CLI's with 496 coded values, NR 2 and NC 3), though its decoder
+  divides by zero on a true matrix. So eccodes' layout is not
+  limited to the flat form. Fieldglass reads the CLI's section in eccodes'
+  layout, with the repair finding, and refuses its §7, whose secondary bit
+  maps set 515 cells where the section states 496: one more encoder fault.
 - If eccodes adopts WMO's layout, the eccodes-layout fixture
   `matrix_simple_eccodes_layout.grib2` stays as a case of what older eccodes
   wrote, and the NOTICE entry for the WMO-layout fixtures changes.
