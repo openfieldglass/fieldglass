@@ -44,8 +44,8 @@ use crate::kerchunk_documents::Documents;
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
-    ArrayMetadata, Passed, below_leaves, ignored_prefixes, listed_below_arrays, node_findings,
-    node_findings_past, walk_stops_at,
+    ArrayMetadata, HeldIn, Passed, below_leaves, ignored_prefixes, listed_below_arrays,
+    node_findings, node_findings_past, walk_stops_at,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -880,9 +880,11 @@ impl KerchunkRefs {
     /// limit, #2473). With no consolidated metadata a walk lists nothing
     /// below such a group, so nothing below it is listed here either, and
     /// its finding says so (#2479). Each names its key as its `object`, but
-    /// one about an entry of a v3 root's `consolidated_metadata`, or its
-    /// path, names the root's `zarr.json` and the path as written there in
-    /// its message, as a walk does (#2511). One about an
+    /// one about an entry of a v2 `.zmetadata` read here, or its key, names
+    /// the `.zmetadata` and the entry's key in its message (#2577), and one
+    /// about an entry of a v3 root's `consolidated_metadata`, or its path,
+    /// names the root's `zarr.json` and the path as written there in its
+    /// message (#2511), as a walk does. One about an
     /// array's document is located at that array, as a walk places it, and
     /// one about the root's or a group's at no variable (#2476). That
     /// includes the `zarr.key.path` repair of a path in a v3 root's
@@ -983,15 +985,17 @@ impl KerchunkRefs {
                 let walk = walked.consolidated.is_none();
                 // A v3 node below the root read from the root's
                 // `consolidated_metadata` is the entry there, as to a walk
-                // (#2511).
-                let entry = match &walked.consolidated {
+                // (#2511), and so is every node read from a `.zmetadata`,
+                // the root's included (#2577).
+                let held = match &walked.consolidated {
                     Some((documents, _)) if edition == 3 && !prefix.is_empty() => {
-                        Some(documents.entry(name))
+                        HeldIn::Consolidated(documents.entry(name))
                     }
-                    _ => None,
+                    Some(_) if edition == 2 => HeldIn::Zmetadata,
+                    _ => HeldIn::Store,
                 };
                 let (node, unbuilt) =
-                    node_findings_past(prefix, edition, passed, document, &found.full, walk, entry);
+                    node_findings_past(prefix, edition, passed, document, &found.full, walk, held);
                 found.extend(node);
                 found.unbuilt(unbuilt);
                 if prefix.is_empty()
