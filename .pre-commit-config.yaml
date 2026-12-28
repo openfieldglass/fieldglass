@@ -279,6 +279,16 @@ repos:
         entry: python3 tools/check_format_crate_reexports.py
         pass_filenames: false
 
+      - id: debug-format
+        name: no Rust Debug output in user-facing format strings
+        language: system
+        # `{:?}` of an enum, shape or option puts Rust's spelling into text a
+        # person reads (#2485). The checker pins the existing sites, each with a
+        # reason, and fails on a new one or a stale entry (#2613).
+        files: ^(crates/[^/]+/src/.*\.rs|tools/check_debug_format\.py)$
+        entry: python3 tools/check_debug_format.py
+        pass_filenames: false
+
       - id: host-types
         name: no host types outside a host crate
         language: system
@@ -513,6 +523,15 @@ repos:
         # real README still parses.
         files: ^(tools/(check_wasm_bundle_size|test_check_wasm_bundle_size)\.py|crates/fieldglass-wasm/README\.md)$
         entry: python3 tools/test_check_wasm_bundle_size.py
+        pass_filenames: false
+
+      - id: debug-format-selftest
+        name: Debug-format checker self-test
+        stages: [pre-push]
+        language: system
+        # One test runs the real check, so the sources are in the pattern.
+        files: ^(tools/(check_debug_format|test_check_debug_format)\.py|crates/[^/]+/src/.*\.rs)$
+        entry: python3 tools/test_check_debug_format.py
         pass_filenames: false
 
       - id: host-types-selftest
