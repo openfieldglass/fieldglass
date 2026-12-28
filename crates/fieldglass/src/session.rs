@@ -6996,9 +6996,10 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // to a different question; `render_window` is the window question, and
         // states once — in `core`, for both hosts — that a periodic grid's
         // window runs the full turn rather than stopping at its last declared
-        // column (#571). A list of cells whose cells enclose no area, a single
-        // cell or cells on one latitude, is given a window that does (#2083).
-        None => crate::render::list_window(geometry, field.ni, field.nj).ok_or_else(|| {
+        // column (#571). A lookup grid whose cells with a position enclose no
+        // area, a single cell or cells on one latitude, is given a window that
+        // does (#2083, #2614).
+        None => crate::render::drawn_window(geometry).ok_or_else(|| {
             Error::unsupported(format!(
                 "a {} grid states no extent to warp onto",
                 geometry.label()

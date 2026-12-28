@@ -727,6 +727,9 @@ fn meridians_have_a_real_gap(lons: &mut [f64]) -> bool {
     }
     let widest = gaps.iter().copied().fold(0.0f64, f64::max);
     gaps.sort_by(|a, b| a.total_cmp(b));
-    let median = gaps[gaps.len() / 2];
+    // The lower median, for an even count of gaps. With two, the upper one
+    // is the widest itself, which no gap can be four times, so a grid on two
+    // meridians a degree apart reported every meridian (#2614).
+    let median = gaps[(gaps.len() - 1) / 2];
     widest > GAP_FACTOR * median
 }

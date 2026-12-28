@@ -1022,3 +1022,35 @@ fn max_chord_reports_the_cutoff() {
     let same = SpatialIndex::new(4, 1, &[50.0; 4], &[10.0; 4]).expect("index builds");
     assert_eq!(same.max_chord(), 0.0);
 }
+
+/// A grid on two meridians keeps the arc between them (#2614). Its centers
+/// leave two gaps, the degree between the meridians and the rest of the
+/// turn, so the median of the gaps was the wider one, no gap could be four
+/// times it, and a 2 × 2 grid at 20°E and 21°E reported every meridian. The
+/// three centers its latitude mask leaves are the same.
+#[test]
+fn a_grid_on_two_meridians_keeps_its_arc() {
+    let lons = [20.0, 21.0, 20.0, 21.0];
+    for lats in [[37.5, 37.0, 36.5, 36.0], [f64::NAN, 37.0, 36.5, 36.0]] {
+        let ix = SpatialIndex::new(2, 2, &lats, &lons).expect("index builds");
+        let LonLatBox {
+            lon_min, lon_max, ..
+        } = ix.lonlat_bbox().expect("a box");
+        assert!(
+            (lon_min - 20.0).abs() < 1e-9 && (lon_max - 21.0).abs() < 1e-9,
+            "{lats:?}: {lon_min}..{lon_max}"
+        );
+    }
+}
+
+/// Two meridians half a turn apart leave two equal gaps, neither of them a
+/// hole in the data, so a grid on them still covers every meridian.
+#[test]
+fn a_grid_on_two_opposite_meridians_covers_every_meridian() {
+    let ix = SpatialIndex::new(2, 2, &[80.0, 80.0, 85.0, 85.0], &[0.0, 180.0, 0.0, 180.0])
+        .expect("index builds");
+    let LonLatBox {
+        lon_min, lon_max, ..
+    } = ix.lonlat_bbox().expect("a box");
+    assert_eq!((lon_min, lon_max), (-180.0, 180.0));
+}
