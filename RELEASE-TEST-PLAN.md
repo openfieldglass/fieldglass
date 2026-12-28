@@ -4265,6 +4265,15 @@ reads. What no test judges is the editor's file page.
   `both_readers_name_the_zmetadata_for_its_entries`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`); and every
   host by the conformance suite's `zarr/repairs_v2/findings` case.
+- **#2619 and #2620, a Zarr fill value that is no value of its type, and a
+  decimal `float32` sentinel.** No manual check: no sample has either. The
+  values and findings are pinned by
+  `crates/fieldglass-zarr/tests/fill_value_of_type.rs` over v2, v3 and
+  consolidated stores, placement by
+  `a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement`, and
+  what a host reads by
+  `zarr_float32_sentinels_and_fill_values_through_a_session`
+  (`crates/fieldglass/tests/out_of_type_attributes.rs`).
 
 - **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
   manual check: the change is the words of a reason, and no sample is such a
