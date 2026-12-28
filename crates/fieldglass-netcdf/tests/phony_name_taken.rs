@@ -18,6 +18,7 @@ const IN_CHILD_ORACLE: &str =
     include_str!("fixtures/netcdf4_phony_name_taken_in_child.nc.oracle.json");
 const BY_CHILD: &[u8] = include_bytes!("fixtures/netcdf4_phony_name_taken_by_child.nc");
 const AHEAD: &[u8] = include_bytes!("fixtures/netcdf4_phony_name_taken_ahead.nc");
+const SAME_LENGTH: &[u8] = include_bytes!("fixtures/netcdf4_phony_name_taken_same_length.nc");
 
 type Listing = (Vec<(String, u64)>, Vec<(String, Vec<String>)>);
 
@@ -145,8 +146,9 @@ fn a_child_group_s_scale_takes_no_name_from_the_root() {
 
 /// A scale named past the first number free: the reader passes over its
 /// number and goes on, so `b` is on `phony_dim_0` and `phony_dim_2`.
-/// netCDF-C 4.9.3 names `b`'s first axis `phony_dim_1` as well, and
-/// netCDF4-python cannot open the file.
+/// netCDF-C 4.9.3 names `b`'s first axis `phony_dim_1` as well, so its
+/// root group lists two dimensions of that name, and netCDF4-python cannot
+/// open the file. This reader never lists two dimensions of one name.
 #[test]
 fn a_scale_named_ahead_of_the_numbering_is_passed_over() {
     let got = listing(AHEAD);
@@ -156,4 +158,30 @@ fn a_scale_named_ahead_of_the_numbering_is_passed_over() {
     );
     assert_eq!(axes_of(&got, "b"), ["phony_dim_0", "phony_dim_2"]);
     assert_eq!(axes_of(&got, "a"), ["phony_dim_1"]);
+}
+
+/// A scale named `phony_dim_0` of the same length as an unnamed axis.
+/// Master listed `phony_dim_0` twice, both of 5, so nothing was misread,
+/// and `c` was on (`phony_dim_0`, `phony_dim_1`, `phony_dim_2`). Its axes
+/// now have new names, so a saved view that held one may need its axis
+/// chosen again. netCDF-C puts `c`'s first axis on the scale's own
+/// dimension, by length, and so keeps master's names; this reader does not
+/// reuse a scale for an unnamed axis (`NOTICE.md`).
+#[test]
+fn an_unnamed_axis_of_the_scale_s_length_gets_a_name_of_its_own() {
+    let got = listing(SAME_LENGTH);
+    assert_eq!(
+        got.0,
+        owned([
+            ("phony_dim_0", 5),
+            ("phony_dim_1", 5),
+            ("phony_dim_2", 4),
+            ("phony_dim_3", 3)
+        ])
+    );
+    assert_eq!(
+        axes_of(&got, "c"),
+        ["phony_dim_1", "phony_dim_2", "phony_dim_3"]
+    );
+    assert_eq!(axes_of(&got, "a"), ["phony_dim_0"]);
 }

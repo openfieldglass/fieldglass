@@ -510,6 +510,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_phony_name_taken_in_child.nc"),
     ),
     (
+        "netcdf4_phony_name_taken_same_length.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_same_length.nc"),
+    ),
+    (
         "netcdf4_string_attributes.nc",
         include_bytes!("fixtures/netcdf4_string_attributes.nc"),
     ),
