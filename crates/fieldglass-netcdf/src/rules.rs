@@ -21,13 +21,11 @@
 //! which is not used (#2570). That rule is core's, since it is CF's, and a
 //! Zarr store's findings cite it too.
 
-use fieldglass_core::array::{
-    AttributeValue, CfUnpacking, OutOfTypeEntry, attribute, states_unsigned,
-};
+use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, attribute};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
 use crate::VarView;
-use crate::classic::{UnsignedRead, repaired_sentinel, unsigned_width};
+use crate::classic::{UnsignedRead, repaired_sentinel};
 use crate::hdf5::datatype::{ByteOrder, Datatype, FloatRepairs};
 
 /// The edition of the HDF5 file format specification the rules cite.
@@ -200,8 +198,8 @@ pub(crate) struct OutOfType {
     entry: OutOfTypeEntry,
     /// The default fill the decode masks in the entry's place: for the
     /// first `_FillValue` entry, which is the one the decode reads, of a
-    /// type with an assumed fill, unless `_Unsigned` turns that off
-    /// ([`crate::classic::Masked::of_variable`]).
+    /// type with an assumed fill ([`crate::classic::Masked::of_variable`]).
+    /// An `_Unsigned` variable's is its stored type's, as stored (#2612).
     in_place: Option<String>,
 }
 
@@ -222,11 +220,6 @@ impl OutOfType {
             if entries.is_empty() {
                 continue;
             }
-            let unsigned = unsigned_width(nc_type).is_some()
-                && matches!(
-                    attribute(stated, "_Unsigned"),
-                    Some(AttributeValue::Text(text)) if states_unsigned(text)
-                );
             // The decode reads the first `_FillValue` entry alone, so only
             // the first listed can be it, when it is that entry.
             let mut first = attribute(attributes, "_FillValue")
@@ -240,8 +233,7 @@ impl OutOfType {
                     type_name: nc_type.name(),
                     in_place: is_first
                         .then(|| crate::classic::assumed_shown(nc_type))
-                        .flatten()
-                        .filter(|_| !unsigned),
+                        .flatten(),
                     entry,
                 });
             }

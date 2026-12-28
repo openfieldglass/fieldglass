@@ -179,8 +179,9 @@ impl NcType {
     /// NOTICE.md records this (#2562). `None` too for [`Self::Float16`], which
     /// has no default fill.
     ///
-    /// A variable that states `_Unsigned = "true"` has none either
-    /// (#2550); [`Masked::of_variable`] says why.
+    /// A variable that states `_Unsigned = "true"` has its stored type's,
+    /// compared as the bits it is stored as (#2612); [`Masked::of_variable`]
+    /// says why.
     ///
     /// Whether filling was on does not matter. A NetCDF-4 variable made with
     /// `NC_NOFILL` reads with its default fill masked in `ncdump` (netCDF-C
@@ -359,9 +360,10 @@ impl ClassicVariable {
     /// 65535 on a `short` or 255 on a byte, masks the stored value whose
     /// bits it is, -1, instead (#2550, #2596). Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
-    /// netCDF default fill in its place, except for a one-byte type and a
-    /// variable that states `_Unsigned = "true"` (#2550), and does so too
-    /// when the `_FillValue` is no value of the type (#2496).
+    /// netCDF default fill in its place, except for a one-byte type, and
+    /// does so too when the `_FillValue` is no value of the type (#2496). A
+    /// variable that states `_Unsigned = "true"` has its stored type's
+    /// masked, -32767 in a `short`, which reads as 32769 (#2612).
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
@@ -374,8 +376,9 @@ impl ClassicVariable {
     /// element, in that order. Value decode masks a point equal to either, as
     /// `libnetcdf`'s tools do, and with no `_FillValue`, or one that is no
     /// value of the variable's type, it masks the type's default fill in its
-    /// place (#2496), which this does not list, unless the variable states
-    /// `_Unsigned = "true"` (#2550). These are the values as stated: one
+    /// place (#2496), which this does not list; for a variable that states
+    /// `_Unsigned = "true"` that is its stored type's (#2612). These are the
+    /// values as stated: one
     /// that an `_Unsigned` variable, or a byte read as unsigned by its
     /// valid range, states past the signed range masks the stored value it
     /// stands for (#2550, #2596). A multi-valued
@@ -636,9 +639,19 @@ impl Masked {
     /// `int64`, is used. The first `missing_value` is masked whatever it is.
     ///
     /// A signed integer variable that states `_Unsigned = "true"` holds
-    /// unsigned values in its bits (#2550). It has no default fill masked,
-    /// as netCDF4-python masks none for it: the signed default is a valid
-    /// unsigned value (-32767 is 32769). A sentinel stated as a value of the
+    /// unsigned values in its bits (#2550). Its default fill is the stored
+    /// type's, masked as the bits it is stored as, so the unsigned value
+    /// 32769 in a `short` (#2612). The netCDF library pre-fills a cell
+    /// nobody wrote with `NC_FILL_SHORT` whatever `_Unsigned` says, and the
+    /// conventions call that fill the value "returned when reading values
+    /// that were never written"; `_Unsigned` changes how the bits are read,
+    /// not which bits mark a cell unwritten. netCDF4-python 1.7.6 masks it
+    /// so (Unidata/netcdf4-python#1547), and `ncdump`, which reads the
+    /// signed codes, prints it as fill; netCDF4-python 1.7.5.1 and earlier
+    /// mask none, and netCDF-Java masks the unsigned type's default (65535)
+    /// instead, which an unwritten cell never holds. The fixtures' NOTICE.md
+    /// records the evidence. A byte has no default fill masked either way.
+    /// A sentinel stated as a value of the
     /// unsigned type past the signed range, such as 65535 on a `short`, is
     /// taken as that unsigned value and compared as the stored bits it is,
     /// up to 32 bits ([`as_stored`]). So is one from 128 to 255 on a `byte`
@@ -662,9 +675,9 @@ impl Masked {
             .and_then(|a| a.entries().next())
             .map(stored)
             .filter(|&(value, whole)| fits(nc_type, value, whole));
-        // `_Unsigned` turns the default fill off; a byte has none.
-        let fill_value = declared
-            .or_else(|| assumed(nc_type).filter(|_| !matches!(read, Some(UnsignedRead::Flag(_)))));
+        // The stored type's default fill, `_Unsigned` or not; a byte has
+        // none.
+        let fill_value = declared.or_else(|| assumed(nc_type));
         if !is_wide_integer(nc_type) {
             return Self {
                 values: [
@@ -4209,15 +4222,20 @@ mod tests {
         assert!(!masked.contains_bits(u64::MAX));
     }
 
-    /// An `_Unsigned` signed integer masks no default fill, and takes a
-    /// sentinel stated past the signed range as the stored bits of that
-    /// unsigned value, up to 32 bits (#2550).
+    /// An `_Unsigned` signed integer masks its stored type's default fill,
+    /// as stored (#2612), and takes a sentinel stated past the signed range
+    /// as the stored bits of that unsigned value, up to 32 bits (#2550).
     #[test]
-    fn an_unsigned_mask_has_no_default_fill_and_wraps_unsigned_sentinels() {
+    fn an_unsigned_mask_has_its_stored_default_fill_and_wraps_unsigned_sentinels() {
         let flag = ("_Unsigned", NcType::Char, &[][..], "true");
         let short = mask_of(NcType::Short, &[flag]);
-        assert!(!short.contains(-32767.0));
-        assert!(!short.masks_default(NcType::Short));
+        assert!(short.contains(-32767.0) && !short.contains(-1.0));
+        assert!(short.masks_default(NcType::Short));
+        let int = mask_of(NcType::Int, &[flag]);
+        assert!(int.contains(-2_147_483_647.0) && int.masks_default(NcType::Int));
+        // A byte has none, `_Unsigned` or not.
+        let byte = mask_of(NcType::Byte, &[flag]);
+        assert!(!byte.contains(-127.0) && !byte.contains(-1.0));
         let short = mask_of(
             NcType::Short,
             &[
@@ -4252,13 +4270,15 @@ mod tests {
             ],
         );
         // 64 bits: a sentinel past the signed range is not repaired, and
-        // not used, as netCDF4-python does not use it. The rest of the
-        // `_FillValue` is.
+        // not used, as netCDF4-python does not use it, so the default fill
+        // is masked in the first one's place. The rest of the `_FillValue`
+        // is used.
         assert!(!wide.contains_bits(u64::MAX));
         assert!(wide.contains_bits(3));
         assert!(!wide.contains_bits(u64::MAX - 1));
-        assert!(!wide.masks_default(NcType::Int64));
-        assert!(!mask_of(NcType::Int64, &[flag]).masks_default(NcType::Int64));
+        assert!(wide.masks_default(NcType::Int64));
+        let wide = mask_of(NcType::Int64, &[flag]);
+        assert!(wide.masks_default(NcType::Int64) && !wide.contains_bits(u64::MAX - 1));
     }
 
     /// A `_FillValue` that is no value of the variable's type gives way to

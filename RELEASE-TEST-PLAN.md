@@ -2611,11 +2611,12 @@ findings. What no test judges is how the editor shows the values.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc`**
 
-- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2,
-      32769 and 5 in the five cells that have data, and the top left cell
-      is missing, because it is 65534, outside `valid_range`. The color bar
-      runs from 1 to 65533. Failure looks like a negative value such as -3
-      or -32767, or the 32769 cell shown as missing.
+- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2
+      and 5 in the four cells that have data. The top left cell is
+      missing, because it is 65534, outside `valid_range`, and so is the
+      bottom middle one, because it holds the default fill, 32769 (#2612).
+      The color bar runs from 1 to 65533. Failure looks like a negative
+      value such as -3, or 32769 shown as data.
 - [ ] **The grid sits where its unsigned coordinates say.** Draw `t`: it
       is placed near 35 N, 40 E. Failure looks like it placed near 30.5 S,
       25.5 W, where the signed coordinates would put it.

@@ -2337,8 +2337,9 @@ impl PhonyDimensions {
 /// flag is read as netCDF4-python reads it,
 /// the text `true` or `True`; any other value, or the attribute on an
 /// unsigned or a float array, changes nothing. A container that masks an
-/// undeclared default fill masks none for such an array, as netCDF4-python
-/// does. [`from_attributes`](Self::from_attributes) knows no element type,
+/// undeclared default fill masks the stored type's for such an array, as
+/// the bits it is stored as (a `short`'s -32767, which reads as 32769), as
+/// netCDF4-python 1.7.6 does (#2612). [`from_attributes`](Self::from_attributes) knows no element type,
 /// so it does not read `_Unsigned`.
 ///
 /// # An entry that is no value of the type
