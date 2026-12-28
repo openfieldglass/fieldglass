@@ -82,6 +82,12 @@ jobs:
             crates/fieldglass-core/src/lib.rs
             crates/fieldglass-core/Cargo.toml
             scripts/verify.sh
+            Cargo.toml
+            Cargo.lock
+            crates/*/Cargo.toml
+            tests/*/Cargo.toml
+            .cargo/config.toml
+            rust-toolchain.toml
             .github/workflows/verify.yml
         run: |
           set -euo pipefail
