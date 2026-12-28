@@ -107,7 +107,10 @@ LABEL = "semver-change"
 # required, and a PR could otherwise edit the script and its self-test and
 # pass the check it changed. The workflow that runs them is here as well
 # (#2223), so the steps, flags and baseline source of that job are guarded
-# too; it is a file of its own so that the rest of ci.yml is not.
+# too; it is a file of its own so that the rest of ci.yml is not. The four
+# workflows that #2431 made required are here too, for the same reason: a PR
+# could otherwise drop a job from a summary's `needs:`, or a path from
+# `WATCHED`, and pass the check it changed.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
@@ -117,6 +120,10 @@ GUARDED = (
     "tools/check_release_api.py",
     "tools/test_check_release_api.py",
     ".github/workflows/release-api.yml",
+    ".github/workflows/perf.yml",
+    ".github/workflows/fuzz.yml",
+    ".github/workflows/aec-oracle.yml",
+    ".github/workflows/verify.yml",
 )
 
 # The required checks on master, each with the one workflow that may define a
@@ -127,6 +134,12 @@ REQUIRED_CHECKS = {
     "Public API vs last tag": ".github/workflows/semver.yml",
     "Semver files need the semver-change label": ".github/workflows/semver-guard.yml",
     "npm API and extension contributions vs last tag": ".github/workflows/release-api.yml",
+    # Required since #2431 (owner decision, 2026-12-27).
+    "semver_ci.py self-test": ".github/workflows/semver.yml",
+    "gated cost tiers + report": ".github/workflows/perf.yml",
+    "Fuzz summary": ".github/workflows/fuzz.yml",
+    "AEC oracle summary": ".github/workflows/aec-oracle.yml",
+    "Verify summary": ".github/workflows/verify.yml",
 }
 # A larger workflow file is not read, and fails closed. The largest in the
 # repository is under 20 KiB.
