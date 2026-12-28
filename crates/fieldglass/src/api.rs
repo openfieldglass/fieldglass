@@ -1319,7 +1319,7 @@ api_type! {
         /// collapsing the span.
         ///
         /// This is where the data is, the geometry's `lonlat_bbox`. A map is
-        /// framed by its `render_window`, which can be wider: a periodic grid's
+        /// framed by the geometry's `render_window`, which can be wider: a periodic grid's
         /// runs the full turn, and a lookup grid whose cells with a position
         /// lie on one meridian, parallel or point is framed over a square
         /// around them (#2614, #2630). The window a draw used is in its own

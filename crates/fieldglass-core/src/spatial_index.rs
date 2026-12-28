@@ -128,7 +128,7 @@ pub(crate) const SINGLE_CELL_SPAN_DEG: f64 = 1.0;
 /// a float step apart, 1.9e-6° at 21°E and 3e-5° past 256°. A column or
 /// row whose spread across it is that small is a line, not a grid one
 /// float step wide. Against the spacing, a 2 × 2 grid on rows a degree
-/// apart takes any spread under 0.02° as none, while a grid whose cells
+/// apart takes any spread under about 0.02° as none, while a grid whose cells
 /// really are 1e-3° apart has a cutoff of 2e-3° and keeps that spread.
 const SAME_PLACE_FRACTION: f64 = 0.01;
 
