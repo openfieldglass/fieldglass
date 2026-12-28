@@ -170,6 +170,20 @@ GUARDED = (
     "tools/check_wasm_bundle_size.py",
     "tools/check_native_declarations.py",
     "tools/with-window-manager.sh",
+    # Not run by a required check's step, but each holds one that is. The
+    # verified-kernel checker and its self-test (pre-commit hooks) keep
+    # verify.yml's WATCHED list complete and the kernels' `#[path]` includes
+    # live; without them a PR could drop an include and "Verify summary"
+    # would stay green over fewer proofs. The binaryen pin checker (a hook)
+    # holds perf.yml's wasm-opt pin equal to ci.yml's.
+    "tools/check_verified_kernels.py",
+    "tools/test_check_verified_kernels.py",
+    "tools/check_binaryen_pin.py",
+    # Absent today; the guard matches the PR's paths, so adding it counts. A
+    # root cargo config can set a `runner` for the host target, which
+    # replaces what `cargo run --bin measure` in run.sh prints, and that is
+    # what check_perf_gate.py judges.
+    ".cargo/config.toml",
 )
 
 # Every required check on master, each with the one workflow that may define

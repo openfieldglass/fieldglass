@@ -157,6 +157,12 @@ check(
         "tools/check_wasm_bundle_size.py",
         "tools/check_native_declarations.py",
         "tools/with-window-manager.sh",
+        # Hook scripts that hold a guarded gate, and a cargo config that can
+        # redirect what the guarded perf harness runs (#2637 review).
+        "tools/check_verified_kernels.py",
+        "tools/test_check_verified_kernels.py",
+        "tools/check_binaryen_pin.py",
+        ".cargo/config.toml",
     ),
     repr(GUARDED),
 )
@@ -2542,6 +2548,16 @@ print("scripts the required checks run (#2637)")
 # repo script a found shell script runs and every sibling module a found
 # Python script imports. So a new step, or a new call inside run.sh, that
 # names an unguarded script fails here.
+#
+# This is a drift detector, not a defense. It catches a required check that
+# comes to run a new script in the plain ways the workflows run them today.
+# Someone who sets out to run an unguarded script can get past it, and only
+# review stops that. It does not follow npm scripts (`npm run`, `npm test`),
+# `python -m`, a `cd` before a relative path, `subprocess` calls, `.mjs`
+# imports, globs or paths built from variables, or `cargo run` of a repo
+# binary. GUARDED also holds files this search cannot find (hook scripts
+# that hold a guarded gate, `.cargo/config.toml`); the tuple above pins
+# those.
 #
 # A path counts when it names a file in the repository, tried from the
 # step's working directory (or the script's own directory) and then from the
