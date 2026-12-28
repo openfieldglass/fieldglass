@@ -2073,6 +2073,22 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
     let both = read(&item("x", "scale", "abc")).findings();
     let found: Vec<_> = both.iter().map(|f| f.found().unwrap().to_owned()).collect();
     assert_eq!(found, ["abc", "x"]);
+    // Past the cap, each is counted, and the ones kept are the first found,
+    // in full.
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let many = item("0", "scale", "abc") + &item("99", "scale", "3").repeat(cap + 20);
+    let findings = read(&many).findings();
+    assert_eq!(findings.len(), cap);
+    assert_eq!(findings[0].found(), Some("abc"));
+    for finding in &findings[1..] {
+        assert_eq!(
+            finding.message(),
+            "tag 42112 gives a scale to sample \"99\", and the image has 2 samples; no \
+             sample is given it, as GDAL gives none"
+        );
+    }
+    let unlisted: u64 = findings.iter().map(|f| f.unlisted()).sum();
+    assert_eq!(unlisted, 21);
 }
 
 /// `SCALE` and `OFFSET` read as other than stated are listed, each naming
