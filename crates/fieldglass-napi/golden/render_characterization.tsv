@@ -1745,35 +1745,35 @@ netcdf/cf_projected_mappings.nc#tmerc	render/source/nearest	ok w=4 h=3 opaque=12
 netcdf/cfgrib_lambert_winds.nc	file	parsed=true fields=8	fc2e389795c30f5f
 netcdf/cfgrib_lambert_winds.nc#u10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#u10	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#u10	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cbe92ce5bf00f5cd
 netcdf/cfgrib_lambert_winds.nc#u10	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
 netcdf/cfgrib_lambert_winds.nc#u10_bad	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#u10_bad	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#u10_bad	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10_bad	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cbe92ce5bf00f5cd
 netcdf/cfgrib_lambert_winds.nc#u10_bad	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
 netcdf/cfgrib_lambert_winds.nc#u10_earth	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#u10_earth	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#u10_earth	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10_earth	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cbe92ce5bf00f5cd
 netcdf/cfgrib_lambert_winds.nc#u10_earth	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
 netcdf/cfgrib_lambert_winds.nc#u_plain	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#u_plain	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#u_plain	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u_plain	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cbe92ce5bf00f5cd
 netcdf/cfgrib_lambert_winds.nc#u_plain	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
 netcdf/cfgrib_lambert_winds.nc#v10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#v10	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#v10	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cc251d39e572a3f9
 netcdf/cfgrib_lambert_winds.nc#v10	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
 netcdf/cfgrib_lambert_winds.nc#v10_bad	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#v10_bad	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#v10_bad	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10_bad	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cc251d39e572a3f9
 netcdf/cfgrib_lambert_winds.nc#v10_bad	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
 netcdf/cfgrib_lambert_winds.nc#v10_earth	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#v10_earth	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#v10_earth	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10_earth	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cc251d39e572a3f9
 netcdf/cfgrib_lambert_winds.nc#v10_earth	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
 netcdf/cfgrib_lambert_winds.nc#v_plain	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
 netcdf/cfgrib_lambert_winds.nc#v_plain	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
-netcdf/cfgrib_lambert_winds.nc#v_plain	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v_plain	render/equirectangular/nearest	ok w=720 h=495 opaque=356346	cc251d39e572a3f9
 netcdf/cfgrib_lambert_winds.nc#v_plain	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
 netcdf/ersst_v5_187001_cdf1.nc	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/ersst_v5_187001_cdf1.nc#sst	combine/a_minus_b/render/source/nearest	ok w=180 h=89 opaque=10988	baaa627aeb7a203b
@@ -2640,38 +2640,38 @@ netcdf/hdf5_zstd_wide_window.h5#zstd_wide_window	render/source/nearest	err: this
 netcdf/mirs_swath_n21.nc	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/mirs_swath_n21.nc#RR	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=0	0285790c11576b23
 netcdf/mirs_swath_n21.nc#RR	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e
-netcdf/mirs_swath_n21.nc#RR	render/equirectangular/nearest	ok w=720 h=43 opaque=0	78d0f2a1cf5b2bf2
+netcdf/mirs_swath_n21.nc#RR	render/equirectangular/nearest	ok w=720 h=47 opaque=0	fc79c510b6c10924
 netcdf/mirs_swath_n21.nc#RR	render/source/nearest	ok w=96 h=100 opaque=0	0285790c11576b23
 netcdf/mirs_swath_n21.nc#SIce	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=175	05f68887fc6220fa
 netcdf/mirs_swath_n21.nc#SIce	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e
-netcdf/mirs_swath_n21.nc#SIce	render/equirectangular/nearest	ok w=720 h=43 opaque=315	4881fc5bfb2b9a72
+netcdf/mirs_swath_n21.nc#SIce	render/equirectangular/nearest	ok w=720 h=47 opaque=405	a63382fa57b50115
 netcdf/mirs_swath_n21.nc#SIce	render/source/nearest	ok w=96 h=100 opaque=175	3f35d4a17afd7879
 netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/probe/equirectangular/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	86404f3f6a6e857c
-netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/render/equirectangular/nearest	ok w=720 h=43 opaque=12039	98be04646a83f179
+netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/render/equirectangular/nearest	ok w=720 h=47 opaque=13711	b73186dbd3a5e655
 netcdf/mirs_swath_n21.nc#TPW	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=9600	e49e5e2e5a7ba4a1
 netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/contours/source/auto	ok runs=523 points=1046	069a3ef7b2257bb7
 netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/probe/equirectangular/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	b55dbd6e35cb9624
-netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/render/equirectangular/nearest	ok w=720 h=43 opaque=12039	8c731a336ba01812
+netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/render/equirectangular/nearest	ok w=720 h=47 opaque=13711	00b3feeffdcbb23c
 netcdf/mirs_swath_n21.nc#TPW	combine/a_plus_b/render/source/nearest	ok w=96 h=100 opaque=9600	bb99e852913a249f
 netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/probe/equirectangular/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/probe/source/0,0	hit cell=0,0 geo=yes value=yes	86404f3f6a6e857c
-netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/render/equirectangular/nearest	ok w=720 h=43 opaque=12039	98be04646a83f179
+netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/render/equirectangular/nearest	ok w=720 h=47 opaque=13711	b73186dbd3a5e655
 netcdf/mirs_swath_n21.nc#TPW	combine/b_minus_a/render/source/nearest	ok w=96 h=100 opaque=9600	e49e5e2e5a7ba4a1
 netcdf/mirs_swath_n21.nc#TPW	combine/mean/contours/source/auto	ok runs=523 points=1046	069a3ef7b2257bb7
 netcdf/mirs_swath_n21.nc#TPW	combine/mean/probe/equirectangular/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	combine/mean/probe/source/0,0	hit cell=0,0 geo=yes value=yes	6125836888e80b14
-netcdf/mirs_swath_n21.nc#TPW	combine/mean/render/equirectangular/nearest	ok w=720 h=43 opaque=12039	87e8a38c8b99ec31
+netcdf/mirs_swath_n21.nc#TPW	combine/mean/render/equirectangular/nearest	ok w=720 h=47 opaque=13711	d3283fba1f2fbbfb
 netcdf/mirs_swath_n21.nc#TPW	combine/mean/render/source/nearest	ok w=96 h=100 opaque=9600	352aa44b8a9cc3f6
 netcdf/mirs_swath_n21.nc#TPW	combine/ratio/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/mirs_swath_n21.nc#TPW	combine/ratio/probe/equirectangular/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	combine/ratio/probe/source/0,0	hit cell=0,0 geo=yes value=yes	b7c0e4b640351529
-netcdf/mirs_swath_n21.nc#TPW	combine/ratio/render/equirectangular/nearest	ok w=720 h=43 opaque=12039	3ab71327ab624edb
+netcdf/mirs_swath_n21.nc#TPW	combine/ratio/render/equirectangular/nearest	ok w=720 h=47 opaque=13711	c0b3f323e9d39087
 netcdf/mirs_swath_n21.nc#TPW	combine/ratio/render/source/nearest	ok w=96 h=100 opaque=9600	3445461141a2d1df
-netcdf/mirs_swath_n21.nc#TPW	contours/equirectangular/auto	ok runs=519 points=1038	6a2af0ec28a2ee4e
+netcdf/mirs_swath_n21.nc#TPW	contours/equirectangular/auto	ok runs=519 points=1038	5fa54ce7338ff1d9
 netcdf/mirs_swath_n21.nc#TPW	contours/mollweide/auto	ok runs=519 points=1038	639b1fe2b5c42b67
 netcdf/mirs_swath_n21.nc#TPW	contours/source/auto	ok runs=523 points=1046	069a3ef7b2257bb7
 netcdf/mirs_swath_n21.nc#TPW	csv/long	ok lines=9601	433bc5af0f7bdb74
@@ -2679,7 +2679,7 @@ netcdf/mirs_swath_n21.nc#TPW	csv/matrix	ok lines=100	833b71a6cd49c5d9
 netcdf/mirs_swath_n21.nc#TPW	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e
 netcdf/mirs_swath_n21.nc#TPW	probe/equirectangular/0,0	hit cell=- geo=yes value=no	a51f2ff8979bc878
 netcdf/mirs_swath_n21.nc#TPW	probe/equirectangular/359,180	miss	c4e0642f982dc6de
-netcdf/mirs_swath_n21.nc#TPW	probe/equirectangular/7,3	hit cell=- geo=yes value=no	84eded5098fc1873
+netcdf/mirs_swath_n21.nc#TPW	probe/equirectangular/7,3	hit cell=- geo=yes value=no	0df2972bc33a131c
 netcdf/mirs_swath_n21.nc#TPW	probe/equirectangular/719,719	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	probe/orthographic/0,0	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	probe/orthographic/359,180	hit cell=- geo=yes value=no	542c39f9eaccd6ca
@@ -2689,29 +2689,29 @@ netcdf/mirs_swath_n21.nc#TPW	probe/source/0,0	hit cell=0,0 geo=yes value=yes	612
 netcdf/mirs_swath_n21.nc#TPW	probe/source/359,180	miss	c4e0642f982dc6de
 netcdf/mirs_swath_n21.nc#TPW	probe/source/7,3	hit cell=7,3 geo=yes value=yes	6faedd77f3fa48b0
 netcdf/mirs_swath_n21.nc#TPW	probe/source/719,719	miss	c4e0642f982dc6de
-netcdf/mirs_swath_n21.nc#TPW	render/equal_earth/bilinear	ok w=720 h=351 opaque=2266	cde2e206782aca37
-netcdf/mirs_swath_n21.nc#TPW	render/equal_earth/nearest	ok w=720 h=351 opaque=2266	cde2e206782aca37
-netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/bilinear	ok w=720 h=43 opaque=12039	87e8a38c8b99ec31
-netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest	ok w=720 h=43 opaque=12039	87e8a38c8b99ec31
-netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=482 opaque=0	b7a034f24134b393
-netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/conus	ok w=720 h=302 opaque=0	32d9a699d3962160
-netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/world	ok w=720 h=360 opaque=13394	dea448df43d139e3
-netcdf/mirs_swath_n21.nc#TPW	render/mollweide/bilinear	ok w=720 h=360 opaque=1893	735860baf859b36a
-netcdf/mirs_swath_n21.nc#TPW	render/mollweide/nearest	ok w=720 h=360 opaque=1893	735860baf859b36a
-netcdf/mirs_swath_n21.nc#TPW	render/orthographic/bilinear	ok w=720 h=720 opaque=671	ba0b716afc4c46fe
-netcdf/mirs_swath_n21.nc#TPW	render/orthographic/nearest	ok w=720 h=720 opaque=671	ba0b716afc4c46fe
+netcdf/mirs_swath_n21.nc#TPW	render/equal_earth/bilinear	ok w=720 h=351 opaque=2399	e8219045c3fe717a
+netcdf/mirs_swath_n21.nc#TPW	render/equal_earth/nearest	ok w=720 h=351 opaque=2399	e8219045c3fe717a
+netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/bilinear	ok w=720 h=47 opaque=13711	d3283fba1f2fbbfb
+netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest	ok w=720 h=47 opaque=13711	d3283fba1f2fbbfb
+netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=480 opaque=0	9a2803c327d9fcdd
+netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/conus	ok w=720 h=300 opaque=0	05ad1c7c926da62f
+netcdf/mirs_swath_n21.nc#TPW	render/equirectangular/nearest+window/world	ok w=720 h=360 opaque=13977	98ec177bd21697ef
+netcdf/mirs_swath_n21.nc#TPW	render/mollweide/bilinear	ok w=720 h=360 opaque=2002	a443e0cd3f55902f
+netcdf/mirs_swath_n21.nc#TPW	render/mollweide/nearest	ok w=720 h=360 opaque=2002	a443e0cd3f55902f
+netcdf/mirs_swath_n21.nc#TPW	render/orthographic/bilinear	ok w=720 h=720 opaque=726	c79e4178fe6979b8
+netcdf/mirs_swath_n21.nc#TPW	render/orthographic/nearest	ok w=720 h=720 opaque=726	c79e4178fe6979b8
 netcdf/mirs_swath_n21.nc#TPW	render/polar_stereographic/bilinear	ok w=720 h=720 opaque=0	25be3fe59c9caff4
 netcdf/mirs_swath_n21.nc#TPW	render/polar_stereographic/nearest	ok w=720 h=720 opaque=0	25be3fe59c9caff4
-netcdf/mirs_swath_n21.nc#TPW	render/robinson/bilinear	ok w=720 h=365 opaque=4998	2c26cfbce5886a2b
-netcdf/mirs_swath_n21.nc#TPW	render/robinson/nearest	ok w=720 h=365 opaque=4998	2c26cfbce5886a2b
+netcdf/mirs_swath_n21.nc#TPW	render/robinson/bilinear	ok w=720 h=365 opaque=5228	87a9d51ca8dc2c61
+netcdf/mirs_swath_n21.nc#TPW	render/robinson/nearest	ok w=720 h=365 opaque=5228	87a9d51ca8dc2c61
 netcdf/mirs_swath_n21.nc#TPW	render/source/bilinear	ok w=96 h=100 opaque=9600	352aa44b8a9cc3f6
 netcdf/mirs_swath_n21.nc#TPW	render/source/nearest	ok w=96 h=100 opaque=9600	352aa44b8a9cc3f6
 netcdf/mirs_swath_n21.nc#TPW	render/source/nearest+flip_y	ok w=96 h=100 opaque=9600	ab082da9a08912c2
-netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/bilinear	ok w=720 h=43 opaque=9555	f2434215afdd6174
-netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/nearest	ok w=720 h=43 opaque=9555	f2434215afdd6174
+netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/bilinear	ok w=720 h=47 opaque=10931	d1f927d4d182c229
+netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/nearest	ok w=720 h=47 opaque=10931	d1f927d4d182c229
 netcdf/mirs_swath_n21.nc#TSkin	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=9600	e49e5e2e5a7ba4a1
 netcdf/mirs_swath_n21.nc#TSkin	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e
-netcdf/mirs_swath_n21.nc#TSkin	render/equirectangular/nearest	ok w=720 h=43 opaque=12039	21cabee0bfc43a42
+netcdf/mirs_swath_n21.nc#TSkin	render/equirectangular/nearest	ok w=720 h=47 opaque=13711	0fce0eac6aedb3f3
 netcdf/mirs_swath_n21.nc#TSkin	render/source/nearest	ok w=96 h=100 opaque=9600	d5f5142a3d11a5dd
 netcdf/missing_value_classic.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/missing_value_classic.nc#temp	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=3	1f647e7891f83df1
@@ -3151,15 +3151,15 @@ netcdf/record_single_ubyte_cdf5.nc#s	render/source/nearest	ok w=3 h=3 opaque=9	e
 netcdf/rtofs_tripolar_arctic.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/rtofs_tripolar_arctic.nc#ice_coverage	combine/a_minus_b/render/source/nearest	ok w=260 h=200 opaque=52000	8b4d0539e57e649b
 netcdf/rtofs_tripolar_arctic.nc#ice_coverage	meta	family=curvilinear ni=260 nj=200 reprojectable=true supports=contours,vectors,long_csv,source_view	f82079ebe25a0322
-netcdf/rtofs_tripolar_arctic.nc#ice_coverage	render/equirectangular/nearest	ok w=720 h=22 opaque=7716	b80c314dddafce6d
+netcdf/rtofs_tripolar_arctic.nc#ice_coverage	render/equirectangular/nearest	ok w=720 h=21 opaque=7372	db5c7446d4ca5ced
 netcdf/rtofs_tripolar_arctic.nc#ice_coverage	render/source/nearest	ok w=260 h=200 opaque=52000	fa94988c03542f18
 netcdf/rtofs_tripolar_arctic.nc#ice_temperature	combine/a_minus_b/render/source/nearest	ok w=260 h=200 opaque=52000	8b4d0539e57e649b
 netcdf/rtofs_tripolar_arctic.nc#ice_temperature	meta	family=curvilinear ni=260 nj=200 reprojectable=true supports=contours,vectors,long_csv,source_view	f82079ebe25a0322
-netcdf/rtofs_tripolar_arctic.nc#ice_temperature	render/equirectangular/nearest	ok w=720 h=22 opaque=7716	657e991e915d6d41
+netcdf/rtofs_tripolar_arctic.nc#ice_temperature	render/equirectangular/nearest	ok w=720 h=21 opaque=7372	a2e6b3129466ea54
 netcdf/rtofs_tripolar_arctic.nc#ice_temperature	render/source/nearest	ok w=260 h=200 opaque=52000	6262acc0f0584307
 netcdf/rtofs_tripolar_arctic.nc#ice_thickness	combine/a_minus_b/render/source/nearest	ok w=260 h=200 opaque=52000	8b4d0539e57e649b
 netcdf/rtofs_tripolar_arctic.nc#ice_thickness	meta	family=curvilinear ni=260 nj=200 reprojectable=true supports=contours,vectors,long_csv,source_view	f82079ebe25a0322
-netcdf/rtofs_tripolar_arctic.nc#ice_thickness	render/equirectangular/nearest	ok w=720 h=22 opaque=7716	6c75cfa5f23ecb09
+netcdf/rtofs_tripolar_arctic.nc#ice_thickness	render/equirectangular/nearest	ok w=720 h=21 opaque=7372	b38fe17126cebb54
 netcdf/rtofs_tripolar_arctic.nc#ice_thickness	render/source/nearest	ok w=260 h=200 opaque=52000	bce2907460793fa1
 netcdf/rtofs_tripolar_fold.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	combine/a_minus_b/render/source/nearest	ok w=4500 h=28 opaque=60416	c8d793b051efc6d3

@@ -283,7 +283,7 @@ impl SpatialIndex {
     /// to its nearest other center, or of half its cell's diagonal where
     /// that is longer (#2650). A center's cell is measured on a 2-D grid
     /// whose array neighbors are where its nearest center is, the side of
-    /// the cell along each array axis being the distance to the nearer of
+    /// the cell along each array axis being the distance to the farther of
     /// its two neighbors on that axis. So a grid whose rows are much closer
     /// than its columns is answered halfway between two columns. A list of
     /// cells (one row or one column), and a 2-D array whose neighbors are
@@ -678,9 +678,14 @@ impl SpatialIndex {
     }
 
     /// Half the diagonal of the cell of the center in `slot`, as a chord:
-    /// half the length of the pair of distances to its nearest array
-    /// neighbor along `i` and along `j` (#2650). The farthest a point in the
-    /// cell is from a center of the grid, on a regular grid of any aspect.
+    /// half the length of the pair of distances to its farther array
+    /// neighbor along `i` and along `j` (#2650). On a regular grid of any
+    /// aspect, the farthest a point between this center and its neighbors
+    /// is from every center. The farther neighbor, so a grid whose columns
+    /// are unevenly spaced is answered across its wider gaps too; a seam or
+    /// fold where one neighbor jumps away moves only the cells beside it,
+    /// which the 95th percentile leaves out on any grid more than a few
+    /// dozen cells across.
     ///
     /// `None` unless `nearest`, the slot of the center nearest it, is one of
     /// its array neighbors, sides or corners: an array whose neighbors are
@@ -719,12 +724,12 @@ impl SpatialIndex {
             let v = self.xyz[slot];
             v[0].is_finite().then(|| dist2(v, center).sqrt())
         };
-        let closer = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(a), Some(b)) => Some(a.min(b)),
+        let farther = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
-        let along_i = closer(to(i - 1, j), to(i + 1, j))?;
-        let along_j = closer(to(i, j - 1), to(i, j + 1))?;
+        let along_i = farther(to(i - 1, j), to(i + 1, j))?;
+        let along_j = farther(to(i, j - 1), to(i, j + 1))?;
         Some(along_i.hypot(along_j) / 2.0)
     }
 }

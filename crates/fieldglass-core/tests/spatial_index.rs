@@ -1333,6 +1333,38 @@ fn a_regular_grid_of_any_aspect_is_answered_everywhere_inside() {
     }
 }
 
+/// A grid whose columns are unevenly spaced, 0.2° and 1° apart in turn,
+/// under rows 0.01° apart, is answered across its wider gaps as well
+/// (#2650): each center's cell is measured to its farther neighbor on each
+/// axis, not its nearer one.
+#[test]
+fn a_grid_with_uneven_columns_is_answered_across_its_wider_gaps() {
+    let columns: Vec<f64> = (0..20)
+        .map(|i| f64::from(i / 2) * 1.2 + f64::from(i % 2) * 0.2)
+        .collect();
+    let (mut lats, mut lons) = (Vec::new(), Vec::new());
+    for j in 0..20 {
+        for &lon in &columns {
+            lats.push(30.0 + f64::from(j) * 0.01);
+            lons.push(lon);
+        }
+    }
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    let share = answered_inside(&ix, &lats, &lons);
+    assert_eq!(share, 1.0, "{share}");
+}
+
+/// A 2-D grid whose rows each sit at one point measures no spacing, as one
+/// whose cells all share a place does: the cells' array neighbors are a
+/// degree apart down the column, but nearly every center shares its place
+/// with another, so the cutoff stays zero and a caller refuses it (#420).
+#[test]
+fn a_grid_whose_rows_each_sit_at_one_point_measures_no_spacing() {
+    let lats: Vec<f64> = (0..9).map(|k| 10.0 + f64::from(k / 3)).collect();
+    let ix = SpatialIndex::new(3, 3, &lats, &[20.0; 9]).expect("index builds");
+    assert_eq!(ix.max_chord(), 0.0);
+}
+
 /// The cutoff of a grid whose spacing is about the same both ways is still
 /// twice its nearest spacing: an anisotropic grid's cutoff covers its
 /// coarser direction only where that direction is more than √3 times the
