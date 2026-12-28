@@ -137,7 +137,7 @@ REQUIRED_CHECKS = {
     # Required since #2431 (owner decision, 2026-12-27).
     "semver_ci.py self-test": ".github/workflows/semver.yml",
     "gated cost tiers + report": ".github/workflows/perf.yml",
-    "Fuzz summary": ".github/workflows/fuzz.yml",
+    "Fuzz lockfiles summary": ".github/workflows/fuzz.yml",
     "AEC oracle summary": ".github/workflows/aec-oracle.yml",
     "Verify summary": ".github/workflows/verify.yml",
 }

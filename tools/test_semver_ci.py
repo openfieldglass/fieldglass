@@ -299,7 +299,7 @@ RELEASE_API_YML = ".github/workflows/release-api.yml"
 # Required since #2431 (owner decision, 2026-12-27), each with its workflow.
 SELFTEST = "semver_ci.py self-test"
 PERF = "gated cost tiers + report"
-FUZZ = "Fuzz summary"
+FUZZ = "Fuzz lockfiles summary"
 AEC = "AEC oracle summary"
 VERIFY = "Verify summary"
 PERF_YML = ".github/workflows/perf.yml"
@@ -1792,6 +1792,16 @@ with tempfile.TemporaryDirectory() as tmp:
         commit(rel, "x\n")
         rc, out, log = run_detect(root, "pull_request", base)
         check(f"{why} under a watched path runs them", rc == 0 and out == "run=true\n", out + log)
+    # A newline in a path must not start a log line with it: GitHub reads a
+    # line that starts with `::` as a workflow command.
+    reset(base)
+    commit("crates/a/x\n::error::injected.rs", "x\n")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check(
+        "a path with a workflow command after a newline runs them, and logs no command",
+        rc == 0 and out == "run=true\n" and not any(line.startswith("::") for line in log.splitlines()),
+        out + log,
+    )
     reset(base)
     commit("docs/\u00e9.md", "x\n")
     rc, out, log = run_detect(root, "pull_request", base)
