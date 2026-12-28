@@ -74,8 +74,9 @@ and wasm memory depend on the generated code, so all of these can move with the
 compiler, which is why the harness pins one Rust release (see
 [Re-recording](#re-recording)). Callgrind runs with the hash seed fixed, since
 a random one moves instruction counts from run to run. They can still move with
-an unrelated change to what preparation allocates, hence their tolerance, and wasm memory is allowed one 64 KiB page
-(four on `netcdf4-zlib-span-D/scrub` and `netcdf4-zlib-span-S/scrub`).
+an unrelated change to what preparation allocates, hence their tolerance, and
+wasm memory is allowed one 64 KiB page (four on `netcdf4-zlib-span-D/scrub` and
+`netcdf4-zlib-span-S/scrub`).
 Wasm fuel counts the wasm instructions a module runs, so for one build of the
 module it is exact. A rebuild elsewhere can produce slightly different bytes and
 move a row by a few tenths of a percent, and the compiler, binaryen and Wasmtime
@@ -825,22 +826,26 @@ first.
   differ by. The 40,000 floor covers the remaining jump and nothing bigger:
   most injected faults in the next section moved their rows by far more, and
   the one that stayed inside the 2% tolerance on one sharded-store row still
-  failed bytes read. The hash seed was the last source of wander between two
-  runs of the same build. std seeds every `HashMap` from `getrandom` once per
-  thread, and the seed changes the heap layout the operation starts from. With a random seed, `netcdf4-zlib-S/slice` read 0.43%
-  fewer estimated cycles in 4 runs of 18, when its decompressed chunk landed in
-  memory the cache already held, and every row moved a little (#2634). So
-  `run.sh` builds `crates/fieldglass-perf/benches/fixed_seed.c`, a `getrandom`
-  that returns fixed bytes, and the bench preloads it into the Callgrind
-  process alone with `LD_PRELOAD`. std looks `getrandom` up in libc by name so
-  that a preloaded one wins, and no system call is made, so Valgrind's own
-  handling of it does not come into play. The bench checks the seed it was
-  given and fails when it is not the fixed one, so a std that stops calling
-  libc's `getrandom` cannot turn the pin off without saying so. A Rust release
-  that changes the hasher fails the check too; then the bench's
-  `FIXED_SEED_HASH` is recorded again. The heap tier is
+  failed bytes read. The heap tier is
   not affected either way: dhat counts the sizes requested, which no allocator
   state changes, and the `measure` binary does not trim.
+
+  The hash seed was the last source of wander between two runs of the same
+  build. std seeds every `HashMap` from `getrandom` once per thread, and the
+  seed changes the heap layout the operation starts from. With a random seed,
+  `netcdf4-zlib-S/slice` read 0.43% fewer estimated cycles in 4 runs of 18, when
+  its decompressed chunk landed in memory the cache already held, and every row
+  moved a little (#2634). So `run.sh` builds
+  `crates/fieldglass-perf/benches/fixed_seed.c`, a `getrandom` that returns
+  fixed bytes, and the bench preloads it into the Callgrind process alone with
+  `LD_PRELOAD`. std looks `getrandom` up in libc by name so that a preloaded one
+  wins, and no system call is made, so Valgrind's own handling of it does not
+  come into play. With it, five full runs of the instruction tier on one machine
+  gave the same counts on all 196 rows. The bench checks the seed it was given
+  and fails when it is not the fixed one, so a std that stops calling libc's
+  `getrandom` cannot turn the pin off without saying so. A Rust release that
+  changes the hasher fails the check too; then the bench's `FIXED_SEED_HASH` is
+  recorded again.
 - **wasm memory** is allowed one 64 KiB page either way, the unit linear memory
   grows in. `netcdf4-zlib-span-D/scrub` and `netcdf4-zlib-span-S/scrub` are
   allowed four, because they shift by two or three when an unrelated change moves
