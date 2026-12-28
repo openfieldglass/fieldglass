@@ -330,6 +330,10 @@ name = "nug_byte_sentinel"
 required-features = ["netcdf"]
 
 [[test]]
+name = "reads_as"
+required-features = ["netcdf", "zarr"]
+
+[[test]]
 name = "declared_grid_family"
 required-features = ["grib1", "grib2"]
 

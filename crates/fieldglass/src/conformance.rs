@@ -2476,6 +2476,20 @@ pub fn cases() -> Vec<Case> {
         args: Args::default(),
     });
 
+    // A variable whose values read as another type than it declares
+    // (#2561): GOES-16's `CMI` is a `short` and `DQF` a `byte`, each with
+    // `_Unsigned = "true"`, so they list `readsAs` as `ushort` and `ubyte`.
+    // Every other recorded listing has `readsAs` equal to `dtype`, so a host
+    // that copies `dtype` into it is seen by either runner. One that drops
+    // the key is seen by the browser module's runner, which compares key
+    // sets exactly; the addon's compares only the keys the host gave.
+    out.push(Case {
+        id: "reads_as/variables".to_string(),
+        fixture: format!("{NC}goes16_abi_cmip.nc"),
+        op: Op::Variables,
+        args: Args::default(),
+    });
+
     // A variable this build cannot read (#1136): `bz` is stored through
     // netCDF-C's bzip2 filter, which is not decoded. It is listed, with
     // `unreadable` naming the filter as `unsupported_codec`, and a slice of
