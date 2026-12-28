@@ -110,8 +110,12 @@ jobs:
             everything "${base} is not an ancestor of HEAD, as after a force push"
           fi
           # `--no-renames` lists both sides of a rename, so a file moved out
-          # of a watched path still counts.
-          changed="$(git diff --name-only --no-renames "${base}" HEAD)"
+          # of a watched path still counts. `-z` and `core.quotePath=false`
+          # give each path verbatim: git otherwise quotes a path with a
+          # non-ASCII byte or a quote in it, and the quoted form matches no
+          # pattern. The list goes to a file so a git failure fails the step.
+          changed="$(mktemp)"
+          git -c core.quotePath=false diff --name-only -z --no-renames "${base}" HEAD > "${changed}"
           patterns=()
           while IFS= read -r line; do
             if [[ -n "${line}" ]]; then
@@ -122,7 +126,7 @@ jobs:
             echo "::error::WATCHED lists no path"
             exit 1
           fi
-          while IFS= read -r file; do
+          while IFS= read -r -d '' file; do
             if [[ -z "${file}" ]]; then
               continue
             fi
@@ -131,12 +135,14 @@ jobs:
               # and bash's `*` also crosses `/`, so `dir/**` covers the tree.
               # shellcheck disable=SC2053
               if [[ "${file}" == ${pattern} ]]; then
-                echo "${file} matches ${pattern}: running the jobs"
+                # Not at the start of the line, so a path cannot be read
+                # as a workflow command.
+                echo "Changed: ${file} matches ${pattern}: running the jobs"
                 echo "run=true" >> "${GITHUB_OUTPUT}"
                 exit 0
               fi
             done
-          done <<< "${changed}"
+          done < "${changed}"
           echo "No changed file matches a watched path: the jobs are skipped"
           echo "run=false" >> "${GITHUB_OUTPUT}"
 

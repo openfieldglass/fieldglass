@@ -82,8 +82,12 @@ jobs:
             everything "${base} is not an ancestor of HEAD, as after a force push"
           fi
           # `--no-renames` lists both sides of a rename, so a file moved out
-          # of a watched path still counts.
-          changed="$(git diff --name-only --no-renames "${base}" HEAD)"
+          # of a watched path still counts. `-z` and `core.quotePath=false`
+          # give each path verbatim: git otherwise quotes a path with a
+          # non-ASCII byte or a quote in it, and the quoted form matches no
+          # pattern. The list goes to a file so a git failure fails the step.
+          changed="$(mktemp)"
+          git -c core.quotePath=false diff --name-only -z --no-renames "${base}" HEAD > "${changed}"
           patterns=()
           while IFS= read -r line; do
             if [[ -n "${line}" ]]; then
@@ -94,7 +98,7 @@ jobs:
             echo "::error::WATCHED lists no path"
             exit 1
           fi
-          while IFS= read -r file; do
+          while IFS= read -r -d '' file; do
             if [[ -z "${file}" ]]; then
               continue
             fi
@@ -103,12 +107,14 @@ jobs:
               # and bash's `*` also crosses `/`, so `dir/**` covers the tree.
               # shellcheck disable=SC2053
               if [[ "${file}" == ${pattern} ]]; then
-                echo "${file} matches ${pattern}: running the jobs"
+                # Not at the start of the line, so a path cannot be read
+                # as a workflow command.
+                echo "Changed: ${file} matches ${pattern}: running the jobs"
                 echo "run=true" >> "${GITHUB_OUTPUT}"
                 exit 0
               fi
             done
-          done <<< "${changed}"
+          done < "${changed}"
           echo "No changed file matches a watched path: the jobs are skipped"
           echo "run=false" >> "${GITHUB_OUTPUT}"
 
@@ -678,12 +684,20 @@ jobs:
 
   # The one check of this workflow that branch protection requires (#2431),
   # so its name must not change. It always runs, so it reports on every run,
-  # and it passes when every job passed or was skipped because no watched
+  # and it passes when its jobs passed or were skipped because no watched
   # path changed.
+  #
+  # It covers the lockfile check only, which is what the owner made required.
+  # The cargo-fuzz campaigns are left out on purpose: each runs from random
+  # seeds for a fixed time, so one can fail on a pull request that did not
+  # cause it (ten `GeoTIFF parse` timeouts on unrelated runs, 2026-12-25/26).
+  # They still run whenever the lockfile job does, and a failed campaign
+  # still shows red on the pull request and on master, but it does not hold
+  # the merge queue. tools/test_semver_ci.py names each one it leaves out.
   summary:
     name: Fuzz summary
     if: always()
-    needs: [changes, lockfiles, aec-decode, aec-sz, grib1-decode, grib2-decode, netcdf-parse, zarr-decode, geotiff-parse, fetchplan-parse, bufr-scan, bufr-decode]
+    needs: [changes, lockfiles]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

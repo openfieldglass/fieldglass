@@ -1611,6 +1611,25 @@ WATCHED_PATHS = {
     ],
 }
 GATE = "needs.changes.outputs.run == 'true'"
+# The one exception to "the summary needs every job": the cargo-fuzz
+# campaigns, which run from random seeds for a fixed time and so are not a
+# check a merge should wait on (orchestrator, following the owner's choice
+# of the lockfile check on #2431). Named one by one, so a new job in
+# fuzz.yml is required unless it is added here, where a reviewer sees it.
+INFORMATIONAL = {
+    FUZZ_YML: {
+        "aec-decode",
+        "aec-sz",
+        "grib1-decode",
+        "grib2-decode",
+        "netcdf-parse",
+        "zarr-decode",
+        "geotiff-parse",
+        "fetchplan-parse",
+        "bufr-scan",
+        "bufr-decode",
+    },
+}
 scripts: dict[str, set[str]] = {"detect": set(), "summary": set()}
 for path, summary_name in ((FUZZ_YML, FUZZ), (AEC_YML, AEC), (VERIFY_YML, VERIFY)):
     data = load_workflow(path)
@@ -1627,11 +1646,21 @@ for path, summary_name in ((FUZZ_YML, FUZZ), (AEC_YML, AEC), (VERIFY_YML, VERIFY
     others = [j for j in jobs if j not in ("changes", "summary")]
     check(f"{path}: the summary job has the required name", summary.get("name") == summary_name, repr(summary.get("name")))
     check(f"{path}: the summary always runs", summary.get("if") == "always()", repr(summary.get("if")))
+    left_out = INFORMATIONAL.get(path, set())
+    check(f"{path}: every job left out of the summary exists", left_out <= set(others), repr(left_out - set(others)))
+    required = [j for j in others if j not in left_out]
     check(
-        f"{path}: the summary needs every job, the changes job included",
-        sorted(summary.get("needs", [])) == sorted(["changes", *others]) and len(others) >= 1,
+        f"{path}: the summary needs every job but the named campaigns, the changes job included",
+        sorted(summary.get("needs", [])) == sorted(["changes", *required]) and len(required) >= 1,
         repr(summary.get("needs")),
     )
+    for j in sorted(left_out & set(others)):
+        check(
+            f"{path}: {j}, left out of the summary, is a time-boxed cargo-fuzz campaign",
+            "(cargo-fuzz, time-boxed)" in str(jobs[j].get("name", ""))
+            and "-max_total_time=" in json.dumps(jobs[j].get("steps", [])),
+            repr(jobs[j].get("name")),
+        )
     check(f"{path}: the changes job has no `if:` or `needs:`", "if" not in changes and "needs" not in changes)
     check(
         f"{path}: the changes job's verdict is its detect step's",
@@ -1703,6 +1732,8 @@ def run_detect(root: Path, event: str, base: str = "", watched: str = "crates/a/
         "HOME": str(root),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GITHUB_OUTPUT": str(out_file),
+        # Inside .git, so `git add -A` in the cases never picks the list up.
+        "TMPDIR": str(root / ".git"),
         "EVENT": event,
         "PR_BASE": base if event == "pull_request" else decoy,
         "QUEUE_BASE": base if event == "merge_group" else decoy,
@@ -1749,6 +1780,22 @@ with tempfile.TemporaryDirectory() as tmp:
         commit("tools/x.py", "x\n")
         rc, out, log = run_detect(root, event, base)
         check(f"{event}: a change to an exact watched file runs them", rc == 0 and out == "run=true\n", out + log)
+    # git quotes these paths unless told not to, and a quoted path matches
+    # no pattern.
+    for why, rel in [
+        ("a non-ASCII name", "crates/a/src/\u00e9.rs"),
+        ("a quote in the name", 'crates/a/src/a"b.rs'),
+        ("a newline in the name", "crates/a/src/a\nb.rs"),
+        ("a backslash in the name", "crates/a/src/a\\b.rs"),
+    ]:
+        reset(base)
+        commit(rel, "x\n")
+        rc, out, log = run_detect(root, "pull_request", base)
+        check(f"{why} under a watched path runs them", rc == 0 and out == "run=true\n", out + log)
+    reset(base)
+    commit("docs/\u00e9.md", "x\n")
+    rc, out, log = run_detect(root, "pull_request", base)
+    check("a non-ASCII name outside the watched paths skips them", rc == 0 and out == "run=false\n", out + log)
     reset(base)
     commit("tools/xy.py", "x\n")
     rc, out, log = run_detect(root, "pull_request", base)

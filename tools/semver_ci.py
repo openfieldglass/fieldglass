@@ -142,7 +142,7 @@ REQUIRED_CHECKS = {
     "Verify summary": ".github/workflows/verify.yml",
 }
 # A larger workflow file is not read, and fails closed. The largest in the
-# repository is under 20 KiB.
+# repository, release.yml, is under 50 KiB.
 MAX_WORKFLOW_BYTES = 1024 * 1024
 # GitHub's own cap on the jobs in one workflow. More is refused, which also
 # bounds the work a file of aliased jobs can make.
