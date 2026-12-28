@@ -1022,6 +1022,59 @@ impl Found {
     }
 }
 
+/// The finding for a `GDAL_METADATA` item whose `sample` is not read as
+/// the band it states, or names no band of the image's `bands`.
+fn sample_placed(placed: &gdal_metadata::Placed, bands: u16) -> Found {
+    use gdal_metadata::Placement;
+    let (tag, what, text) = (tag::GDAL_METADATA, placed.what, &placed.text);
+    let start = format!("tag {tag} gives {what} to sample {}", quoted_start(text));
+    let misread = "which GDAL does not read whole as a number";
+    let (action, message, used) = match placed.placement {
+        Placement::Band(band) => (
+            Action::TagRepaired,
+            format!("{start}, {misread}; sample {band} is given it, as GDAL reads it"),
+            Some(band.to_string()),
+        ),
+        Placement::Dataset => (
+            Action::TagIgnored,
+            format!(
+                "{start}, {misread}; GDAL reads it as -1, the dataset, so no sample is \
+                 given it"
+            ),
+            None,
+        ),
+        Placement::NoBand { read, stated } => (
+            Action::TagIgnored,
+            if stated {
+                format!(
+                    "{start}, and the image has {bands} samples; no sample is given it, as \
+                     GDAL gives none"
+                )
+            } else {
+                format!(
+                    "{start}, {misread}; GDAL reads it as {read}, and the image has {bands} \
+                     samples, so no sample is given it"
+                )
+            },
+            None,
+        ),
+        Placement::PastInt { wrapped } => (
+            Action::TagIgnored,
+            format!(
+                "{start}, which is past a C int; no sample is given it, where GDAL wraps it \
+                 to {wrapped}"
+            ),
+            None,
+        ),
+    };
+    let mut found = Found::new(tag, action, &problem::GDAL_METADATA, message);
+    found.values = Some(Box::new(FoundUsed {
+        found: Some(bare_start(text)),
+        used,
+    }));
+    found
+}
+
 /// Where an IFD is and what holds it.
 struct Layout<'a> {
     index: usize,
@@ -1419,6 +1472,9 @@ fn build_ifd<S: ByteSource + ?Sized>(
                         )
                         .values(bare_start(&misread.text), used),
                     );
+                }
+                for placed in read.placed {
+                    found.push(sample_placed(&placed, samples_per_pixel));
                 }
                 read.bands
             }

@@ -26,6 +26,11 @@
 //!   its first character that is not white space;
 //! - `sample` is read as C's `atoi` reads it (so text that isn't a number
 //!   is band 0), and an item past the last band is skipped;
+//! - a scale, offset, units or description item whose `sample` is not
+//!   wholly the band it states (`x`, `1.9`), or that names no band (`99`,
+//!   `-2`), is listed among the file's problems, naming the band it is
+//!   given to, if any; another spelling of the band (` 1`, `+1`, `01`,
+//!   `1.0`) is not;
 //! - an item in the `IMAGE_STRUCTURE` domain is skipped, unless it is one of
 //!   the keys GDAL reads there (`OVERVIEW_RESAMPLING`, `INTERLEAVE`, and a
 //!   few for WebP, LERC and JPEG XL images); an item in any other domain is
@@ -48,8 +53,8 @@
 //! Two places this reads differently from GDAL, where GDAL's reading is a
 //! defect: an escape that names no character (`&bogus;`) is kept as it is
 //! written, where GDAL cuts the text short at it; and a `sample` past the
-//! range of a C `int` (`4294967296`) is past every band and skipped, where
-//! GDAL wraps it (to band 0).
+//! range of a C `int` (`4294967296`) is past every band and skipped, and
+//! listed, where GDAL wraps it (to band 0).
 //!
 //! No XML crate: this is a reader for the one shape GDAL writes, with no
 //! recursion, in time and memory in proportion to the document's length.
@@ -58,7 +63,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::decode::number_read;
+use crate::decode::{number_read, states_integer};
 
 /// What GDAL's `GDAL_METADATA` tag says about one band: its scale, offset,
 /// units and description. See [`Ifd::band_metadata`](crate::Ifd::band_metadata).
@@ -125,6 +130,40 @@ pub(crate) struct Metadata {
     /// The scales and offsets read as other than they state, by band, a
     /// band's scale before its offset.
     pub(crate) misread: Vec<Misread>,
+    /// The items whose `sample` is not read as the band it states, or names
+    /// no band, in document order.
+    pub(crate) placed: Vec<Placed>,
+}
+
+/// An item of a role read here whose `sample` GDAL does not read as the
+/// band it states, or that names no band of the image. Only an item that
+/// still sets its band's value is kept: one a later item for that band and
+/// role replaces is dropped, as its value is.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Placed {
+    /// What the item gives, in words: `a scale`, `an offset`, `units` or
+    /// `a description`.
+    pub(crate) what: &'static str,
+    /// The `sample` text, unescaped once.
+    pub(crate) text: String,
+    pub(crate) placement: Placement,
+}
+
+/// Where an item's `sample` puts its value.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(crate) enum Placement {
+    /// Not wholly a band number; GDAL reads it as this band, which is given
+    /// the value.
+    Band(u16),
+    /// Not wholly a band number; GDAL reads it as -1, the dataset, so no
+    /// band is given the value.
+    Dataset,
+    /// GDAL reads it as `read`, which is no band of the image and not the
+    /// dataset, so the item is skipped, as GDAL skips it. `stated` when the
+    /// text is that number as written.
+    NoBand { read: i64, stated: bool },
+    /// Past a C `int`: skipped here, where GDAL wraps it to `wrapped`.
+    PastInt { wrapped: i32 },
 }
 
 /// A scale or an offset GDAL reads as other than its text states.
@@ -143,6 +182,34 @@ pub(crate) struct Misread {
 /// The misread values still standing, by band, and `false` for the scale,
 /// `true` for the offset.
 type Misreads = BTreeMap<(u16, bool), Misread>;
+
+/// The [`Placed`] items so far, in document order, with `None` for one a
+/// later item replaced, and where each band's standing one is, by band and
+/// role.
+#[derive(Default)]
+struct Placements {
+    items: Vec<Option<Placed>>,
+    standing: BTreeMap<(u16, &'static str), usize>,
+}
+
+impl Placements {
+    /// An item that names no band, or whose band is `band` and is given the
+    /// value, which takes the place of the band's standing one.
+    fn push(&mut self, placed: Placed) {
+        if let Placement::Band(band) = placed.placement {
+            self.standing.insert((band, placed.what), self.items.len());
+        }
+        self.items.push(Some(placed));
+    }
+
+    /// A later item gives `band` a value, so the item that gave it one
+    /// before has no effect left to say.
+    fn replaced(&mut self, band: u16, what: &'static str) {
+        if let Some(i) = self.standing.remove(&(band, what)) {
+            self.items[i] = None;
+        }
+    }
+}
 
 /// One step through the document.
 #[derive(Debug, PartialEq)]
@@ -434,6 +501,7 @@ fn atoi(text: &str) -> i64 {
 /// Why the document is not well-formed XML; GDAL then reads none of it.
 pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata, String> {
     let mut misread = Misreads::new();
+    let mut placed = Placements::default();
     let mut repairs = Repairs::default();
     let events = events(text, &mut repairs)?;
     let mut out = BTreeMap::new();
@@ -460,7 +528,7 @@ pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata,
                     };
                     item(
                         &mut out,
-                        &mut misread,
+                        (&mut misread, &mut placed),
                         attributes,
                         value,
                         bands,
@@ -484,6 +552,7 @@ pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata,
         bands: out,
         repairs: repairs.notes,
         misread: misread.into_values().collect(),
+        placed: placed.items.into_iter().flatten().collect(),
     })
 }
 
@@ -506,7 +575,7 @@ fn image_structure_key(key: &str, compression: u16) -> bool {
 /// One `Item`, applied to the band it names, as GDAL applies it.
 fn item(
     out: &mut BTreeMap<u16, BandMetadata>,
-    misread: &mut Misreads,
+    (misread, placed): (&mut Misreads, &mut Placements),
     attributes: &[(String, String)],
     value: Option<&str>,
     bands: u16,
@@ -518,18 +587,9 @@ fn item(
             .find(|(k, _)| k.eq_ignore_ascii_case(key))
             .map(|(_, v)| v.as_str())
     };
-    let sample = get("sample").map_or(-1, atoi);
     let (Some(key), Some(value)) = (get("name"), value) else {
         return;
     };
-    // `sample` -1 (or absent) is the dataset, and one past the last band is
-    // skipped, as GDAL skips it.
-    let Ok(band) = u16::try_from(sample) else {
-        return;
-    };
-    if band >= bands {
-        return;
-    }
     if get("domain").is_some_and(|d| d.eq_ignore_ascii_case("IMAGE_STRUCTURE"))
         && !image_structure_key(key, compression)
     {
@@ -537,8 +597,52 @@ fn item(
     }
     let role = get("role").unwrap_or("");
     let is = |name: &str| role.eq_ignore_ascii_case(name);
-    if !(is("scale") || is("offset") || is("unittype") || is("description")) {
+    let what = if is("scale") {
+        "a scale"
+    } else if is("offset") {
+        "an offset"
+    } else if is("unittype") {
+        "units"
+    } else if is("description") {
+        "a description"
+    } else {
         return;
+    };
+    // `sample` absent, or -1, is the dataset, which no band reads.
+    let Some(text) = get("sample") else {
+        return;
+    };
+    let sample = atoi(text);
+    let stated = states_integer(text, i128::from(sample));
+    let note = |placement| Placed {
+        what,
+        text: text.to_owned(),
+        placement,
+    };
+    let band = match i32::try_from(sample) {
+        // A band past the last, or below -1, is skipped, as GDAL skips it.
+        Ok(-1) if stated => return,
+        Ok(-1) => return placed.push(note(Placement::Dataset)),
+        Ok(_) => match u16::try_from(sample) {
+            Ok(band) if band < bands => band,
+            _ => {
+                return placed.push(note(Placement::NoBand {
+                    read: sample,
+                    stated,
+                }));
+            }
+        },
+        // GDAL's `atoi` keeps the low 32 bits of `strtol`'s reading.
+        #[allow(clippy::cast_possible_truncation)]
+        Err(_) => {
+            return placed.push(note(Placement::PastInt {
+                wrapped: sample as i32,
+            }));
+        }
+    };
+    placed.replaced(band, what);
+    if !stated {
+        placed.push(note(Placement::Band(band)));
     }
     // GDAL unescapes the value a second time (see the module docs).
     let value = unescape(value);
