@@ -2621,7 +2621,27 @@ findings. What no test judges is how the editor shows the values.
 
 ---
 
-## 49. A line along a vertical axis with gaps is drawn as a profile (#2616)
+## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614)
+
+`crates/fieldglass/tests/curvilinear_few_cells.rs` holds the windows and
+raster sizes of a 2 × 2 curvilinear grid, whole and with its latitude
+masking one cell, a row, a diagonal, a column or three cells, through
+`render::project` and `Session::warp`, and
+`crates/fieldglass-core/tests/spatial_index.rs` the extent of a grid on two
+meridians. What no test judges is how the editor frames it. **Priority**:
+the cells are placed by a lookup.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_nug_byte_classic.nc`**
+
+- [ ] **Three cells fill a map of their own extent.** Draw `c` in
+      Equirectangular. The map spans about 36 to 37 N and 20 to 21 E, and
+      the three cells with a position fill it, with no empty band. Failure
+      looks like a strip one degree tall running round the whole globe,
+      with the data a small patch in it.
+
+---
+
+## 51. A line along a vertical axis with gaps is drawn as a profile (#2616)
 
 `gapped-profile.test.ts` draws the line along a pressure and a depth axis
 with fill values in the real panel, and checks where each point lands,
