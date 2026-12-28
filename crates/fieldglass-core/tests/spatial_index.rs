@@ -1121,3 +1121,145 @@ fn a_grid_on_two_meridians_answers_alike_at_every_offset() {
         );
     }
 }
+
+/// `x` as a float32 holds it, one float32 step up.
+fn f32_step_up(x: f64) -> f64 {
+    f64::from(f32::from_bits((x as f32).to_bits() + 1))
+}
+
+/// Two meridians whose columns are stored as float32, so a column's centers
+/// lie a float step or two apart, answer as exact ones do (#2630). The test
+/// for one meridian was 1e-9° in absolute terms, so the float steps counted
+/// as gaps: the lower median picked one, and two meridians half a turn apart
+/// reported half the turn instead of every meridian.
+#[test]
+fn a_grid_on_two_meridians_stored_as_float32_answers_as_an_exact_one() {
+    for lon in offsets().step_by(7) {
+        let lon = f64::from(lon as f32);
+        for (apart, rows) in [
+            (1.0, [10.0, 60.0]),
+            (180.0, [10.0, 60.0]),
+            (180.0, [80.0, 85.0]),
+        ] {
+            let east = f64::from((lon + apart) as f32);
+            let lons = [lon, east, f32_step_up(lon), f32_step_up(east)];
+            let lats = [rows[0], rows[0], rows[1], rows[1]];
+            let jittered = SpatialIndex::new(2, 2, &lats, &lons)
+                .expect("index builds")
+                .lonlat_bbox()
+                .expect("a box");
+            if apart == 180.0 {
+                assert_eq!(
+                    (jittered.lon_min, jittered.lon_max),
+                    (-180.0, 180.0),
+                    "opposite at {lon}, rows {rows:?}"
+                );
+            } else {
+                assert!(
+                    (jittered.lon_max - jittered.lon_min - 1.0).abs() < 1e-4,
+                    "1° apart at {lon}: {jittered:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The window a render frames a lookup grid with (#2614, #2630). Cells that
+/// enclose no area, on one meridian, one parallel or one point, are framed
+/// over a square around them; a span well under the cells' own spacing, a
+/// float32 step or 1e-4° across a degree, counts as none. A grid whose cells
+/// really are close keeps its own extent. `lonlat_bbox` stays where the data
+/// is.
+#[test]
+fn a_lookup_grid_is_framed_over_an_area() {
+    let window = |lats: [f64; 4], lons: [f64; 4]| {
+        let geometry =
+            GridGeometry::Lookup(SpatialIndex::new(2, 2, &lats, &lons).expect("index builds"));
+        (
+            geometry.render_window().expect("a window").to_array(),
+            geometry.lonlat_bbox().expect("an extent").to_array(),
+        )
+    };
+    let close =
+        |got: [f64; 4], want: [f64; 4]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-4);
+    let nan = f64::NAN;
+    for (label, east) in [
+        ("exact", 21.0),
+        ("a float32 step", f32_step_up(21.0)),
+        ("1e-4°", 21.0001),
+    ] {
+        let (framed, extent) = window([nan, 37.0, nan, 36.0], [0.0, 21.0, 0.0, east]);
+        let center = (21.0 + east) / 2.0;
+        assert!(
+            close(framed, [36.0, 37.0, center - 0.5, center + 0.5]),
+            "{label}: {framed:?}"
+        );
+        assert!(
+            close(extent, [36.0, 37.0, 21.0, east]),
+            "{label}: {extent:?}"
+        );
+    }
+    let (framed, _) = window([nan, 37.0, nan, nan], [0.0, 21.0, 0.0, 0.0]);
+    assert_eq!(framed, [36.5, 37.5, 20.5, 21.5], "one cell");
+    let (framed, _) = window([89.9, nan, nan, nan], [21.0, 0.0, 0.0, 0.0]);
+    assert!(
+        close(framed, [89.4, 90.0, 20.5, 21.5]),
+        "by the pole: {framed:?}"
+    );
+    let (framed, _) = window([37.0, 37.0, 37.001, 37.001], [20.0, 21.0, 20.0, 21.0]);
+    assert!(
+        close(framed, [37.0, 37.001, 20.0, 21.0]),
+        "narrow: {framed:?}"
+    );
+    let (framed, _) = window([36.0, 36.0, 37.0, 37.0], [20.0, 21.0, 20.0, 21.0]);
+    assert!(close(framed, [36.0, 37.0, 20.0, 21.0]), "whole: {framed:?}");
+}
+
+/// A column on the 0° meridian stored as float32 can hold 0 and the float
+/// just under 360, so the gap that wraps round the seam is that float step,
+/// and it is one meridian too (#2630). Counted as a gap, it took the lower
+/// median of three meridians at 0°, 10°E and 100°E from 90° to 10°.
+#[test]
+fn a_column_split_across_the_seam_is_one_meridian() {
+    let under_360 = f64::from(f32::from_bits(360f32.to_bits() - 1));
+    let lats = [10.0, 10.0, 10.0, 60.0, 60.0, 60.0];
+    let extent = |west: f64| {
+        SpatialIndex::new(3, 2, &lats, &[0.0, 10.0, 100.0, west, 10.0, 100.0])
+            .expect("index builds")
+            .lonlat_bbox()
+            .expect("a box")
+    };
+    let (exact, split) = (extent(0.0), extent(under_360));
+    assert!(
+        (exact.lon_min - split.lon_min).abs() < 1e-3
+            && (exact.lon_max - split.lon_max).abs() < 1e-3,
+        "exact {exact:?}, split {split:?}"
+    );
+}
+
+/// A cutoff set past 100° by `with_max_distance` makes a span of a few
+/// degrees count as none, and the square it is widened to is never narrower
+/// than the cells' own span, so no cell falls outside the window. It was the
+/// 1° square of a single cell, [10.25, 11.25] for cells from 10°E to 11.5°E.
+#[test]
+fn a_huge_cutoff_never_frames_cells_out_of_their_window() {
+    let index = SpatialIndex::new(3, 1, &[40.0, 40.0, 40.0], &[10.0, 11.0, 11.5])
+        .expect("index builds")
+        .with_max_distance(20_000_000.0, 6_371_000.0);
+    let extent = index.lonlat_bbox().expect("an extent");
+    let window = GridGeometry::Lookup(index)
+        .render_window()
+        .expect("a window");
+    assert!(
+        window.lon_min <= extent.lon_min + 1e-9 && window.lon_max >= extent.lon_max - 1e-9,
+        "window {window:?} drops cells of {extent:?}"
+    );
+    assert!(
+        (window.lon_max - window.lon_min - 1.5).abs() < 1e-9,
+        "{window:?}"
+    );
+    assert!(
+        (window.lat_max - window.lat_min - 1.5).abs() < 1e-9,
+        "{window:?}"
+    );
+}

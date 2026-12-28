@@ -1,0 +1,44 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "error": "AttributeError: 'NoneType' object has no attribute 'dimensions'",
+  "libnetcdf_root": {
+    "dimensions": [
+      {
+        "id": 0,
+        "name": "phony_dim_1",
+        "length": 7
+      },
+      {
+        "id": 1,
+        "name": "phony_dim_1",
+        "length": 5
+      },
+      {
+        "id": 2,
+        "name": "phony_dim_2",
+        "length": 4
+      }
+    ],
+    "variables": [
+      {
+        "name": "a",
+        "dimids": [
+          0
+        ]
+      },
+      {
+        "name": "b",
+        "dimids": [
+          1,
+          2
+        ]
+      },
+      {
+        "name": "phony_dim_1",
+        "dimids": [
+          0
+        ]
+      }
+    ]
+  }
+}

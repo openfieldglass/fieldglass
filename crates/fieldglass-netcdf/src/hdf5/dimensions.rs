@@ -768,8 +768,16 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     drop(text);
 
     // Pass 1: a table from each scale's object-header address to its name, plus
-    // the ordered dimension list.
+    // the ordered dimension list. Every scale's name is also taken out of the
+    // anonymous axes' use before any is handed out, so a scale named
+    // `phony_dim_0` keeps the name and the anonymous axes are numbered past
+    // it, as netCDF-C numbers them (#2640). Every dimension is listed in the
+    // root under its path, and an anonymous one under a bare name, so only a
+    // root scale's name can be one `axes_for` gives; `reserve` ignores the
+    // rest.
+    let mut phony = PhonyDimensions::default();
     for (address, scale) in scales_in_order(&datasets, &declined_scales) {
+        phony.reserve(&scale.name);
         scales.names.insert(address, scale);
     }
     // Pass 2: resolve every dataset's ordered dimension names, walking in *name*
@@ -785,7 +793,6 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         .filter_map(|(index, d)| d.as_ref().map(|d| (index, d)))
         .collect();
     by_name.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-    let mut phony = PhonyDimensions::default();
     let mut dimension_names: Vec<Vec<String>> = vec![Vec::new(); datasets.len()];
     // One scan of each global-heap collection, however many variables refer
     // into it (#921).

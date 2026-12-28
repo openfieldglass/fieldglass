@@ -2611,25 +2611,29 @@ findings. What no test judges is how the editor shows the values.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc`**
 
-- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2,
-      32769 and 5 in the five cells that have data, and the top left cell
-      is missing, because it is 65534, outside `valid_range`. The color bar
-      runs from 1 to 65533. Failure looks like a negative value such as -3
-      or -32767, or the 32769 cell shown as missing.
+- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2
+      and 5 in the four cells that have data. The top left cell is
+      missing, because it is 65534, outside `valid_range`, and so is the
+      bottom middle one, because it holds the default fill, 32769 (#2612).
+      The color bar runs from 1 to 65533. Failure looks like a negative
+      value such as -3, or 32769 shown as data.
 - [ ] **The grid sits where its unsigned coordinates say.** Draw `t`: it
       is placed near 35 N, 40 E. Failure looks like it placed near 30.5 S,
       25.5 W, where the signed coordinates would put it.
 
 ---
 
-## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614)
+## 49. A curvilinear grid with few positioned cells is drawn over its own extent (#2614, #2630)
 
 `crates/fieldglass/tests/curvilinear_few_cells.rs` holds the windows and
 raster sizes of a 2 × 2 curvilinear grid, whole and with its latitude
 masking one cell, a row, a diagonal, a column or three cells, through
-`render::project` and `Session::warp`, and
-`crates/fieldglass-core/tests/spatial_index.rs` the extent of a grid on two
-meridians. What no test judges is how the editor frames it. **Priority**:
+`render::project` and `Session::warp`, with columns and rows a float32 step
+or 1e-4° off one line, a grid whose rows really are 0.001° apart, and the
+refusal of two cells at one place (#2630).
+`crates/fieldglass-core/tests/spatial_index.rs` holds the extent of a grid on
+two meridians, exact and stored as float32, and the window `render_window`
+frames a lookup grid with. What no test judges is how the editor frames it. **Priority**:
 the cells are placed by a lookup.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_nug_byte_classic.nc`**
@@ -2713,9 +2717,32 @@ EOF
 
 ---
 
+## 52. An unnamed axis does not take the name of a dimension called `phony_dim_0` (#2640)
+
+`crates/fieldglass-netcdf/tests/phony_name_taken.rs` checks each fixture's
+dimensions and axes against netCDF-C, and
+`crates/fieldglass/tests/phony_name_taken.rs` what `Session` offers and
+reads. What no test judges is the editor's file page.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_phony_name_taken.nc`**
+
+- [ ] **`b` is on axes of its own lengths.** Open the file. The file page's
+      Dimensions section lists `phony_dim_0` 7, `phony_dim_1` 5 and
+      `phony_dim_2` 4, each once. `b` is on `phony_dim_1` and
+      `phony_dim_2` and draws a ramp 4 cells wide and 5 high, from 0 to 19.
+      Failure looks like `phony_dim_0` listed twice, or `b` drawn with more
+      than 20 cells.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
+
+- **#2641, a GeoTIFF `GDAL_METADATA` item whose `sample` is not the band it
+  states is listed.** Findings are added, which the editor does not show, and
+  no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
+  the findings and the scales each band reads.
 
 - **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
   listed.** Findings are added, which the editor does not show, and no sample

@@ -1894,6 +1894,246 @@ fn a_long_text_is_quoted_by_its_start() {
     assert_eq!(findings[0].found(), Some(whole.as_str()));
 }
 
+/// An item whose `sample` is not wholly the band it states is applied to
+/// the band GDAL's `atoi` reads, and listed; one that names no band of the
+/// image is skipped, as GDAL skips it, and listed (#2641). Each case is the
+/// one rasterio 1.5.2 (GDAL 3.12.2) reads from a two-band file.
+#[test]
+fn a_sample_not_read_as_the_band_it_states_is_listed() {
+    let misread = "which GDAL does not read whole as a number";
+    let read = |items: &str| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 8);
+        entries.push(e(258, SHORT, &[8, 8]));
+        entries.push(e(277, SHORT, &[2]));
+        entries.push(text(
+            42112,
+            &format!("<GDALMetadata>{items}</GDALMetadata>"),
+        ));
+        open(&build(CLASSIC_LE, &[entries]).bytes)
+    };
+    let item = |sample: &str, role: &str, value: &str| {
+        format!("<Item name=\"{role}\" sample=\"{sample}\" role=\"{role}\">{value}</Item>")
+    };
+    let scales = |arrays: &GeoTiffArrays<Vec<u8>>| {
+        let ifd = arrays.ifd(BAND_DATA).unwrap();
+        (ifd.band_metadata(0).scale(), ifd.band_metadata(1).scale())
+    };
+    // Read as stated: a band, another spelling of it, or the dataset.
+    for sample in [
+        "1", " 1", "+1", "01", "1.0", "1e0", " 1 ", "\t1", "&#32;1", "0", "-0", "-1",
+    ] {
+        let arrays = read(&item(sample, "scale", "3"));
+        let want = match sample {
+            "0" | "-0" => (Some(3.0), None),
+            "-1" => (None, None),
+            _ => (None, Some(3.0)),
+        };
+        assert_eq!(scales(&arrays), want, "{sample:?}");
+        let findings = arrays.findings();
+        assert!(findings.is_empty(), "{sample:?}: {findings:?}");
+    }
+    // Not wholly a number: applied to the band GDAL reads, and repaired.
+    for (sample, band, want) in [
+        ("x", 0, (Some(3.0), None)),
+        ("", 0, (Some(3.0), None)),
+        ("+-1", 0, (Some(3.0), None)),
+        ("0x1", 0, (Some(3.0), None)),
+        ("\u{a0}1", 0, (Some(3.0), None)),
+        ("1.9", 1, (None, Some(3.0))),
+        ("1abc", 1, (None, Some(3.0))),
+    ] {
+        let arrays = read(&item(sample, "scale", "3"));
+        assert_eq!(scales(&arrays), want, "{sample:?}");
+        let findings = arrays.findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{sample:?}: {findings:?}");
+        };
+        assert_eq!(finding.rule().id(), "gdal.tiff.metadata");
+        assert_eq!(finding.action(), ReaderAction::Repaired);
+        assert_eq!(finding.object(), Some("tag 42112"));
+        let bare = if sample.is_empty() {
+            "an empty string"
+        } else {
+            sample
+        };
+        assert_eq!(finding.found(), Some(bare));
+        assert_eq!(finding.used(), Some(band.to_string().as_str()));
+        assert_eq!(
+            finding.message(),
+            format!(
+                "tag 42112 gives a scale to sample {sample:?}, {misread}; sample {band} is \
+                 given it, as GDAL reads it"
+            )
+        );
+    }
+    // Naming no band: skipped, as GDAL skips it, or past a C int, which
+    // GDAL wraps.
+    for (sample, why) in [
+        (
+            "2",
+            ", and the image has 2 samples; no sample is given it, as GDAL gives none".to_owned(),
+        ),
+        (
+            "99",
+            ", and the image has 2 samples; no sample is given it, as GDAL gives none".to_owned(),
+        ),
+        (
+            "-2",
+            ", and the image has 2 samples; no sample is given it, as GDAL gives none".to_owned(),
+        ),
+        (
+            "65536",
+            ", and the image has 2 samples; no sample is given it, as GDAL gives none".to_owned(),
+        ),
+        (
+            "99x",
+            format!(
+                ", {misread}; GDAL reads it as 99, and the image has 2 samples, so no sample is given it"
+            ),
+        ),
+        (
+            "-1.5",
+            format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
+        ),
+        (
+            "-1x",
+            format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
+        ),
+        (
+            "4294967296",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
+        ),
+        (
+            "-4294967295",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 1".to_owned(),
+        ),
+        // `strtol` saturates at a 64-bit `long`, whose low 32 bits are the
+        // band: `i64::MIN`'s are 0, one above it 1.
+        (
+            "-99999999999999999999",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
+        ),
+        (
+            "-9223372036854775808",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 0".to_owned(),
+        ),
+        (
+            "-9223372036854775807",
+            ", which is past a C int; no sample is given it, where GDAL wraps it to 1".to_owned(),
+        ),
+        // GDAL gives these no band either.
+        (
+            "4294967298",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to 2"
+                .to_owned(),
+        ),
+        (
+            "2147483648",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to -2147483648"
+                .to_owned(),
+        ),
+        (
+            "-2147483649",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to 2147483647"
+                .to_owned(),
+        ),
+        (
+            "99999999999999999999",
+            ", which is past a C int; no sample is given it, as GDAL gives none, wrapping it \
+             to -1, the dataset"
+                .to_owned(),
+        ),
+    ] {
+        let arrays = read(&item(sample, "scale", "3"));
+        assert_eq!(scales(&arrays), (None, None), "{sample:?}");
+        let findings = arrays.findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{sample:?}: {findings:?}");
+        };
+        assert_eq!(finding.rule().id(), "gdal.tiff.metadata");
+        assert_eq!(finding.action(), ReaderAction::Ignored);
+        assert_eq!(finding.found(), Some(sample));
+        assert_eq!(finding.used(), None);
+        assert_eq!(
+            finding.message(),
+            format!("tag 42112 gives a scale to sample {sample:?}{why}")
+        );
+    }
+    // Every role read is said in its own words; a role not read is not.
+    for (role, what) in [
+        ("offset", "an offset"),
+        ("unittype", "units"),
+        ("description", "a description"),
+    ] {
+        let findings = read(&item("x", role, "3")).findings();
+        let [finding] = findings.as_slice() else {
+            panic!("{role}: {findings:?}");
+        };
+        assert!(
+            finding
+                .message()
+                .starts_with(&format!("tag 42112 gives {what} to sample \"x\", ")),
+            "{role}: {finding:?}"
+        );
+    }
+    assert!(
+        read(&item("x", "colorinterp", "Gray"))
+            .findings()
+            .is_empty()
+    );
+    assert!(
+        read(&item("99", "colorinterp", "Gray"))
+            .findings()
+            .is_empty()
+    );
+    // A later item for the same band and role replaces the misplaced one,
+    // which then has nothing to say; one for another role does not.
+    let later = item("x", "scale", "3") + &item("0", "scale", "5");
+    let arrays = read(&later);
+    assert_eq!(scales(&arrays), (Some(5.0), None));
+    assert!(arrays.findings().is_empty());
+    let earlier = item("0", "scale", "5") + &item("x", "scale", "3") + &item("0", "offset", "1");
+    let arrays = read(&earlier);
+    assert_eq!(scales(&arrays), (Some(3.0), None));
+    assert_eq!(arrays.findings().len(), 1);
+    // A misread sample and a misread scale on one item are two findings.
+    let both = read(&item("x", "scale", "abc")).findings();
+    let found: Vec<_> = both.iter().map(|f| f.found().unwrap().to_owned()).collect();
+    assert_eq!(found, ["abc", "x"]);
+    // Past the cap, each is counted, and the ones kept are the first found,
+    // in full.
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let many = item("0", "scale", "abc") + &item("99", "scale", "3").repeat(cap + 20);
+    // One band is one sample.
+    let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+    entries.push(e(258, SHORT, &[8]));
+    entries.push(text(
+        42112,
+        &format!("<GDALMetadata>{}</GDALMetadata>", item("1", "scale", "3")),
+    ));
+    let findings = open(&build(CLASSIC_LE, &[entries]).bytes).findings();
+    assert_eq!(
+        findings[0].message(),
+        "tag 42112 gives a scale to sample \"1\", and the image has 1 sample; no sample is \
+         given it, as GDAL gives none"
+    );
+    let findings = read(&many).findings();
+    assert_eq!(findings.len(), cap);
+    assert_eq!(findings[0].found(), Some("abc"));
+    for finding in &findings[1..] {
+        assert_eq!(
+            finding.message(),
+            "tag 42112 gives a scale to sample \"99\", and the image has 2 samples; no \
+             sample is given it, as GDAL gives none"
+        );
+    }
+    let unlisted: u64 = findings.iter().map(|f| f.unlisted()).sum();
+    assert_eq!(unlisted, 21);
+}
+
 /// `SCALE` and `OFFSET` read as other than stated are listed, each naming
 /// the value used, which is the one rasterio 1.5.2 (GDAL 3.12.2) reports in
 /// `scales` and `offsets` for the same text.

@@ -494,6 +494,26 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_nug_byte.nc"),
     ),
     (
+        "netcdf4_phony_name_taken.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_ahead.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_ahead.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_by_child.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_by_child.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_in_child.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_in_child.nc"),
+    ),
+    (
+        "netcdf4_phony_name_taken_same_length.nc",
+        include_bytes!("fixtures/netcdf4_phony_name_taken_same_length.nc"),
+    ),
+    (
         "netcdf4_string_attributes.nc",
         include_bytes!("fixtures/netcdf4_string_attributes.nc"),
     ),
@@ -534,6 +554,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_unsigned.nc"),
     ),
     (
+        "netcdf4_unsigned_unwritten.nc",
+        include_bytes!("fixtures/netcdf4_unsigned_unwritten.nc"),
+    ),
+    (
         "netcdf4_unsupported_type.nc",
         include_bytes!("fixtures/netcdf4_unsupported_type.nc"),
     ),
@@ -552,6 +576,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf_unsigned_classic.nc",
         include_bytes!("fixtures/netcdf_unsigned_classic.nc"),
+    ),
+    (
+        "netcdf_unsigned_unwritten_classic.nc",
+        include_bytes!("fixtures/netcdf_unsigned_unwritten_classic.nc"),
     ),
     (
         "netcdf_values_no_degrees.nc",

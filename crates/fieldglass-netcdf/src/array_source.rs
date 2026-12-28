@@ -262,9 +262,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
     /// stored value. When it is the first `_FillValue` entry, the one the
-    /// decode reads, of a type that has a default fill, and the variable is
-    /// not a signed integer that states `_Unsigned = "true"`, the finding
-    /// names that default fill, which is masked in its place, as its `used`. Located at the variable,
+    /// decode reads, of a type that has a default fill, the finding names
+    /// that default fill, which is masked in its place, as its `used`: for
+    /// a signed integer that states `_Unsigned = "true"`, as its stored type
+    /// holds it (-32767 for a `short`, #2612). Located at the variable,
     /// with `attribute "valid_max"` and the rest as its object.
     ///
     /// Empty for a file with none of these.
@@ -339,8 +340,9 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
     /// decode's, fill and missing sentinels already masked, and, in a
     /// variable with no `_FillValue`, netCDF's default fill for its type
-    /// as well, except for a one-byte type and an `_Unsigned` variable
-    /// (#2496, #2550). An `_Unsigned` variable's values are its signed
+    /// as well, except for a one-byte type (#2496). An `_Unsigned`
+    /// variable's is its stored type's, -32767 in a `short` (#2612). An
+    /// `_Unsigned` variable's values are its signed
     /// codes here, and unsigned through
     /// [`read_region_physical`](ArraySource::read_region_physical), and so
     /// are those of a `byte` read as unsigned because its valid range is one

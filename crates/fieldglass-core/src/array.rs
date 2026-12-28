@@ -2253,7 +2253,9 @@ impl PhonyDimensions {
     /// with `N` written as it writes it, takes a number out of use; any
     /// other name is ignored. Call it before `axes_for`: a name already
     /// handed out stays in use, as only numbers not yet reached are passed
-    /// over.
+    /// over. netCDF-C reserves nothing, and can give a group two dimensions
+    /// of one name; this departs from its rule so that names never repeat
+    /// in a group (#2640).
     pub fn reserve(&mut self, name: &str) {
         let Some(number) = name.strip_prefix("phony_dim_") else {
             return;
@@ -2337,8 +2339,9 @@ impl PhonyDimensions {
 /// flag is read as netCDF4-python reads it,
 /// the text `true` or `True`; any other value, or the attribute on an
 /// unsigned or a float array, changes nothing. A container that masks an
-/// undeclared default fill masks none for such an array, as netCDF4-python
-/// does. [`from_attributes`](Self::from_attributes) knows no element type,
+/// undeclared default fill masks the stored type's for such an array, as
+/// the bits it is stored as (a `short`'s -32767, which reads as 32769), as
+/// netCDF4-python 1.7.6 does (#2612). [`from_attributes`](Self::from_attributes) knows no element type,
 /// so it does not read `_Unsigned`.
 ///
 /// # An entry that is no value of the type

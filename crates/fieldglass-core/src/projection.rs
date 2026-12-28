@@ -2256,8 +2256,18 @@ impl GridGeometry {
     /// column and its first: the periodic sampler fills it, and a window that
     /// stops at the last declared column leaves the seam meridian as a stripe of
     /// background one cell wide. So such a grid's window is its extent carried a
-    /// full turn east ([`LonLatBox::widened_to_full_turn`]), and everything
-    /// else's window is its extent unchanged.
+    /// full turn east ([`LonLatBox::widened_to_full_turn`]).
+    ///
+    /// A [`Lookup`](Self::Lookup) grid whose cells with a position enclose no
+    /// area, a single cell or cells on one parallel or meridian, is framed
+    /// over a square around them, of the line's length or 1° for a single
+    /// cell, clipped at the poles (#2083, #2614). A spread across the line
+    /// under a hundredth of the grid's cutoff counts as none, so a column
+    /// stored as float32 is framed as an exact one (#2630). Its
+    /// `lonlat_bbox` stays the cells' own extent. Before 0.7.0 such a grid's
+    /// window was that extent, which encloses no area.
+    ///
+    /// Every other grid's window is its extent unchanged.
     ///
     /// Stating it here is the point: #553 gave the widening one home, and this
     /// gives *when to apply it* one home too. Before #571 the umbrella and the
@@ -2276,6 +2286,9 @@ impl GridGeometry {
     /// same conclusion [`contour_seam_wraps`](Self::contour_seam_wraps) reaches
     /// about the same family, for the same reason, through the same predicate.
     pub fn render_window(&self) -> Option<LonLatBox> {
+        if let Self::Lookup(index) = self {
+            return index.render_window();
+        }
         let extent = self.lonlat_bbox()?;
         Some(if self.columns_advance_eastward() && self.is_periodic_x() {
             extent.widened_to_full_turn()

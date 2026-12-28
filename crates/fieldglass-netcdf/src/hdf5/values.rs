@@ -3,7 +3,7 @@
 //! produces: `Some(v)` for a present point, `None` where the element equals the
 //! variable's `_FillValue` or `missing_value` *attribute*, or, with no
 //! `_FillValue`, the type's netCDF default fill (mirroring how `libnetcdf`'s
-//! tools mask, #2496), except in an `_Unsigned` variable (#2550). The
+//! tools mask, #2496), the stored type's in an `_Unsigned` variable (#2612). The
 //! decode is decoupled from rendering — it yields the whole variable, or a
 //! region of it (#939), in row-major (C) order, and reads only what that
 //! region needs.
@@ -3009,7 +3009,8 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
 /// The values that mask a point: the `_FillValue` and the CF
 /// `missing_value` *attributes*, and, when there is no `_FillValue` or it
 /// is no value of the dataset's type, the default fill of that type
-/// (#2496), unless it states `_Unsigned = "true"` (#2550), with a sentinel
+/// (#2496), the stored type's for one that states `_Unsigned = "true"`
+/// (#2612), with a sentinel
 /// stated as an unsigned value taken as the stored value it stands for
 /// (#2550, #2596). The rule is
 /// [`Masked::of_variable`], which the classic path shares. The dataset's

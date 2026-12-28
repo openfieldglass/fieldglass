@@ -2830,8 +2830,33 @@ netcdf/netcdf4_nug_byte.nc#c3	render/equirectangular/nearest	ok w=720 h=360 opaq
 netcdf/netcdf4_nug_byte.nc#c3	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf4_nug_byte.nc#cu	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf4_nug_byte.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
-netcdf/netcdf4_nug_byte.nc#cu	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	5a0645f3772f80e9
+netcdf/netcdf4_nug_byte.nc#cu	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	86bd82d44ef93abd
 netcdf/netcdf4_nug_byte.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf4_phony_name_taken.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_name_taken.nc#b	combine/a_minus_b/render/source/nearest	ok w=4 h=5 opaque=20	b496a28206700436
+netcdf/netcdf4_phony_name_taken.nc#b	meta	family=source ni=4 nj=5 reprojectable=false supports=source_view	980bf8d452b00305
+netcdf/netcdf4_phony_name_taken.nc#b	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_name_taken.nc#b	render/source/nearest	ok w=4 h=5 opaque=20	0da51908d64b258b
+netcdf/netcdf4_phony_name_taken_ahead.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_name_taken_ahead.nc#b	combine/a_minus_b/render/source/nearest	ok w=4 h=5 opaque=20	b496a28206700436
+netcdf/netcdf4_phony_name_taken_ahead.nc#b	meta	family=source ni=4 nj=5 reprojectable=false supports=source_view	980bf8d452b00305
+netcdf/netcdf4_phony_name_taken_ahead.nc#b	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_name_taken_ahead.nc#b	render/source/nearest	ok w=4 h=5 opaque=20	0da51908d64b258b
+netcdf/netcdf4_phony_name_taken_by_child.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_name_taken_by_child.nc#b	combine/a_minus_b/render/source/nearest	ok w=4 h=5 opaque=20	b496a28206700436
+netcdf/netcdf4_phony_name_taken_by_child.nc#b	meta	family=source ni=4 nj=5 reprojectable=false supports=source_view	980bf8d452b00305
+netcdf/netcdf4_phony_name_taken_by_child.nc#b	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_name_taken_by_child.nc#b	render/source/nearest	ok w=4 h=5 opaque=20	0da51908d64b258b
+netcdf/netcdf4_phony_name_taken_in_child.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_name_taken_in_child.nc#g/b	combine/a_minus_b/render/source/nearest	ok w=4 h=5 opaque=20	b496a28206700436
+netcdf/netcdf4_phony_name_taken_in_child.nc#g/b	meta	family=source ni=4 nj=5 reprojectable=false supports=source_view	980bf8d452b00305
+netcdf/netcdf4_phony_name_taken_in_child.nc#g/b	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_name_taken_in_child.nc#g/b	render/source/nearest	ok w=4 h=5 opaque=20	0da51908d64b258b
+netcdf/netcdf4_phony_name_taken_same_length.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_name_taken_same_length.nc#c	combine/a_minus_b/render/source/nearest	ok w=3 h=4 opaque=12	281a28a6bee0fed0
+netcdf/netcdf4_phony_name_taken_same_length.nc#c	meta	family=source ni=3 nj=4 reprojectable=false supports=source_view	66e8b4899c022ca9
+netcdf/netcdf4_phony_name_taken_same_length.nc#c	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_name_taken_same_length.nc#c	render/source/nearest	ok w=3 h=4 opaque=12	17e182ea558bdaaa
 netcdf/netcdf4_string_attributes.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/netcdf4_string_attributes.nc#temperature	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	75878199f6c707a8
 netcdf/netcdf4_string_attributes.nc#temperature	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	2a461ac06dd70660
@@ -2950,14 +2975,15 @@ netcdf/netcdf4_unsigned.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 
 netcdf/netcdf4_unsigned.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	70978fa419ed228e
 netcdf/netcdf4_unsigned.nc#c	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	74ac2a13cb777fc6
 netcdf/netcdf4_unsigned.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	bcb3820e2918e2c5
-netcdf/netcdf4_unsigned.nc#g	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=5	4d8aa14dcd108ddf
+netcdf/netcdf4_unsigned.nc#g	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=4	8c8304dd002c4632
 netcdf/netcdf4_unsigned.nc#g	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	0b6dd2e7c3901f98
-netcdf/netcdf4_unsigned.nc#g	render/equirectangular/nearest	ok w=720 h=480 opaque=302400	0249363d9575d2fd
-netcdf/netcdf4_unsigned.nc#g	render/source/nearest	ok w=3 h=2 opaque=5	e587250880aa2c12
+netcdf/netcdf4_unsigned.nc#g	render/equirectangular/nearest	ok w=720 h=480 opaque=216000	8d2fd7feb1655d03
+netcdf/netcdf4_unsigned.nc#g	render/source/nearest	ok w=3 h=2 opaque=4	993dffb397cd323c
 netcdf/netcdf4_unsigned.nc#t	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	75878199f6c707a8
 netcdf/netcdf4_unsigned.nc#t	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	0b6dd2e7c3901f98
 netcdf/netcdf4_unsigned.nc#t	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	12a8467fa37ba3d7
 netcdf/netcdf4_unsigned.nc#t	render/source/nearest	ok w=3 h=2 opaque=6	0d0fe7fee82c9b13
+netcdf/netcdf4_unsigned_unwritten.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf4_unsupported_type.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf_classic_dummy.nc	file	parsed=true fields=6	fc2e3e9795c31991
 netcdf/netcdf_classic_dummy.nc#AGC_1202	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "AGC_#") has length #	75eb8b2559393491
@@ -2996,7 +3022,7 @@ netcdf/netcdf_nug_byte_classic.nc#c3	render/equirectangular/nearest	ok w=720 h=3
 netcdf/netcdf_nug_byte_classic.nc#c3	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf_nug_byte_classic.nc#cu	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf_nug_byte_classic.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
-netcdf/netcdf_nug_byte_classic.nc#cu	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	5a0645f3772f80e9
+netcdf/netcdf_nug_byte_classic.nc#cu	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	86bd82d44ef93abd
 netcdf/netcdf_nug_byte_classic.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf_numeric_calendar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_numeric_calendar.nc#t	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	5ca776aff4b01688
@@ -3016,14 +3042,15 @@ netcdf/netcdf_unsigned_classic.nc#c	combine/a_minus_b/render/source/nearest	ok w
 netcdf/netcdf_unsigned_classic.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	70978fa419ed228e
 netcdf/netcdf_unsigned_classic.nc#c	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	74ac2a13cb777fc6
 netcdf/netcdf_unsigned_classic.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	bcb3820e2918e2c5
-netcdf/netcdf_unsigned_classic.nc#g	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=5	4d8aa14dcd108ddf
+netcdf/netcdf_unsigned_classic.nc#g	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=4	8c8304dd002c4632
 netcdf/netcdf_unsigned_classic.nc#g	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	0b6dd2e7c3901f98
-netcdf/netcdf_unsigned_classic.nc#g	render/equirectangular/nearest	ok w=720 h=480 opaque=302400	0249363d9575d2fd
-netcdf/netcdf_unsigned_classic.nc#g	render/source/nearest	ok w=3 h=2 opaque=5	e587250880aa2c12
+netcdf/netcdf_unsigned_classic.nc#g	render/equirectangular/nearest	ok w=720 h=480 opaque=216000	8d2fd7feb1655d03
+netcdf/netcdf_unsigned_classic.nc#g	render/source/nearest	ok w=3 h=2 opaque=4	993dffb397cd323c
 netcdf/netcdf_unsigned_classic.nc#t	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	75878199f6c707a8
 netcdf/netcdf_unsigned_classic.nc#t	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	0b6dd2e7c3901f98
 netcdf/netcdf_unsigned_classic.nc#t	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	12a8467fa37ba3d7
 netcdf/netcdf_unsigned_classic.nc#t	render/source/nearest	ok w=3 h=2 opaque=6	0d0fe7fee82c9b13
+netcdf/netcdf_unsigned_unwritten_classic.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf_values_no_degrees.nc	file	parsed=true fields=8	fc2e389795c30f5f
 netcdf/netcdf_values_no_degrees.nc#T2	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
 netcdf/netcdf_values_no_degrees.nc#T2	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6ae967202ae4bde0
