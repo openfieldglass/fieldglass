@@ -1963,13 +1963,14 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
             // netCDF-4, so the note says what disagrees rather than calling
             // the list damaged. Held, so damage on another axis still wins.
             if !scale.is_unlimited && scale.length != extent {
-                let values = |n: u64| if n == 1 { "value" } else { "values" };
                 hold(
                     FieldglassError::UnsupportedSection(format!(
-                        "{LENGTH_MISMATCH}its dimension {} has {} {} but this axis has {extent}",
-                        fieldglass_core::quoted(&scale.name),
-                        scale.length,
-                        values(scale.length)
+                        "{LENGTH_MISMATCH}{}",
+                        fieldglass_core::array::axis_length_clause(
+                            &scale.name,
+                            scale.length,
+                            extent
+                        )
                     )),
                     &mut not_read,
                 );

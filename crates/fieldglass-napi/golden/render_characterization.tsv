@@ -944,10 +944,15 @@ grib2/log_regular_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=t
 grib2/log_regular_latlon.grib2#00	render/equirectangular/nearest	ok w=372 h=720 opaque=267840	56098b0de2fc9bf8
 grib2/log_regular_latlon.grib2#00	render/source/nearest	ok w=16 h=31 opaque=496	10c3d4d0b425c51a
 grib2/matrix_reshape_16x31.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
-grib2/matrix_reshape_16x31.grib2#00	combine/a_minus_b/render/source/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b6557de1053a2ead
+grib2/matrix_reshape_16x31.grib2#00	combine/a_minus_b/render/source/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b658d1e1053cf340
 grib2/matrix_reshape_16x31.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
-grib2/matrix_reshape_16x31.grib2#00	render/equirectangular/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b6557de1053a2ead
-grib2/matrix_reshape_16x31.grib2#00	render/source/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b6557de1053a2ead
+grib2/matrix_reshape_16x31.grib2#00	render/equirectangular/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b658d1e1053cf340
+grib2/matrix_reshape_16x31.grib2#00	render/source/nearest	err: unsupported: §# is a grid_simple_matrix field with matrixBitmapsPresent=# (NR=#, NC=#): a per-grid-point #×# matrix is not a single #-D field — decode it via `Grib#Reader::decode_matrix_message`. (at message #, section #, template #.#, byte #)	b658d1e1053cf340
+grib2/matrix_simple_eccodes_layout.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
+grib2/matrix_simple_eccodes_layout.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	4c47b20d3e507de0
+grib2/matrix_simple_eccodes_layout.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
+grib2/matrix_simple_eccodes_layout.grib2#00	render/equirectangular/nearest	ok w=372 h=720 opaque=267840	fa139305c2aff377
+grib2/matrix_simple_eccodes_layout.grib2#00	render/source/nearest	ok w=16 h=31 opaque=496	3a27656908955cba
 grib2/matrix_simple_regular_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/matrix_simple_regular_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	4c47b20d3e507de0
 grib2/matrix_simple_regular_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c

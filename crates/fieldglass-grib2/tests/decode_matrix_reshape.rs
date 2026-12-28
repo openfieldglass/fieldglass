@@ -1,10 +1,13 @@
 //! GRIB2 matrix-of-values reshape (template 5.1, `matrixBitmapsPresent = 1`):
 //! end-to-end decode of a true per-point `NR × NC` matrix.
 //!
-//! Stock eccodes crashes on this variant, so there is no eccodes oracle. The
+//! eccodes has no oracle for this variant: it crashes on a true matrix in its
+//! own layout (`matrixBitmapsPresent = 1` at octet 21), and it misreads this
+//! fixture, laid out as WMO defines it, as a flat field, taking octet 21 (the
+//! type of original field values, 0) for the bit map indicator (#2611). The
 //! fixture is hand-assembled by `tools/build_grib2_matrix_reshape_fixture.py`
-//! (byte-editing an eccodes `matrixBitmapsPresent = 0` skeleton, independently of
-//! the Rust decoder) to encode the SAME logical field as the GRIB1
+//! (an eccodes `matrixBitmapsPresent = 0` skeleton with §5 and §7 written whole
+//! in WMO's layout, independently of the Rust decoder) to encode the SAME logical field as the GRIB1
 //! `hand_matrix_of_values.grib1` fixture: a 16×31 grid, NR=1/NC=2, all cells
 //! present, 8-bit, coded byte k = k % 256. So the decoded matrix value at flat
 //! index k is k % 256 — the exact hand-computable oracle the independently
@@ -21,6 +24,7 @@ fn matrix_reshape_section5_metadata() {
     let msg = &reader.messages()[0];
     assert_eq!(msg.drs().template_number, 1, "§5 template 5.1");
     let t = msg.drs().matrix_simple().expect("5.1 matrix template");
+    assert_eq!(t.original_field_type, Some(0), "WMO's octet 21");
     assert_eq!(t.matrix_bitmaps_present, 1, "true-matrix variant");
     assert_eq!((t.nr, t.nc), (1, 2));
     assert_eq!(t.number_of_coded_values, 992);
@@ -66,9 +70,10 @@ fn matrix_reshape_matches_hand_computed_oracle() {
 }
 
 /// #802, the GRIB2 twin of GRIB1's hostile matrix: an inline §6 bitmap that
-/// marks every point absent, an empty §7, `numberOfCodedValues = 0` and
-/// NR = NC = 0xFFFF. Every length check on the payload passes, so only the cell
-/// cap stands between this and a multi-terabyte allocation. The sections hold
+/// marks every point absent, an empty §7, `numberOfCodedValues = 0`, a §5
+/// count of 0 points with values, and NR = NC = 0xFFFF. Every length check on
+/// the payload passes, so only the cell cap stands between this and a
+/// multi-terabyte allocation. The sections hold
 /// all they state, so it is the reader's limit, as it is for GRIB1 (#2572),
 /// and the validator reports it as that rule's finding at §5, in the same
 /// words.
@@ -86,8 +91,9 @@ fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
     let points = 16 * 31;
 
     let mut hostile = FIXTURE[..s6.start].to_vec();
-    hostile[s5.start + 21..s5.start + 25].copy_from_slice(&0u32.to_be_bytes()); // coded values
-    hostile[s5.start + 25..s5.start + 29].fill(0xFF); // NR, NC
+    hostile[s5.start + 5..s5.start + 9].copy_from_slice(&0u32.to_be_bytes()); // no point has values
+    hostile[s5.start + 22..s5.start + 26].copy_from_slice(&0u32.to_be_bytes()); // coded values
+    hostile[s5.start + 26..s5.start + 30].fill(0xFF); // NR, NC
     let bitmap_len = 6 + points / 8;
     hostile.extend_from_slice(&(bitmap_len as u32).to_be_bytes());
     hostile.extend_from_slice(&[6, 0]); // §6, a bitmap follows
@@ -148,7 +154,7 @@ fn a_matrix_on_a_grid_with_no_size_is_refused_at_section_3() {
 /// The matrix decode holds its grid to the point cap as the scalar decode
 /// does (#2556): past it, a grid whose sections agree with it is the
 /// reader's limit, and one whose sections are too short for it is damage,
-/// found first. §3 is at byte 37 and §6, of no bit map, at 178.
+/// found first. §3 is at byte 37 and §6, of no bit map, at 179.
 #[test]
 fn a_matrix_grid_past_the_cap_is_a_limit_unless_its_sections_are_short() {
     use fieldglass_grib2::{FieldglassError, Rule};
@@ -158,11 +164,11 @@ fn a_matrix_grid_past_the_cap_is_a_limit_unless_its_sections_are_short() {
         b[67..71].copy_from_slice(&10_000u32.to_be_bytes());
         b[71..75].copy_from_slice(&10_000u32.to_be_bytes());
         assert_eq!(
-            &b[178..183],
+            &b[179..184],
             [0, 0, 0, 6, 6],
             "§6 is where the fixture has it"
         );
-        b[183] = indicator;
+        b[184] = indicator;
         Grib2Reader::from_bytes(b)
             .expect("the framing is whole")
             .decode_matrix_message(0)
@@ -190,4 +196,122 @@ fn a_matrix_grid_past_the_cap_is_a_limit_unless_its_sections_are_short() {
         assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err}");
         assert_eq!(err.rule().map(Rule::id), Some(rule), "{err}");
     }
+}
+
+/// Which points a §6 bit map sets.
+type Present = dyn Fn(usize) -> bool;
+/// The two secondary bits of a point with data.
+type Cells = dyn Fn(usize) -> [bool; 2];
+
+/// The fixture with octet 21, the type of original field values, set to
+/// `type_octet`; a §6 bit map setting the points `present` gives, or none
+/// for `None`; and its §7 rebuilt from `cells(point)`, the two secondary bits
+/// of each point with data. §5 octets 6-9 count the points with data, and
+/// template 5.1's count of coded values (octets 23-26) the cells set. Coded
+/// value k is k % 256, as in the fixture.
+fn with_matrix(
+    type_octet: u8,
+    present: Option<&Present>,
+    cells: impl Fn(usize) -> [bool; 2],
+) -> (Vec<u8>, usize) {
+    let s6 = 143 + 36;
+    let s7 = s6 + 6;
+    assert_eq!(FIXTURE[s6..s7], [0, 0, 0, 6, 6, 255], "no bit map");
+    assert_eq!(FIXTURE[s7 + 4], 7, "§7 follows §5 and §6");
+    let with_data: Vec<usize> = (0..496).filter(|&p| present.is_none_or(|f| f(p))).collect();
+    let mut secondary = vec![0u8; (2 * with_data.len()).div_ceil(8)];
+    let mut coded = 0usize;
+    for (i, &point) in with_data.iter().enumerate() {
+        for (cell, set) in cells(point).into_iter().enumerate() {
+            if set {
+                let bit = 2 * i + cell;
+                secondary[bit / 8] |= 0x80 >> (bit % 8);
+                coded += 1;
+            }
+        }
+    }
+    let mut bytes = FIXTURE[..s6].to_vec();
+    bytes[143 + 20] = type_octet;
+    let points = u32::try_from(with_data.len()).expect("small");
+    bytes[143 + 5..143 + 9].copy_from_slice(&points.to_be_bytes());
+    let count = u32::try_from(coded).expect("small");
+    bytes[143 + 22..143 + 26].copy_from_slice(&count.to_be_bytes());
+    match present {
+        None => bytes.extend_from_slice(&FIXTURE[s6..s7]),
+        Some(f) => {
+            let mut map = [0u8; 62];
+            for point in (0..496).filter(|&p| f(p)) {
+                map[point / 8] |= 0x80 >> (point % 8);
+            }
+            bytes.extend_from_slice(&68u32.to_be_bytes());
+            bytes.extend_from_slice(&[6, 0]);
+            bytes.extend_from_slice(&map);
+        }
+    }
+    let body_len = u32::try_from(5 + secondary.len() + coded).expect("small");
+    bytes.extend_from_slice(&body_len.to_be_bytes());
+    bytes.push(7);
+    bytes.extend_from_slice(&secondary);
+    bytes.extend((0..coded).map(|k| (k % 256) as u8));
+    bytes.extend_from_slice(b"7777");
+    let total = bytes.len() as u64;
+    bytes[8..16].copy_from_slice(&total.to_be_bytes());
+    (bytes, coded)
+}
+
+/// WMO's note 3 gives every point with data a matrix bit map; it does not
+/// require one to set anything. A true matrix with fewer coded values than
+/// points opens in WMO's layout and decodes, the empty points' cells missing
+/// (#2611 review), whatever its type of original field values: here every
+/// point sets one cell but point 7, which sets none (495 coded values); 300
+/// points that set none (392); and a §6 bit map setting 100 points, 65 of
+/// which set both cells and 35 one (165). With type 1 (integers), eccodes'
+/// layout reads the type as a matrix bit map indicator of 1 and a count of
+/// over 16 million, which the section's exact WMO length outranks.
+#[test]
+fn a_true_matrix_with_points_that_set_no_cell_decodes() {
+    let one_empty = |point: usize| [point != 7, false];
+    let many_empty = |point: usize| [point >= 300, point >= 300];
+    let first_hundred = |point: usize| point < 100;
+    let mostly_both = |point: usize| [true, point < 65];
+    let cases: [(Option<&Present>, &Cells, usize); 3] = [
+        (None, &one_empty, 495),
+        (None, &many_empty, 392),
+        (Some(&first_hundred), &mostly_both, 165),
+    ];
+    for (present, cells, want) in cases {
+        let mut decoded = Vec::new();
+        for type_octet in [0u8, 1] {
+            let (bytes, coded) = with_matrix(type_octet, present, cells);
+            assert_eq!(coded, want);
+            let reader = Grib2Reader::from_bytes(bytes.clone()).expect("opens as WMO's");
+            let t = reader.messages()[0].drs().matrix_simple().expect("5.1");
+            assert_eq!(t.original_field_type, Some(type_octet), "{want}");
+            assert_eq!(t.number_of_coded_values as usize, coded);
+            assert!(reader.findings().is_empty(), "{:#?}", reader.findings());
+            let field = reader.decode_matrix_message(0).expect("decodes");
+            assert_eq!(field.values.len(), 992);
+            let values: Vec<f64> = field.values.iter().flatten().copied().collect();
+            assert_eq!(values.len(), coded);
+            for (k, v) in values.iter().enumerate() {
+                assert_eq!(*v, (k % 256) as f64, "coded value {k}");
+            }
+            let findings = Grib2Reader::validate(bytes).expect("in memory");
+            assert!(
+                findings.is_empty(),
+                "{want}, type {type_octet}: {findings:#?}"
+            );
+            decoded.push(field.values);
+        }
+        assert_eq!(
+            decoded[0], decoded[1],
+            "{want}: the type octet changes no value"
+        );
+    }
+    let (bytes, _) = with_matrix(0, None, one_empty);
+    let field = Grib2Reader::from_bytes(bytes)
+        .expect("opens")
+        .decode_matrix_message(0)
+        .expect("decodes");
+    assert_eq!(field.values[14..16], [None, None], "point 7 sets nothing");
 }

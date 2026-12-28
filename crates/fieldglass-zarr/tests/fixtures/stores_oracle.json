@@ -266,6 +266,7 @@
    "": {}
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "cf_v3": {
@@ -523,6 +524,7 @@
    "": {}
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "v2_nested": {
@@ -694,6 +696,7 @@
    }
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "v2_problems": {
@@ -817,6 +820,52 @@
      3.0,
      3.0
     ]
+   },
+   "x2": {
+    "attributes": {
+     "_ARRAY_DIMENSIONS": {
+      "opaque": "[\"x\"]"
+     },
+     "_FillValue": {
+      "numbers": [
+       0.0
+      ]
+     }
+    },
+    "chunks": [
+     5
+    ],
+    "dimensions": [
+     "x"
+    ],
+    "element": {
+     "bits": 16,
+     "kind": "int"
+    },
+    "region": {
+     "ranges": [
+      [
+       1,
+       5
+      ]
+     ],
+     "values": [
+      5.0,
+      5.0,
+      5.0,
+      5.0
+     ]
+    },
+    "shape": [
+     5
+    ],
+    "values": [
+     5.0,
+     5.0,
+     5.0,
+     5.0,
+     5.0
+    ]
    }
   },
   "edition": 2,
@@ -824,7 +873,9 @@
    "": {}
   },
   "left_out": [
-   "names",
+   "names"
+  ],
+  "unnamed": [
    "x2"
   ],
   "unreadable": [
@@ -1000,6 +1051,7 @@
    }
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "v3_nested": {
@@ -1154,6 +1206,7 @@
    }
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "v3_sharded": {
@@ -1258,6 +1311,7 @@
    "": {}
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  },
  "v3_v2keys": {
@@ -1339,6 +1393,7 @@
    "": {}
   },
   "left_out": [],
+  "unnamed": [],
   "unreadable": []
  }
 }

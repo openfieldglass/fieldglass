@@ -1024,7 +1024,9 @@ const NO_VALUE_CHECK: &[(&str, &str)] = &[
     (
         "matrix_reshape_16x31.grib2",
         "eccodes does not decode the true matrix form (`matrixBitmapsPresent = 1`) \
-         — it reports 496 zeros for a field that is nothing of the kind, so there \
+         — it reads WMO's octet 21, the type of original field values, as its \
+         matrix bit map indicator (#2611), so it decodes the secondary bit maps and \
+         values as a flat field of 496 numbers up to 255, and there \
          is no oracle here to compare against. The decode is pinned against the \
          independently-checked GRIB1 matrix decoder in `decode_matrix.rs`.",
     ),

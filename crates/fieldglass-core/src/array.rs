@@ -1350,7 +1350,7 @@ pub struct LeftOut {
     /// the file: a GeoTIFF IFD the reader could not read is `IFD 1`.
     pub name: String,
     /// Why, as the reader phrased it: a document that does not parse, a type
-    /// this build does not read, a dimension given two lengths.
+    /// this build does not read.
     pub reason: String,
     /// Why, as a code a host can put in its own words (#1129). `reason` is
     /// the reader's prose, with the dtype spellings a bug report needs; this
@@ -1483,6 +1483,12 @@ pub enum LeftOutCause {
     /// The array gives a dimension it shares with the rest of its group a
     /// length another array of the group does not, so the two cannot share
     /// one axis. Made with [`dimension_clash`](Self::dimension_clash).
+    ///
+    /// No Fieldglass reader gives it now. The Zarr reader did before 0.7.0,
+    /// and now lists such an array on anonymous axes of its own
+    /// lengths with a note, as the NetCDF-4 reader does (#2459). Kept so a
+    /// host's `match` and its wording for the code keep working, and for a
+    /// reader that leaves such an array out.
     #[non_exhaustive]
     DimensionClash {
         /// The dimension, as the array names it.
@@ -2105,6 +2111,28 @@ fn item_offset(at: &[u64], corner: &[u64], stride: &[u64], width: usize) -> Opti
         .and_then(|o| o.checked_mul(width))
 }
 
+/// The clause a reader says an axis is unnamed with when the dimension it
+/// names has another length: `its dimension "x" has 3 values but this axis
+/// has 5` ("1 value" for a length of 1). One wording for the NetCDF-4 and
+/// Zarr readers, which both list such an array on anonymous axes of its own
+/// lengths (#2412, #2459).
+///
+/// For format crates building that note; not advertised API. The text is
+/// wording for a message, not a format to parse back.
+#[doc(hidden)]
+#[must_use]
+pub fn axis_length_clause(dimension: &str, dimension_length: u64, axis_length: u64) -> String {
+    let values = if dimension_length == 1 {
+        "value"
+    } else {
+        "values"
+    };
+    format!(
+        "its dimension {} has {dimension_length} {values} but this axis has {axis_length}",
+        crate::quoted(dimension)
+    )
+}
+
 /// One anonymous axis [`PhonyDimensions`] invented.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhonyDimension {
@@ -2140,11 +2168,29 @@ pub struct PhonyDimension {
 pub struct PhonyDimensions {
     /// The length of `phony_dim_N`, indexed by `N`.
     lengths: Vec<u64>,
-    /// Whether `phony_dim_N` is extensible. netCDF-C carries `H5S_UNLIMITED`
-    /// through to the dimension it invents — `hdf5_ea_chunk_index.h5` reads back
-    /// as `phony_dim_0 = 600 (unlimited)` — so this does too.
-    unlimited: Vec<bool>,
+    /// What `phony_dim_N` is: an axis of fixed length, an extensible one, or
+    /// a reserved number passed over. netCDF-C carries `H5S_UNLIMITED`
+    /// through to the dimension it invents — `hdf5_ea_chunk_index.h5` reads
+    /// back as `phony_dim_0 = 600 (unlimited)` — so this does too.
+    slots: Vec<PhonySlot>,
+    /// The numbers [`reserve`](Self::reserve) took out of use: a dimension
+    /// the container names itself already has the name.
+    reserved: std::collections::BTreeSet<usize>,
 }
+
+/// What one `phony_dim_N` number of [`PhonyDimensions`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PhonySlot {
+    Fixed,
+    Unlimited,
+    /// A reserved number passed over: no axis.
+    Passed,
+}
+
+/// Past this many axes, [`PhonyDimensions::axes_for`] marks the numbers an
+/// array already uses in a table rather than searching its list of them, so
+/// a crafted rank costs the square of the rank and not its cube (#2459).
+const PHONY_TABLE_RANK: usize = 16;
 
 impl PhonyDimensions {
     /// The ordered axis names for an array of these extents, allocating as it
@@ -2152,36 +2198,85 @@ impl PhonyDimensions {
     /// a fixed axis.
     pub fn axes_for(&mut self, extents: &[u64], unlimited_axes: &[bool]) -> Vec<String> {
         let mut taken: Vec<usize> = Vec::with_capacity(extents.len());
+        // Which numbers `taken` holds, for a large rank only: a small one
+        // searches `taken`, which allocates nothing more.
+        let mut in_use: Vec<bool> = Vec::new();
+        let table = extents.len() > PHONY_TABLE_RANK;
         for (axis, &length) in extents.iter().enumerate() {
             let extensible = unlimited_axes.get(axis).copied().unwrap_or(false);
-            let existing =
-                (0..self.lengths.len()).find(|i| self.lengths[*i] == length && !taken.contains(i));
+            let existing = (0..self.lengths.len()).find(|i| {
+                self.lengths[*i] == length
+                    && self.slots[*i] != PhonySlot::Passed
+                    && !if table {
+                        in_use.get(*i).copied().unwrap_or(false)
+                    } else {
+                        taken.contains(i)
+                    }
+            });
             let index = match existing {
                 Some(i) => i,
                 None => {
+                    // A reserved number is passed over, so no axis is named
+                    // after a dimension the container states. Each is passed
+                    // once, so this costs one step per reserved number below
+                    // the next one handed out.
+                    while self.reserved.contains(&self.lengths.len()) {
+                        self.lengths.push(0);
+                        self.slots.push(PhonySlot::Passed);
+                    }
                     self.lengths.push(length);
-                    self.unlimited.push(false);
+                    self.slots.push(PhonySlot::Fixed);
                     self.lengths.len() - 1
                 }
             };
             // Shared by extent, so two arrays can disagree about whether the
             // axis grows. One writer saying it does is enough: the dimension
             // describes what the container permits, not what any one array uses.
-            self.unlimited[index] |= extensible;
+            if extensible {
+                self.slots[index] = PhonySlot::Unlimited;
+            }
+            if table {
+                if in_use.len() <= index {
+                    in_use.resize(index + 1, false);
+                }
+                in_use[index] = true;
+            }
             taken.push(index);
         }
         taken.iter().map(|i| format!("phony_dim_{i}")).collect()
     }
 
-    /// Everything allocated so far, in allocation order.
+    /// Never hand out `name`, because a dimension the container names
+    /// itself has it: an axis named `phony_dim_0` by the container and one
+    /// named here would otherwise be one dimension of two lengths (#2459).
+    /// Only a name [`axes_for`](Self::axes_for) could give, `phony_dim_N`
+    /// with `N` written as it writes it, takes a number out of use; any
+    /// other name is ignored. Call it before `axes_for`: a name already
+    /// handed out stays in use, as only numbers not yet reached are passed
+    /// over.
+    pub fn reserve(&mut self, name: &str) {
+        let Some(number) = name.strip_prefix("phony_dim_") else {
+            return;
+        };
+        // `phony_dim_01` and `phony_dim_+1` are not names this gives.
+        if let Ok(n) = number.parse::<usize>()
+            && n.to_string() == number
+        {
+            self.reserved.insert(n);
+        }
+    }
+
+    /// Everything allocated so far, in allocation order, without the
+    /// numbers [`reserve`](Self::reserve) passed over.
     pub fn dimensions(&self) -> Vec<PhonyDimension> {
         self.lengths
             .iter()
             .enumerate()
+            .filter(|(index, _)| self.slots[*index] != PhonySlot::Passed)
             .map(|(index, &length)| PhonyDimension {
                 name: format!("phony_dim_{index}"),
                 length,
-                unlimited: self.unlimited[index],
+                unlimited: self.slots[index] == PhonySlot::Unlimited,
             })
             .collect()
     }
@@ -4678,6 +4773,65 @@ mod phony_tests {
 
     fn lengths(phony: &PhonyDimensions) -> Vec<u64> {
         phony.dimensions().iter().map(|d| d.length).collect()
+    }
+
+    /// A reserved name is passed over, once, and only a name the allocator
+    /// could give is one (#2459).
+    #[test]
+    fn a_reserved_name_is_never_handed_out() {
+        let mut phony = PhonyDimensions::default();
+        for name in [
+            "phony_dim_0",
+            "phony_dim_2",
+            "phony_dim_03",
+            "phony_dim_+4",
+            "x",
+        ] {
+            phony.reserve(name);
+        }
+        phony.reserve("phony_dim_99999999999999999999999");
+        assert_eq!(
+            phony.axes_for(&[8, 8, 8], &[]),
+            ["phony_dim_1", "phony_dim_3", "phony_dim_4"]
+        );
+        // A passed-over number is no axis to reuse, nor a dimension.
+        assert_eq!(phony.axes_for(&[0], &[]), ["phony_dim_5"]);
+        let names: Vec<String> = phony.dimensions().into_iter().map(|d| d.name).collect();
+        assert_eq!(
+            names,
+            ["phony_dim_1", "phony_dim_3", "phony_dim_4", "phony_dim_5"]
+        );
+        // One handed out stays in use.
+        phony.reserve("phony_dim_1");
+        assert_eq!(phony.axes_for(&[8], &[]), ["phony_dim_1"]);
+    }
+
+    /// A rank past the table threshold follows the same rule: each axis a
+    /// number of its own, and a second array of the shape reuses them.
+    #[test]
+    fn a_large_rank_is_numbered_by_the_same_rule() {
+        let rank = PHONY_TABLE_RANK + 4;
+        let mut phony = PhonyDimensions::default();
+        let want: Vec<String> = (0..rank).map(|i| format!("phony_dim_{i}")).collect();
+        assert_eq!(phony.axes_for(&vec![8; rank], &[]), want);
+        assert_eq!(phony.axes_for(&vec![8; rank], &[]), want);
+        let mut wider = vec![8; rank];
+        wider.push(8);
+        let mut want_wider = want.clone();
+        want_wider.push(format!("phony_dim_{rank}"));
+        assert_eq!(phony.axes_for(&wider, &[]), want_wider);
+    }
+
+    #[test]
+    fn the_length_clause_counts_values() {
+        assert_eq!(
+            axis_length_clause("x", 3, 5),
+            r#"its dimension "x" has 3 values but this axis has 5"#
+        );
+        assert_eq!(
+            axis_length_clause("x", 1, 5),
+            r#"its dimension "x" has 1 value but this axis has 5"#
+        );
     }
 
     #[test]

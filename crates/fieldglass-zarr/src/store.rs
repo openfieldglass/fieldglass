@@ -53,10 +53,26 @@
 //!
 //! An array whose codec this crate does not decode is listed like any other,
 //! and reading it fails. [`ArraySource::undecodable`] names it, with that
-//! failure and the codec, from its metadata (#1136). An array whose document does not parse, or that
-//! gives a shared dimension a second length, is left out of the tree and named
-//! in [`ArraySource::left_out`] — one bad array is not a reason to refuse the
-//! store, which is the failure #550 fixed for HDF5.
+//! failure and the codec, from its metadata (#1136). An array whose document does not parse is left
+//! out of the tree and named in [`ArraySource::left_out`] — one bad array is
+//! not a reason to refuse the store, which is the failure #550 fixed for HDF5.
+//!
+//! A dimension is shared by name across its group, so every array on it must
+//! give it one length. A one-dimensional array named after its one dimension,
+//! a coordinate, gives it its length. With none, the first array to name it
+//! does, by path compared byte by byte, of those whose names all fit, as an
+//! array whose names do not gives no dimension a length. An array that gives a dimension
+//! another length, or one dimension two lengths, is listed all the same, on
+//! anonymous `phony_dim_N` axes of its own lengths, all of them, and
+//! [`ArraySource::attributes_not_read`] says why: `attribute
+//! "_ARRAY_DIMENSIONS" not read: its dimension "x" has 3 values but this axis
+//! has 5, so its axes are unnamed.`, or `"dimension_names"` in v3. The
+//! NetCDF-4 reader does the same with a dimension scale of another length
+//! (#2412, #2459). xarray and netCDF-C refuse such a store whole. Such an
+//! array's anonymous axes are numbered after every other array's of its
+//! group, as NetCDF-4 numbers such a variable last, so the others keep the
+//! `phony_dim_N` they have without it. No anonymous axis takes a name an
+//! array of the group gives a dimension.
 //!
 //! The tree is at most 128 groups deep, a reader limit, as Zarr sets none
 //! (#2473). Each walk of it, here and in a host, goes one call deeper per
@@ -246,9 +262,10 @@ struct Notes {
     /// codec. Here rather than on the store, which would grow every open
     /// store by two words for a codec nearly none of them use.
     grib: Grib,
-    /// Why an array's attributes were not read, by the name
-    /// [`Group::arrays_qualified`] gives it.
-    unread: BTreeMap<String, String>,
+    /// Why an array's attributes, or its list of dimension names, were not
+    /// read, by the name [`Group::arrays_qualified`] gives it, and whether
+    /// its attributes were.
+    unread: BTreeMap<String, (String, bool)>,
     /// The same for the root group, which is what
     /// [`ArraySource::global_attributes_not_read`] is about.
     global: Option<String>,
@@ -747,9 +764,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     }
 
     /// The arrays left out of [`ArraySource::group`], each with why: a
-    /// document that does not parse, a type this crate does not read, a
-    /// dimension given two lengths, or a path deeper than the tree goes
-    /// (#2473). One shape for every container (#709).
+    /// document that does not parse, a type this crate does not read, or a
+    /// path deeper than the tree goes (#2473). One shape for every container
+    /// (#709). An array that gives a dimension another length is not left
+    /// out: it is listed on anonymous axes (#2459), so
+    /// [`LeftOutCause::DimensionClash`] is not among these.
     fn left_out(&self) -> Vec<LeftOut> {
         self.problems.clone()
     }
@@ -852,8 +871,17 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `zarr.json` `attributes` holds something that is not an object, which
     /// both editions require (#1970). The array is kept, since its data is
     /// still readable, and these are what is missing from its description.
+    ///
+    /// Or why its axes are unnamed: its `_ARRAY_DIMENSIONS`, or in v3 its
+    /// `dimension_names`, gives a dimension of its group another length, or
+    /// one dimension two lengths, as the module doc describes (#2459). With
+    /// both, the first comes first, then `; ` and the second.
     fn attributes_not_read(&self, array: &str) -> Option<String> {
-        self.notes.as_ref()?.unread.get(array).cloned()
+        self.notes
+            .as_ref()?
+            .unread
+            .get(array)
+            .map(|(note, _)| note.clone())
     }
 
     /// The same for the root group. Another group's is in
@@ -865,13 +893,18 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// Which attributes were lost is not known, since the document that held
     /// them was not an object, but that some were is: `Some` exactly when
     /// [`attributes_not_read`](Self::attributes_not_read) is, with one
-    /// unnamed loss, so a time axis is not dated on what is left of it.
+    /// unnamed loss when the attributes were lost, so a time axis is not
+    /// dated on what is left of it. An array whose only note is about its
+    /// dimension names lost no attribute: a v2 `_ARRAY_DIMENSIONS` is still
+    /// among its attributes, and a v3 `dimension_names` is none. It names
+    /// nothing and counts none.
     fn unread_attribute_names(&self, array: &str) -> Option<UnreadAttributeNames> {
-        self.notes
-            .as_ref()?
-            .unread
-            .contains_key(array)
-            .then(|| UnreadAttributeNames::new(Vec::new(), Vec::new(), 1))
+        let (_, lost) = self.notes.as_ref()?.unread.get(array)?;
+        Some(UnreadAttributeNames::new(
+            Vec::new(),
+            Vec::new(),
+            usize::from(*lost),
+        ))
     }
 
     /// A v2 array's `_FillValue` when the store presents its `fill_value` as
@@ -2413,19 +2446,149 @@ fn leaf(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
 }
 
-/// The array of `arrays`, in group `home`, that first named `dimension`,
-/// path-qualified: the other side of a dimension clash (#2389).
-fn given_by(arrays: &[ArrayDescription], home: &str, dimension: &str) -> String {
-    let Some(giver) = arrays
+/// An array [`describe`]d, its axes not yet named.
+struct Described {
+    /// Its name, path-qualified. The root array's is a leaf, whose group is
+    /// the root's, as for the path it had.
+    path: String,
+    /// With no dimensions yet.
+    description: ArrayDescription,
+    /// The name its metadata gives each axis, if any.
+    stated: Vec<Option<String>>,
+    meta: ArrayMetadata,
+    presented_fill: bool,
+    /// Why its attributes were not read.
+    unread: Option<String>,
+    prefix: Box<str>,
+    consolidated: bool,
+    edition: u8,
+}
+
+/// The allocator of anonymous axes of the group at `home`, made the first
+/// time the group needs one.
+fn phony_of<'p>(
+    phony: &'p mut BTreeMap<String, PhonyDimensions>,
+    home: &str,
+) -> &'p mut PhonyDimensions {
+    if !phony.contains_key(home) {
+        phony.insert(home.to_string(), PhonyDimensions::default());
+    }
+    phony.get_mut(home).expect("made above")
+}
+
+/// The first axis, in axis order, whose stated dimension the group, a
+/// coordinate of it, or an earlier axis of the array gives another length,
+/// as the note's clause; `None` when every stated name fits.
+///
+/// `dimensions` are the group's so far; `later` the arrays still to be
+/// named, in path order, among which a coordinate not yet named is found
+/// by its path. Allocates nothing for an array whose names fit: the earlier
+/// axes are searched, as an array has few.
+fn clash_of(
+    stated: &[Option<String>],
+    shape: &[u64],
+    dimensions: &[Dimension],
+    home: &str,
+    later: &[Described],
+) -> Option<String> {
+    for (axis, (name, &length)) in stated.iter().zip(shape).enumerate() {
+        let Some(name) = name.as_deref() else {
+            continue;
+        };
+        let given = dimensions
+            .iter()
+            .find(|d| d.name == name)
+            .map(|d| d.length)
+            .or_else(|| coordinate_length(later, home, name));
+        if let Some(given) = given {
+            if given != length {
+                return Some(fieldglass_core::array::axis_length_clause(
+                    name, given, length,
+                ));
+            }
+            continue;
+        }
+        let first = stated[..axis]
+            .iter()
+            .zip(shape)
+            .find(|(n, _)| n.as_deref() == Some(name))
+            .map(|(_, l)| *l);
+        if let Some(first) = first
+            && first != length
+        {
+            return Some(format!(
+                "it names its dimension {} for axes of {first} and {length} values",
+                quoted(name)
+            ));
+        }
+    }
+    None
+}
+
+/// The length the coordinate `name` of the group at `home` gives its
+/// dimension, if one is among `later`: a one-dimensional array of that
+/// name that names it.
+fn coordinate_length(later: &[Described], home: &str, name: &str) -> Option<u64> {
+    // `later` is in path order, so the path `home/name` is found by halving,
+    // compared without being built.
+    let at = later
+        .binary_search_by(|d| {
+            if home.is_empty() {
+                d.path.as_str().cmp(name)
+            } else {
+                d.path.bytes().cmp(
+                    home.bytes()
+                        .chain(std::iter::once(b'/'))
+                        .chain(name.bytes()),
+                )
+            }
+        })
+        .ok()?;
+    let d = &later[at];
+    match (d.stated.as_slice(), d.meta.grid().shape()) {
+        ([Some(n)], [length]) if n == name && leaf(&d.path) == name => Some(*length),
+        _ => None,
+    }
+}
+
+/// The axis names of an array whose stated names fit: those, and the rest
+/// the way netCDF-C names an HDF5 dataset's anonymous axes (`phony_dim_N`,
+/// shared by extent within the group), so a NetCDF file and a Zarr store of
+/// the same shape present the same axes (#704). The group's allocator is
+/// asked for only when an axis is unnamed.
+fn named<'p>(
+    stated: Vec<Option<String>>,
+    shape: &[u64],
+    phony: impl FnOnce() -> &'p mut PhonyDimensions,
+) -> Vec<String> {
+    let unnamed: Vec<u64> = stated
         .iter()
-        .find(|a| a.dimensions.iter().any(|d| d == dimension))
-    else {
-        return String::new();
-    };
-    if home.is_empty() {
-        giver.name.clone()
+        .zip(shape)
+        .filter(|(name, _)| name.is_none())
+        .map(|(_, length)| *length)
+        .collect();
+    let invented = if unnamed.is_empty() {
+        Vec::new()
     } else {
-        format!("{home}/{}", giver.name)
+        phony().axes_for(&unnamed, &[])
+    };
+    let mut invented = invented.into_iter();
+    stated
+        .into_iter()
+        .map(|name| name.or_else(|| invented.next()).unwrap_or_default())
+        .collect()
+}
+
+/// Add to a group's `dimensions` each of `names` it does not have, with the
+/// length its axis has.
+fn push_dimensions(dimensions: &mut Vec<Dimension>, names: &[String], shape: &[u64]) {
+    for (name, length) in names.iter().zip(shape) {
+        if !dimensions.iter().any(|d| &d.name == name) {
+            dimensions.push(Dimension {
+                name: name.clone(),
+                length: *length,
+            });
+        }
     }
 }
 
@@ -2554,8 +2717,13 @@ fn build(
     let mut groups: BTreeMap<GroupPath, GroupParts> = BTreeMap::new();
     let mut arrays = BTreeMap::new();
     let mut problems = Vec::new();
-    // One allocator per group, so an unnamed axis is shared only with arrays
-    // beside it — the scope a named dimension has here too.
+    // The arrays described, in path order, and each group's dimensions:
+    // their axes are named once every array is described, so a coordinate
+    // gives its dimension its length wherever it sorts (#2459).
+    let mut described = Vec::with_capacity(nodes.len());
+    // One allocator per group, made when the group first needs one, so an
+    // unnamed axis is shared only with arrays beside it, the scope a named
+    // dimension has here too.
     let mut phony: BTreeMap<String, PhonyDimensions> = BTreeMap::new();
     ensure_groups(&mut groups, "");
 
@@ -2656,7 +2824,6 @@ fn build(
         let consolidated = in_consolidated(&path, edition);
         // A v3 array so read is its entry, with no `zarr.json` of its own.
         let entry = consolidated && edition == 3;
-        let home = parent(&path).to_string();
         // Where its chunks sit, which is the store's root for the root array
         // whatever it is called (#1468).
         // Built to its exact length, so boxing it does not reallocate.
@@ -2675,10 +2842,12 @@ fn build(
         } else {
             path
         };
-        ensure_groups(&mut groups, &home);
-        let allocator = phony.entry(home.clone()).or_default();
-        let (description, meta, presented_fill) =
-            match describe(&path, &document, &attributes, edition, entry, allocator) {
+        // The root array's name is a leaf, so its group is the root, as
+        // for the path it had.
+        let home = parent(&path);
+        ensure_groups(&mut groups, home);
+        let (description, stated, meta, presented_fill) =
+            match describe(&path, &document, &attributes, edition, entry) {
                 Ok(described) => described,
                 Err(why) => {
                     let file = array_document(edition, consolidated);
@@ -2690,55 +2859,79 @@ fn build(
                     continue;
                 }
             };
-
-        // A dimension is shared by name across the group, so a second array
-        // giving it another length is the one left out, not the group.
-        let parts = groups.get_mut(home.as_str()).expect("ensured above");
-        let shape = meta.grid().shape();
-        let clash = description
-            .dimensions
-            .iter()
-            .zip(shape)
-            .find_map(|(name, length)| {
-                parts
-                    .dimensions
-                    .iter()
-                    .find(|d| &d.name == name && d.length != *length)
-                    .map(|d| LeftOut {
-                        name: path.clone(),
-                        reason: format!(
-                            "dimension {name} has length {length} here and {} in \
-                             another array of this group",
-                            d.length,
-                            name = quoted(name)
-                        ),
-                        cause: LeftOutCause::dimension_clash(
-                            name.clone(),
-                            *length,
-                            // The first array of the group to name the
-                            // dimension gave it its length, as it was pushed
-                            // below. Looked up only on a clash, so an open
-                            // with none allocates nothing for it.
-                            given_by(&parts.arrays, &home, name),
-                            d.length,
-                        ),
-                    })
-            });
-        if let Some(left_out) = clash {
-            problems.push(left_out);
-            continue;
-        }
-        for (name, length) in description.dimensions.iter().zip(shape) {
-            if !parts.dimensions.iter().any(|d| &d.name == name) {
-                parts.dimensions.push(Dimension {
-                    name: name.clone(),
-                    length: *length,
-                });
+        // No anonymous axis of the group may take a name an array of it
+        // states: noted before any is named.
+        for name in stated.iter().flatten() {
+            if name.starts_with("phony_dim_") {
+                phony_of(&mut phony, home).reserve(name);
             }
         }
+        described.push(Described {
+            path,
+            description,
+            stated,
+            meta,
+            presented_fill,
+            unread,
+            prefix,
+            consolidated,
+            edition,
+        });
+    }
+
+    // Then each array's axes are named, in path order, which is byte order
+    // of the path, so in each group the order of the arrays' own names. A
+    // dimension is shared by name across its group, so every array on it
+    // must give it one length (#2459). A one-dimensional array named after
+    // its one dimension, a coordinate, gives it its length; with none, the
+    // first array to name it does. An array that gives a dimension another
+    // length, or one dimension two lengths, keeps its own lengths on
+    // anonymous axes, every one of them, with a note: one name being wrong
+    // says the list is, as when it is transposed. NetCDF-4 does the same
+    // with a dimension scale of another length (#2412). Its axes are named
+    // after every other array of its group has its own, so they keep the
+    // `phony_dim_N` they would have without it, as NetCDF-4 numbers such a
+    // variable last.
+    let mut deferred: Vec<(String, usize)> = Vec::new();
+    let mut rest = described.into_iter();
+    while let Some(d) = rest.next() {
+        let Described {
+            path,
+            mut description,
+            stated,
+            meta,
+            presented_fill,
+            mut unread,
+            prefix,
+            consolidated,
+            edition,
+        } = d;
+        let shape = meta.grid().shape();
+        let home = parent(&path);
+        let parts = groups.get_mut(home).expect("ensured above");
+        let clash = clash_of(&stated, shape, &parts.dimensions, home, rest.as_slice());
+        if clash.is_none() {
+            description.dimensions = named(stated, shape, || phony_of(&mut phony, home));
+            push_dimensions(&mut parts.dimensions, &description.dimensions, shape);
+        } else {
+            deferred.push((path.clone(), parts.arrays.len()));
+        }
         parts.arrays.push(description);
+        let lost = unread.is_some();
+        if let Some(clause) = clash {
+            let list = if edition == 3 {
+                "\"dimension_names\""
+            } else {
+                "attribute \"_ARRAY_DIMENSIONS\""
+            };
+            let note = format!("{list} not read: {clause}, so its axes are unnamed.");
+            unread = Some(match unread {
+                Some(lost) => format!("{lost}; {note}"),
+                None => note,
+            });
+        }
         if let Some(why) = unread {
-            notes.unread.insert(path.clone(), why);
+            notes.unread.insert(path.clone(), (why, lost));
         }
         arrays.insert(
             path,
@@ -2749,6 +2942,14 @@ fn build(
                 consolidated,
             },
         );
+    }
+    for (path, index) in deferred {
+        let home = parent(&path);
+        let shape = arrays[&path].meta.grid().shape();
+        let axes = phony_of(&mut phony, home).axes_for(shape, &[]);
+        let parts = groups.get_mut(home).expect("ensured above");
+        push_dimensions(&mut parts.dimensions, &axes, shape);
+        parts.arrays[index].dimensions = axes;
     }
 
     let notes = (notes.global.is_some() || !notes.unread.is_empty() || !notes.found.is_empty())
@@ -2785,27 +2986,28 @@ fn assemble(groups: BTreeMap<GroupPath, GroupParts>) -> Group {
     Group::default()
 }
 
-/// One array's description, the metadata a read needs and whether the
-/// description presents a `_FillValue` the array does not state, or why none
-/// of them can be had.
+/// What [`describe`] gives: the description, each axis's stated name, the
+/// metadata and whether a `_FillValue` is presented.
+type Description = (ArrayDescription, Vec<Option<String>>, ArrayMetadata, bool);
+
+/// One array's description, with no dimensions yet, the name its metadata
+/// gives each axis, the metadata a read needs and whether the description
+/// presents a `_FillValue` the array does not state, or why none of them can
+/// be had. [`GroupAxes`] names the axes.
 fn describe(
     path: &str,
     document: &Value,
     attributes: &Map<String, Value>,
     edition: u8,
     entry: bool,
-    phony: &mut PhonyDimensions,
-) -> Result<(ArrayDescription, ArrayMetadata, bool), FieldglassError> {
+) -> Result<Description, FieldglassError> {
     let meta = ArrayMetadata::from_value(document, edition, entry)?;
     let name = leaf(path).to_string();
     let rank = meta.grid().rank();
 
     // v3 states the names in the array document; v2 has none, and xarray's
-    // convention is an `_ARRAY_DIMENSIONS` attribute. An axis left unnamed —
-    // or every axis, when the list is the wrong length — is named the way
-    // netCDF-C names an HDF5 dataset's anonymous axes (`phony_dim_N`, shared
-    // by extent within the group), so a NetCDF file and a Zarr store of the
-    // same shape present the same axes (#704).
+    // convention is an `_ARRAY_DIMENSIONS` attribute. An axis without a name,
+    // or every axis, when the list is the wrong length, is left unnamed.
     let stated: Vec<Option<String>> = {
         let names = match edition {
             3 => document.get("dimension_names"),
@@ -2817,17 +3019,6 @@ fn describe(
             .map(|axis| names.and_then(|n| n[axis].as_str()).map(str::to_string))
             .collect()
     };
-    let unnamed: Vec<u64> = stated
-        .iter()
-        .zip(meta.grid().shape())
-        .filter(|(name, _)| name.is_none())
-        .map(|(_, length)| *length)
-        .collect();
-    let mut invented = phony.axes_for(&unnamed, &[]).into_iter();
-    let dimensions = stated
-        .into_iter()
-        .map(|name| name.or_else(|| invented.next()).unwrap_or_default())
-        .collect();
 
     let mut attributes = attributes_of(attributes);
     let presented_fill = present_fill_value(&mut attributes, &meta, edition);
@@ -2836,10 +3027,11 @@ fn describe(
         ArrayDescription {
             name,
             element_type: element_type(meta.dtype()),
-            dimensions,
+            dimensions: Vec::new(),
             attributes,
             chunk_grid: Some(meta.grid().clone()),
         },
+        stated,
         meta,
         presented_fill,
     ))
@@ -3421,11 +3613,69 @@ mod tests {
         .expect("opens")
     }
 
-    /// A dimension clash in a group names, path-qualified, the array of
-    /// that group that gave the dimension its length first, not one in
-    /// another group that gives it another length (#2389).
+    /// A clash in a group is with the array of that group that gave the
+    /// dimension its length first, not one in another group that gives it
+    /// another length (#2389), and leaves the array on anonymous axes of its
+    /// own with a note (#2459). Its note follows a note about attributes
+    /// that are not an object, and then counts the loss.
     #[test]
-    fn a_clash_in_a_group_names_the_array_that_gave_the_length() {
+    fn a_clash_in_a_group_is_with_the_array_that_gave_the_length() {
+        let array = |len: u64, dim: &str, attributes: &str| {
+            format!(
+                r#"{{"zarr_format": 3, "node_type": "array", "shape": [{len}],
+                "data_type": "int16", "chunk_grid": {{"name": "regular",
+                "configuration": {{"chunk_shape": [{len}]}}}},
+                "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}],
+                "dimension_names": ["{dim}"], "attributes": {attributes}}}"#
+            )
+        };
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("g/zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("top/zarr.json", &array(9, "x", "{}")),
+            ("g/a/zarr.json", &array(4, "t", "{}")),
+            ("g/b/zarr.json", &array(4, "x", "{}")),
+            ("g/c/zarr.json", &array(4, "x", "{}")),
+            ("g/d/zarr.json", &array(5, "x", "{}")),
+            ("g/e/zarr.json", &array(6, "x", "[]")),
+        ]);
+        assert!(store.left_out().is_empty(), "{:?}", store.left_out());
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("top"), ["x"]);
+        assert_eq!(dims("g/c"), ["x"]);
+        assert_eq!(dims("g/d"), ["phony_dim_0"]);
+        assert_eq!(dims("g/e"), ["phony_dim_1"]);
+        assert_eq!(
+            store.attributes_not_read("g/d").as_deref(),
+            Some(
+                r#""dimension_names" not read: its dimension "x" has 4 values but this axis has 5, so its axes are unnamed."#
+            )
+        );
+        assert_eq!(
+            store.unread_attribute_names("g/d").map(|n| n.unnamed()),
+            Some(0)
+        );
+        assert_eq!(
+            store.attributes_not_read("g/e").as_deref(),
+            Some(
+                "the `attributes` of its zarr.json holds a list, not an object, so none of \
+                 the attributes in it were read; \"dimension_names\" not read: its dimension \
+                 \"x\" has 4 values but this axis has 6, so its axes are unnamed."
+            )
+        );
+        assert_eq!(
+            store.unread_attribute_names("g/e").map(|n| n.unnamed()),
+            Some(1)
+        );
+        assert_eq!(store.attributes_not_read("g/c"), None);
+    }
+
+    /// Only a one-dimensional array of the group named after the dimension
+    /// it names is its coordinate: not `y` on `t`, nor `g/b` for a root
+    /// dimension spelled `g/b`, whose path it shares (#2459).
+    #[test]
+    fn a_coordinate_is_named_after_its_own_dimension() {
         let array = |len: u64, dim: &str| {
             format!(
                 r#"{{"zarr_format": 3, "node_type": "array", "shape": [{len}],
@@ -3436,28 +3686,62 @@ mod tests {
                 "dimension_names": ["{dim}"]}}"#
             )
         };
-        let (a, b, c, d) = (array(4, "x"), array(4, "t"), array(4, "x"), array(5, "x"));
         let store = open_with(&[
             ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
             ("g/zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
-            ("top/zarr.json", &array(9, "x")),
-            ("g/a/zarr.json", &b),
-            ("g/b/zarr.json", &a),
-            ("g/c/zarr.json", &c),
-            ("g/d/zarr.json", &d),
+            ("a/zarr.json", &array(3, "y")),
+            ("b/zarr.json", &array(2, "g/b")),
+            ("g/b/zarr.json", &array(6, "g/b")),
+            ("y/zarr.json", &array(5, "t")),
         ]);
-        let causes: Vec<_> = store
-            .left_out()
-            .into_iter()
-            .map(|l| (l.name, l.cause))
-            .collect();
-        assert_eq!(
-            causes,
-            [(
-                "g/d".to_string(),
-                LeftOutCause::dimension_clash("x", 5, "g/b", 4)
-            )]
-        );
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("a"), ["y"]);
+        assert_eq!(dims("b"), ["g/b"]);
+        assert_eq!(dims("y"), ["t"]);
+        assert_eq!(store.attributes_not_read("a"), None);
+        assert_eq!(store.attributes_not_read("b"), None);
+    }
+
+    /// A clashing array that sorts before an unnamed one does not take the
+    /// unnamed one's `phony_dim_N`: its anonymous axes are numbered after
+    /// every other array's, as NetCDF-4 numbers such a variable last, so
+    /// `c` is `phony_dim_0` as when `b` was left out (#2459).
+    #[test]
+    fn a_clashing_array_is_numbered_after_the_unnamed_ones() {
+        let array = |shape: &str, names: &str| {
+            format!(
+                r#"{{"zarr_format": 3, "node_type": "array", "shape": {shape},
+                "data_type": "int16", "chunk_grid": {{"name": "regular",
+                "configuration": {{"chunk_shape": {shape}}}}},
+                "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}]
+                {names}}}"#
+            )
+        };
+        for (b, b_axes) in [
+            (
+                array("[5]", r#", "dimension_names": ["x"]"#),
+                vec!["phony_dim_1"],
+            ),
+            (
+                array("[5, 4]", r#", "dimension_names": ["x", "y"]"#),
+                vec!["phony_dim_1", "phony_dim_2"],
+            ),
+        ] {
+            let store = open_with(&[
+                ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+                (
+                    "a/zarr.json",
+                    &array("[3]", r#", "dimension_names": ["x"]"#),
+                ),
+                ("b/zarr.json", &b),
+                ("c/zarr.json", &array("[7]", "")),
+            ]);
+            let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+            assert_eq!(dims("a"), ["x"]);
+            assert_eq!(dims("c"), ["phony_dim_0"]);
+            assert_eq!(dims("b"), b_axes);
+        }
     }
 
     /// A v2 slash repair is a finding of what was read as what, and a key
