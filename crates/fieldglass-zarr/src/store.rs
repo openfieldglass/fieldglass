@@ -4779,6 +4779,16 @@ mod tests {
                 ),
             )]
         );
+        // So does the root group's note when its `.zgroup` is refused.
+        let refused = r#"{"metadata": {".zgroup": {"zarr_format": 3}}}"#;
+        let store = open_with(&[(".zmetadata", refused)]);
+        assert_eq!(
+            store.global_attributes_not_read().as_deref(),
+            Some(
+                "its .zgroup is not read (this .zgroup states zarr_format 3, not 2), so none of \
+                 its attributes were read"
+            )
+        );
     }
 
     /// An array in a v3 root's `consolidated_metadata` whose `attributes` is
