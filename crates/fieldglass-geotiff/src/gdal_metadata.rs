@@ -58,7 +58,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::decode::cpl_atof_m;
+use crate::decode::number_read;
 
 /// What GDAL's `GDAL_METADATA` tag says about one band: its scale, offset,
 /// units and description. See [`Ifd::band_metadata`](crate::Ifd::band_metadata).
@@ -122,7 +122,27 @@ pub(crate) struct Metadata {
     /// Each fault GDAL reads past that the document has, in words, once per
     /// kind.
     pub(crate) repairs: Vec<String>,
+    /// The scales and offsets read as other than they state, by band, a
+    /// band's scale before its offset.
+    pub(crate) misread: Vec<Misread>,
 }
+
+/// A scale or an offset GDAL reads as other than its text states.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Misread {
+    pub(crate) band: u16,
+    /// `scale` or `offset`.
+    pub(crate) role: &'static str,
+    pub(crate) text: String,
+    /// How the reading differs, in words that follow the text.
+    pub(crate) why: &'static str,
+    /// The value GDAL reads.
+    pub(crate) used: f64,
+}
+
+/// The misread values still standing, by band, and `false` for the scale,
+/// `true` for the offset.
+type Misreads = BTreeMap<(u16, bool), Misread>;
 
 /// One step through the document.
 #[derive(Debug, PartialEq)]
@@ -413,6 +433,7 @@ fn atoi(text: &str) -> i64 {
 ///
 /// Why the document is not well-formed XML; GDAL then reads none of it.
 pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata, String> {
+    let mut misread = Misreads::new();
     let mut repairs = Repairs::default();
     let events = events(text, &mut repairs)?;
     let mut out = BTreeMap::new();
@@ -437,7 +458,14 @@ pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata,
                         (false, Some(Event::Text(text)), Some(Event::End)) => Some(text.as_str()),
                         _ => None,
                     };
-                    item(&mut out, attributes, value, bands, compression);
+                    item(
+                        &mut out,
+                        &mut misread,
+                        attributes,
+                        value,
+                        bands,
+                        compression,
+                    );
                 }
                 if !empty {
                     depth += 1;
@@ -455,6 +483,7 @@ pub(crate) fn read(text: &str, bands: u16, compression: u16) -> Result<Metadata,
     Ok(Metadata {
         bands: out,
         repairs: repairs.notes,
+        misread: misread.into_values().collect(),
     })
 }
 
@@ -477,6 +506,7 @@ fn image_structure_key(key: &str, compression: u16) -> bool {
 /// One `Item`, applied to the band it names, as GDAL applies it.
 fn item(
     out: &mut BTreeMap<u16, BandMetadata>,
+    misread: &mut Misreads,
     attributes: &[(String, String)],
     value: Option<&str>,
     bands: u16,
@@ -513,10 +543,33 @@ fn item(
     // GDAL unescapes the value a second time (see the module docs).
     let value = unescape(value);
     let meta = out.entry(band).or_default();
-    if is("scale") {
-        meta.scale = Some(cpl_atof_m(&value));
-    } else if is("offset") {
-        meta.offset = Some(cpl_atof_m(&value));
+    if is("scale") || is("offset") {
+        let offset = is("offset");
+        let (used, why) = number_read(&value);
+        if offset {
+            meta.offset = Some(used);
+        } else {
+            meta.scale = Some(used);
+        }
+        // A later item wins, so only the last one's reading is said.
+        match why {
+            Some(why) => {
+                let role = if offset { "offset" } else { "scale" };
+                misread.insert(
+                    (band, offset),
+                    Misread {
+                        band,
+                        role,
+                        text: value,
+                        why,
+                        used,
+                    },
+                );
+            }
+            None => {
+                misread.remove(&(band, offset));
+            }
+        }
     } else if is("unittype") {
         meta.units = Some(value);
     } else {
@@ -527,6 +580,7 @@ fn item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decode::cpl_atof_m;
 
     fn band(meta: &Metadata, b: u16) -> &BandMetadata {
         meta.bands.get(&b).expect("band")

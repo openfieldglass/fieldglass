@@ -230,6 +230,14 @@ fn every_store_lists_what_zarr_python_lists() {
         // allocator, so the expectation is the rule and not the walker's copy
         // of it.
         let mut phony: BTreeMap<String, PhonyDimensions> = BTreeMap::new();
+        // An array whose names give a dimension another length is on
+        // anonymous axes, every one (#2459).
+        let unnamed: BTreeSet<&str> = want["unnamed"]
+            .as_array()
+            .expect("the arrays listed on anonymous axes")
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
         for (path, array) in &listed {
             let expected = &want_arrays[path];
             let grid = array.chunk_grid.as_ref().expect("a Zarr array is chunked");
@@ -253,6 +261,7 @@ fn every_store_lists_what_zarr_python_lists() {
                     expected["dimensions"]
                         .get(axis)
                         .and_then(Value::as_str)
+                        .filter(|_| !unnamed.contains(path.as_str()))
                         .map(str::to_string)
                 })
                 .collect();
@@ -511,14 +520,19 @@ fn an_undecodable_codec_fails_only_its_array() {
         .iter()
         .map(|l| (l.name.as_str(), l.reason.as_str()))
         .collect();
-    assert!(why["x2"].contains("dimension \"x\""), "{}", why["x2"]);
     assert!(!why["names"].is_empty());
-    let err = source.read_region("x2", &[0..5]).expect_err("left out");
-    assert!(err.to_string().contains("dimension"), "{err}");
+    // `x2` gives `x` a second length, and is listed on an anonymous axis of
+    // its own, so it reads its own values (#2459).
+    assert!(!why.contains_key("x2"), "{why:?}");
+    assert_eq!(
+        source.read_region("x2", &[0..5]).expect("listed"),
+        [Some(5.0); 5]
+    );
 }
 
 /// Each array `v2_problems` leaves out says why as a code as well as in prose
-/// (#1129): `names` is text, and `x2` gives `x` a second length.
+/// (#1129): `names` is text. `x2`, which gives `x` a second length, is listed
+/// (#2459).
 #[test]
 fn each_array_left_out_says_why_in_a_code() {
     let objects = load("tests/fixtures/stores/v2_problems");
@@ -530,13 +544,7 @@ fn each_array_left_out_says_why_in_a_code() {
         .collect();
     assert_eq!(
         causes,
-        BTreeMap::from([
-            ("names".to_string(), LeftOutCause::Text),
-            (
-                "x2".to_string(),
-                LeftOutCause::dimension_clash("x", 5, "x1", 3)
-            ),
-        ])
+        BTreeMap::from([("names".to_string(), LeftOutCause::Text)])
     );
 }
 

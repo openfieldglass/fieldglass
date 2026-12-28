@@ -2488,9 +2488,10 @@ with `cat`.**
 Zarr Store…)
 
 - [ ] **The toast.** It reads "Nothing in this store can be drawn as a
-      map." and says `"x2" gives its "x" dimension a different length from
-      "x1"`, every variable's name in quotes. Failure looks like "array" as
-      the noun, a bare name, or "yet".
+      map." and says `"names" holds text, not numbers` and `"bz", "ok",
+      "x1" and "x2" have only one dimension`, every variable's name in
+      quotes. `x2` is listed since #2459 (section 50). Failure looks like
+      "array" as the noun, a bare name, or "yet".
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
 (open it as `packed.nc`)
@@ -2641,6 +2642,31 @@ the cells are placed by a lookup.
 
 ---
 
+## 50. A Zarr array on a dimension of another length is listed (#2459)
+
+`crates/fieldglass-zarr/tests/dimension_clash.rs` checks every array's
+axes, notes and values in the four `clash_` archives (v2 and v3, walked
+and consolidated), `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+the same store as a kerchunk reference document, and
+`crates/fieldglass/tests/zarr_zip.rs` what `Session` offers. What no test
+judges is how the editor shows the note.
+
+**`F: crates/fieldglass-zarr/tests/fixtures/zips/clash_v2.zarr.zip`**
+
+- [ ] **The array is offered, on unnamed axes.** Open the archive. `wide`
+      is in the Variable picker, and the file page's table of variables
+      lists it on `phony_dim_3` and `phony_dim_4`. The file page's
+      Dimensions section gives their lengths: `phony_dim_3` 3 and
+      `phony_dim_4` 6. `wide` draws a 3 x 6 ramp from 400 to 417. `grid` is
+      on `x` and `y`. Failure looks like `wide` missing, listed under what
+      can't be read, or drawn on `x` and `y`.
+- [ ] **The note says why.** Beside `wide`, the note reads `attribute
+      "_ARRAY_DIMENSIONS" not read: its dimension "y" has 4 values but this
+      axis has 6, so its axes are unnamed.` `grid` has no note. Failure
+      looks like no note, or the note on `grid`.
+
+---
+
 ## 51. A line along a vertical axis with gaps is drawn as a profile (#2616)
 
 `gapped-profile.test.ts` draws the line along a pressure and a depth axis
@@ -2690,6 +2716,13 @@ EOF
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
+
+- **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
+  listed.** Findings are added, which the editor does not show, and no sample
+  in this plan states a no-data that begins with a non-ASCII space, or a
+  negative one past 2^64, the two cases whose cells change. `crates/fieldglass-geotiff/tests/arrays.rs` holds the
+  findings and the masked values, and `crates/fieldglass/tests/findings.rs`
+  the findings through a session on the GDAL-read `hand/nodata_casts.tif`.
 
 - **#2570, a fill or valid bound that is no value of its variable's type.**
   The editor does not show findings, and no sample in this plan states such
@@ -4276,6 +4309,17 @@ EOF
   checksummed and an unchecksummed heap, and that the refusal is kept;
   `a_failed_read_of_a_block_is_tried_again` that a failed read is not; and
   `a_heap_holds_only_the_blocks_read_from` that only those blocks are held.
+- **#2611, GRIB2 template 5.1 read at WMO's octets.** No sample in this plan
+  is a matrix-of-values message, and no producer but eccodes is known to
+  write one; the two fixtures draw the same picture either way, and the
+  editor does not show the repair finding. `decode_matrix.rs` in
+  `crates/fieldglass-grib2/tests` checks the WMO-layout fixture's octets and
+  fields and that the eccodes-layout one decodes to the same values with one
+  `repaired` finding; `decode_matrix_reshape.rs` checks the true-matrix form
+  against the GRIB1 decoder, and that a padded WMO section is not taken for
+  eccodes' layout and the wheel's section short of its coefficients is
+  refused; the `drs.rs` unit tests check every field's octet and how a
+  layout is chosen from the section's counts.
 
 ## Recording the outcome
 
