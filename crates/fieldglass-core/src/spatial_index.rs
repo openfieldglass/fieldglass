@@ -114,12 +114,34 @@ impl PartialEq for SpatialIndex {
 /// couple of cells off the edge is refused.
 ///
 /// The spacing it multiplies is each sampled center's distance to its
-/// nearest other center, or half the diagonal of its cell where that is
-/// longer ([`SpatialIndex::max_chord`], #2650). A point inside a grid is at
-/// most half a cell's diagonal from a center, and on a grid whose rows are
-/// much closer than its columns that is about half the column spacing,
-/// which the nearest spacing, the row spacing, says nothing about.
+/// nearest other center. A grid whose rows are much closer than its columns
+/// has a second term, [`CELL_SLACK`] times its cells' half diagonal
+/// ([`SpatialIndex::max_chord`], #2650).
 const EDGE_SLACK: f64 = 2.0;
+
+/// How far past half a cell's diagonal a query may sit, as a multiple of the
+/// 95th-percentile half diagonal, on a 2-D grid whose cells are measured
+/// ([`SpatialIndex::max_chord`], #2650).
+///
+/// The farthest point inside a quad of four centers is its middle, half its
+/// diagonal from each corner, so any factor of one or more leaves no hole in
+/// a regular grid of any aspect. A grid whose rows are much closer than its
+/// columns has that half diagonal at about half the column spacing, which
+/// the nearest spacing, the row spacing, says nothing about. The factor is
+/// smaller than [`EDGE_SLACK`] because the half diagonal is already the
+/// farthest reach inside a cell, not a spacing: twice it drew a satellite
+/// swath whose edge fields of view are 66 km apart across track 65 km past
+/// its rim, where 1.25 times it draws 41 km past, with no hole (orchestrator
+/// decision, PR #2652). A cell whose half diagonal is more than 1.25 times
+/// the 95th percentile can have a hole at its middle.
+const CELL_SLACK: f64 = 1.25;
+
+/// How much farther than the nearest center to a quad's middle the nearest
+/// of the quad's own corners may be, as a fraction, for the quad to count as
+/// a cell (#2650). Not zero: the middle of a quad on two parallels, read
+/// from the unit vectors, sits slightly poleward of the parallel halfway
+/// between them.
+const QUAD_MIDDLE_TOLERANCE: f64 = 0.01;
 
 /// The side, in degrees of latitude and of longitude, of the square a single
 /// cell with a position is framed over (#2614), and of the square a line of
@@ -258,7 +280,9 @@ impl SpatialIndex {
         };
         let spacing = index.measure_spacing();
         index.own_chord = spacing.map_or_else(single_cell_chord, |s| s.nearest * EDGE_SLACK);
-        index.max_chord = spacing.map_or_else(single_cell_chord, |s| s.reach * EDGE_SLACK);
+        index.max_chord = spacing.map_or_else(single_cell_chord, |s| {
+            (s.nearest * EDGE_SLACK).max(s.half_diagonal * CELL_SLACK)
+        });
         index.fingerprint = index.measure_fingerprint();
         Some(index)
     }
@@ -278,18 +302,31 @@ impl SpatialIndex {
     /// grid, as [`nearest`](Self::nearest) applies it.
     ///
     /// Twice the grid's own spacing, unless
-    /// [`with_max_distance`](Self::with_max_distance) set it. That spacing
-    /// is a 95th percentile over sampled centers: of the distance from each
-    /// to its nearest other center, or of half its cell's diagonal where
-    /// that is longer (#2650). A center's cell is measured on a 2-D grid
-    /// whose array neighbors are where its nearest center is, the side of
-    /// the cell along each array axis being the distance to the farther of
-    /// its two neighbors on that axis. So a grid whose rows are much closer
-    /// than its columns is answered halfway between two columns. A list of
-    /// cells (one row or one column), and a 2-D array whose neighbors are
-    /// not each other's nearest centers, are measured by the nearest
-    /// distance alone. A grid whose spacing is about the same both ways,
-    /// under √3 to one, has the cutoff of its nearest distance.
+    /// [`with_max_distance`](Self::with_max_distance) set it, or on a 2-D
+    /// grid whose cells are measured, 1.25 times their half diagonal where
+    /// that is longer (#2650). The spacing is the 95th percentile, over
+    /// sampled centers, of the distance from each to its nearest other
+    /// center. The half diagonal is the 95th percentile of half the length
+    /// of the pair of distances from a center to its farther array neighbor
+    /// along each axis. So a grid whose rows are much closer than its
+    /// columns is answered halfway between two columns.
+    ///
+    /// A center's cell is measured only when its nearest center is one of
+    /// its array neighbors, and the middle of every quad of four centers
+    /// around it has one of the quad's corners as its nearest center. Where
+    /// the array's neighbors are not neighbors on the ground, as in a CF
+    /// trajectory file whose rows are separate tracks, a mesh stored in no
+    /// spatial order, or rows shuffled along one axis, the middle of a quad
+    /// lies nearer other centers, and the grid has the cutoff of its nearest
+    /// spacing alone. So do a list of cells (one row or one column), and a
+    /// grid whose spacing is about the same both ways.
+    ///
+    /// A cell whose half diagonal is more than 1.25 times the 95th
+    /// percentile can have a hole at its middle. The cutoff is one distance
+    /// in every direction, so on a very anisotropic grid it reaches as far
+    /// past the grid along its fine direction as along its coarse one: a
+    /// grid whose rows are 0.001° apart under columns 1° apart is answered
+    /// about 0.5° past its top and bottom rows.
     ///
     /// For a grid of one searchable cell, which has no spacing, the chord of
     /// half the diagonal of a 1° square, about 0.707° (it was infinite before
@@ -637,18 +674,18 @@ impl SpatialIndex {
 
     /// The grid's own spacing, as two 95th percentiles over sampled
     /// centers: of the distance from each to its nearest other center, and
-    /// of that distance or half the center's cell diagonal
-    /// ([`cell_reach`](Self::cell_reach)), whichever is longer. Robust to a
-    /// few outliers but not so tight that a sparse region is refused. `None`
-    /// for a grid of one searchable cell, which has no other center to
-    /// measure against.
+    /// of half its cell's diagonal ([`cell_reach`](Self::cell_reach)), zero
+    /// for a center whose cell is not measured. Robust to a few outliers but
+    /// not so tight that a sparse region is refused. `None` for a grid of
+    /// one searchable cell, which has no other center to measure against.
     ///
     /// Where the nearest spacing is zero, nearly all the sampled centers
-    /// sharing their place with another, the reach is zero too, so the index
-    /// measures no spacing and [`max_chord`](Self::max_chord) says so.
+    /// sharing their place with another, the half diagonal is zero too, so
+    /// the index measures no spacing and [`max_chord`](Self::max_chord) says
+    /// so.
     fn measure_spacing(&self) -> Option<Spacing> {
         let stride = (self.tree.len() / SPACING_SAMPLES).max(1);
-        let (mut nearest, mut reach): (Vec<f64>, Vec<f64>) = self
+        let (mut nearest, mut half_diagonal): (Vec<f64>, Vec<f64>) = self
             .tree
             .iter()
             .step_by(stride)
@@ -659,8 +696,7 @@ impl SpatialIndex {
                 search_excluding(&self.tree, &self.xyz, target, slot, 0, &mut best);
                 (best.1 != u32::MAX).then(|| {
                     let near = best.0.sqrt();
-                    let cell = self.cell_reach(slot, best.1).unwrap_or(0.0);
-                    (near, near.max(cell))
+                    (near, self.cell_reach(slot, best.1).unwrap_or(0.0))
                 })
             })
             .unzip();
@@ -673,26 +709,34 @@ impl SpatialIndex {
             v[(v.len() * 95 / 100).min(v.len() - 1)]
         };
         let nearest = p95(&mut nearest);
-        let reach = if nearest > 0.0 { p95(&mut reach) } else { 0.0 };
-        Some(Spacing { nearest, reach })
+        let half_diagonal = if nearest > 0.0 {
+            p95(&mut half_diagonal)
+        } else {
+            0.0
+        };
+        Some(Spacing {
+            nearest,
+            half_diagonal,
+        })
     }
 
     /// Half the diagonal of the cell of the center in `slot`, as a chord:
     /// half the length of the pair of distances to its farther array
-    /// neighbor along `i` and along `j` (#2650). On a regular grid of any
-    /// aspect, the farthest a point between this center and its neighbors
-    /// is from every center. The farther neighbor, so a grid whose columns
-    /// are unevenly spaced is answered across its wider gaps too; a seam or
-    /// fold where one neighbor jumps away moves only the cells beside it,
-    /// which the 95th percentile leaves out on any grid more than a few
-    /// dozen cells across.
+    /// neighbor along `i` and along `j` (#2650). The farther neighbor, so a
+    /// grid whose columns are unevenly spaced is answered across its wider
+    /// gaps too.
     ///
-    /// `None` unless `nearest`, the slot of the center nearest it, is one of
-    /// its array neighbors, sides or corners: an array whose neighbors are
-    /// not the centers nearest each other, a mesh stored in no spatial
-    /// order, says nothing about the size of a cell. `None` too for a grid
-    /// with one row or column, a list of cells, and where a center has no
-    /// neighbor with a position along one of the axes.
+    /// `None` unless the array around the center is a grid on the ground:
+    /// `nearest`, the slot of the center nearest it, is one of its array
+    /// neighbors, sides or corners, and the middle of every quad of four
+    /// centers with a position that has it as a corner is nearer one of the
+    /// quad's corners than any other center, to [`QUAD_MIDDLE_TOLERANCE`].
+    /// A CF trajectory file's rows are separate tracks, whose next point
+    /// along the track is the nearest center, so the first test alone
+    /// passes it; the middle of a quad spanning two tracks lies nearer other
+    /// points of them. `None` too for a grid with one row or column, where a
+    /// center has no neighbor with a position along one of the axes, and
+    /// where no quad around it has four.
     fn cell_reach(&self, slot: u32, nearest: u32) -> Option<f64> {
         let (ni, nj) = (i64::from(self.ni), i64::from(self.nj));
         if ni < 2 || nj < 2 {
@@ -709,9 +753,8 @@ impl SpatialIndex {
         if (there % ni - i).abs() > 1 || (there / ni - j).abs() > 1 {
             return None;
         }
-        let center = self.xyz[slot as usize];
-        // The distance to the center of cell `(i, j)`, if it has one.
-        let to = |i: i64, j: i64| -> Option<f64> {
+        // The center of cell `(i, j)`, if it has one.
+        let at = |i: i64, j: i64| -> Option<[f64; 3]> {
             if !(0..ni).contains(&i) || !(0..nj).contains(&j) {
                 return None;
             }
@@ -722,15 +765,48 @@ impl SpatialIndex {
                 None => cell as usize,
             };
             let v = self.xyz[slot];
-            v[0].is_finite().then(|| dist2(v, center).sqrt())
+            v[0].is_finite().then_some(v)
         };
+        let center = self.xyz[slot as usize];
+        let to = |i: i64, j: i64| at(i, j).map(|v| dist2(v, center).sqrt());
         let farther = |a: Option<f64>, b: Option<f64>| match (a, b) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
         let along_i = farther(to(i - 1, j), to(i + 1, j))?;
         let along_j = farther(to(i, j - 1), to(i, j + 1))?;
-        Some(along_i.hypot(along_j) / 2.0)
+        let mut quads = 0;
+        for (di, dj) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let (Some(a), Some(b), Some(c)) = (at(i + di, j), at(i, j + dj), at(i + di, j + dj))
+            else {
+                continue;
+            };
+            if !self.quad_is_a_cell([center, a, b, c]) {
+                return None;
+            }
+            quads += 1;
+        }
+        (quads > 0).then(|| along_i.hypot(along_j) / 2.0)
+    }
+
+    /// Whether the middle of the quad with these four corners is nearer one
+    /// of them than any other center, to [`QUAD_MIDDLE_TOLERANCE`].
+    fn quad_is_a_cell(&self, corners: [[f64; 3]; 4]) -> bool {
+        let sum = corners
+            .iter()
+            .fold([0.0; 3], |s, v| [s[0] + v[0], s[1] + v[1], s[2] + v[2]]);
+        let norm = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+        if norm.is_nan() || norm <= 0.0 {
+            return false;
+        }
+        let middle = [sum[0] / norm, sum[1] / norm, sum[2] / norm];
+        let mut best = (f64::INFINITY, u32::MAX);
+        search(&self.tree, &self.xyz, middle, 0, &mut best);
+        let corner = corners
+            .iter()
+            .map(|&v| dist2(v, middle))
+            .fold(f64::INFINITY, f64::min);
+        corner.sqrt() <= (1.0 + QUAD_MIDDLE_TOLERANCE) * best.0.sqrt()
     }
 }
 
@@ -740,9 +816,9 @@ impl SpatialIndex {
 struct Spacing {
     /// The 95th percentile of the distance to the nearest other center.
     nearest: f64,
-    /// The 95th percentile of that or half the cell's diagonal, whichever
-    /// is longer.
-    reach: f64,
+    /// The 95th percentile of half the cell's diagonal, zero where a cell
+    /// is not measured.
+    half_diagonal: f64,
 }
 
 /// The cutoff of a grid of one searchable cell: the chord of half the

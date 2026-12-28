@@ -1413,11 +1413,63 @@ fn a_grid_in_no_spatial_order_keeps_its_nearest_cutoff() {
         shuffled.max_chord()
     );
     assert!(
-        ordered.max_chord() > 3.0 * nearest,
+        ordered.max_chord() > 2.0 * nearest,
         "{}",
         ordered.max_chord()
     );
     assert!(shuffled.nearest(31.0, 23.0).is_none(), "four columns east");
+}
+
+/// A grid whose rows are much closer than its columns has the cutoff of
+/// 1.25 times its cells' half diagonal (#2650, orchestrator decision on PR
+/// #2652). The middle of a quad is half its diagonal from each corner, so
+/// that covers it with a quarter to spare; twice it drew a satellite swath's
+/// rim 65 km out where 1.25 times it draws 41 km.
+#[test]
+fn an_anisotropic_grid_reaches_a_quarter_past_its_half_diagonal() {
+    let (lats, lons) = lattice(20, 20, (0.0, 0.019), (0.0, 19.0));
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    let chord = |deg: f64| 2.0 * (deg.to_radians() / 2.0).sin();
+    let want = 1.25 * chord(1.0).hypot(chord(0.001)) / 2.0;
+    assert!(
+        (ix.max_chord() - want).abs() < 1e-6 * want,
+        "{} for {want}",
+        ix.max_chord()
+    );
+}
+
+/// A grid whose rows are shuffled along one axis only keeps the cutoff of
+/// its nearest spacing (#2650 review). Each center's nearest is still the
+/// next one along its row, an array neighbor, but its neighbors down the
+/// array are rows 7° away, and the middle of a quad spanning them lies
+/// nearer the rows between. Measured as a cell, the cutoff was about 13°,
+/// twice the half diagonal to a row 13° away.
+#[test]
+fn a_grid_with_its_rows_shuffled_keeps_its_nearest_cutoff() {
+    let (lats, lons) = lattice(20, 20, (30.0, 49.0), (0.0, 1.9));
+    let pick = |v: &[f64]| {
+        (0..20)
+            .flat_map(|j| {
+                let row = (j * 7) % 20;
+                v[row * 20..row * 20 + 20].to_vec()
+            })
+            .collect::<Vec<_>>()
+    };
+    let shuffled = SpatialIndex::new(20, 20, &pick(&lats), &pick(&lons)).expect("index builds");
+    let ordered = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    // Twice the 0.1° column spacing at 30°N, the widest of its rows.
+    let nearest = 2.0 * 2.0 * ((0.1f64 * 30f64.to_radians().cos()).to_radians() / 2.0).sin();
+    assert!(
+        (shuffled.max_chord() - nearest).abs() < 1e-3 * nearest,
+        "{} for {nearest}",
+        shuffled.max_chord()
+    );
+    assert!(
+        ordered.max_chord() > 3.0 * nearest,
+        "{}",
+        ordered.max_chord()
+    );
+    assert!(shuffled.nearest(39.5, 0.95).is_none(), "between two rows");
 }
 
 /// A global grid keeps every meridian whatever cutoff is set (#2651). The
