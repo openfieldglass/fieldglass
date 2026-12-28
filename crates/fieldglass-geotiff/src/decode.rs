@@ -1033,7 +1033,7 @@ pub(crate) fn nodata_misread(
     // A 64-bit integer is checked against the text itself, all 64 bits of
     // it: a double does not tell one from the next past 2^53.
     if let Some(wide) = wide
-        && states_integer(text, wide)
+        && states_integer(text, wide, &['.', ','])
     {
         return None;
     }
@@ -1060,13 +1060,15 @@ pub(crate) fn nodata_misread(
 /// followed by nothing but a zero fraction and a zero exponent, or when it is
 /// a zero written any way.
 ///
-/// The decimal mark is a point only. These readers stop at a comma, so
-/// `1,0` and `0,000` do not state 1 and 0 here, unlike in `CPLAtofM`, which
-/// reads a comma as a decimal mark.
-pub(crate) fn states_integer(text: &str, read: i128) -> bool {
+/// `marks` are the characters that may start the fraction. A 64-bit band's
+/// `GDAL_NODATA` takes a point or a comma, as `CPLAtofM` does for the
+/// no-data of every other band. A `GDAL_METADATA` `sample` takes a point
+/// only, as in the C locale, so `1,000` is not a spelling of 1 there: it may
+/// as well mean 1000.
+pub(crate) fn states_integer(text: &str, read: i128, marks: &[char]) -> bool {
     let text = text.trim_matches(C_SPACE);
     let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (whole, fraction) = mantissa.split_once(marks).unwrap_or((mantissa, ""));
     let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
     let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
