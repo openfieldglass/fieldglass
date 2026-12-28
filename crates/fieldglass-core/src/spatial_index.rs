@@ -800,13 +800,18 @@ impl SpatialIndex {
             return false;
         }
         let middle = [sum[0] / norm, sum[1] / norm, sum[2] / norm];
-        let mut best = (f64::INFINITY, u32::MAX);
-        search(&self.tree, &self.xyz, middle, 0, &mut best);
         let corner = corners
             .iter()
             .map(|&v| dist2(v, middle))
-            .fold(f64::INFINITY, f64::min);
-        corner.sqrt() <= (1.0 + QUAD_MIDDLE_TOLERANCE) * best.0.sqrt()
+            .fold(f64::INFINITY, f64::min)
+            .sqrt();
+        // Any center nearer the middle than this fails the quad. Seeding the
+        // search with it lets the tree prune everything farther, so the
+        // answer costs a short descent, not a walk to the true nearest.
+        let bound = corner / (1.0 + QUAD_MIDDLE_TOLERANCE);
+        let mut best = (bound * bound, u32::MAX);
+        search(&self.tree, &self.xyz, middle, 0, &mut best);
+        best.1 == u32::MAX
     }
 }
 
