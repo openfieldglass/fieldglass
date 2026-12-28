@@ -462,6 +462,10 @@ name = "palette_defaults"
 required-features = ["render", "analysis"]
 
 [[test]]
+name = "phony_name_taken"
+required-features = ["netcdf"]
+
+[[test]]
 name = "place_slice"
 required-features = ["zarr", "render"]
 
