@@ -5264,8 +5264,10 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   const logScale = !!(vertical && vertical.logPressure && placedXs.every((x: number) => x > 0));
   const scaled = (x: number) => (logScale ? Math.log(x) : x);
   let cmin = Math.min.apply(null, placedXs.map(scaled)), cmax = Math.max.apply(null, placedXs.map(scaled));
+  // A value at a point that is not drawn sets neither the scale nor the
+  // range the caption states (#2616).
   let vmin = line.min!, vmax = line.max!;
-  if (!(Number.isFinite(vmin) && Number.isFinite(vmax))) {
+  if (unplaced > 0 || !(Number.isFinite(vmin) && Number.isFinite(vmax))) {
     vmin = Math.min.apply(null, present.map((i) => line.values[i]));
     vmax = Math.max.apply(null, present.map((i) => line.values[i]));
   }

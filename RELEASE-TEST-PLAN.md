@@ -2630,7 +2630,7 @@ how the plot looks. No committed file has a vertical axis with a gap, so
 build one:
 
 ```sh
-systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 python3 - <<'EOF'
+mkdir -p samples/0.7.0 && systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 python3 - <<'EOF'
 import netCDF4
 import numpy as np
 

@@ -148,6 +148,15 @@ suite("A line along a vertical axis with gaps is drawn as a profile (#2616)", fu
     );
   });
 
+  test("a value at a level with no coordinate sets neither the scale nor the stated range", async () => {
+    const d = await drawn([1000, FILL, 500], { units: "hPa", positive: "down" }, [290, 9999, 270]);
+    assert.deepStrictEqual(indices(d), [0, 2]);
+    assert.ok(Math.abs(at(d, 0).x - at(d, 2).x) > 50, `290 K and 270 K are told apart: ${at(d, 0).x}, ${at(d, 2).x}`);
+    const ticks = d.plot.x.map((l) => Number(l.text.replace("\u2212", "-")));
+    assert.ok(ticks.every((t) => t >= 270 && t <= 290), `the value ticks span the drawn values: ${ticks}`);
+    assert.match(d.caption, /^v across level \(hPa\) · 270 to 290 K · 2 of 3 points · 1 point with no level value is not drawn$/);
+  });
+
   test("one level with a coordinate: a profile of one point", async () => {
     const d = await drawn([FILL, FILL, 500], { units: "hPa", positive: "down" }, [290, 280, 270]);
     assert.strictEqual(d.plot.profile, true);
