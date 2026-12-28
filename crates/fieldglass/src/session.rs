@@ -6123,9 +6123,12 @@ impl Session {
     /// edge keeps at least one pixel and at most one a cell, and the raster
     /// is held to [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS).
     /// ICON-D2 warps to 941 × 576 over its own extent (#2083). With no window
-    /// named, cells that enclose no area, a single cell or cells that share a
-    /// latitude or a longitude, are drawn over a square of their longer side
-    /// centered on them, or of 1° for a single cell.
+    /// named, the cells of a lookup grid that have a position and enclose no
+    /// area, a single cell or cells that share a latitude or a longitude, are
+    /// drawn over a square of their longer side centered on them, or of 1°
+    /// for a single cell, and [`Warped::bounds`] is that square. That holds
+    /// for a list of cells and for a 2-D grid whose coordinates leave
+    /// positions on one parallel or meridian only, or on one cell (#2614).
     ///
     /// A grid nothing places — one whose numbers built no geometry, a slice no
     /// coordinates place, a planar grid with degenerate parameters — is

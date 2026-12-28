@@ -9,8 +9,10 @@
 //! calls, and `Session::warp`, which the browser module calls.
 //!
 //! Two things went wrong before. A grid on two meridians reported every
-//! meridian as its extent, so the 2 × 2 grid at 20°E and 21°E, whole or with
-//! one cell masked, was drawn over a band round the globe one degree tall.
+//! meridian as its extent, so the 2 × 2 grid at 20°E and 21°E with one cell
+//! masked was drawn over a band round the globe one degree tall. (The whole
+//! grid escaped only because its longitudes, read back from the index, come
+//! out on three meridians a rounding error apart.)
 //! And cells left on one meridian or one parallel have no extent across it,
 //! so the window enclosed no area: the box targets took their raster from
 //! `ni × nj`, a 720 × 720 square, and drew every pixel of it from the one
@@ -181,16 +183,24 @@ fn warp_window(field: &Field) -> [f64; 4] {
 
 #[test]
 fn a_grid_on_two_meridians_is_drawn_over_its_own_arc() {
-    // Master drew both over -180 to 180: 720 × 360, a band one degree tall
-    // and 4,309 pixels for the masked one.
+    // Master drew the masked one over -180 to 180: 720 × 360, a band one
+    // degree tall, and 4,309 pixels.
     for (label, masked, want) in [
         ("whole", &[][..], [36.0, 37.5, 20.0, 21.0]),
         ("one cell masked", &[0][..], [36.0, 37.0, 20.0, 21.0]),
     ] {
         let field = decode(masking(SLANTED, masked), TWO_MERIDIANS);
-        let (_, window, _) = draw(&field);
+        assert_window(label, field.georef.bounds_lonlat.expect("an extent"), want);
+        let (dims, window, _) = draw(&field);
         assert_window(label, window, want);
         assert_window(label, warp_window(&field), want);
+        // The masked case's window is square, and so is its raster, as the
+        // napi golden's `#c` row records it. (The whole grid's 1:1.5 window
+        // is drawn 360 × 720, the box targets rounding its aspect at the
+        // grid's own 2 × 2 before scaling it up; that is not pinned here.)
+        if !masked.is_empty() {
+            assert_eq!(dims, (720, 720), "{label}");
+        }
     }
 }
 

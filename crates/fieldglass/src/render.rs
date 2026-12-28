@@ -1230,8 +1230,9 @@ fn build_warp_target(
     // five expressions and had to keep agreeing about them: the warp, the
     // overlay projection and the pixel probe must build *byte-identical*
     // geometry or a coastline lands off the map it is drawn over.
-    // A list of cells has no shape of its own to size from, and its window
-    // is widened where its cells enclose no area (#2083).
+    // A list of cells has no shape of its own to size from (#2083), and a
+    // lookup grid's window is widened where its cells enclose no area
+    // (`drawn_window`, #2614).
     let list_of = lists_cells(geometry, ni, nj).then(|| u64::from(ni) * u64::from(nj));
     let window_of_source = || source_window(geometry);
     let (ni, nj) = sizing_shape(geometry, ni, nj);
@@ -1426,11 +1427,11 @@ pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
 /// A lookup grid's window is the extent of the cells that have a position.
 /// Cells that all share a latitude, or a longitude, have no extent on that
 /// axis, and a single cell has none on either: a list of cells such as an
-/// ICON scan line, or a 2-D grid whose coordinates mask all but one row,
-/// column or cell. A window of that extent encloses no area, and a warp over
-/// it has nothing to draw on: a box target took its raster from `ni × nj`
-/// instead of the window's proportions and drew every pixel from the one
-/// line of cells. Such a window is widened to a square of its longer side
+/// ICON scan line, or a 2-D grid whose coordinates leave positions on one
+/// parallel or meridian only, or on one cell. A window of that extent encloses no area, and a warp over
+/// it has nothing to draw on: a box target would size its raster from
+/// `ni × nj`, having no proportions to take, and draw every pixel from the
+/// one line of cells. Such a window is widened to a square of its longer side
 /// centered on the cells, or of 1° for a single cell, and kept within the
 /// poles. The raster is sized from the widened window, and the window a draw
 /// reports ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds))
