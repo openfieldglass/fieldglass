@@ -28,7 +28,7 @@ It needs, and fails without:
 |---|---|
 | all | Python with `crates/fieldglass-perf/requirements.txt` installed at exactly those versions |
 | all | The Rust release pinned in `crates/fieldglass-perf/rust-toolchain.toml` |
-| instructions | Valgrind (Linux) and `cargo install gungraun-runner --version 0.19.4 --locked` |
+| instructions | Valgrind (Linux), a C compiler as `cc`, and `cargo install gungraun-runner --version 0.19.4 --locked` |
 | wasm | Node.js, the `wasm32-unknown-unknown` target for the pinned release, and what `crates/fieldglass-wasm/build.sh` needs (the matching `wasm-bindgen` CLI and binaryen) |
 | fuel | The `wasm32-unknown-unknown` target for the pinned release, and `wasm-opt` from the binaryen release `.github/workflows/perf.yml` pins. Wasmtime is a pinned dependency of the harness and is built with it |
 | report, real data | network access once, for `tools/fetch_perf_data.py` |
@@ -72,8 +72,9 @@ and requests follow from the reader's range logic alone. Allocations and peak
 heap count the standard library's own allocations too, and instruction counts
 and wasm memory depend on the generated code, so all of these can move with the
 compiler, which is why the harness pins one Rust release (see
-[Re-recording](#re-recording)). Instruction counts also wander a little from
-run to run, hence their tolerance, and wasm memory is allowed one 64 KiB page
+[Re-recording](#re-recording)). Callgrind runs with the hash seed fixed, since
+a random one moves instruction counts from run to run. They can still move with
+an unrelated change to what preparation allocates, hence their tolerance, and wasm memory is allowed one 64 KiB page
 (four on `netcdf4-zlib-span-D/scrub` and `netcdf4-zlib-span-S/scrub`).
 Wasm fuel counts the wasm instructions a module runs, so for one build of the
 module it is exact. A rebuild elsewhere can produce slightly different bytes and
@@ -783,8 +784,10 @@ crates/fieldglass-perf/run.sh --write
 Instruction counts differ a little between machines, so the table is recorded
 from one CI run. A full `run.sh` without `--write`, which is what the workflow
 runs, prints the patch `--write` would make to this file from that run's
-numbers, under "what --write would record". Copy it from the log and apply it
-with `patch -p1`. A raw log downloaded from GitHub starts every line with a
+numbers, under "what --write would record". Copy it from the log and apply all
+of it with `patch -p1`, not only the rows that failed: a partial re-record
+leaves the other rows recorded from another run, closer to their tolerance than
+they need to be. A raw log downloaded from GitHub starts every line with a
 timestamp, so copy from the log view in the browser or strip that prefix
 first.
 
@@ -822,7 +825,20 @@ first.
   differ by. The 40,000 floor covers the remaining jump and nothing bigger:
   most injected faults in the next section moved their rows by far more, and
   the one that stayed inside the 2% tolerance on one sharded-store row still
-  failed bytes read. The heap tier is
+  failed bytes read. The hash seed was the last source of wander between two
+  runs of the same build. std seeds every `HashMap` from `getrandom` once per
+  thread, and the seed changes the heap layout the operation starts from. With a random seed, `netcdf4-zlib-S/slice` read 0.43%
+  fewer estimated cycles in 4 runs of 18, when its decompressed chunk landed in
+  memory the cache already held, and every row moved a little (#2634). So
+  `run.sh` builds `crates/fieldglass-perf/benches/fixed_seed.c`, a `getrandom`
+  that returns fixed bytes, and the bench preloads it into the Callgrind
+  process alone with `LD_PRELOAD`. std looks `getrandom` up in libc by name so
+  that a preloaded one wins, and no system call is made, so Valgrind's own
+  handling of it does not come into play. The bench checks the seed it was
+  given and fails when it is not the fixed one, so a std that stops calling
+  libc's `getrandom` cannot turn the pin off without saying so. A Rust release
+  that changes the hasher fails the check too; then the bench's
+  `FIXED_SEED_HASH` is recorded again. The heap tier is
   not affected either way: dhat counts the sizes requested, which no allocator
   state changes, and the `measure` binary does not trim.
 - **wasm memory** is allowed one 64 KiB page either way, the unit linear memory

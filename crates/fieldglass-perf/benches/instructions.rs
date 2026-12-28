@@ -1,10 +1,12 @@
 //! Instruction counts per scenario, under Callgrind (the gated work tier).
 //!
-//!     FIELDGLASS_PERF_CORPUS=<dir> cargo bench --bench instructions -- --save-summary=json
+//!     FIELDGLASS_PERF_CORPUS=<dir> FIELDGLASS_PERF_FIXED_SEED=<fixed_seed.so> \
+//!         cargo bench --bench instructions -- --save-summary=json
 //!
 //! Needs Valgrind and a `gungraun-runner` of the same version as the `gungraun`
 //! dev-dependency; `run.sh` checks both before it starts and fails when either
-//! is missing, rather than letting the tier skip.
+//! is missing, rather than letting the tier skip. `run.sh` also builds
+//! `fixed_seed.c` and names it in `FIELDGLASS_PERF_FIXED_SEED` ([`config`]).
 //!
 //! Every scenario in the catalog is one benchmark. Gungraun runs `prepare` as
 //! setup, outside the instrumented function, and the benchmark hands the
@@ -13,7 +15,9 @@
 //! another thread ([`isolated`]), so the heap the operation starts from does
 //! not depend on how many inputs the corpus holds. `prepare` ends by settling
 //! glibc's heap ([`settle_heap`]), so the allocator work preparation leaves
-//! behind is done before the count starts rather than inside it.
+//! behind is done before the count starts rather than inside it. And the hash
+//! seed is fixed ([`assert_fixed_seed`]), so the heap it starts from is the
+//! same on every run.
 
 use std::hint::black_box;
 
@@ -41,7 +45,13 @@ fn prepare(id: &&'static str) -> Prepared {
     // The corpus and the catalog live on another thread's heap, so this
     // scenario's preparation starts from the same heap however many inputs the
     // corpus holds (#1774).
-    let (corpus, scenario) = isolated::scenario(corpus, id);
+    // The check runs first on that thread, a fresh one, so it reads the
+    // thread's own seed before anything else there has drawn on it.
+    let open = || {
+        assert_fixed_seed();
+        corpus()
+    };
+    let (corpus, scenario) = isolated::scenario(open, id);
     let prepared = Prepared::new(corpus, scenario, Via::Memory);
     // Last: nothing is freed between here and the operation.
     settle_heap();
@@ -93,6 +103,38 @@ fn settle_heap() {
     }
 }
 
+/// `RandomState::new().hash_one(0u64)` as the first hasher on a thread, when
+/// `fixed_seed.c` supplies the seed, under the Rust release pinned in
+/// `rust-toolchain.toml`.
+const FIXED_SEED_HASH: u64 = 0xd3da_b83d_e79b_50f0;
+
+/// Panic unless the hash seed is the one `fixed_seed.c` supplies.
+///
+/// std seeds the `RandomState` behind every `HashMap` from `getrandom`, once
+/// per thread, and that seed changes the heap layout the operation starts
+/// from. On #2634 it moved `netcdf4-zlib-S/slice` by 0.43% in estimated cycles
+/// in 4 runs of 18, and every row wandered a little from run to run. std looks
+/// `getrandom` up as a weak libc symbol so a preloaded one wins, which is what
+/// [`config`] arranges. If std ever makes the syscall itself, or the preload
+/// is missing, the seed is random again and nothing else would say so; this
+/// check makes that a failure. Must be the first `RandomState::new` on a fresh
+/// thread: each later one on the same thread adds one to the key.
+///
+/// A new Rust release can change the hasher and so this value, with the seed
+/// still fixed. Then confirm two runs agree and record the new value.
+fn assert_fixed_seed() {
+    use std::hash::{BuildHasher, RandomState};
+
+    let hash = RandomState::new().hash_one(0u64);
+    assert!(
+        hash == FIXED_SEED_HASH,
+        "the hash seed is not fixed: hash_one(0) is {hash:#018x}, expected \
+         {FIXED_SEED_HASH:#018x}. Callgrind counts wander with a random seed (#2634). \
+         Run the bench through crates/fieldglass-perf/run.sh, which preloads \
+         benches/fixed_seed.c; after a toolchain bump, record the new value"
+    );
+}
+
 #[library_benchmark]
 #[benches::scenario(iter = scenario_ids(), setup = prepare)]
 fn run(mut prepared: Prepared) -> Prepared {
@@ -109,9 +151,25 @@ library_benchmark_group!(name = scenarios, benchmarks = [run]);
 /// 8-way L1 and 8 MiB 16-way last-level, 64-byte lines.
 const CACHE: [&str; 3] = ["--I1=32768,8,64", "--D1=32768,8,64", "--LL=8388608,16,64"];
 
-main!(
-    config = LibraryBenchmarkConfig::default()
+/// The Callgrind process gets the corpus and `fixed_seed.c` preloaded.
+///
+/// Gungraun clears the environment of the process it measures, so the preload
+/// is set there by name rather than passed through. Only that process loads
+/// it: the bench binary, cargo and the runner keep the system's `getrandom`.
+fn config() -> LibraryBenchmarkConfig {
+    let fixed_seed = std::env::var_os("FIELDGLASS_PERF_FIXED_SEED").expect(
+        "FIELDGLASS_PERF_FIXED_SEED names the built benches/fixed_seed.c; \
+         run the bench through crates/fieldglass-perf/run.sh",
+    );
+    let mut config = LibraryBenchmarkConfig::default();
+    config
         .pass_through_envs(["FIELDGLASS_PERF_CORPUS"])
+        .env("LD_PRELOAD", fixed_seed)
         .tool(Callgrind::with_args(CACHE));
+    config
+}
+
+main!(
+    config = config();
     library_benchmark_groups = scenarios
 );
