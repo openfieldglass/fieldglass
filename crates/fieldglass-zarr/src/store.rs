@@ -711,7 +711,8 @@ pub fn node_findings_past(
 ///
 /// The third member holds, for a v3 node whose path is written otherwise
 /// than its name, the path as written, by its name: `//v` for `v`. It is
-/// the `entry` [`node_findings_past`] names (#2511). Empty for v2.
+/// the path [`node_findings_past`] takes in [`HeldIn::Consolidated`]
+/// (#2511). Empty for v2.
 #[doc(hidden)]
 pub fn consolidated_documents(zarr_format: u8, root: &[u8]) -> Option<ConsolidatedDocuments> {
     let root: Value = serde_json::from_slice(root).ok()?;
