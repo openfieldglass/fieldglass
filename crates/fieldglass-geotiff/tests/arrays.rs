@@ -1941,6 +1941,11 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
         ("\u{a0}1", 0, (Some(3.0), None)),
         ("1.9", 1, (None, Some(3.0))),
         ("1abc", 1, (None, Some(3.0))),
+        // A comma is no decimal mark in the C locale, as a point is, and
+        // `1,000` may mean 1000.
+        ("1,000", 1, (None, Some(3.0))),
+        ("1,0", 1, (None, Some(3.0))),
+        ("0,000", 0, (Some(3.0), None)),
     ] {
         let arrays = read(&item(sample, "scale", "3"));
         assert_eq!(scales(&arrays), want, "{sample:?}");
@@ -1997,6 +2002,10 @@ fn a_sample_not_read_as_the_band_it_states_is_listed() {
         ),
         (
             "-1x",
+            format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
+        ),
+        (
+            "-1,0",
             format!(", {misread}; GDAL reads it as -1, the dataset, so no sample is given it"),
         ),
         (

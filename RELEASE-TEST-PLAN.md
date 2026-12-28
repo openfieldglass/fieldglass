@@ -2739,6 +2739,11 @@ reads. What no test judges is the editor's file page.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
+  Findings are added, which the editor does not show, and no value read
+  changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and
+  the scales each band reads.
+
 - **#2641, a GeoTIFF `GDAL_METADATA` item whose `sample` is not the band it
   states is listed.** Findings are added, which the editor does not show, and
   no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
