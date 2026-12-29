@@ -867,7 +867,8 @@ impl WebMercator {
 
     /// Width : height of the clamped [`extent`](Self::extent) on the map,
     /// whatever raster this target was built with: the longitude span in
-    /// radians over the span of [`mercator_y`] between the two latitudes. A
+    /// radians over the span of Mercator `y = ln(tan(π/4 + φ/2))` between the
+    /// two latitudes, the `y` the rows are spaced evenly in. A
     /// raster in this ratio has square pixels on the ground at the window's
     /// middle, as a web map's tiles do. 1° by 1.5° of latitude and longitude
     /// at 50°N is about 0.954:1, and the whole ±85.0511° band over 360° is
