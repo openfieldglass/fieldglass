@@ -177,6 +177,23 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         if name.starts_with("repairs_") || name == "left_out_consolidated_v3" {
             continue;
         }
+        // Hand-built too, for its attributes (#2632): `b`'s `valid_range` and
+        // `bm`'s `valid_max` of 255 are no byte, and are reported so.
+        if name == "reads_as_v2" {
+            let past = |attribute: &str| {
+                row(
+                    "cf.attribute.value-of-type",
+                    "ignored",
+                    &format!("attribute \"{attribute}\""),
+                )
+            };
+            assert_eq!(
+                found(&zipped(name)),
+                [past("valid_range"), past("valid_max")],
+                "{name}"
+            );
+            continue;
+        }
         assert_eq!(found(&zipped(name)), [], "{name}");
         checked += 1;
     }

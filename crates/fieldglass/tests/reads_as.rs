@@ -285,23 +285,33 @@ fn zarr() -> MemoryObjects {
     MemoryObjects::from_iter(objects)
 }
 
+/// `zarr()` zipped, as the conformance suite's `zarr/reads_as_v2/` cases
+/// open it (`tools/build_zarr_reads_as_fixture.py`, #2632).
+const ZIPPED: &[u8] =
+    include_bytes!("../../fieldglass-zarr/tests/fixtures/zips/reads_as_v2.zarr.zip");
+
 #[test]
 fn a_zarr_array_reads_as_unsigned_under_unsigned_only() {
-    let session = Session::open_store(zarr()).expect("opens");
-    let listed = types(&session);
-    // The stored -1 reads as a value of the type the listing names. `b`'s
-    // `valid_range` and `bm`'s `valid_max` of 255 are no byte, so they are
-    // not used (#2570), and `bm`'s `valid_min` of 0 masks the -1.
-    let want: [(&str, &str, &str, &[f64]); 6] = [
-        ("us", "short", "ushort", &[65535.0, 0.0, 1.0, 2.0]),
-        ("s", "short", "short", &[-1.0, 0.0, 1.0, 2.0]),
-        ("sf", "short", "short", &[-1.0, 0.0, 1.0, 2.0]),
-        ("ub", "byte", "ubyte", &[255.0, 0.0, 1.0, 2.0]),
-        ("b", "byte", "byte", &[-1.0, 0.0, 1.0, 2.0]),
-        ("bm", "byte", "byte", &[0.0, 1.0, 2.0]),
-    ];
-    for (name, dtype, reads_as, read) in want {
-        assert_eq!(of(&listed, name), pair(dtype, reads_as), "{name}");
-        assert_eq!(values(&session, name), read, "{name}");
+    for (store, session) in [
+        ("memory", Session::open_store(zarr()).expect("opens")),
+        ("zipped", Session::open(ZIPPED.to_vec()).expect("opens")),
+    ] {
+        let listed = types(&session);
+        // The stored -1 reads as a value of the type the listing names. `b`'s
+        // `valid_range` and `bm`'s `valid_max` of 255 are no byte, so they
+        // are not used (#2570), and `bm`'s `valid_min` of 0 masks the -1.
+        let want: [(&str, &str, &str, &[f64]); 6] = [
+            ("us", "short", "ushort", &[65535.0, 0.0, 1.0, 2.0]),
+            ("s", "short", "short", &[-1.0, 0.0, 1.0, 2.0]),
+            ("sf", "short", "short", &[-1.0, 0.0, 1.0, 2.0]),
+            ("ub", "byte", "ubyte", &[255.0, 0.0, 1.0, 2.0]),
+            ("b", "byte", "byte", &[-1.0, 0.0, 1.0, 2.0]),
+            ("bm", "byte", "byte", &[0.0, 1.0, 2.0]),
+        ];
+        assert_eq!(listed.len(), want.len(), "{store}: {listed:?}");
+        for (name, dtype, reads_as, read) in want {
+            assert_eq!(of(&listed, name), pair(dtype, reads_as), "{store}: {name}");
+            assert_eq!(values(&session, name), read, "{store}: {name}");
+        }
     }
 }

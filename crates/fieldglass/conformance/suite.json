@@ -62161,6 +62161,349 @@
       ]
     },
     {
+      "id": "zarr/reads_as_v2/variables",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/reads_as_v2.zarr.zip",
+      "op": "variables",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "byte",
+          "index": 0,
+          "longName": null,
+          "name": "b",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "byte",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "byte",
+          "index": 1,
+          "longName": null,
+          "name": "bm",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "byte",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "short",
+          "index": 2,
+          "longName": null,
+          "name": "s",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "short",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "short",
+          "index": 3,
+          "longName": null,
+          "name": "sf",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "short",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "byte",
+          "index": 4,
+          "longName": null,
+          "name": "ub",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "ubyte",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 2,
+              "name": "y"
+            },
+            {
+              "length": 2,
+              "name": "x"
+            }
+          ],
+          "dtype": "short",
+          "index": 5,
+          "longName": null,
+          "name": "us",
+          "notPlaced": null,
+          "notesNotRead": null,
+          "placedByName": null,
+          "readsAs": "ushort",
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": true
+        }
+      ]
+    },
+    {
+      "id": "zarr/reads_as_v2/decode_slice",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/reads_as_v2.zarr.zip",
+      "op": "decodeSlice",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": 5,
+        "yDim": 0,
+        "xDim": 1,
+        "selection": {},
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "dtype": "f32",
+        "georef": {
+          "affine": null,
+          "boundsLonlat": null,
+          "corners": null,
+          "kind": "unsupported",
+          "label": "source",
+          "ni": 2,
+          "nj": 2,
+          "periodicX": false,
+          "placement": "unplaceable",
+          "pointsPerRow": null,
+          "proj4": null,
+          "reprojectable": false,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": false,
+            "contours": false,
+            "longCsv": false,
+            "sourceView": true,
+            "vectors": false,
+            "zonalMean": false
+          }
+        },
+        "len": 4,
+        "maskLen": 4,
+        "maskOnes": 4,
+        "ni": 2,
+        "nj": 2,
+        "parameter": "us",
+        "samples": [
+          {
+            "i": 0,
+            "m": 1,
+            "v": 65535.0
+          },
+          {
+            "i": 1,
+            "m": 1,
+            "v": 0.0
+          },
+          {
+            "i": 2,
+            "m": 1,
+            "v": 1.0
+          },
+          {
+            "i": 3,
+            "m": 1,
+            "v": 2.0
+          }
+        ],
+        "stats": {
+          "max": 65535.0,
+          "min": 0.0,
+          "validCount": 4
+        },
+        "truncation": null,
+        "units": null
+      }
+    },
+    {
       "id": "unreadable/variables",
       "fixture": "fieldglass-netcdf/tests/fixtures/netcdf4_bzip2_chunks.nc",
       "op": "variables",

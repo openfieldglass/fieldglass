@@ -2490,6 +2490,37 @@ pub fn cases() -> Vec<Case> {
         args: Args::default(),
     });
 
+    // The Zarr half of the same rule (#2632), from a hand-built zipped v2
+    // store (`tools/build_zarr_reads_as_fixture.py`): `us`, a `<i2`, and
+    // `ub`, a `|i1`, each with `_Unsigned`, list `ushort` and `ubyte`; `sf`
+    // with `_Unsigned = "false"` and `s` with none stay `short`; and `b`, a
+    // `|i1` with `valid_range [0, 255]`, and `bm`, with `valid_min` 0 and
+    // `valid_max` 255, stay `byte`, as a Zarr byte's range does not make it
+    // unsigned (#2590) where a netCDF byte's does. And a slice of `us`, the
+    // last listed, whose stored -1 crosses as 65535, as `readsAs` says.
+    // `zarr/` ids, so the browser module's default entry, which reads no
+    // Zarr, skips them.
+    let reads_as_zarr = format!("{ZIPS}reads_as_v2.zarr.zip");
+    out.push(Case {
+        id: "zarr/reads_as_v2/variables".to_string(),
+        fixture: reads_as_zarr.clone(),
+        op: Op::Variables,
+        args: Args::default(),
+    });
+    out.push(Case {
+        id: "zarr/reads_as_v2/decode_slice".to_string(),
+        fixture: reads_as_zarr,
+        op: Op::DecodeSlice,
+        args: Args {
+            dtype: Some(Dtype::Auto),
+            variable: Some(5),
+            y_dim: Some(0),
+            x_dim: Some(1),
+            selection: Some(Selection::new()),
+            ..Args::default()
+        },
+    });
+
     // A variable this build cannot read (#1136): `bz` is stored through
     // netCDF-C's bzip2 filter, which is not decoded. It is listed, with
     // `unreadable` naming the filter as `unsupported_codec`, and a slice of
