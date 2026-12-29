@@ -2749,6 +2749,21 @@ reads. What no test judges is the editor's file page.
   no value read changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds
   the findings and the scales each band reads.
 
+- **#2650, a curvilinear grid whose rows are much closer than its columns is
+  drawn with no holes.** No sample in this plan has such a grid.
+  `crates/fieldglass-core/tests/spatial_index.rs` checks that `nearest`
+  answers every point inside a 20 × 20 grid at aspects up to 1,000:1 either
+  way, and `crates/fieldglass/tests/curvilinear_few_cells.rs` that a 2 × 2
+  grid at those aspects draws every pixel of its window through
+  `render::project` and `Session::warp`, and the raster sizes. Whether a
+  grid's cells are measured, a CF trajectory file (`trajectory_lookup.rs`)
+  and rows shuffled along one axis, is not visible by eye either.
+
+- **#2651, a global lookup grid keeps every meridian under a large cutoff.**
+  Only `SpatialIndex::with_max_distance` sets one, and the editor never calls
+  it. `a_global_grid_covers_every_meridian_whatever_its_cutoff` in
+  `crates/fieldglass-core/tests/spatial_index.rs` covers it.
+
 - **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
   listed.** Findings are added, which the editor does not show, and no sample
   in this plan states a no-data that begins with a non-ASCII space, or a

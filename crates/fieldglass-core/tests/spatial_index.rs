@@ -1263,3 +1263,259 @@ fn a_huge_cutoff_never_frames_cells_out_of_their_window() {
         "{window:?}"
     );
 }
+
+/// The share of the points strictly inside a lattice, sampled on a mesh
+/// finer than its cells, that `nearest` answers, and whether each answer is
+/// the nearest center.
+fn answered_inside(ix: &SpatialIndex, lats: &[f64], lons: &[f64]) -> f64 {
+    let (lat_min, lat_max) = lats
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &l| {
+            (a.min(l), b.max(l))
+        });
+    let (lon_min, lon_max) = lons
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &l| {
+            (a.min(l), b.max(l))
+        });
+    let steps = 97;
+    let (mut asked, mut answered) = (0u32, 0u32);
+    for a in 1..steps {
+        for b in 1..steps {
+            let lat = lat_min + (lat_max - lat_min) * f64::from(a) / f64::from(steps);
+            let lon = lon_min + (lon_max - lon_min) * f64::from(b) / f64::from(steps);
+            asked += 1;
+            if let Some(GridIndex { i, j }) = ix.nearest(lat, lon) {
+                answered += 1;
+                let (ni, _) = ix.dims();
+                let got = j as usize * ni as usize + i as usize;
+                let want = brute_force(lats, lons, (lat, lon));
+                let (d_got, d_want) = (
+                    central_angle((lats[got], lons[got]), (lat, lon)),
+                    central_angle((lats[want], lons[want]), (lat, lon)),
+                );
+                assert!(d_got <= d_want + 1e-12, "({lat}, {lon}): {got} for {want}");
+            }
+        }
+    }
+    f64::from(answered) / f64::from(asked)
+}
+
+/// A regular grid of any aspect is answered everywhere inside it (#2650).
+/// The cutoff was twice the nearest spacing, which on a grid whose rows are
+/// much closer than its columns is the finer of the two, so a point halfway
+/// between two columns found no cell: on 20 × 20 at 30°N with columns 1°
+/// apart, 93% inside answered with rows 0.2° apart, 46% with 0.1°.
+#[test]
+fn a_regular_grid_of_any_aspect_is_answered_everywhere_inside() {
+    for rows in [1.0, 0.25, 0.2, 0.1, 0.01, 0.001] {
+        for (label, lat, lon) in [
+            ("rows close", (30.0, 30.0 + 19.0 * rows), (0.0, 19.0)),
+            ("columns close", (30.0, 49.0), (0.0, 19.0 * rows)),
+        ] {
+            let (lats, lons) = lattice(20, 20, lat, lon);
+            let dense = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+            let share = answered_inside(&dense, &lats, &lons);
+            assert_eq!(share, 1.0, "{label}, {rows}°: {share}");
+            // One center missing, given as a fill value and cell by cell:
+            // the two measure their neighbors alike.
+            let mut holed = lats.clone();
+            holed[210] = f64::NAN;
+            let filled = SpatialIndex::new(20, 20, &holed, &lons).expect("index builds");
+            let cells: Vec<u32> = (0..400).filter(|&k| k != 210).collect();
+            let pick = |v: &[f64]| cells.iter().map(|&k| v[k as usize]).collect::<Vec<_>>();
+            let sparse = SpatialIndex::from_cells(20, 20, &cells, &pick(&lats), &pick(&lons))
+                .expect("index builds");
+            assert_eq!(sparse.max_chord(), filled.max_chord(), "{label}, {rows}°");
+            let share = answered_inside(&filled, &holed, &lons);
+            assert_eq!(share, 1.0, "{label}, {rows}°, one missing: {share}");
+        }
+    }
+}
+
+/// A grid whose columns are unevenly spaced, 0.2° and 1° apart in turn,
+/// under rows 0.01° apart, is answered across its wider gaps as well
+/// (#2650): each center's cell is measured to its farther neighbor on each
+/// axis, not its nearer one.
+#[test]
+fn a_grid_with_uneven_columns_is_answered_across_its_wider_gaps() {
+    let columns: Vec<f64> = (0..20)
+        .map(|i| f64::from(i / 2) * 1.2 + f64::from(i % 2) * 0.2)
+        .collect();
+    let (mut lats, mut lons) = (Vec::new(), Vec::new());
+    for j in 0..20 {
+        for &lon in &columns {
+            lats.push(30.0 + f64::from(j) * 0.01);
+            lons.push(lon);
+        }
+    }
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    let share = answered_inside(&ix, &lats, &lons);
+    assert_eq!(share, 1.0, "{share}");
+}
+
+/// A 2-D grid whose rows each sit at one point measures no spacing, as one
+/// whose cells all share a place does: the cells' array neighbors are a
+/// degree apart down the column, but nearly every center shares its place
+/// with another, so the cutoff stays zero and a caller refuses it (#420).
+#[test]
+fn a_grid_whose_rows_each_sit_at_one_point_measures_no_spacing() {
+    let lats: Vec<f64> = (0..9).map(|k| 10.0 + f64::from(k / 3)).collect();
+    let ix = SpatialIndex::new(3, 3, &lats, &[20.0; 9]).expect("index builds");
+    assert_eq!(ix.max_chord(), 0.0);
+}
+
+/// The cutoff of a grid whose spacing is about the same both ways is still
+/// twice its nearest spacing: an anisotropic grid's cutoff covers its
+/// coarser direction only where that direction is more than √3 times the
+/// finer one (#2650).
+#[test]
+fn a_square_grid_keeps_twice_its_nearest_spacing() {
+    let (lats, lons) = lattice(20, 20, (-1.0, 1.0), (-1.0, 1.0));
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    let spacing = (2.0f64 / 19.0).to_radians();
+    let want = 2.0 * 2.0 * (spacing / 2.0).sin();
+    assert!(
+        (ix.max_chord() - want).abs() < 1e-6 * want,
+        "{} for {want}",
+        ix.max_chord()
+    );
+}
+
+/// An anisotropic grid's cutoff still refuses a point a few of its coarser
+/// cells off its edge, the way an isotropic grid's does (#2650).
+#[test]
+fn an_anisotropic_grid_still_refuses_a_point_well_off_its_edge() {
+    let (lats, lons) = lattice(20, 20, (30.0, 31.9), (0.0, 19.0));
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    assert!(ix.nearest(31.0, 9.5).is_some(), "inside");
+    assert!(ix.nearest(31.0, 23.0).is_none(), "four columns east");
+    assert!(ix.nearest(36.0, 9.5).is_none(), "four degrees north");
+}
+
+/// A 2-D grid whose array neighbors are not neighbors on the ground, a mesh
+/// stored in a 2-D array in no spatial order, keeps the cutoff of its
+/// nearest spacing: the far array neighbors say nothing about its cells, so
+/// they never widen the cutoff to paint off its edge (#2650).
+#[test]
+fn a_grid_in_no_spatial_order_keeps_its_nearest_cutoff() {
+    let (lats, lons) = lattice(20, 20, (30.0, 31.9), (0.0, 19.0));
+    let ordered = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    // A fixed permutation: 400 and 137 are coprime.
+    let order: Vec<usize> = (0..400).map(|k| (k * 137) % 400).collect();
+    let pick = |v: &[f64]| order.iter().map(|&k| v[k]).collect::<Vec<_>>();
+    let shuffled = SpatialIndex::new(20, 20, &pick(&lats), &pick(&lons)).expect("index builds");
+    // Twice the 0.1° row spacing, as a chord.
+    let nearest = 2.0 * 2.0 * (0.1f64.to_radians() / 2.0).sin();
+    assert!(
+        (shuffled.max_chord() - nearest).abs() < 1e-6 * nearest,
+        "{} for {nearest}",
+        shuffled.max_chord()
+    );
+    assert!(
+        ordered.max_chord() > 2.0 * nearest,
+        "{}",
+        ordered.max_chord()
+    );
+    assert!(shuffled.nearest(31.0, 23.0).is_none(), "four columns east");
+}
+
+/// A grid whose rows are much closer than its columns has the cutoff of
+/// 1.25 times its cells' half diagonal (#2650, orchestrator decision on PR
+/// #2652). The middle of a quad is half its diagonal from each corner, so
+/// that covers it with a quarter to spare; twice it drew a satellite swath's
+/// rim 65 km out where 1.25 times it draws 41 km.
+#[test]
+fn an_anisotropic_grid_reaches_a_quarter_past_its_half_diagonal() {
+    let (lats, lons) = lattice(20, 20, (0.0, 0.019), (0.0, 19.0));
+    let ix = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    let chord = |deg: f64| 2.0 * (deg.to_radians() / 2.0).sin();
+    let want = 1.25 * chord(1.0).hypot(chord(0.001)) / 2.0;
+    assert!(
+        (ix.max_chord() - want).abs() < 1e-6 * want,
+        "{} for {want}",
+        ix.max_chord()
+    );
+}
+
+/// A grid whose rows are shuffled along one axis only keeps the cutoff of
+/// its nearest spacing (#2650 review). Each center's nearest is still the
+/// next one along its row, an array neighbor, but its neighbors down the
+/// array are rows 7° away, and the middle of a quad spanning them lies
+/// nearer the rows between. Measured as a cell, the cutoff was about 13°,
+/// twice the half diagonal to a row 13° away.
+#[test]
+fn a_grid_with_its_rows_shuffled_keeps_its_nearest_cutoff() {
+    let (lats, lons) = lattice(20, 20, (30.0, 49.0), (0.0, 1.9));
+    let pick = |v: &[f64]| {
+        (0..20)
+            .flat_map(|j| {
+                let row = (j * 7) % 20;
+                v[row * 20..row * 20 + 20].to_vec()
+            })
+            .collect::<Vec<_>>()
+    };
+    let shuffled = SpatialIndex::new(20, 20, &pick(&lats), &pick(&lons)).expect("index builds");
+    let ordered = SpatialIndex::new(20, 20, &lats, &lons).expect("index builds");
+    // Twice the 0.1° column spacing at 30°N, the widest of its rows.
+    let nearest = 2.0 * 2.0 * ((0.1f64 * 30f64.to_radians().cos()).to_radians() / 2.0).sin();
+    assert!(
+        (shuffled.max_chord() - nearest).abs() < 1e-3 * nearest,
+        "{} for {nearest}",
+        shuffled.max_chord()
+    );
+    assert!(
+        ordered.max_chord() > 3.0 * nearest,
+        "{}",
+        ordered.max_chord()
+    );
+    assert!(shuffled.nearest(39.5, 0.95).is_none(), "between two rows");
+}
+
+/// A narrow strip far from the equator is measured as cells (#2650 review).
+/// The middle of a quad on two parallels, read from the unit vectors, sits
+/// poleward of the parallel halfway between them, by about 0.004° for
+/// columns 2° apart at 60°N, here past the strip's top row. The nearest
+/// center to it is then a top-row point a hair nearer than the quad's
+/// corners, so the check that the middle is nearer one of the corners than
+/// any other center allows a hundredth more distance. Without it, only the
+/// top row, under 5% of the cells, was measured.
+#[test]
+fn a_narrow_strip_far_from_the_equator_is_measured_as_cells() {
+    let (lats, lons) = lattice(20, 40, (60.0, 60.00039), (0.0, 38.0));
+    let ix = SpatialIndex::new(20, 40, &lats, &lons).expect("index builds");
+    let rows = 2.0 * 2.0 * (0.00001f64.to_radians() / 2.0).sin();
+    assert!(
+        ix.max_chord() > 1000.0 * rows,
+        "{} for {rows}",
+        ix.max_chord()
+    );
+    assert_eq!(answered_inside(&ix, &lats, &lons), 1.0);
+}
+
+/// A global grid keeps every meridian whatever cutoff is set (#2651). The
+/// tolerance under which two longitudes are one meridian was a hundredth of
+/// the cutoff, so a cutoff set past about fifty spacings took in the grid's
+/// own 0.5° gaps, found a real gap, and reported 359.5° (-177..182.5).
+#[test]
+fn a_global_grid_covers_every_meridian_whatever_its_cutoff() {
+    let (lats, lons) = lattice(720, 60, (-60.0, 60.0), (0.0, 359.5));
+    let ix = SpatialIndex::new(720, 60, &lats, &lons).expect("index builds");
+    for km in [0.0, 500.0, 2_000.0, 3_000.0, 6_000.0, 10_000.0] {
+        let set = if km == 0.0 {
+            ix.clone()
+        } else {
+            ix.clone().with_max_distance(km * 1_000.0, 6_371_000.0)
+        };
+        let LonLatBox {
+            lon_min, lon_max, ..
+        } = set.lonlat_bbox().expect("a box");
+        assert_eq!((lon_min, lon_max), (-180.0, 180.0), "{km} km");
+        let window = GridGeometry::Lookup(set).render_window().expect("a window");
+        assert_eq!(
+            (window.lon_min, window.lon_max),
+            (-180.0, 180.0),
+            "{km} km window"
+        );
+    }
+}

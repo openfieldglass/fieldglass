@@ -213,12 +213,15 @@ fn a_grid_on_two_meridians_is_drawn_over_its_own_arc() {
         assert_window(label, window, want);
         assert_window(label, warp_window(&field), want);
         // The masked case's window is square, and so is its raster, as the
-        // napi golden's `#c` row records it. (The whole grid's 1:1.5 window
-        // is drawn 360 × 720, the box targets rounding its aspect at the
-        // grid's own 2 × 2 before scaling it up; that is not pinned here.)
-        if !masked.is_empty() {
-            assert_eq!(dims, (720, 720), "{label}");
-        }
+        // napi golden's `#c` row records it. The whole grid's 1:1.5 window
+        // is drawn 480 × 720: its aspect was rounded at the grid's own 2 × 2
+        // before being scaled up, which drew it 360 × 720 (#2650).
+        let want_dims = if masked.is_empty() {
+            (480, 720)
+        } else {
+            (720, 720)
+        };
+        assert_eq!(dims, want_dims, "{label}");
     }
 }
 
@@ -439,14 +442,70 @@ fn two_cells_a_thousandth_of_their_spacing_off_a_parallel_are_a_row() {
 }
 
 /// A 2 × 2 grid whose rows really are 1e-3° apart keeps its own extent: its
-/// cells are that close, so the narrow window is the grid, not a line.
+/// cells are that close, so the narrow window is the grid, not a line. It is
+/// drawn in its window's shape, 720 × 1, and every pixel is answered: its
+/// cutoff followed the 1e-3° rows, so a pixel between its columns found no
+/// cell, and the 720 × 360 it was drawn at had 1,440 opaque pixels, 0.56%
+/// (#2650).
 #[test]
 fn a_genuinely_narrow_grid_keeps_its_own_extent() {
     let field = decode([37.0, 37.0, 37.001, 37.001], [20.0, 21.0, 20.0, 21.0]);
-    let (_, window, opaque) = draw(&field);
+    let (dims, window, opaque) = draw(&field);
     assert_window("narrow", window, [37.0, 37.001, 20.0, 21.0]);
-    assert!(opaque > 0);
+    assert_eq!(dims, (720, 1), "the window's shape");
+    assert_eq!(opaque, 720, "every pixel is answered");
     assert_window("narrow", warp_window(&field), [37.0, 37.001, 20.0, 21.0]);
+    assert_eq!(
+        warp_answered(&field),
+        (4096, 4096),
+        "every warp point is answered"
+    );
+}
+
+/// The points a 64 × 64 `Session::warp` of `field` over its own window
+/// answers, and how many it asks.
+fn warp_answered(field: &Field) -> (usize, usize) {
+    let mut options = fieldglass::WarpOptions::default();
+    options.resampling = Resampling::Nearest;
+    options.width = Some(64);
+    options.height = Some(64);
+    let session = Session::open(classic(SLANTED, TWO_MERIDIANS)).expect("opens");
+    let warped = session.warp(field, &options).expect("warps");
+    let answered = warped.mask.iter().filter(|&&m| m == 1).count();
+    (answered, warped.mask.len())
+}
+
+/// A 2 × 2 grid whose rows are much closer than its columns, or its columns
+/// than its rows, is drawn with no hole inside it, through both hosts'
+/// paths (#2650). The cutoff followed the finer spacing, so a point halfway
+/// between the coarser pair found no cell: with rows 0.1° apart under
+/// columns 1° apart at 37°N, the draw left most of its window empty.
+#[test]
+fn a_grid_of_any_aspect_is_drawn_with_no_hole() {
+    for apart in [1.0f32, 0.25, 0.1, 0.01] {
+        for (label, lats, lons) in [
+            (
+                "rows close",
+                [37.0, 37.0, 37.0 + apart, 37.0 + apart],
+                [20.0, 21.0, 20.0, 21.0],
+            ),
+            (
+                "columns close",
+                [37.0, 37.0, 38.0, 38.0],
+                [20.0, 20.0 + apart, 20.0, 20.0 + apart],
+            ),
+        ] {
+            let field = decode(lats, lons);
+            let ((w, h), _, opaque) = draw(&field);
+            assert_eq!(
+                opaque,
+                (w * h) as usize,
+                "{label} {apart}°: {opaque} of {w} × {h}"
+            );
+            let (answered, points) = warp_answered(&field);
+            assert_eq!(answered, points, "{label} {apart}°, warp");
+        }
+    }
 }
 
 /// Two cells with a position at the same place measure no spacing, so a
