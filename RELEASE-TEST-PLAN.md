@@ -4320,6 +4320,17 @@ reads. What no test judges is the editor's file page.
   what a host reads by
   `zarr_float32_sentinels_and_fill_values_through_a_session`
   (`crates/fieldglass/tests/out_of_type_attributes.rs`).
+- **#2663, a Zarr `float32` fill value that rounds to zero, and a string
+  fill value in a finding.** No manual check: no sample has either, and the
+  change is a finding the extension does not match on. The values and
+  findings are pinned by
+  `a_float32_fill_value_that_rounds_to_zero_is_read_as_zero_and_said` and
+  `a_fill_value_finding_writes_a_string_in_its_quotes`
+  (`crates/fieldglass-zarr/tests/fill_value_of_type.rs`), the two readers'
+  agreement by `both_readers_find_a_fill_value_of_no_value_of_its_type`, and
+  what a host reads by
+  `a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session`
+  (`crates/fieldglass/tests/out_of_type_attributes.rs`).
 
 - **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
   manual check: the change is the words of a reason, and no sample is such a
