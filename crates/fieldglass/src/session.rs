@@ -7102,13 +7102,14 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // column, #2083) has no shape to take: a raster of its `ni × nj` is one
     // or two rows on the edges of the window, and samples nothing inside the
     // grid. Its default is about one pixel a cell in the window's
-    // proportions, as the Node addon's box targets size it, and is held to
+    // proportions in degrees, as the Node addon's Equirectangular target
+    // sizes it, and is held to
     // the budget a raster the engine derives is held to there.
     let default = || {
         if crate::render::lists_cells(geometry, field.ni, field.nj) {
             crate::render::fit_derived_raster(crate::render::list_raster_dims(
                 u64::from(field.ni) * u64::from(field.nj),
-                window,
+                crate::render::degree_aspect(window),
             ))
         } else {
             (field.ni, field.nj)

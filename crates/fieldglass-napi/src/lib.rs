@@ -10924,13 +10924,14 @@ mod sized_output_raster_tests {
             "the raster is fully painted"
         );
 
-        // Not the source's own shape, floored — which is what this answers when
-        // the pair is dropped.
+        // Not the derived raster, the window's shape at the grid's width,
+        // floored (#2664) — which is what this answers when the pair is
+        // dropped.
         let plain = h.render_grid(0, conus(None)).expect("renders");
         assert_eq!(
             (plain.width, plain.height),
-            (720, 365),
-            "an unnamed size still renders as it did before #465"
+            (720, 322),
+            "an unnamed size still renders the derived raster"
         );
 
         // The overlay and the contours ride the same raster: halving it halves

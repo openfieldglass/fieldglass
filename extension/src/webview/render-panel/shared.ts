@@ -711,7 +711,8 @@ export const MAP_MOST_ASPECT = 48;
  *
  *  The panel does not apply the default eight to a lat/lon map
  *  (Equirectangular, Web Mercator), whose raster has its grid's or its Bounds
- *  window's shape: it passes {@link MAP_MOST_ASPECT} (48) as `most` instead,
+ *  window's shape, on Web Mercator the window's shape on that map (#2664),
+ *  so the image is drawn at the raster's own aspect: it passes {@link MAP_MOST_ASPECT} (48) as `most` instead,
  *  so only an extreme raster (about 1 × 720) is held, to a width a pixel can
  *  show (#1251). So does a view with arrows drawn: they are laid out in
  *  square raster pixels, which a stretch would bend, and up to that limit

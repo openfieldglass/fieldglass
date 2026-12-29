@@ -2735,6 +2735,46 @@ reads. What no test judges is the editor's file page.
 
 ---
 
+## 53. A Web Mercator map away from the equator is drawn in its true shape (#2664)
+
+`crates/fieldglass/tests/web_mercator_aspect.rs` pins the raster sizes
+through `render::project` for a lat/lon grid, a curvilinear grid and a list
+of cells, over their own windows and over a named one, under the display
+floor and past it, on Web Mercator and on Equirectangular with Bounds, and
+checks that the probe reads every pixel the map draws.
+`crates/fieldglass/tests/sized_output_raster.rs` checks that a rotated or
+Lambert grid draws what it drew before, with Bounds or without. What no test judges
+is the picture the panel shows. **Priority**: every pixel's row is placed
+by the Mercator formula.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
+
+- [ ] **The whole world is square.** Draw the field in Web Mercator with
+      Coastlines on. The image is as tall as it is wide, Export PNG writes
+      720 × 720, and the coastlines sit on the field's land and sea edges.
+      Failure looks like an image twice as wide as it is tall, or a PNG of
+      720 × 365.
+- [ ] **A window at 50 to 60°N is taller than wide.** Set Bounds to 50 to
+      60 N and -10 to 2 E. In Web Mercator the image is about two thirds as
+      wide as it is tall, and Export PNG writes 492 × 720. Failure looks
+      like an image wider than it is tall, or a PNG of 720 × 365.
+- [ ] **The probe follows the Mercator rows.** In that window, hover over
+      the coast of Scotland and then over the North Sea. The readout's
+      latitude and longitude are those of the place under the pointer, to
+      about one grid step. This only shows how the panel maps the pointer
+      to a row: one that read it linearly in latitude would land a few
+      degrees south near the top of the image.
+- [ ] **An Equirectangular Bounds window keeps its shape.** Switch to
+      Equirectangular and set Bounds to 0 to 60 N and 0 to 10 E. The image
+      is six times as tall as it is wide, and Export PNG writes 118 × 720. Clear Bounds: the whole world is drawn twice as wide as
+      tall again. Then zoom in with the wheel from the whole world: the
+      first tick turns Bounds to Manual, and the image keeps its size on
+      screen and the place under the pointer stays put. Failure looks like
+      the Bounds window drawn twice as wide as tall, or the map jumping a
+      few pixels on the first tick.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.

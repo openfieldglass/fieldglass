@@ -269,9 +269,9 @@ grib1/j_consecutive_latlon.grib1#00	render/equal_earth/bilinear	ok w=720 h=350 o
 grib1/j_consecutive_latlon.grib1#00	render/equal_earth/nearest	ok w=720 h=350 opaque=2367	33478afbe1f350dd
 grib1/j_consecutive_latlon.grib1#00	render/equirectangular/bilinear	ok w=720 h=450 opaque=324000	9b57dbfc334cf18c
 grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest	ok w=720 h=450 opaque=324000	6f39a068406dba62
-grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=450 opaque=280	83ff2f7f89506b89
-grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/conus	ok w=720 h=450 opaque=0	02f2bb56b9dce29c
-grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/world	ok w=720 h=450 opaque=3500	66d5add8af8debaa
+grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=525 opaque=280	b598e6d15b05ffd2
+grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/conus	ok w=720 h=328 opaque=0	cc35b413f871c24d
+grib1/j_consecutive_latlon.grib1#00	render/equirectangular/nearest+window/world	ok w=720 h=394 opaque=3080	2a31b7aa84fea785
 grib1/j_consecutive_latlon.grib1#00	render/mollweide/bilinear	ok w=720 h=360 opaque=2225	527d9ff839a2e5dc
 grib1/j_consecutive_latlon.grib1#00	render/mollweide/nearest	ok w=720 h=360 opaque=2225	e71a5d2ec1d8bec6
 grib1/j_consecutive_latlon.grib1#00	render/orthographic/bilinear	ok w=720 h=720 opaque=10714	c5a782c7217b8f83
@@ -283,8 +283,8 @@ grib1/j_consecutive_latlon.grib1#00	render/robinson/nearest	ok w=720 h=365 opaqu
 grib1/j_consecutive_latlon.grib1#00	render/source/bilinear	ok w=8 h=5 opaque=40	3154107b957ad517
 grib1/j_consecutive_latlon.grib1#00	render/source/nearest	ok w=8 h=5 opaque=40	3154107b957ad517
 grib1/j_consecutive_latlon.grib1#00	render/source/nearest+flip_y	ok w=8 h=5 opaque=40	bbb41964ef783e33
-grib1/j_consecutive_latlon.grib1#00	render/web_mercator/bilinear	ok w=720 h=450 opaque=324000	5950c0160662b940
-grib1/j_consecutive_latlon.grib1#00	render/web_mercator/nearest	ok w=720 h=450 opaque=324000	a8645feb376e3dc5
+grib1/j_consecutive_latlon.grib1#00	render/web_mercator/bilinear	ok w=720 h=653 opaque=470160	cf06d328b92a547f
+grib1/j_consecutive_latlon.grib1#00	render/web_mercator/nearest	ok w=720 h=653 opaque=470160	df652104172abe49
 grib1/matrix_simple_cmc_wind.grib1	file	parsed=true fields=1	fc2e3f9795c31b44
 grib1/matrix_simple_cmc_wind.grib1#00	combine/a_minus_b/render/source/nearest	ok w=135 h=95 opaque=12825	10b34b74d7508b7e
 grib1/matrix_simple_cmc_wind.grib1#00	meta	family=polar_stereo ni=135 nj=95 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	2fd05990d10d35e4
@@ -388,8 +388,8 @@ grib1/spectral_simple_t63.grib1#00	render/equal_earth/bilinear	ok w=1479 h=720 o
 grib1/spectral_simple_t63.grib1#00	render/equal_earth/nearest	ok w=1479 h=720 opaque=937140	f8c102f86227df32
 grib1/spectral_simple_t63.grib1#00	render/equirectangular/bilinear	ok w=720 h=361 opaque=259920	cb8cd0862ba7cb03
 grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest	ok w=720 h=361 opaque=259920	2cfe1764f8573aac
-grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=361 opaque=259920	9df9a9beb9cfdfb1
-grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest+window/conus	ok w=720 h=361 opaque=259920	dd7087d985652574
+grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=481 opaque=346320	fb9c3c7597a9f7a1
+grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest+window/conus	ok w=720 h=301 opaque=216720	a27c7f065ae28569
 grib1/spectral_simple_t63.grib1#00	render/equirectangular/nearest+window/world	ok w=720 h=361 opaque=259920	0c7fe49778d0f942
 grib1/spectral_simple_t63.grib1#00	render/mollweide/bilinear	ok w=1440 h=720 opaque=812568	2c174e48319db1e7
 grib1/spectral_simple_t63.grib1#00	render/mollweide/nearest	ok w=1440 h=720 opaque=812568	7c0b9e9050956991
@@ -402,8 +402,8 @@ grib1/spectral_simple_t63.grib1#00	render/robinson/nearest	ok w=1420 h=720 opaqu
 grib1/spectral_simple_t63.grib1#00	render/source/bilinear	ok w=720 h=361 opaque=259920	1bb1f09c98726132
 grib1/spectral_simple_t63.grib1#00	render/source/nearest	ok w=720 h=361 opaque=259920	1bb1f09c98726132
 grib1/spectral_simple_t63.grib1#00	render/source/nearest+flip_y	ok w=720 h=361 opaque=259920	3593948d249198ea
-grib1/spectral_simple_t63.grib1#00	render/web_mercator/bilinear	ok w=720 h=361 opaque=259920	77fa77f93b8c4384
-grib1/spectral_simple_t63.grib1#00	render/web_mercator/nearest	ok w=720 h=361 opaque=259920	e19eff25a318eb83
+grib1/spectral_simple_t63.grib1#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=518400	bd3bdcd8be6ec609
+grib1/spectral_simple_t63.grib1#00	render/web_mercator/nearest	ok w=720 h=720 opaque=518400	22e831a8bbdd38b4
 grib1/spectral_simple_t63_data_long.grib1	file	parsed=true fields=1	fc2e3f9795c31b44
 grib1/spectral_simple_t63_data_long.grib1#00	combine/a_minus_b/render/source/nearest	ok w=720 h=361 opaque=259920	a65cc554138dee23
 grib1/spectral_simple_t63_data_long.grib1#00	meta	family=latlon ni=720 nj=361 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	899daf779ddc26e7
@@ -705,8 +705,8 @@ grib2/eta_lambert_msg0.grib2#00	render/robinson/nearest	ok w=720 h=365 opaque=15
 grib2/eta_lambert_msg0.grib2#00	render/source/bilinear	ok w=93 h=65 opaque=6045	fceba712412c542e
 grib2/eta_lambert_msg0.grib2#00	render/source/nearest	ok w=93 h=65 opaque=6045	fceba712412c542e
 grib2/eta_lambert_msg0.grib2#00	render/source/nearest+flip_y	ok w=93 h=65 opaque=6045	5e6f82ebb4e63122
-grib2/eta_lambert_msg0.grib2#00	render/web_mercator/bilinear	ok w=720 h=503 opaque=271179	d8cdba44a5ea2b5b
-grib2/eta_lambert_msg0.grib2#00	render/web_mercator/nearest	ok w=720 h=503 opaque=271179	6bd4c0d23177082a
+grib2/eta_lambert_msg0.grib2#00	render/web_mercator/bilinear	ok w=720 h=458 opaque=246877	58235d9dfdb3bc0f
+grib2/eta_lambert_msg0.grib2#00	render/web_mercator/nearest	ok w=720 h=458 opaque=246877	cbf1c3b5e465a9ea
 grib2/gfs_c255_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/gfs_c255_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=144 h=73 opaque=2847	c21080767de0e010
 grib2/gfs_c255_latlon.grib2#00	meta	family=latlon ni=144 nj=73 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a2442e66e4bba19e
@@ -780,8 +780,8 @@ grib2/healpix_n4_ring.grib2#00	render/equal_earth/bilinear	ok w=720 h=350 opaque
 grib2/healpix_n4_ring.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=221500	88ab430281fb0aa6
 grib2/healpix_n4_ring.grib2#00	render/equirectangular/bilinear	ok w=720 h=388 opaque=279360	a5627da01849664e
 grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest	ok w=720 h=388 opaque=279360	bac68ce608d4f22e
-grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=388 opaque=279360	d4b250c898dee5ee
-grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=388 opaque=279360	17ce4a4614dc0aff
+grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=517 opaque=372240	916786863f246177
+grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=323 opaque=232560	888467c6f50937f0
 grib2/healpix_n4_ring.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=388 opaque=279360	2739c8d2ff215af8
 grib2/healpix_n4_ring.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=202676	e52ce39887037dfd
 grib2/healpix_n4_ring.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=202676	afd241118f7a00ae
@@ -794,8 +794,8 @@ grib2/healpix_n4_ring.grib2#00	render/robinson/nearest	ok w=720 h=365 opaque=228
 grib2/healpix_n4_ring.grib2#00	render/source/bilinear	ok w=26 h=14 opaque=364	b35b268b515e907a
 grib2/healpix_n4_ring.grib2#00	render/source/nearest	ok w=26 h=14 opaque=364	b35b268b515e907a
 grib2/healpix_n4_ring.grib2#00	render/source/nearest+flip_y	ok w=26 h=14 opaque=364	8b186659f31c099e
-grib2/healpix_n4_ring.grib2#00	render/web_mercator/bilinear	ok w=720 h=388 opaque=279360	6b167501a098c1c2
-grib2/healpix_n4_ring.grib2#00	render/web_mercator/nearest	ok w=720 h=388 opaque=279360	6732e398627dea80
+grib2/healpix_n4_ring.grib2#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=518400	c336e4a415d7daa9
+grib2/healpix_n4_ring.grib2#00	render/web_mercator/nearest	ok w=720 h=720 opaque=518400	ab5779a00a683952
 grib2/healpix_n4_ring_lo0.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/healpix_n4_ring_lo0.grib2#00	combine/a_minus_b/render/source/nearest	ok w=26 h=14 opaque=364	05ed009ab86d87e7
 grib2/healpix_n4_ring_lo0.grib2#00	meta	family=latlon ni=26 nj=14 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	c5f6a9c62f6a5ff3
@@ -931,8 +931,8 @@ grib2/lambert_azimuthal_efas.grib2#00	render/robinson/nearest	ok w=720 h=365 opa
 grib2/lambert_azimuthal_efas.grib2#00	render/source/bilinear	ok w=20 h=16 opaque=320	9bb91c1baaaaa03b
 grib2/lambert_azimuthal_efas.grib2#00	render/source/nearest	ok w=20 h=16 opaque=320	9bb91c1baaaaa03b
 grib2/lambert_azimuthal_efas.grib2#00	render/source/nearest+flip_y	ok w=20 h=16 opaque=320	6f455ecbf88e28ff
-grib2/lambert_azimuthal_efas.grib2#00	render/web_mercator/bilinear	ok w=720 h=576 opaque=296440	8d95a6983096c8fc
-grib2/lambert_azimuthal_efas.grib2#00	render/web_mercator/nearest	ok w=720 h=576 opaque=296440	29b5414b3937aeb9
+grib2/lambert_azimuthal_efas.grib2#00	render/web_mercator/bilinear	ok w=720 h=482 opaque=247963	a726c6be4668d133
+grib2/lambert_azimuthal_efas.grib2#00	render/web_mercator/nearest	ok w=720 h=482 opaque=247963	c433fab81f297508
 grib2/log_negative_regular_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/log_negative_regular_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	4c47b20d3e507de0
 grib2/log_negative_regular_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
@@ -1054,9 +1054,9 @@ grib2/octahedral_gaussian_o32.grib2#00	render/equal_earth/bilinear	ok w=720 h=35
 grib2/octahedral_gaussian_o32.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=220648	57c687cede44b46e
 grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/bilinear	ok w=720 h=320 opaque=230400	d5896f2b929459b6
 grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest	ok w=720 h=320 opaque=230400	3fe454758f9caef2
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=320 opaque=230400	75fd22cf00399a9c
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=320 opaque=230400	bea2666947594b72
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=320 opaque=224640	f3cc1344c287316a
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=437 opaque=314640	29cdaa9b1187fed2
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=273 opaque=196560	c1b3f27bd2cdb97b
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=328 opaque=230400	84d238367f68706e
 grib2/octahedral_gaussian_o32.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=202524	c92ebeb80b5e15bc
 grib2/octahedral_gaussian_o32.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=202524	c86a3a5f12a57219
 grib2/octahedral_gaussian_o32.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=405960	538d020a4bb63865
@@ -1068,8 +1068,8 @@ grib2/octahedral_gaussian_o32.grib2#00	render/robinson/nearest	ok w=720 h=365 op
 grib2/octahedral_gaussian_o32.grib2#00	render/source/bilinear	ok w=144 h=64 opaque=9216	fd0f7dbf1a717d0f
 grib2/octahedral_gaussian_o32.grib2#00	render/source/nearest	ok w=144 h=64 opaque=9216	fd0f7dbf1a717d0f
 grib2/octahedral_gaussian_o32.grib2#00	render/source/nearest+flip_y	ok w=144 h=64 opaque=9216	7af1f876c08b56a7
-grib2/octahedral_gaussian_o32.grib2#00	render/web_mercator/bilinear	ok w=720 h=320 opaque=230400	4c81702dc5b876e8
-grib2/octahedral_gaussian_o32.grib2#00	render/web_mercator/nearest	ok w=720 h=320 opaque=230400	43c616b9216edf89
+grib2/octahedral_gaussian_o32.grib2#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=518400	ec801aa7a4a1ba04
+grib2/octahedral_gaussian_o32.grib2#00	render/web_mercator/nearest	ok w=720 h=720 opaque=518400	f09d2714f093f7c7
 grib2/off_node_band_gaussian_n8.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/off_node_band_gaussian_n8.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=3 opaque=48	ecb0edbe9ea00ae2
 grib2/off_node_band_gaussian_n8.grib2#00	meta	family=unresolved err: grid has no declared dimensions	3bfbf8e313925536
@@ -1221,8 +1221,8 @@ grib2/reduced_latlon_10deg.grib2#00	render/equal_earth/bilinear	ok w=720 h=350 o
 grib2/reduced_latlon_10deg.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=200169	ad0f3aceed308662
 grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/bilinear	ok w=720 h=380 opaque=169260	ca63f8a7881c0a88
 grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest	ok w=720 h=380 opaque=232103	c363ad50a9903004
-grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=380 opaque=254217	a5e56f93ba69d0c7
-grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=380 opaque=215300	433dc6ce40ab0620
+grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=507 opaque=339175	a28559741e8406fb
+grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=317 opaque=179612	2a770ee2237dd16c
 grib2/reduced_latlon_10deg.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=380 opaque=232103	77e68f9cdfa2a392
 grib2/reduced_latlon_10deg.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=136920	78177efa616af571
 grib2/reduced_latlon_10deg.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=183300	036f1e3e1a5e29c9
@@ -1235,8 +1235,8 @@ grib2/reduced_latlon_10deg.grib2#00	render/robinson/nearest	ok w=720 h=365 opaqu
 grib2/reduced_latlon_10deg.grib2#00	render/source/bilinear	ok w=36 h=19 opaque=551	c0f3534fbd158f5c
 grib2/reduced_latlon_10deg.grib2#00	render/source/nearest	ok w=36 h=19 opaque=551	c0f3534fbd158f5c
 grib2/reduced_latlon_10deg.grib2#00	render/source/nearest+flip_y	ok w=36 h=19 opaque=551	1f41f9f59c2b8eb8
-grib2/reduced_latlon_10deg.grib2#00	render/web_mercator/bilinear	ok w=720 h=380 opaque=152040	641fb15906a1c3f4
-grib2/reduced_latlon_10deg.grib2#00	render/web_mercator/nearest	ok w=720 h=380 opaque=240286	f8f633b22f9159ee
+grib2/reduced_latlon_10deg.grib2#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=288440	346cd156b50fa4d0
+grib2/reduced_latlon_10deg.grib2#00	render/web_mercator/nearest	ok w=720 h=720 opaque=455174	2ef32c4b86ef6aca
 grib2/regular_gaussian_f32.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/regular_gaussian_f32.grib2#00	combine/a_minus_b/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 grib2/regular_gaussian_f32.grib2#00	combine/a_minus_b/probe/equirectangular/359,180	hit cell=64,32 geo=yes value=yes	3a605f1caa3a98e7
@@ -1285,9 +1285,9 @@ grib2/regular_gaussian_f32.grib2#00	render/equal_earth/bilinear	ok w=720 h=350 o
 grib2/regular_gaussian_f32.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=220648	c897f893339a2657
 grib2/regular_gaussian_f32.grib2#00	render/equirectangular/bilinear	ok w=720 h=360 opaque=259200	20934d6d08a63f3e
 grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	ab3e80ad2a479e9c
-grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=360 opaque=259200	142627d3bbb88f7e
-grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=360 opaque=259200	475575ce02575105
-grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=360 opaque=252000	e3b82dbe78b7b7d1
+grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=492 opaque=354240	e00b2ddc1226db2a
+grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=307 opaque=221040	1074dd7817dfcc78
+grib2/regular_gaussian_f32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=369 opaque=258480	f36de202f70dbdbf
 grib2/regular_gaussian_f32.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=202524	6c91f7ec4cfbbab1
 grib2/regular_gaussian_f32.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=202524	8dae063867954c5d
 grib2/regular_gaussian_f32.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=405960	0f2a7a0592878caf
@@ -1299,8 +1299,8 @@ grib2/regular_gaussian_f32.grib2#00	render/robinson/nearest	ok w=720 h=365 opaqu
 grib2/regular_gaussian_f32.grib2#00	render/source/bilinear	ok w=128 h=64 opaque=8192	e6f302639e221a48
 grib2/regular_gaussian_f32.grib2#00	render/source/nearest	ok w=128 h=64 opaque=8192	e6f302639e221a48
 grib2/regular_gaussian_f32.grib2#00	render/source/nearest+flip_y	ok w=128 h=64 opaque=8192	e6f302639e221a48
-grib2/regular_gaussian_f32.grib2#00	render/web_mercator/bilinear	ok w=720 h=360 opaque=259200	a1d4b5e8b218fc89
-grib2/regular_gaussian_f32.grib2#00	render/web_mercator/nearest	ok w=720 h=360 opaque=259200	4400d64d8e9f26a2
+grib2/regular_gaussian_f32.grib2#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=518400	0264c79866049d60
+grib2/regular_gaussian_f32.grib2#00	render/web_mercator/nearest	ok w=720 h=720 opaque=518400	a36280f81aaa4813
 grib2/regular_latlon_surface.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/regular_latlon_surface.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	4c47b20d3e507de0
 grib2/regular_latlon_surface.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
@@ -1368,8 +1368,8 @@ grib2/rotated_latlon_surface.grib2#00	render/robinson/nearest	ok w=720 h=365 opa
 grib2/rotated_latlon_surface.grib2#00	render/source/bilinear	ok w=16 h=31 opaque=496	767942e6d4e5ecf2
 grib2/rotated_latlon_surface.grib2#00	render/source/nearest	ok w=16 h=31 opaque=496	767942e6d4e5ecf2
 grib2/rotated_latlon_surface.grib2#00	render/source/nearest+flip_y	ok w=16 h=31 opaque=496	767942e6d4e5ecf2
-grib2/rotated_latlon_surface.grib2#00	render/web_mercator/bilinear	ok w=372 h=720 opaque=109316	8d27da06a9a5de0f
-grib2/rotated_latlon_surface.grib2#00	render/web_mercator/nearest	ok w=372 h=720 opaque=109316	6f61f3fc2f6af615
+grib2/rotated_latlon_surface.grib2#00	render/web_mercator/bilinear	ok w=720 h=614 opaque=180368	c5a727491ad4ca8b
+grib2/rotated_latlon_surface.grib2#00	render/web_mercator/nearest	ok w=720 h=614 opaque=180368	0b02d9e862c512af
 grib2/runlength_4bit_regular_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/runlength_4bit_regular_latlon.grib2#00	combine/a_minus_b/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 grib2/runlength_4bit_regular_latlon.grib2#00	combine/a_minus_b/probe/equirectangular/359,180	hit cell=15,8 geo=yes value=yes	664e71485b871683
@@ -1418,9 +1418,9 @@ grib2/runlength_4bit_regular_latlon.grib2#00	render/equal_earth/bilinear	ok w=72
 grib2/runlength_4bit_regular_latlon.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=6217	17aba8398a09da9e
 grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/bilinear	ok w=372 h=720 opaque=202392	67a32442811a5bde
 grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest	ok w=372 h=720 opaque=211896	8267b7fc160fee5b
-grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=372 h=720 opaque=40872	7e9bf3c52b7b1ed0
-grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/conus	ok w=372 h=720 opaque=0	8845fd5a5711d504
-grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/world	ok w=372 h=720 opaque=5880	06e2b224d0c37f6f
+grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=465 opaque=51176	7f74d9e321f5cdd7
+grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=291 opaque=0	e7f4b7e34f7de718
+grib2/runlength_4bit_regular_latlon.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=349 opaque=5576	23339ebb368750fd
 grib2/runlength_4bit_regular_latlon.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=5466	9da50871e6eeed68
 grib2/runlength_4bit_regular_latlon.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=5714	be371af68eebc8a1
 grib2/runlength_4bit_regular_latlon.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=35458	84f2816c28cb437b
@@ -1432,8 +1432,8 @@ grib2/runlength_4bit_regular_latlon.grib2#00	render/robinson/nearest	ok w=720 h=
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/bilinear	ok w=16 h=31 opaque=396	beb45a76126573fa
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/nearest	ok w=16 h=31 opaque=396	beb45a76126573fa
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/nearest+flip_y	ok w=16 h=31 opaque=396	5bb31ee146565dd6
-grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/bilinear	ok w=372 h=720 opaque=207201	814d8a241ac13abf
-grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/nearest	ok w=372 h=720 opaque=216285	544de0cce4eadf2e
+grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/bilinear	ok w=286 h=720 opaque=159289	ab52493b65219fcd
+grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/nearest	ok w=286 h=720 opaque=166286	8e76de3aded6be66
 grib2/runlength_regular_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/runlength_regular_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=450	77c242bdf943e436
 grib2/runlength_regular_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
@@ -1572,8 +1572,8 @@ grib2/spectral_simple_t383.grib2#00	render/equal_earth/bilinear	ok w=1479 h=720 
 grib2/spectral_simple_t383.grib2#00	render/equal_earth/nearest	ok w=1479 h=720 opaque=937140	adde5b36043a6db2
 grib2/spectral_simple_t383.grib2#00	render/equirectangular/bilinear	ok w=720 h=361 opaque=259920	997d2ed353f71218
 grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest	ok w=720 h=361 opaque=259920	b5025ffbe1d783f9
-grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=361 opaque=259920	60b8daf6760181ba
-grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=361 opaque=259920	aca02f41ebce8346
+grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=481 opaque=346320	c31dc288825a45e6
+grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=301 opaque=216720	99b15d30b3ddf6cf
 grib2/spectral_simple_t383.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=361 opaque=259920	d9dd8ec3f768ffdf
 grib2/spectral_simple_t383.grib2#00	render/mollweide/bilinear	ok w=1440 h=720 opaque=812568	1c1aece2a1e80286
 grib2/spectral_simple_t383.grib2#00	render/mollweide/nearest	ok w=1440 h=720 opaque=812568	7bbac8a9e0d4f6fb
@@ -1586,8 +1586,8 @@ grib2/spectral_simple_t383.grib2#00	render/robinson/nearest	ok w=1420 h=720 opaq
 grib2/spectral_simple_t383.grib2#00	render/source/bilinear	ok w=720 h=361 opaque=259920	d102edab817a36ad
 grib2/spectral_simple_t383.grib2#00	render/source/nearest	ok w=720 h=361 opaque=259920	d102edab817a36ad
 grib2/spectral_simple_t383.grib2#00	render/source/nearest+flip_y	ok w=720 h=361 opaque=259920	f0732586515ea48d
-grib2/spectral_simple_t383.grib2#00	render/web_mercator/bilinear	ok w=720 h=361 opaque=259920	2e5cce7b46b1d1a7
-grib2/spectral_simple_t383.grib2#00	render/web_mercator/nearest	ok w=720 h=361 opaque=259920	b15e88d670d59a26
+grib2/spectral_simple_t383.grib2#00	render/web_mercator/bilinear	ok w=720 h=720 opaque=518400	79fe704d01d8283c
+grib2/spectral_simple_t383.grib2#00	render/web_mercator/nearest	ok w=720 h=720 opaque=518400	a08c0d769c85b993
 grib2/spectral_simple_t63.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/spectral_simple_t63.grib2#00	combine/a_minus_b/render/source/nearest	ok w=720 h=361 opaque=259920	a65cc554138dee23
 grib2/spectral_simple_t63.grib2#00	meta	family=latlon ni=720 nj=361 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	899daf779ddc26e7
@@ -1670,8 +1670,8 @@ grib2/transverse_mercator_ukv.grib2#00	render/robinson/nearest	ok w=720 h=365 op
 grib2/transverse_mercator_ukv.grib2#00	render/source/bilinear	ok w=24 h=30 opaque=720	76e0c3db54437950
 grib2/transverse_mercator_ukv.grib2#00	render/source/nearest	ok w=24 h=30 opaque=720	76e0c3db54437950
 grib2/transverse_mercator_ukv.grib2#00	render/source/nearest+flip_y	ok w=24 h=30 opaque=720	089fae3c94ead54c
-grib2/transverse_mercator_ukv.grib2#00	render/web_mercator/bilinear	ok w=576 h=720 opaque=346807	91066750afa23aaf
-grib2/transverse_mercator_ukv.grib2#00	render/web_mercator/nearest	ok w=576 h=720 opaque=346807	101abeaa74ee51f7
+grib2/transverse_mercator_ukv.grib2#00	render/web_mercator/bilinear	ok w=650 h=720 opaque=391432	f37764ba0c9b2971
+grib2/transverse_mercator_ukv.grib2#00	render/web_mercator/nearest	ok w=650 h=720 opaque=391432	7c1bda623e90249a
 netcdf/cf_packed_data.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/cf_packed_data.nc#temp	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=9	d47a7e9121db4375
 netcdf/cf_packed_data.nc#temp	meta	family=latlon ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	f61019006c9e54c0
@@ -1883,8 +1883,8 @@ netcdf/goes_geostationary.nc#Rad	render/robinson/nearest	ok w=720 h=365 opaque=7
 netcdf/goes_geostationary.nc#Rad	render/source/bilinear	ok w=6 h=6 opaque=36	2a99fd9cdf4a183c
 netcdf/goes_geostationary.nc#Rad	render/source/nearest	ok w=6 h=6 opaque=36	2a99fd9cdf4a183c
 netcdf/goes_geostationary.nc#Rad	render/source/nearest+flip_y	ok w=6 h=6 opaque=36	ce887d0afdad7f58
-netcdf/goes_geostationary.nc#Rad	render/web_mercator/bilinear	ok w=720 h=720 opaque=513612	981e157cc1c4d15c
-netcdf/goes_geostationary.nc#Rad	render/web_mercator/nearest	ok w=720 h=720 opaque=513612	98c11f89cb0691f0
+netcdf/goes_geostationary.nc#Rad	render/web_mercator/bilinear	ok w=718 h=720 opaque=512176	7848e8c09f0daff6
+netcdf/goes_geostationary.nc#Rad	render/web_mercator/nearest	ok w=718 h=720 opaque=512176	ebb177e0863d318f
 netcdf/goes_geostationary_classic.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/goes_geostationary_classic.nc#Rad	combine/a_minus_b/render/source/nearest	ok w=6 h=6 opaque=36	8db87667608eff9c
 netcdf/goes_geostationary_classic.nc#Rad	meta	family=space_view ni=6 nj=6 reprojectable=true supports=bilinear,source_view	f9f7bbecd2dad692
@@ -2709,8 +2709,8 @@ netcdf/mirs_swath_n21.nc#TPW	render/robinson/nearest	ok w=720 h=365 opaque=5029	
 netcdf/mirs_swath_n21.nc#TPW	render/source/bilinear	ok w=96 h=100 opaque=9600	352aa44b8a9cc3f6
 netcdf/mirs_swath_n21.nc#TPW	render/source/nearest	ok w=96 h=100 opaque=9600	352aa44b8a9cc3f6
 netcdf/mirs_swath_n21.nc#TPW	render/source/nearest+flip_y	ok w=96 h=100 opaque=9600	ab082da9a08912c2
-netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/bilinear	ok w=720 h=47 opaque=10522	9d67801879877b02
-netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/nearest	ok w=720 h=47 opaque=10522	9d67801879877b02
+netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/bilinear	ok w=720 h=180 opaque=40425	b52ad51b69f5b4ce
+netcdf/mirs_swath_n21.nc#TPW	render/web_mercator/nearest	ok w=720 h=180 opaque=40425	b52ad51b69f5b4ce
 netcdf/mirs_swath_n21.nc#TSkin	combine/a_minus_b/render/source/nearest	ok w=96 h=100 opaque=9600	e49e5e2e5a7ba4a1
 netcdf/mirs_swath_n21.nc#TSkin	meta	family=curvilinear ni=96 nj=100 reprojectable=true supports=contours,vectors,long_csv,source_view	399e0179f2585a6e
 netcdf/mirs_swath_n21.nc#TSkin	render/equirectangular/nearest	ok w=720 h=47 opaque=13253	1539b5a49625930f
@@ -3327,8 +3327,8 @@ netcdf/wrf_mercator.nc#T2	render/robinson/nearest	ok w=720 h=365 opaque=4	6da079
 netcdf/wrf_mercator.nc#T2	render/source/bilinear	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
 netcdf/wrf_mercator.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
 netcdf/wrf_mercator.nc#T2	render/source/nearest+flip_y	ok w=6 h=5 opaque=30	cf71c33715a196b2
-netcdf/wrf_mercator.nc#T2	render/web_mercator/bilinear	ok w=720 h=600 opaque=431280	4b1adad97f2fe4da
-netcdf/wrf_mercator.nc#T2	render/web_mercator/nearest	ok w=720 h=600 opaque=431280	72f1709fa62d306b
+netcdf/wrf_mercator.nc#T2	render/web_mercator/bilinear	ok w=720 h=576 opaque=414000	6c033a16b55edfdc
+netcdf/wrf_mercator.nc#T2	render/web_mercator/nearest	ok w=720 h=576 opaque=414000	c01135907c80eec1
 netcdf/wrf_mercator.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	4cff541f53855072
 netcdf/wrf_mercator.nc#XLAT	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6fd620df2e299c31
 netcdf/wrf_mercator.nc#XLAT	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	e5969a9d45360cc1

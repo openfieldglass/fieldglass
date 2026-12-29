@@ -272,8 +272,9 @@ fn map_dims(field: &Field, projection: &str, bounds: Option<[f64; 4]>) -> (u32, 
 /// raster has an edge of about √cells, too few pixels to show the shape
 /// with, and the floor then scaled that rounded shape up: 3 cells over a
 /// 1.5:1 window were drawn 720 × 360, 4 over a 1:1.5 one 720 × 720, and 8
-/// over a 20:1 one 720 × 90. The Web Mercator view sizes from the same
-/// window, so it is drawn at the same raster.
+/// over a 20:1 one 720 × 90. The Web Mercator view takes the same window's
+/// shape on the map, which at 50°N is taller than in degrees (#2664): the
+/// three windows are 0.954:1, 0.422:1 and 12.7:1 there.
 #[test]
 fn a_list_of_a_few_cells_is_drawn_in_its_windows_shape() {
     let (_, three) = open(&[50.0, 50.4, 50.8], &[10.0, 10.5, 11.0]);
@@ -281,21 +282,24 @@ fn a_list_of_a_few_cells_is_drawn_in_its_windows_shape() {
     let eight_lats = [50.0, 50.1, 50.2, 50.3, 50.4, 50.5, 50.6, 50.7];
     let eight_lons = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0];
     let (_, eight) = open(&eight_lats, &eight_lons);
-    for projection in ["equirectangular", "web_mercator"] {
+    for (projection, want) in [
+        ("equirectangular", [(720, 480), (480, 720), (720, 36)]),
+        ("web_mercator", [(687, 720), (304, 720), (720, 57)]),
+    ] {
         assert_eq!(
             map_dims(&three, projection, Some([50.0, 51.0, 10.0, 11.5])),
-            (720, 480),
-            "{projection}: 3 cells over 1.5:1"
+            want[0],
+            "{projection}: 3 cells over 1.5°:1°"
         );
         assert_eq!(
             map_dims(&four, projection, Some([50.0, 51.5, 10.0, 11.0])),
-            (480, 720),
-            "{projection}: 4 cells over 1:1.5"
+            want[1],
+            "{projection}: 4 cells over 1°:1.5°"
         );
         assert_eq!(
             map_dims(&eight, projection, Some([50.0, 51.0, 0.0, 20.0])),
-            (720, 36),
-            "{projection}: 8 cells over 20:1"
+            want[2],
+            "{projection}: 8 cells over 20°:1°"
         );
     }
     // Over its own window, the 1° by 1.5° box its cells span, the list of
