@@ -6020,6 +6020,22 @@ mod resolved_options_tests {
         );
     }
 
+    /// An array grid drawn in a window's shape keeps its own width, and is
+    /// rounded at the display floor (#2664).
+    #[test]
+    fn an_array_grid_keeps_its_width_in_the_windows_shape() {
+        // Past the floor, the width is `ni` whatever the shape: a tall window
+        // does not take columns away.
+        assert_eq!(array_raster_dims(1_000, 500, Some(0.5)), (1_000, 2_000));
+        assert_eq!(array_raster_dims(1_000, 500, Some(4.0)), (1_000, 250));
+        // Under it, both edges scale together before rounding.
+        assert_eq!(array_raster_dims(20, 20, Some(0.48)), (346, 720));
+        assert_eq!(array_raster_dims(40, 20, Some(1.5)), (720, 480));
+        // No proportions, or no columns, keep the array's own shape.
+        assert_eq!(array_raster_dims(40, 20, None), (40, 20));
+        assert_eq!(array_raster_dims(0, 20, Some(1.0)), (0, 20));
+    }
+
     #[test]
     fn world_raster_keeps_each_projections_true_proportions() {
         // Height is the source's larger edge; width follows the projection's own
