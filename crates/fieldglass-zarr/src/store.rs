@@ -1133,7 +1133,7 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
         attributes_unread(found, &key(), array, document.get("attributes"));
     }
     if is_array {
-        fill_finding(&document, 3, name, &key, found);
+        fill_finding(&document, 3, name, &key, false, found);
         Node::Array {
             document,
             attributes,
@@ -1912,7 +1912,16 @@ fn v2_read_node(
         Some(why) => refused_group(&why, &held.key(prefix, ".zgroup"), found),
         None => {
             if let Some(zarray) = &zarray {
-                fill_finding(zarray, 2, &name, &|| held.key(prefix, ".zarray"), found);
+                // As `present_fill_value` decides it, from the attributes
+                // the node is read with: none unless `.zattrs` is an object.
+                let names = match zattrs {
+                    Some(Ok(Value::Object(attributes))) => Some(attributes.keys()),
+                    _ => None,
+                };
+                let presented =
+                    fill_is_presented(2, names.into_iter().flatten().map(String::as_str));
+                let key = || held.key(prefix, ".zarray");
+                fill_finding(zarray, 2, &name, &key, presented, found);
             }
             v2_node(prefix, held, zarray, zattrs, found)
         }
@@ -1921,18 +1930,24 @@ fn v2_read_node(
 
 /// The `zarr.metadata.fill-value` finding of the array `name` whose
 /// document, `key`, states a `fill_value` that is no value of its data
-/// type, or a bit pattern of another width (#2619). Made where the walk
-/// reads the document, so it names the document as the walk's other
-/// findings do, an entry by its key as written (#2511, #2577).
+/// type, or a bit pattern of another width (#2619), or, when it is
+/// `presented` as the array's `_FillValue`, a number read as the zero it
+/// rounds to, which then masks every stored zero (#2663). Made where the walk reads the document, so it names the
+/// document as the walk's other findings do, an entry by its key as
+/// written (#2511, #2577).
 fn fill_finding(
     document: &Value,
     edition: u8,
     name: &str,
     key: &dyn Fn() -> DocKey,
+    presented: bool,
     found: &mut Found,
 ) {
     // Only a finding met is counted, so the cap is asked after.
     if let Some(problem) = crate::metadata::fill_problem(document, edition)
+        // A zero is the fill's value as v3 rounds it, and hides nothing
+        // until it is a `_FillValue`.
+        && (presented || !matches!(problem, crate::metadata::FillProblem::Zeroed { .. }))
         && found.wants(&crate::rules::FILL_VALUE)
     {
         found.push(crate::rules::fill_finding(
@@ -3298,14 +3313,15 @@ fn is_text(dtype: &str, edition: u8, document: &Value) -> bool {
 /// `_FillValue` it does not state: a v2 array with a numeric `fill_value`
 /// and no `_FillValue` among its own attributes (#1305).
 fn present_fill_value(attributes: &mut Vec<Attribute>, meta: &ArrayMetadata, edition: u8) -> bool {
+    if fill_is_presented(edition, attributes.iter().map(|a| a.name.as_str())) {
+        if let Some(fill) = meta.fill_value() {
+            attributes.push(Attribute::number("_FillValue", fill));
+            return true;
+        }
+        return false;
+    }
     let stated = attributes.iter().position(|a| a.name == "_FillValue");
     match (edition, stated) {
-        (2, None) => {
-            if let Some(fill) = meta.fill_value() {
-                attributes.push(Attribute::number("_FillValue", fill));
-                return true;
-            }
-        }
         (3, Some(at)) if meta.dtype().kind == ScalarKind::Float => {
             let decoded = attributes[at]
                 .value
@@ -3323,6 +3339,14 @@ fn present_fill_value(attributes: &mut Vec<Attribute>, meta: &ArrayMetadata, edi
         _ => {}
     }
     false
+}
+
+/// Whether an array of `edition` whose attributes are `names` has its
+/// `fill_value` presented as its `_FillValue`: a v2 one that states no
+/// `_FillValue` of its own. The one test [`present_fill_value`] and the
+/// walk's `zarr.metadata.fill-value` finding share (#2663).
+fn fill_is_presented<'a>(edition: u8, mut names: impl Iterator<Item = &'a str>) -> bool {
+    edition == 2 && !names.any(|name| name == "_FillValue")
 }
 
 /// The attributes CF defines as one string each, which a list of one string

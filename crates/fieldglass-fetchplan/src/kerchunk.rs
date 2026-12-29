@@ -879,7 +879,9 @@ impl KerchunkRefs {
     /// than 128 segments, which a walk leaves out of its tree (a reader
     /// limit, #2473). Ignored too, or for a float's bit pattern of another
     /// width read as written, is an array's `fill_value` that is no value
-    /// of its data type (`zarr.metadata.fill-value`, #2619). With no
+    /// of its data type (`zarr.metadata.fill-value`, #2619), which is
+    /// repaired for a `float32` number read as the zero it rounds to
+    /// (#2663). With no
     /// consolidated metadata a walk lists nothing
     /// below such a group, so nothing below it is listed here either, and
     /// its finding says so (#2479). Each names its key as its `object`, but

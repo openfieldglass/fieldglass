@@ -834,3 +834,90 @@ fn zarr_float32_sentinels_and_fill_values_through_a_session() {
         1
     );
 }
+
+/// A v2 `float32` `fill_value` that is not zero but rounds to zero, 1e-46,
+/// masks every stored zero through a `Session`, as xarray 2026.12.0 does,
+/// and the `Session` lists why (#2663). A string fill on an `int16` is
+/// written in its quotes.
+#[cfg(feature = "zarr")]
+#[test]
+fn a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session() {
+    use fieldglass::{DecodeOptions, Selection, Values};
+    let zarray = |dtype: &str, fill: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":[2,2],"chunks":[1,2],"dtype":"{dtype}",
+                "compressor":null,"fill_value":{fill},"filters":null,"order":"C"}}"#
+        )
+        .into_bytes()
+    };
+    let zattrs = br#"{"_ARRAY_DIMENSIONS":["y","x"]}"#.to_vec();
+    let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let session = Session::open_store(fieldglass::MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("z/.zarray".to_string(), zarray("<f4", "1e-46")),
+        ("z/.zattrs".to_string(), zattrs.clone()),
+        ("z/0.0".to_string(), f32s(&[0.0, 2.0])),
+        ("z/1.0".to_string(), f32s(&[0.0, 3.0])),
+        ("s/.zarray".to_string(), zarray("<i2", r#""100""#)),
+        ("s/.zattrs".to_string(), zattrs),
+    ]))
+    .expect("opens");
+    let index = session
+        .variables()
+        .iter()
+        .position(|v| v.name == "z")
+        .map(|i| u32::try_from(i).expect("few"))
+        .expect("z is listed");
+    let field = session
+        .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("decodes");
+    let values = match field.values {
+        Values::F32(v) => v.into_iter().map(f64::from).collect::<Vec<_>>(),
+        Values::F64(v) => v,
+        other => panic!("{other:?}"),
+    };
+    let plane: Vec<_> = values
+        .into_iter()
+        .zip(field.mask)
+        .map(|(v, present)| (present == 1).then_some(v))
+        .collect();
+    assert_eq!(plane, [None, Some(2.0), None, Some(3.0)]);
+    let wire: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "zarr.metadata.fill-value")
+        .map(|f| {
+            (
+                f.action(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        wire,
+        [
+            (
+                ReaderAction::Ignored,
+                "s/.zarray".to_string(),
+                "100".to_string(),
+                "missing".to_string(),
+                "the fill_value \"100\" in \"s/.zarray\" of the int16 \"s\" is no value of its \
+                 data type, so a chunk the store never wrote reads as missing"
+                    .to_string(),
+            ),
+            (
+                ReaderAction::Repaired,
+                "z/.zarray".to_string(),
+                "1e-46".to_string(),
+                "0".to_string(),
+                "the fill_value 1e-46 in \"z/.zarray\" of the float32 \"z\" rounds to 0 in its \
+                 data type, so it is read as 0, and as the array's _FillValue it masks every \
+                 stored zero in a physical read"
+                    .to_string(),
+            ),
+        ]
+    );
+}
