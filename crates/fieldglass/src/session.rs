@@ -6151,8 +6151,9 @@ impl Session {
     /// that window: one cell at 89.9°N is drawn over 89.4°N to 90°N. That holds
     /// for a list of cells and for a 2-D grid whose coordinates leave
     /// positions on one parallel or meridian only, or on one cell (#2614).
-    /// Cells closer than a hundredth of the grid's cutoff across the line,
-    /// such as a column stored as float32, are on it (#2630). The window is
+    /// Cells closer than a fiftieth of the grid's own nearest spacing across
+    /// the line, whatever cutoff the grid's index sets, such as a column
+    /// stored as float32, are on it (#2630, #2651). The window is
     /// `core`'s [`GridGeometry::render_window`](fieldglass_core::GridGeometry::render_window).
     ///
     /// A lookup grid where nearly all cells with a position share it with

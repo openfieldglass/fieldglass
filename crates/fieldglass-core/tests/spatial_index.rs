@@ -1367,8 +1367,9 @@ fn a_grid_whose_rows_each_sit_at_one_point_measures_no_spacing() {
 
 /// The cutoff of a grid whose spacing is about the same both ways is still
 /// twice its nearest spacing: an anisotropic grid's cutoff covers its
-/// coarser direction only where that direction is more than √3 times the
-/// finer one (#2650).
+/// coarser direction only where that direction is more than about 3.04
+/// times the finer one, where 1.25 times the half diagonal passes twice the
+/// finer spacing (#2650).
 #[test]
 fn a_square_grid_keeps_twice_its_nearest_spacing() {
     let (lats, lons) = lattice(20, 20, (-1.0, 1.0), (-1.0, 1.0));
