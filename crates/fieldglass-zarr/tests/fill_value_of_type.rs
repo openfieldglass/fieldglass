@@ -739,6 +739,9 @@ fn a_float32_fill_value_that_rounds_to_zero_is_read_as_zero_and_said() {
         // A `float64` holds 1e-46.
         ("d/.zarray", zarray("<f8", "1e-46")),
         ("d/.zattrs", zattrs("")),
+        // A zero stated is no number read as one.
+        ("zero/.zarray", zarray("<f4", "-0.0")),
+        ("zero/.zattrs", zattrs("")),
     ]);
     let zeros = [Some(0.0), Some(2.0), Some(0.0), Some(3.0)];
     assert_eq!(raw(&store, "a"), zeros);
