@@ -289,14 +289,15 @@ fn the_overlay_and_contour_projections_use_the_named_size() {
 ///
 /// Pinned as numbers rather than recomputed, because the rule being pinned
 /// *is* the derivation. Over a Bounds window an array grid keeps its own
-/// width and takes the window's shape, 59° by 26° here (#2664), and is raised
-/// until its long edge reaches `MIN_REPROJECTED_LONG_EDGE` (#514). A test
-/// that re-derived it would agree with a broken derivation.
+/// width and takes the window's shape, 59° by 26° here, scaled by how its
+/// `ni × nj` differs from its own window's shape (#2664), and is raised until
+/// its long edge reaches `MIN_REPROJECTED_LONG_EDGE` (#514). A test that
+/// re-derived it would agree with a broken derivation.
 #[test]
 fn an_unnamed_size_renders_exactly_as_before() {
     // GFS is 144 wide, floored to a 720 long edge. HRRR is already past it.
     // Before #2664 they kept their own shapes, 720 × 365 and 1799 × 1059.
-    for (path, want) in [(GFS, (720, 317)), (HRRR, (1799, 793))] {
+    for (path, want) in [(GFS, (720, 322)), (HRRR, (1799, 1085))] {
         let s = subject(path);
         let plain = fieldglass::render::project(&s.source(), &s.cells, &conus(None))
             .unwrap_or_else(|e| panic!("{path}: {e}"));

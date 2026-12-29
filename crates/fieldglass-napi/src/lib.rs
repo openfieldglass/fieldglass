@@ -10930,7 +10930,7 @@ mod sized_output_raster_tests {
         let plain = h.render_grid(0, conus(None)).expect("renders");
         assert_eq!(
             (plain.width, plain.height),
-            (720, 317),
+            (720, 322),
             "an unnamed size still renders the derived raster"
         );
 

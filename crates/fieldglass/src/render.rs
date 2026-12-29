@@ -1260,10 +1260,11 @@ fn build_warp_target(
     // The two box arms ask the same question, so it is answered once here
     // rather than twice below. `aspect` is the window's width : height as
     // the target draws it: in degrees on Equirectangular, on the map on Web
-    // Mercator. `array_takes_aspect` says whether an array grid takes that
-    // aspect too ([`array_raster_dims`]) rather than its own `ni × nj`,
-    // which is its shape only in degrees and only over its own extent.
-    let box_dims = |aspect: Option<f64>, array_takes_aspect: bool| -> (u32, u32) {
+    // Mercator. `array_aspect` is the aspect an array grid is drawn at
+    // instead of its own `ni × nj` ([`array_raster_dims`]), or `None` to keep
+    // `ni × nj`, which is its shape only in degrees and only over its own
+    // extent.
+    let box_dims = |aspect: Option<f64>, array_aspect: Option<Option<f64>>| -> (u32, u32) {
         match size {
             Some(dims) => dims,
             // The window's shape, then floored so the seam, the map body edge
@@ -1284,8 +1285,8 @@ fn build_warp_target(
                 }
             } else if shapeless_axes {
                 box_raster_dims(ni, nj, aspect)
-            } else if array_takes_aspect {
-                array_raster_dims(ni, nj, aspect)
+            } else if let Some(array_aspect) = array_aspect {
+                array_raster_dims(ni, nj, array_aspect)
             } else {
                 (ni, nj)
             }),
@@ -1303,8 +1304,11 @@ fn build_warp_target(
             // An array grid over its own extent is a 1:1 copy at `ni × nj`
             // (#515). Over a Bounds window of another shape that copy is
             // stretched: a global 1440 × 721 grid over 0 to 60°N by 0 to 10°E
-            // was drawn 2:1, so it takes the window's shape instead (#2664).
-            let (width, height) = box_dims(degree_aspect(window), bounds_override.is_some());
+            // was drawn 2:1, so it takes the window's shape instead (#2664),
+            // as [`bounds_array_aspect`] scales it.
+            let array_aspect = bounds_override
+                .map(|_| bounds_array_aspect(ni, nj, window, geometry_render_window(geometry)));
+            let (width, height) = box_dims(degree_aspect(window), array_aspect);
             let target = TargetRaster {
                 width,
                 height,
@@ -1333,7 +1337,7 @@ fn build_warp_target(
             let on_the_map =
                 WebMercator::new(0, 0, lat_min, lat_max, lon_min, lon_max, lon_periodic)
                     .aspect_ratio();
-            let (width, height) = box_dims(on_the_map, true);
+            let (width, height) = box_dims(on_the_map, Some(on_the_map));
             let merc = WebMercator::new(
                 width,
                 height,
@@ -1518,6 +1522,29 @@ pub(crate) fn degree_aspect(window: LonLatBox) -> Option<f64> {
     (across > 0.0 && down > 0.0)
         .then_some(across / down)
         .filter(|a| a.is_finite())
+}
+
+/// The width : height an array grid is drawn at on Equirectangular over the
+/// Bounds window `window`, its own window being `own` (#2664).
+///
+/// The window's shape in degrees, scaled by how the grid's `ni × nj` differs
+/// from its own window's: a regular grid's window runs from its first cell
+/// center to its last, so a 16 × 31 grid of 2° cells spans 30° by 60°, 0.5:1,
+/// where its `ni × nj` is 0.516:1. Unscaled, a Bounds box equal to the grid's
+/// own window drew 3% shorter than the same window with no Bounds, and the
+/// panel's first zoom tick, which sets one, moved the map under the pointer.
+/// Scaled, that box draws exactly the `ni × nj` copy, and a box of another
+/// shape changes the copy's shape by as much as it changes the window's.
+///
+/// `None` when `window` has no proportions; the unscaled window shape when
+/// the grid's own window has none or the grid has no rows or columns.
+#[cfg(feature = "render")]
+fn bounds_array_aspect(ni: u32, nj: u32, window: LonLatBox, own: LonLatBox) -> Option<f64> {
+    let wanted = degree_aspect(window)?;
+    let scaled = degree_aspect(own)
+        .filter(|_| ni > 0 && nj > 0)
+        .map(|own| wanted * (f64::from(ni) / f64::from(nj)) / own);
+    Some(scaled.unwrap_or(wanted))
 }
 
 /// Raster dims for an array grid drawn in a window's shape (#2664): on Web
@@ -6034,6 +6061,25 @@ mod resolved_options_tests {
         // No proportions, or no columns, keep the array's own shape.
         assert_eq!(array_raster_dims(40, 20, None), (40, 20));
         assert_eq!(array_raster_dims(0, 20, Some(1.0)), (0, 20));
+    }
+
+    /// A Bounds window's shape is scaled by how the grid's `ni × nj` differs
+    /// from its own window's shape, so a box over that window is `ni × nj`.
+    #[test]
+    fn a_bounds_window_scales_by_the_grids_own_shape() {
+        // 16 × 31 cells of 2°, whose centers span 30° by 60°.
+        let own = LonLatBox::new(0.0, 60.0, 0.0, 30.0);
+        let same = bounds_array_aspect(16, 31, own, own).expect("proportions");
+        assert!((same - 16.0 / 31.0).abs() < 1e-12, "{same}");
+        let wide = LonLatBox::new(0.0, 30.0, 0.0, 30.0);
+        let got = bounds_array_aspect(16, 31, wide, own).expect("proportions");
+        assert!((got - 2.0 * 16.0 / 31.0).abs() < 1e-12, "{got}");
+        // No proportions of its own, or no rows or columns: the window's.
+        let flat = LonLatBox::new(10.0, 10.0, 0.0, 30.0);
+        assert_eq!(bounds_array_aspect(16, 31, wide, flat), Some(1.0));
+        assert_eq!(bounds_array_aspect(16, 0, wide, own), Some(1.0));
+        assert_eq!(bounds_array_aspect(0, 31, wide, own), Some(1.0));
+        assert_eq!(bounds_array_aspect(16, 31, flat, own), None);
     }
 
     #[test]
