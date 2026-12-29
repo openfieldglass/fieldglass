@@ -61,6 +61,18 @@ const V3_ATTRIBUTES: Reference = Reference::new(
     V3,
     "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-attributes",
 );
+const V2_FILL_VALUE: Reference = Reference::new(
+    "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the \
+     array, or null",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata",
+);
+const V3_FILL_VALUE: Reference = Reference::new(
+    "Zarr v3 data types, Permitted fill values: an integer type's is a JSON number with no \
+     fraction or exponent part within the representable range of the data type",
+    "Zarr core specification version 3.0, data types",
+    "https://zarr-specs.readthedocs.io/en/latest/v3/data-types/index.html",
+);
 const V3_PATHS: Reference = Reference::new(
     "Zarr v3 core, Concepts, Path: each node has one path, and a non-root path names a node",
     V3,
@@ -168,6 +180,93 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
     &[V3_NODE_TYPE, V3_GROUP],
 );
 
+/// An array's `fill_value` is a value of its data type, spelled as the
+/// type allows: for an integer type, a whole number in its range; for a
+/// `bool`, `false` or `true` (or 0 or 1, as zarr-python reads them); for a
+/// float type, a number, one of the strings both editions spell NaN and
+/// the infinities with, or v3's bit pattern of the type's width.
+///
+/// Ignored when it is no value of the type, such as 40000 on an `int16`
+/// (#2619): a chunk the store never wrote reads as missing, not as that
+/// value, which no stored element holds. zarr-python 3.3.0 refuses to open
+/// such an integer array. Read as written when it is a bit pattern of
+/// another width, such as `"0x3f800000"` on a `float64`: its digits are
+/// read as the type's own bits, as v3 states a bit pattern, where
+/// zarr-python 3.3.0 reads its width from its digits.
+pub(crate) static FILL_VALUE: Rule = Rule::new(
+    "zarr.metadata.fill-value",
+    "An array's fill_value is a value of its data type, spelled as the type allows: for an \
+     integer type, a whole number in its range, and for a float's bit pattern, the type's \
+     width",
+    &[V2_FILL_VALUE, V3_FILL_VALUE],
+);
+
+/// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
+/// root), whose document `key` states the `fill_value` that `problem`
+/// describes.
+pub(crate) fn fill_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    problem: &crate::metadata::FillProblem,
+) -> Finding {
+    use crate::metadata::FillProblem;
+    let named = |type_name: &str| {
+        let name = array.map_or_else(|| " array".to_string(), |name| format!(" {}", quoted(name)));
+        format!("the {type_name}{name}")
+    };
+    match problem {
+        FillProblem::OutOfType { stated, type_name } => finding_in(
+            &FILL_VALUE,
+            ReaderAction::Ignored,
+            key.object(),
+            array,
+            format!(
+                "the fill_value {stated} in {doc} of {array} is no value of its data type, so a \
+                 chunk the store never wrote reads as missing",
+                doc = key.shown(),
+                array = named(type_name),
+            ),
+        )
+        .with_found(stated.clone())
+        .with_expected(format!("a value of {type_name}"))
+        .with_used("missing"),
+        FillProblem::HexWidth {
+            stated,
+            type_name,
+            digits,
+            width,
+            value,
+        } => finding_in(
+            &FILL_VALUE,
+            ReaderAction::ReadAsWritten,
+            key.object(),
+            array,
+            format!(
+                "the fill_value {stated} in {doc} of {array} is a bit pattern of {digits} hex \
+                 digits, where a {type_name}'s has {width}; it is read as those bits, {value}",
+                value = shown_number(*value),
+                doc = key.shown(),
+                array = named(type_name),
+            ),
+        )
+        .with_found(stated.clone())
+        .with_expected(format!("{width} hex digits"))
+        .with_used(shown_number(*value)),
+    }
+}
+
+/// A number as a finding shows it: as written in decimal (`1`, `0.5`),
+/// unless that would run to many zeros, as a tiny bit pattern's value
+/// would, which is shown with an exponent (`5.263544247e-315`).
+fn shown_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if !value.is_finite() || magnitude == 0.0 || (1e-5..1e16).contains(&magnitude) {
+        format!("{value}")
+    } else {
+        format!("{value:e}")
+    }
+}
+
 /// Every rule this crate's findings can cite, each once: its own, and
 /// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
 /// another reader may cite too.
@@ -180,6 +279,7 @@ pub static RULES: &[&Rule] = &[
     &KEY_PATH,
     &ATTRIBUTES,
     &NODE_TYPE,
+    &FILL_VALUE,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,
 ];

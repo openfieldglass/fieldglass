@@ -80,6 +80,24 @@ pub struct DType {
 }
 
 impl DType {
+    /// The type's v3 `data_type` name, as a finding names it: `int16`,
+    /// `float32`, `bool`.
+    pub(crate) fn v3_name(self) -> &'static str {
+        match (self.kind, self.size) {
+            (ScalarKind::Bool, _) => "bool",
+            (ScalarKind::Int, 1) => "int8",
+            (ScalarKind::Int, 2) => "int16",
+            (ScalarKind::Int, 4) => "int32",
+            (ScalarKind::Int, _) => "int64",
+            (ScalarKind::Uint, 1) => "uint8",
+            (ScalarKind::Uint, 2) => "uint16",
+            (ScalarKind::Uint, 4) => "uint32",
+            (ScalarKind::Uint, _) => "uint64",
+            (ScalarKind::Float, 4) => "float32",
+            (ScalarKind::Float, _) => "float64",
+        }
+    }
+
     /// Parse a Zarr v2 (NumPy) dtype string: an order character, a kind letter,
     /// and a width.
     ///

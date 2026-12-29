@@ -312,10 +312,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         findings
     }
 
-    /// `true`: a netCDF variable's rule is
+    /// `true`: a netCDF attribute has a type of its own, so a variable's
+    /// rule is
     /// [`CfUnpacking::from_nug_attributes`](crate::array::CfUnpacking::from_nug_attributes)
-    /// (#2570).
-    fn reads_byte_ranges_as_unsigned(&self) -> bool {
+    /// (#2570, #2620).
+    fn attributes_are_typed(&self) -> bool {
         true
     }
 

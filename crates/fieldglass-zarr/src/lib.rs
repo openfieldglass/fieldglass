@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Two known differences from reading a netCDF file directly. A classic or
+//! Three known differences from reading a netCDF file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -57,6 +57,14 @@
 //! a value, as on any Zarr array, and nothing is reported. An `_Unsigned`
 //! short reads it as 32769. kerchunk's own read through zarr-python does
 //! not mask it either.
+//!
+//! A `double` `_FillValue` or `missing_value` on a `float` variable, such
+//! as 0.1, is no value of a `float`. Opened with `fieldglass-netcdf`, it is
+//! kept as stated, matches no stored value and is reported as not used, as
+//! netCDF4-python reads it. Through a kerchunk reference it is a JSON
+//! number, which has no type of its own, so it is read as the nearest
+//! `float` (#2620): it masks the stored 0.1 and is reported as repaired
+//! under `cf.attribute.value-of-type`, as xarray 2026.12.0 reads it.
 //!
 //! # Decoding one chunk you already hold
 //!
@@ -414,13 +422,18 @@ impl ChunkDecoder {
         &self.chain
     }
 
-    /// The array's fill value, when it states a numeric one.
+    /// The array's fill value, when it states one that is a value of its
+    /// element type.
     ///
     /// The string spellings both editions use for what JSON cannot hold —
     /// `"NaN"`, `"Infinity"`, `"-Infinity"`, and v3's hex bit patterns — are
-    /// read as the numbers they name. `None` covers "no fill value" and one no
-    /// number expresses, such as a structured dtype's base64 blob, which is not
-    /// invented here.
+    /// read as the numbers they name. A `float32` fill is the nearest
+    /// `float32` to the number stated, as [`ArrayMetadata::fill_value`]
+    /// reads it (#2620), and a `bool` fill is 0 or 1. `None` covers "no
+    /// fill value", one no number expresses, such as a structured dtype's
+    /// base64 blob, which is not invented here, and one that is no value of
+    /// the element type, such as 40000 on an `int16`, which a chunk the
+    /// store never wrote reads as missing in place of (#2619).
     #[must_use]
     pub fn fill_value(&self) -> Option<f64> {
         self.fill_value

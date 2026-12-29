@@ -436,13 +436,14 @@ impl ArrayMetadata {
             key_encoding: ChunkKeyEncoding::V2,
             separator,
             dtype,
-            fill_value: fill_number(doc.get("fill_value"), dtype),
+            fill_value: None,
             codecs: CodecSource::V2 {
                 order,
                 compressor: doc.get("compressor").cloned(),
                 filters: doc.get("filters").cloned(),
             },
-        })
+        }
+        .with_fill(doc.get("fill_value")))
     }
 
     /// `entry` is as [`from_value`](Self::from_value) takes it.
@@ -547,9 +548,10 @@ impl ArrayMetadata {
             key_encoding,
             separator,
             dtype,
-            fill_value: fill_number(doc.get("fill_value"), dtype),
+            fill_value: None,
             codecs: CodecSource::V3 { codecs },
-        })
+        }
+        .with_fill(doc.get("fill_value")))
     }
 
     /// Which edition's metadata this was read from: 2 or 3.
@@ -587,9 +589,26 @@ impl ArrayMetadata {
     }
 
     /// The fill value an absent chunk reads as, when the document states one
-    /// this crate can express as a number.
+    /// this crate can express as a value of the data type.
+    ///
+    /// A `float32` fill is the nearest `float32` to the number stated, as
+    /// v3 rounds it and zarr-python reads it in both editions, so 0.1 is
+    /// 0.10000000149011612, the value a stored 0.1 holds (#2620). A `bool`
+    /// fill of `false` or `true`, or 0 or 1, is 0 or 1. `None` for a fill
+    /// that is no value of the data type, such as 40000 on an `int16`, 0.5
+    /// on any integer type or 2 on a `bool`: an absent chunk then reads as
+    /// missing, and a store lists the fill as a finding (#2619).
     pub fn fill_value(&self) -> Option<f64> {
         self.fill_value
+    }
+
+    /// This, with the `fill_value` the document states read as a value of
+    /// its data type.
+    fn with_fill(mut self, stated: Option<&Value>) -> Self {
+        if let Fill::Value(value) | Fill::Hex { value, .. } = fill_of(stated, self.dtype) {
+            self.fill_value = Some(value);
+        }
+        self
     }
 
     /// The codec configuration, as the document stated it.
@@ -598,32 +617,191 @@ impl ArrayMetadata {
     }
 }
 
-/// A `fill_value` as a number, in any of the spellings the two editions allow.
+/// What an array's `fill_value` is, read as a value of its data type.
+#[derive(Debug, Clone, PartialEq)]
+enum Fill {
+    /// `null`, or absent.
+    Unstated,
+    /// The value, as a decoded element of the data type holds it.
+    Value(f64),
+    /// A float's bit pattern whose hex digits, `digits` of them, are not the
+    /// data type's width, read as the type's own bits.
+    Hex {
+        /// The value those bits are.
+        value: f64,
+        /// How many hex digits the pattern has.
+        digits: usize,
+    },
+    /// No value of the data type, as a finding's `found` gives it.
+    OutOfType(String),
+}
+
+/// What is wrong with an array document's `fill_value`, for its
+/// `zarr.metadata.fill-value` finding (#2619): `None` for one that is a
+/// value of the data type, spelled as the type allows, and for a document
+/// the store does not read as an array's, such as one whose data type this
+/// crate does not read or whose `shape` is no list: the array is left out,
+/// so no chunk of it is read as anything.
+pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem> {
+    let dtype = match edition {
+        3 => DType::parse_v3(document.get("data_type")?.as_str()?),
+        _ => DType::parse_v2(document.get("dtype")?.as_str()?),
+    }
+    .ok()?;
+    let type_name = dtype.v3_name();
+    let problem = fill_of(document.get("fill_value"), dtype);
+    // Read whole only for a fill that is wrong, which is rare, so an array
+    // whose fill is right costs the walk no second parse.
+    if matches!(problem, Fill::OutOfType(_) | Fill::Hex { .. })
+        && ArrayMetadata::from_document(document, edition, "zarr.json").is_err()
+    {
+        return None;
+    }
+    match problem {
+        Fill::OutOfType(stated) => Some(FillProblem::OutOfType { stated, type_name }),
+        Fill::Hex { value, digits } => Some(FillProblem::HexWidth {
+            stated: crate::rules::bare(document.get("fill_value")?),
+            type_name,
+            digits,
+            width: dtype.size * 2,
+            value,
+        }),
+        Fill::Unstated | Fill::Value(_) => None,
+    }
+}
+
+/// [`fill_problem`]'s answer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FillProblem {
+    /// No value of the type `type_name` (`int16`), stated as `stated`.
+    OutOfType {
+        stated: String,
+        type_name: &'static str,
+    },
+    /// A hex bit pattern of `digits` digits on a float of `width`, read as
+    /// the type's own bits, `value`.
+    HexWidth {
+        stated: String,
+        type_name: &'static str,
+        digits: usize,
+        width: usize,
+        value: f64,
+    },
+}
+
+/// A `fill_value` read as a value of `dtype`, in any of the spellings the
+/// two editions allow.
 ///
 /// JSON has no NaN or infinity, so both editions spell them as the strings
 /// `"NaN"`, `"Infinity"` and `"-Infinity"`, and v3 also allows a float's exact
 /// bit pattern as a hex string (`"0x7fc00000"`). Reading only JSON numbers
 /// turned every NaN-filled array's absent chunks into holes rather than NaN,
-/// which is not what zarr-python reads there (#658). `None` is left for `null`
-/// and for what no numeric type can express — a structured dtype's base64 blob.
-fn fill_number(value: Option<&Value>, dtype: DType) -> Option<f64> {
-    match value? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => match s.as_str() {
-            "NaN" => Some(f64::NAN),
-            "Infinity" => Some(f64::INFINITY),
-            "-Infinity" => Some(f64::NEG_INFINITY),
-            hex => {
-                let bits = u64::from_str_radix(hex.strip_prefix("0x")?, 16).ok()?;
-                match dtype.size {
-                    4 => Some(f64::from(f32::from_bits(u32::try_from(bits).ok()?))),
-                    8 => Some(f64::from_bits(bits)),
-                    _ => None,
-                }
-            }
+/// which is not what zarr-python reads there (#658).
+///
+/// A float type takes a number, rounded to the nearest value of its width
+/// ("round half to even", v3's Data types, Permitted fill values), so a
+/// number past the `float32` range is an infinity, as zarr-python 3.3.0
+/// reads it. A bit pattern is read as the bits of the data type, as v3
+/// states it ("the hex representation of the bit pattern"): one of another
+/// number of digits than the type's width, such as `"0x3f800000"` on a
+/// `float64`, is read as those bits all the same, and said ([`Fill::Hex`]).
+/// zarr-python 3.3.0 reads its width from its digits instead, so it reads
+/// that one as 1.0. One with more bits than the type has is no value of it.
+///
+/// An integer type takes a whole number "within the representable range of
+/// the data type", compared exactly, 64 bits included (#2619); zarr-python
+/// 3.3.0 takes `100.0` and `1e2` on an `int16` as 100, and so does this. A
+/// `bool` takes `false` and `true`, and 0 and 1 (`1.0` and `0.0` too), as
+/// zarr-python 3.3.0 reads them. Anything else on these types, such as 40000 on an `int16`,
+/// `"NaN"` or a hex string on any integer type, or 2 on a `bool`, is no
+/// value of it. zarr-python 3.3.0 refuses to open such an integer array,
+/// and reads 2 on a `bool` as `True`.
+fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
+    use crate::dtype::ScalarKind;
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Fill::Unstated;
+    };
+    let out_of_type = || Fill::OutOfType(crate::rules::bare(value));
+    match dtype.kind {
+        ScalarKind::Bool => match value {
+            Value::Bool(b) => Fill::Value(f64::from(u8::from(*b))),
+            // 1.0 is 1 here as `100.0` is 100 on an integer type.
+            Value::Number(n) => match n.as_f64() {
+                Some(b) if b == 0.0 || b == 1.0 => Fill::Value(b.abs()),
+                _ => out_of_type(),
+            },
+            _ => out_of_type(),
         },
-        _ => None,
+        ScalarKind::Float => {
+            let narrow = |v: f64| match dtype.size {
+                // `as` rounds to the nearest `f32`, ties to even, and past
+                // its range to an infinity.
+                4 => f64::from(v as f32),
+                _ => v,
+            };
+            match value {
+                Value::Number(n) => n
+                    .as_f64()
+                    .map_or_else(out_of_type, |v| Fill::Value(narrow(v))),
+                Value::String(s) => match s.as_str() {
+                    "NaN" => Fill::Value(f64::NAN),
+                    "Infinity" => Fill::Value(f64::INFINITY),
+                    "-Infinity" => Fill::Value(f64::NEG_INFINITY),
+                    hex => match hex_float(hex, dtype.size) {
+                        Some((value, digits)) if digits == dtype.size * 2 => Fill::Value(value),
+                        Some((value, digits)) => Fill::Hex { value, digits },
+                        None => out_of_type(),
+                    },
+                },
+                _ => out_of_type(),
+            }
+        }
+        ScalarKind::Int | ScalarKind::Uint => {
+            let Value::Number(n) = value else {
+                return out_of_type();
+            };
+            let whole: Option<i128> = n
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| n.as_u64().map(i128::from))
+                .or_else(|| {
+                    // `as` saturates, and a saturated value is outside
+                    // every range below.
+                    n.as_f64()
+                        .filter(|v| v.is_finite() && v.fract() == 0.0)
+                        .map(|v| v as i128)
+                });
+            let bits = u32::try_from(dtype.size * 8).unwrap_or(u32::MAX).min(64);
+            let (low, high) = if dtype.kind == ScalarKind::Int {
+                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+            } else {
+                (0, (1i128 << bits) - 1)
+            };
+            match whole {
+                // As a decoded element is widened, the nearest `f64`.
+                Some(w) if (low..=high).contains(&w) => Fill::Value(w as f64),
+                _ => out_of_type(),
+            }
+        }
     }
+}
+
+/// A v3 float `fill_value` stated as its bit pattern, `0x` and hex digits,
+/// for a float of `size` bytes: the value of those bits in that float, and
+/// how many digits there are. `None` when it is no bit pattern or has more
+/// bits than the float.
+fn hex_float(text: &str, size: usize) -> Option<(f64, usize)> {
+    let digits = text.strip_prefix("0x")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bits = u64::from_str_radix(digits, 16).ok()?;
+    let value = match size {
+        4 => f64::from(f32::from_bits(u32::try_from(bits).ok()?)),
+        8 => f64::from_bits(bits),
+        _ => return None,
+    };
+    Some((value, digits.len()))
 }
 
 fn document(json: &str) -> Result<Value, FieldglassError> {

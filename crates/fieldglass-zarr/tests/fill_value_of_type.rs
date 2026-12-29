@@ -1,0 +1,696 @@
+//! An array's `fill_value` is read as a value of its data type.
+//!
+//! - **One that is no value of it reads as missing (#2619).** A `fill_value`
+//!   of 40000 on an `int16`, a fraction or `"NaN"` on any integer type, or
+//!   -1 on a `uint8`, is no value any element of the array holds. A chunk
+//!   the store never wrote read as that number, which looked like data.
+//!   It now reads as missing, and the store lists a
+//!   `zarr.metadata.fill-value` finding naming the array, the value and the
+//!   type. zarr-python 3.3.0 refuses to open such an array
+//!   (`OverflowError: Python integer 40000 out of bounds for int16`,
+//!   `TypeError: Invalid type: 0.5. Expected an integer.`); the owner's rule
+//!   is to read past bad input and say so.
+//! - **A `float32` one is the nearest `float32` (#2620).** The Zarr v3 data
+//!   types say a float `fill_value` number "will be rounded to the nearest
+//!   representable value", and zarr-python 3.3.0 reads a v2 one so too: 0.1
+//!   on a `float32` is 0.10000000149011612, the value a stored 0.1 holds,
+//!   and 1e40 is an infinity. An absent chunk read as the `f64` 0.1, which
+//!   no `float32` is, so a v2 array, whose `fill_value` is presented as its
+//!   `_FillValue` as xarray reads it, masked its absent chunks but not the
+//!   stored 0.1 that xarray masks.
+//! - **A `float32` sentinel attribute is read as the nearest `float32`
+//!   (#2620).** A JSON number has no type of its own, so a `missing_value`
+//!   of 0.1 on a `float32` can only mean the `float32` 0.1, and CF gives a
+//!   sentinel the type of its variable. It masks the stored 0.1, and is
+//!   reported as repaired. xarray 2026.12.0 does the same: it casts a float
+//!   `_FillValue` or `missing_value` within the type's range to the stored
+//!   type (pydata/xarray#11824). xarray 2026.7.0 compared it as a `double`
+//!   and masked nothing. One divergence from xarray 2026.12.0: a sentinel
+//!   that rounds to zero, such as 1e-46, is kept as stated here, where
+//!   xarray casts it to 0 and masks every stored zero.
+//! - **A `bool` array's `fill_value`** of `false`, `true`, 0 or 1 is 0 or 1,
+//!   as zarr-python 3.3.0 reads it.
+//!
+//! zarr-python 3.3.0 (numpy 2.4.6) reads the same documents as the values
+//! below, but for the divergences named.
+
+// A region over a one-dimensional array is a slice of one range.
+#![allow(clippy::single_range_in_vec_init)]
+
+use fieldglass_core::ReaderAction;
+use fieldglass_core::array::ArraySource;
+use fieldglass_core::bytes::MemoryObjects;
+use fieldglass_zarr::ZarrStore;
+
+/// A v2 `.zarray` of four elements in two chunks of two.
+fn zarray(dtype: &str, fill: &str) -> Vec<u8> {
+    format!(
+        r#"{{"zarr_format": 2, "shape": [4], "chunks": [2], "dtype": "{dtype}",
+            "compressor": null, "fill_value": {fill}, "filters": null, "order": "C"}}"#
+    )
+    .into_bytes()
+}
+
+/// A v3 array `zarr.json` of four elements in two chunks of two.
+fn zarr_json(data_type: &str, fill: &str, attributes: &str) -> Vec<u8> {
+    format!(
+        r#"{{"zarr_format": 3, "node_type": "array", "shape": [4],
+            "data_type": "{data_type}",
+            "chunk_grid": {{"name": "regular", "configuration": {{"chunk_shape": [2]}}}},
+            "chunk_key_encoding": {{"name": "default"}}, "fill_value": {fill},
+            "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}],
+            "dimension_names": ["x"], "attributes": {{{attributes}}}}}"#
+    )
+    .into_bytes()
+}
+
+fn shorts(v: &[i16]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn floats(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn zattrs(more: &str) -> Vec<u8> {
+    format!(r#"{{"_ARRAY_DIMENSIONS": ["x"]{more}}}"#).into_bytes()
+}
+
+fn open(objects: &[(&str, Vec<u8>)]) -> ZarrStore<MemoryObjects> {
+    let objects =
+        MemoryObjects::from_iter(objects.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
+    ZarrStore::open(objects).expect("the store opens")
+}
+
+fn raw(store: &ZarrStore<MemoryObjects>, array: &str) -> Vec<Option<f64>> {
+    store
+        .read_region(array, &[0..4])
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+fn physical(store: &ZarrStore<MemoryObjects>, array: &str) -> Vec<Option<f64>> {
+    store
+        .read_region_physical(array, &[0..4])
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+/// Every finding of `rule`: variable, object, found, expected, used.
+fn found(store: &ZarrStore<MemoryObjects>, rule: &str) -> Vec<[String; 5]> {
+    store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == rule)
+        .map(|f| {
+            [
+                f.location().variable.clone().unwrap_or_default(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+                f.expected().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            ]
+        })
+        .collect()
+}
+
+fn row(var: &str, object: &str, stated: &str, ty: &str) -> [String; 5] {
+    [
+        var.to_string(),
+        object.to_string(),
+        stated.to_string(),
+        format!("a value of {ty}"),
+        "missing".to_string(),
+    ]
+}
+
+const FILL: &str = "zarr.metadata.fill-value";
+
+#[test]
+fn a_v2_fill_value_of_no_value_of_its_type_reads_as_missing_and_is_said() {
+    let store = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("a/.zarray", zarray("<i2", "40000")),
+        ("a/.zattrs", zattrs("")),
+        ("a/0", shorts(&[1, 2])),
+        ("half/.zarray", zarray("<i2", "0.5")),
+        ("half/.zattrs", zattrs("")),
+        ("half/0", shorts(&[1, 2])),
+        ("neg/.zarray", zarray("|u1", "-1")),
+        ("neg/.zattrs", zattrs("")),
+        ("neg/0", vec![1, 2]),
+        ("nan/.zarray", zarray("<i4", r#""NaN""#)),
+        ("nan/.zattrs", zattrs("")),
+        ("nan/0", 7_i32.to_le_bytes().repeat(2)),
+        // Whole numbers in range, however spelled, are values, as
+        // zarr-python 3.3.0 reads them.
+        ("whole/.zarray", zarray("<i2", "100.0")),
+        ("whole/.zattrs", zattrs("")),
+        ("exp/.zarray", zarray("<i2", "1e2")),
+        ("exp/.zattrs", zattrs("")),
+        // 64 bits, compared exactly: 2^63 is no `int64`, 2^63 - 1 is.
+        ("big/.zarray", zarray("<i8", "9223372036854775808")),
+        ("big/.zattrs", zattrs("")),
+        ("max/.zarray", zarray("<i8", "9223372036854775807")),
+        ("max/.zattrs", zattrs("")),
+        ("umax/.zarray", zarray("<u8", "18446744073709551615")),
+        ("umax/.zattrs", zattrs("")),
+    ]);
+    let missing = [Some(1.0), Some(2.0), None, None];
+    for name in ["a", "half", "neg"] {
+        assert_eq!(raw(&store, name), missing, "{name}");
+        assert_eq!(physical(&store, name), missing, "{name}");
+    }
+    assert_eq!(raw(&store, "nan"), [Some(7.0), Some(7.0), None, None]);
+    assert_eq!(raw(&store, "whole"), [Some(100.0); 4]);
+    assert_eq!(raw(&store, "exp"), [Some(100.0); 4]);
+    assert_eq!(raw(&store, "big"), [None; 4]);
+    assert_eq!(raw(&store, "max"), [Some(i64::MAX as f64); 4]);
+    assert_eq!(raw(&store, "umax"), [Some(u64::MAX as f64); 4]);
+    // No `_FillValue` is presented for a fill that is none.
+    let attributes = |name: &str| store.array(name).expect("listed").attributes.clone();
+    assert!(attributes("a").iter().all(|a| a.name != "_FillValue"));
+    assert!(attributes("whole").iter().any(|a| a.name == "_FillValue"));
+
+    assert_eq!(
+        found(&store, FILL),
+        [
+            row("a", "a/.zarray", "40000", "int16"),
+            row("big", "big/.zarray", "9223372036854775808", "int64"),
+            row("half", "half/.zarray", "0.5", "int16"),
+            row("nan", "nan/.zarray", "NaN", "int32"),
+            row("neg", "neg/.zarray", "-1", "uint8"),
+        ]
+    );
+    let first = store
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == FILL)
+        .expect("a finding");
+    assert_eq!(first.action(), ReaderAction::Ignored);
+    assert_eq!(
+        first.message(),
+        "the fill_value 40000 in \"a/.zarray\" of the int16 \"a\" is no value of its data \
+         type, so a chunk the store never wrote reads as missing"
+    );
+    // The presented `_FillValue` it would have been is no finding of its
+    // own.
+    assert!(
+        store
+            .findings()
+            .iter()
+            .all(|f| f.rule().id() != "cf.attribute.value-of-type")
+    );
+    assert!(fieldglass_zarr::RULES.iter().any(|r| r.id() == FILL));
+}
+
+#[test]
+fn a_v3_fill_value_of_no_value_of_its_type_reads_as_missing_and_is_said() {
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("a/zarr.json", zarr_json("int16", "40000", "")),
+        ("a/c/0", shorts(&[1, 2])),
+        ("u/zarr.json", zarr_json("uint8", "300", "")),
+        ("u/c/0", vec![1, 2]),
+        // A hex bit pattern is a float's spelling, no integer's.
+        ("hex/zarr.json", zarr_json("int32", r#""0x3dcccccd""#, "")),
+    ]);
+    assert_eq!(raw(&store, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(physical(&store, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(raw(&store, "u"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(raw(&store, "hex"), [None; 4]);
+    assert_eq!(
+        found(&store, FILL),
+        [
+            row("a", "a/zarr.json", "40000", "int16"),
+            row("hex", "hex/zarr.json", "0x3dcccccd", "int32"),
+            row("u", "u/zarr.json", "300", "uint8"),
+        ]
+    );
+}
+
+#[test]
+fn a_consolidated_fill_value_finding_names_the_document_it_was_read_from() {
+    // v2: the `.zmetadata` holds the `.zarray` (#2577).
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format": 1, "metadata": {{
+            ".zgroup": {{"zarr_format": 2}},
+            "a/.zarray": {},
+            "a/.zattrs": {{"_ARRAY_DIMENSIONS": ["x"]}}}}}}"#,
+        String::from_utf8(zarray("<i2", "40000")).expect("text")
+    );
+    let v2 = open(&[
+        (".zmetadata", zmetadata.into_bytes()),
+        ("a/0", shorts(&[1, 2])),
+    ]);
+    assert_eq!(raw(&v2, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(found(&v2, FILL), [row("a", ".zmetadata", "40000", "int16")]);
+    let message = |store: &ZarrStore<MemoryObjects>| {
+        store
+            .findings()
+            .into_iter()
+            .find(|f| f.rule().id() == FILL)
+            .expect("a finding")
+            .message()
+            .to_string()
+    };
+    assert_eq!(
+        message(&v2),
+        "the fill_value 40000 in the metadata entry \"a/.zarray\" of \".zmetadata\" of the \
+         int16 \"a\" is no value of its data type, so a chunk the store never wrote reads as \
+         missing"
+    );
+
+    // v3: the root's `consolidated_metadata` holds the entry (#2511).
+    let entry = String::from_utf8(zarr_json("int16", "40000", "")).expect("text");
+    let root = format!(
+        r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata": {{
+            "kind": "inline", "must_understand": false, "metadata": {{"a": {entry}}}}}}}"#
+    );
+    let v3 = open(&[("zarr.json", root.into_bytes()), ("a/c/0", shorts(&[1, 2]))]);
+    assert_eq!(raw(&v3, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(found(&v3, FILL), [row("a", "zarr.json", "40000", "int16")]);
+    assert_eq!(
+        message(&v3),
+        "the fill_value 40000 in the consolidated_metadata entry \"a\" of \"zarr.json\" of the \
+         int16 \"a\" is no value of its data type, so a chunk the store never wrote reads as \
+         missing"
+    );
+    // An entry keyed otherwise than its name is named as written (#2511).
+    let root = format!(
+        r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata": {{
+            "kind": "inline", "must_understand": false, "metadata": {{"/a": {entry}}}}}}}"#
+    );
+    let v3 = open(&[("zarr.json", root.into_bytes()), ("a/c/0", shorts(&[1, 2]))]);
+    assert_eq!(raw(&v3, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(
+        message(&v3),
+        "the fill_value 40000 in the consolidated_metadata entry \"/a\" of \"zarr.json\" of the \
+         int16 \"a\" is no value of its data type, so a chunk the store never wrote reads as \
+         missing"
+    );
+}
+
+#[test]
+fn a_float32_fill_value_is_the_nearest_float32() {
+    let tenth = f64::from(0.1_f32);
+    let store = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("a/.zarray", zarray("<f4", "0.1")),
+        ("a/.zattrs", zattrs("")),
+        ("a/0", floats(&[0.1, 2.0])),
+        ("big/.zarray", zarray("<f4", "1e40")),
+        ("big/.zattrs", zattrs("")),
+        ("big/0", floats(&[0.1, 2.0])),
+        // A `float64` keeps the number as stated.
+        ("d/.zarray", zarray("<f8", "0.1")),
+        ("d/.zattrs", zattrs("")),
+    ]);
+    // zarr-python 3.3.0: [0.1f, 2, 0.1f, 0.1f]. xarray 2026.7.0 and
+    // 2026.12.0, which read the v2 `fill_value` as the `_FillValue`:
+    // [nan, 2, nan, nan].
+    assert_eq!(
+        raw(&store, "a"),
+        [Some(tenth), Some(2.0), Some(tenth), Some(tenth)]
+    );
+    assert_eq!(physical(&store, "a"), [None, Some(2.0), None, None]);
+    // Past the `float32` range is an infinity, as zarr-python reads it;
+    // xarray masks it as the `_FillValue`.
+    let inf = Some(f64::INFINITY);
+    assert_eq!(raw(&store, "big"), [Some(tenth), Some(2.0), inf, inf]);
+    assert_eq!(
+        physical(&store, "big"),
+        [Some(tenth), Some(2.0), None, None]
+    );
+    assert_eq!(raw(&store, "d"), [Some(0.1); 4]);
+    assert!(store.findings().is_empty(), "{:?}", store.findings());
+
+    // v3's `fill_value` is no `_FillValue`, so it is not masked, as xarray
+    // reads it.
+    let v3 = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("a/zarr.json", zarr_json("float32", "0.1", "")),
+        ("a/c/0", floats(&[0.1, 2.0])),
+    ]);
+    let read = [Some(tenth), Some(2.0), Some(tenth), Some(tenth)];
+    assert_eq!(raw(&v3, "a"), read);
+    assert_eq!(physical(&v3, "a"), read);
+    assert!(v3.findings().is_empty(), "{:?}", v3.findings());
+}
+
+#[test]
+fn a_decimal_sentinel_on_a_float32_masks_the_float32_it_rounds_to() {
+    let tenth = f64::from(0.1_f32);
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        (
+            "mv/zarr.json",
+            zarr_json("float32", "0", r#""missing_value": 0.1"#),
+        ),
+        ("mv/c/0", floats(&[0.1, 2.0])),
+        ("mv/c/1", floats(&[0.2, 3.0])),
+        (
+            "list/zarr.json",
+            zarr_json("float32", "0", r#""missing_value": [0.1, 0.2]"#),
+        ),
+        ("list/c/0", floats(&[0.1, 2.0])),
+        ("list/c/1", floats(&[0.2, 3.0])),
+        // Past the range it rounds to nothing finite, and matches nothing.
+        (
+            "far/zarr.json",
+            zarr_json("float32", "0", r#""missing_value": 1e40"#),
+        ),
+        ("far/c/0", floats(&[0.1, 2.0])),
+        ("far/c/1", floats(&[f32::INFINITY, 3.0])),
+        // A `float64` compares the number as stated.
+        (
+            "d/zarr.json",
+            zarr_json("float64", "0", r#""missing_value": 0.1"#),
+        ),
+        (
+            "d/c/0",
+            [0.1_f64, tenth]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
+        ),
+    ]);
+    assert_eq!(
+        physical(&store, "mv"),
+        [None, Some(2.0), Some(f64::from(0.2_f32)), Some(3.0)]
+    );
+    assert_eq!(physical(&store, "list"), [None, Some(2.0), None, Some(3.0)]);
+    assert_eq!(
+        physical(&store, "far"),
+        [Some(tenth), Some(2.0), Some(f64::INFINITY), Some(3.0)]
+    );
+    assert_eq!(
+        physical(&store, "d"),
+        [None, Some(tenth), Some(0.0), Some(0.0)]
+    );
+    // The raw read is the stored values.
+    assert_eq!(raw(&store, "mv")[0], Some(tenth));
+
+    let findings: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "cf.attribute.value-of-type")
+        .map(|f| {
+            (
+                f.location().variable.clone().unwrap_or_default(),
+                f.action(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().map(str::to_string),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    let repaired = |var: &str, stated: &str, used: f32| {
+        (
+            var.to_string(),
+            ReaderAction::Repaired,
+            stated.to_string(),
+            Some(format!("{:?}", f64::from(used))),
+            format!(
+                "missing_value {stated} on the float32 \"{var}\" is no value of its type; it \
+                 is read as the nearest float32, {:?}",
+                f64::from(used)
+            ),
+        )
+    };
+    assert_eq!(
+        findings,
+        [
+            (
+                "far".to_string(),
+                ReaderAction::Ignored,
+                "1e40".to_string(),
+                None,
+                "missing_value 1e40 on the float32 \"far\" is no value of its type, so no \
+                 stored value matches it"
+                    .to_string(),
+            ),
+            repaired("list", "0.1", 0.1),
+            repaired("list", "0.2", 0.2),
+            repaired("mv", "0.1", 0.1),
+        ]
+    );
+}
+
+/// A v2 `.zattrs` `_FillValue`, which the store does not replace with the
+/// `fill_value`, is read so too.
+#[test]
+fn a_v2_decimal_fill_value_attribute_on_a_float32_masks_its_float32() {
+    let store = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("a/.zarray", zarray("<f4", "null")),
+        ("a/.zattrs", zattrs(r#", "_FillValue": 0.1"#)),
+        ("a/0", floats(&[0.1, 2.0])),
+        ("a/1", floats(&[3.0, 0.1])),
+    ]);
+    assert_eq!(physical(&store, "a"), [None, Some(2.0), Some(3.0), None]);
+    let finding = store.findings().pop().expect("a finding");
+    assert_eq!(finding.action(), ReaderAction::Repaired);
+    assert_eq!(finding.object(), Some("attribute \"_FillValue\""));
+}
+
+/// Placement reads a coordinate's sentinels as the store's rule reads them:
+/// a 2-D `float32` latitude or longitude with a `missing_value` of 0.1 masks
+/// its stored 0.1 (#2620), where it read it as a position. A latitude is
+/// masked by the rule, and a longitude, which placement scales without the
+/// rule, by placement's own mask.
+#[test]
+fn a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement() {
+    let zarray = br#"{"zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": "<f4",
+        "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#;
+    let zattrs = |units: &str| {
+        format!(r#"{{"_ARRAY_DIMENSIONS": ["y", "x"], "units": "{units}", "missing_value": 0.1}}"#)
+            .into_bytes()
+    };
+    let store = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("lat/.zarray", zarray.to_vec()),
+        ("lat/.zattrs", zattrs("degrees_north")),
+        ("lat/0.0", floats(&[0.1, 10.0, 20.0, 30.0])),
+        ("lon/.zarray", zarray.to_vec()),
+        ("lon/.zattrs", zattrs("degrees_east")),
+        ("lon/0.0", floats(&[0.1, 10.0, 20.0, 30.0])),
+    ]);
+    for name in ["lat", "lon"] {
+        let placed = fieldglass_core::cf::coordinate_plane(&store, name).expect("placed");
+        assert!(placed[0].is_nan(), "{name}: {placed:?}");
+        assert_eq!(placed[1..], [10.0, 20.0, 30.0], "{name}");
+    }
+}
+
+/// A `bool` array's `fill_value` of `false`, `true`, 0 or 1 is 0 or 1, as
+/// zarr-python 3.3.0 reads it, and an absent chunk holds it. A v2 one is
+/// presented as the `_FillValue`, so a physical read masks the stored
+/// `false`s of a fill of `false`, as xarray masks them. Anything else, such
+/// as 2, is no value of a `bool`: zarr-python 3.3.0 reads 2 as `True`.
+#[test]
+fn a_bool_fill_value_is_read_as_zero_or_one() {
+    let v2_bool = |fill: &str| {
+        format!(
+            r#"{{"zarr_format": 2, "shape": [4], "chunks": [2], "dtype": "|b1",
+                "compressor": null, "fill_value": {fill}, "filters": null, "order": "C"}}"#
+        )
+        .into_bytes()
+    };
+    let v2 = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("f/.zarray", v2_bool("false")),
+        ("f/.zattrs", zattrs("")),
+        ("f/0", vec![1, 0]),
+        ("t/.zarray", v2_bool("true")),
+        ("t/.zattrs", zattrs("")),
+        ("t/0", vec![1, 0]),
+        ("one/.zarray", v2_bool("1")),
+        ("one/.zattrs", zattrs("")),
+        ("zero/.zarray", v2_bool("0")),
+        ("zero/.zattrs", zattrs("")),
+        ("two/.zarray", v2_bool("2")),
+        ("two/.zattrs", zattrs("")),
+        ("onef/.zarray", v2_bool("1.0")),
+        ("onef/.zattrs", zattrs("")),
+        ("zerof/.zarray", v2_bool("0.0")),
+        ("zerof/.zattrs", zattrs("")),
+        ("nan/.zarray", v2_bool(r#""NaN""#)),
+        ("nan/.zattrs", zattrs("")),
+    ]);
+    assert_eq!(raw(&v2, "f"), [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]);
+    assert_eq!(physical(&v2, "f"), [Some(1.0), None, None, None]);
+    assert_eq!(raw(&v2, "t"), [Some(1.0), Some(0.0), Some(1.0), Some(1.0)]);
+    assert_eq!(raw(&v2, "one"), [Some(1.0); 4]);
+    assert_eq!(raw(&v2, "zero"), [Some(0.0); 4]);
+    assert_eq!(raw(&v2, "two"), [None; 4]);
+    // `1.0` is 1, as `100.0` is 100 on an integer type.
+    assert_eq!(raw(&v2, "onef"), [Some(1.0); 4]);
+    assert_eq!(raw(&v2, "zerof"), [Some(0.0); 4]);
+    assert_eq!(raw(&v2, "nan"), [None; 4]);
+    assert_eq!(
+        found(&v2, FILL),
+        [
+            row("nan", "nan/.zarray", "NaN", "bool"),
+            row("two", "two/.zarray", "2", "bool"),
+        ]
+    );
+
+    let v3 = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("f/zarr.json", zarr_json("bool", "false", "")),
+        ("f/c/0", vec![1, 0]),
+        ("t/zarr.json", zarr_json("bool", "true", "")),
+        ("one/zarr.json", zarr_json("bool", "1", "")),
+        ("zero/zarr.json", zarr_json("bool", "0", "")),
+    ]);
+    // v3's `fill_value` is no `_FillValue`, so nothing is masked.
+    assert_eq!(
+        physical(&v3, "f"),
+        [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]
+    );
+    assert_eq!(raw(&v3, "t"), [Some(1.0); 4]);
+    assert_eq!(raw(&v3, "one"), [Some(1.0); 4]);
+    assert_eq!(raw(&v3, "zero"), [Some(0.0); 4]);
+    assert!(found(&v3, FILL).is_empty());
+}
+
+/// A float's bit pattern is read as the bits of the data type, as v3
+/// states it, and one of another width is said. zarr-python 3.3.0 reads
+/// its width from its digits instead: `"0x3f800000"` on a `float64` is 1.0
+/// to it, and here the `float64` of those bits, 5.26e-315.
+#[test]
+fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("d/zarr.json", zarr_json("float64", r#""0x3f800000""#, "")),
+        ("f/zarr.json", zarr_json("float32", r#""0x3f800000""#, "")),
+        (
+            "wide/zarr.json",
+            zarr_json("float32", r#""0x3ff0000000000000""#, ""),
+        ),
+        // Leading zeros make it 16 digits for a `float32`: read as 1.0.
+        (
+            "padded/zarr.json",
+            zarr_json("float32", r#""0x000000003f800000""#, ""),
+        ),
+        // A sign is no hex digit.
+        (
+            "signed/zarr.json",
+            zarr_json("float32", r#""0x+3f800000""#, ""),
+        ),
+    ]);
+    let bits = f64::from_bits(0x3f80_0000);
+    assert_eq!(raw(&store, "d"), [Some(bits); 4]);
+    assert_eq!(raw(&store, "f"), [Some(1.0); 4]);
+    // More bits than a `float32` has is no value of it.
+    assert_eq!(raw(&store, "wide"), [None; 4]);
+    assert_eq!(raw(&store, "signed"), [None; 4]);
+    assert_eq!(raw(&store, "padded"), [Some(1.0); 4]);
+    let findings: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == FILL)
+        .map(|f| {
+            (
+                f.object().unwrap_or_default().to_string(),
+                f.action(),
+                f.found().unwrap_or_default().to_string(),
+                f.expected().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            (
+                "d/zarr.json".to_string(),
+                ReaderAction::ReadAsWritten,
+                "0x3f800000".to_string(),
+                "16 hex digits".to_string(),
+                format!("{bits:e}"),
+            ),
+            (
+                "padded/zarr.json".to_string(),
+                ReaderAction::ReadAsWritten,
+                "0x000000003f800000".to_string(),
+                "8 hex digits".to_string(),
+                // In decimal, not `1e0`.
+                "1".to_string(),
+            ),
+            (
+                "signed/zarr.json".to_string(),
+                ReaderAction::Ignored,
+                "0x+3f800000".to_string(),
+                "a value of float32".to_string(),
+                "missing".to_string(),
+            ),
+            (
+                "wide/zarr.json".to_string(),
+                ReaderAction::Ignored,
+                "0x3ff0000000000000".to_string(),
+                "a value of float32".to_string(),
+                "missing".to_string(),
+            ),
+        ]
+    );
+    let message = store
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == FILL)
+        .expect("a finding")
+        .message()
+        .to_string();
+    assert_eq!(
+        message,
+        format!(
+            "the fill_value 0x3f800000 in \"d/zarr.json\" of the float64 \"d\" is a bit \
+             pattern of 8 hex digits, where a float64's has 16; it is read as those bits, \
+             {bits:e}"
+        )
+    );
+}
+
+/// An array the store leaves out, such as one whose `shape` is no list, has
+/// no chunk read as anything, so its `fill_value` is not said to be wrong:
+/// what is said is that the array is left out.
+#[test]
+fn an_array_the_store_leaves_out_has_no_fill_value_finding() {
+    let unreadable = String::from_utf8(zarr_json("int16", "40000", ""))
+        .unwrap()
+        .replace(r#""shape": [4]"#, r#""shape": "x""#);
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("a/zarr.json", unreadable.into_bytes()),
+        ("b/zarr.json", zarr_json("int16", "40000", "")),
+    ]);
+    let source: &dyn ArraySource = &store;
+    let listed: Vec<String> = source
+        .group()
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(listed, ["b"]);
+    assert_eq!(
+        found(&store, FILL),
+        [row("b", "b/zarr.json", "40000", "int16")]
+    );
+}

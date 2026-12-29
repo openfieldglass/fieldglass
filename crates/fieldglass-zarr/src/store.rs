@@ -25,9 +25,10 @@
 //!
 //! [`ArraySource::read_region`] resolves the chunks the region covers from the
 //! grid, spells their keys from core, prefetches exactly those in one batch,
-//! and then reads them. An absent chunk is the fill value — a sparse array is a
-//! normal one — and a chunk at a ragged edge is stored full-size, so only the
-//! part inside the region is copied out.
+//! and then reads them. An absent chunk is the fill value, or missing when the
+//! array states none of its type (a sparse array is a normal one), and a
+//! chunk at a ragged edge is stored full-size, so only the part inside the
+//! region is copied out.
 //!
 //! # Where CF comes from
 //!
@@ -44,7 +45,11 @@
 //!   which `_FillValue` it presented
 //!   ([`ArraySource::presents_attribute`]), so CF placement can leave a
 //!   coordinate unmasked by it: zarr-python writes a `fill_value` of 0 by
-//!   default, and 0° is a real longitude (#1305).
+//!   default, and 0° is a real longitude (#1305). The fill value is the one
+//!   an absent chunk reads as, a value of the data type: a `float32`'s is
+//!   the nearest `float32` to the number stated (#2620), and one that is no
+//!   value of the type, such as 40000 on an `int16`, is no fill value, so an
+//!   absent chunk reads as missing and the store lists a finding (#2619).
 //! * **Zarr v3 float `_FillValue`s are base64.** xarray writes the bytes of a
 //!   little-endian float, because JSON has no NaN. They are decoded to the
 //!   number, or a `-9999` sentinel would never match a stored `-9999`.
@@ -533,25 +538,13 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
     /// so it reads nothing.
     fn out_of_type_findings(&self) -> Vec<fieldglass_core::Finding> {
-        use fieldglass_core::array::{CfUnpacking, ElementType};
+        use fieldglass_core::array::CfUnpacking;
         let mut each = Vec::new();
         for (name, stored) in &self.arrays {
             let Some(array) = ArraySource::array(self, name) else {
                 continue;
             };
-            // No other type has an entry that is no value of it.
-            let type_name = match array.element_type {
-                ElementType::Int(8) => "int8",
-                ElementType::Int(16) => "int16",
-                ElementType::Int(32) => "int32",
-                ElementType::Int(64) => "int64",
-                ElementType::Uint(8) => "uint8",
-                ElementType::Uint(16) => "uint16",
-                ElementType::Uint(32) => "uint32",
-                ElementType::Uint(64) => "uint64",
-                ElementType::Float(32) => "float32",
-                _ => continue,
-            };
+            let type_name = stored.meta.dtype().v3_name();
             for entry in CfUnpacking::out_of_type(&array.element_type, &array.attributes) {
                 // The presented `fill_value` is no attribute the array states.
                 if stored.presented_fill && entry.attribute() == "_FillValue" {
@@ -854,7 +847,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule from the walk, the last counting the rest. Empty for a store
-    /// whose metadata breaks none of these. What this crate does not yet
+    /// whose metadata breaks none of these. Among them, a
+    /// `zarr.metadata.fill-value` finding for each array whose `fill_value`
+    /// is no value of its data type, such as 40000 on an `int16`, which an
+    /// absent chunk reads as missing in place of (#2619), or a float's bit
+    /// pattern of another width. What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///
@@ -864,7 +861,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// is no value of its data type, as
     /// [`CfUnpacking::out_of_type`](fieldglass_core::array::CfUnpacking::out_of_type)
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
-    /// stored value. Located at the array, by the name the store lists it
+    /// stored value, but for one on a `float32` inside its range, such as a
+    /// `missing_value` of 0.1, which is read as the nearest `float32` and is
+    /// a repair (#2620). Located at the array, by the name the store lists it
     /// under, with `attribute "_FillValue"` and the rest as its object; one
     /// about an array at the root is at no variable. The `_FillValue` a v2
     /// array's `fill_value` is presented as is not one of these: it is not
@@ -1134,6 +1133,7 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
         attributes_unread(found, &key(), array, document.get("attributes"));
     }
     if is_array {
+        fill_finding(&document, 3, name, &key, found);
         Node::Array {
             document,
             attributes,
@@ -1910,7 +1910,36 @@ fn v2_read_node(
     };
     match refused {
         Some(why) => refused_group(&why, &held.key(prefix, ".zgroup"), found),
-        None => v2_node(prefix, held, zarray, zattrs, found),
+        None => {
+            if let Some(zarray) = &zarray {
+                fill_finding(zarray, 2, &name, &|| held.key(prefix, ".zarray"), found);
+            }
+            v2_node(prefix, held, zarray, zattrs, found)
+        }
+    }
+}
+
+/// The `zarr.metadata.fill-value` finding of the array `name` whose
+/// document, `key`, states a `fill_value` that is no value of its data
+/// type, or a bit pattern of another width (#2619). Made where the walk
+/// reads the document, so it names the document as the walk's other
+/// findings do, an entry by its key as written (#2511, #2577).
+fn fill_finding(
+    document: &Value,
+    edition: u8,
+    name: &str,
+    key: &dyn Fn() -> DocKey,
+    found: &mut Found,
+) {
+    // Only a finding met is counted, so the cap is asked after.
+    if let Some(problem) = crate::metadata::fill_problem(document, edition)
+        && found.wants(&crate::rules::FILL_VALUE)
+    {
+        found.push(crate::rules::fill_finding(
+            &key(),
+            crate::rules::array_named(name, true),
+            &problem,
+        ));
     }
 }
 

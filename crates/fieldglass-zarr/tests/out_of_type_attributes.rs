@@ -8,10 +8,10 @@
 //! - `a`, an `<i2` of 5 to 8 with a `valid_min` of 40000, which no `int16`
 //!   is. Taken as stated it masked every value;
 //! - `b`, an `<i2` with a `fill_value` of 40000 and no `_FillValue`
-//!   attribute, whose second chunk is never written. The store presents the
-//!   `fill_value` as a `_FillValue`, as xarray reads it, and the absent
-//!   chunk is still masked by it. It is no attribute the array states, so
-//!   it is no finding;
+//!   attribute, whose second chunk is never written. That `fill_value` is
+//!   no value of an `int16`, so the absent chunk reads as missing and the
+//!   store presents no `_FillValue` for it (#2619). It is no attribute the
+//!   array states, so it is no finding of this rule;
 //! - `c`, a `<u2` with a `_FillValue` of -1;
 //! - `d`, an `_Unsigned` `<i2` with a `_FillValue` of 65535, the unsigned
 //!   value of its stored -1, which the stored type does not hold. A NetCDF
@@ -90,10 +90,10 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
     let store = ZarrStore::open(&objects).expect("the store opens");
     let physical = |array: &str| store.read_region_physical(array, &[0..4]).expect("reads");
     assert_eq!(physical("a"), [Some(5.0), Some(6.0), Some(7.0), Some(8.0)]);
-    // The absent chunk holds the `fill_value`, which is still masked.
+    // The absent chunk is missing, its `fill_value` being no `int16`.
     assert_eq!(
         store.read_region("b", &[0..4]).expect("reads"),
-        [Some(5.0), Some(6.0), Some(40000.0), Some(40000.0)]
+        [Some(5.0), Some(6.0), None, None]
     );
     assert_eq!(physical("b"), [Some(5.0), Some(6.0), None, None]);
     assert_eq!(
