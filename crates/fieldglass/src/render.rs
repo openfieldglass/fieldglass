@@ -1507,7 +1507,7 @@ pub(crate) fn degree_aspect(window: LonLatBox) -> Option<f64> {
     let across = window.lon_max - window.lon_min;
     let down = window.lat_max - window.lat_min;
     (across > 0.0 && down > 0.0)
-        .then(|| across / down)
+        .then_some(across / down)
         .filter(|a| a.is_finite())
 }
 

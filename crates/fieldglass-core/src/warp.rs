@@ -881,7 +881,7 @@ impl WebMercator {
         let across = (self.lon_max - self.lon_min) * DEG2RAD;
         let down = mercator_y(self.lat_max) - mercator_y(self.lat_min);
         (across > 0.0 && down > 0.0)
-            .then(|| across / down)
+            .then_some(across / down)
             .filter(|a| a.is_finite())
     }
 }
