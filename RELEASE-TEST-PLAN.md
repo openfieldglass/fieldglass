@@ -2740,27 +2740,33 @@ reads. What no test judges is the editor's file page.
 `crates/fieldglass/tests/web_mercator_aspect.rs` pins the raster sizes
 through `render::project` for a lat/lon grid, a curvilinear grid and a list
 of cells, over their own windows and over a named one, under the display
-floor and past it, and checks that the probe reads every pixel the map
-draws. What no test judges is the picture the panel shows. **Priority**:
-every pixel's row is placed by the Mercator formula.
+floor and past it, on Web Mercator and on Equirectangular with Bounds, and
+checks that the probe reads every pixel the map draws. What no test judges
+is the picture the panel shows. **Priority**: every pixel's row is placed
+by the Mercator formula.
 
 **`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
 
 - [ ] **The whole world is square.** Draw the field in Web Mercator with
-      Coastlines on. The image is as tall as it is wide, Greenland looks
-      about as large as South America, and the coastlines sit on the
-      field's land and sea edges. Failure looks like an image twice as wide
-      as it is tall, with every continent flattened.
+      Coastlines on. The image is as tall as it is wide, Export PNG writes
+      720 × 720, and the coastlines sit on the field's land and sea edges.
+      Failure looks like an image twice as wide as it is tall, or a PNG of
+      720 × 365.
 - [ ] **A window at 50 to 60°N is taller than wide.** Set Bounds to 50 to
       60 N and -10 to 2 E. In Web Mercator the image is about two thirds as
-      wide as it is tall, and Great Britain has the shape a web map gives
-      it. Failure looks like an image wider than it is tall, with Great
-      Britain squat.
-- [ ] **The probe reads the cell under the pointer.** In that window, hover
-      over the coast of Scotland and then over the North Sea. The readout's
+      wide as it is tall, and Export PNG writes 492 × 720. Failure looks
+      like an image wider than it is tall, or a PNG of 720 × 365.
+- [ ] **The probe follows the Mercator rows.** In that window, hover over
+      the coast of Scotland and then over the North Sea. The readout's
       latitude and longitude are those of the place under the pointer, to
-      about one grid step. Failure looks like a readout a few degrees
-      south of the pointer near the top of the image.
+      about one grid step. This only shows how the panel maps the pointer
+      to a row: one that read it linearly in latitude would land a few
+      degrees south near the top of the image.
+- [ ] **An Equirectangular Bounds window keeps its shape.** Switch to
+      Equirectangular and set Bounds to 0 to 60 N and 0 to 10 E. The image
+      is six times as tall as it is wide, and Export PNG writes 120 × 720.
+      Clear Bounds: the whole world is drawn twice as wide as tall again.
+      Failure looks like the Bounds window drawn twice as wide as tall.
 
 ---
 

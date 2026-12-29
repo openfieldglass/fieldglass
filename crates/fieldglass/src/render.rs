@@ -1185,8 +1185,10 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// window, possibly replaced by a manual one); the azimuthal targets fit a disc
 /// to the raster, so they never ask for it — skipping the perimeter-walk bbox
 /// for planar sources — and report no box extent. Output dims size to the source
-/// grid for the box targets, in the window's shape on the map for Web Mercator
-/// ([`WebMercator::aspect_ratio`], #2664); the azimuthal discs use a square raster
+/// grid for the box targets. An array grid on Web Mercator, or on
+/// Equirectangular over a Bounds window, takes the window's shape as that
+/// target draws it at its own width ([`array_raster_dims`], #2664); the
+/// azimuthal discs use a square raster
 /// (`side = max(ni, nj)`) so the globe stays circular rather than elliptical.
 /// Every one of them is then floored by [`raise_to_min_raster`], so a coarse
 /// grid's reprojection is drawn at display scale rather than at the data's
@@ -1258,8 +1260,9 @@ fn build_warp_target(
     // The two box arms ask the same question, so it is answered once here
     // rather than twice below. `aspect` is the window's width : height as
     // the target draws it: in degrees on Equirectangular, on the map on Web
-    // Mercator. `array_takes_aspect` says whether an array grid, whose
-    // `ni × nj` is already its shape in degrees, takes that aspect too.
+    // Mercator. `array_takes_aspect` says whether an array grid takes that
+    // aspect too ([`array_raster_dims`]) rather than its own `ni × nj`,
+    // which is its shape only in degrees and only over its own extent.
     let box_dims = |aspect: Option<f64>, array_takes_aspect: bool| -> (u32, u32) {
         match size {
             Some(dims) => dims,
@@ -1279,8 +1282,10 @@ fn build_warp_target(
                 } else {
                     (w, h)
                 }
-            } else if shapeless_axes || array_takes_aspect {
+            } else if shapeless_axes {
                 box_raster_dims(ni, nj, aspect)
+            } else if array_takes_aspect {
+                array_raster_dims(ni, nj, aspect)
             } else {
                 (ni, nj)
             }),
@@ -1295,7 +1300,11 @@ fn build_warp_target(
                 lon_min,
                 lon_max,
             } = window;
-            let (width, height) = box_dims(degree_aspect(window), false);
+            // An array grid over its own extent is a 1:1 copy at `ni × nj`
+            // (#515). Over a Bounds window of another shape that copy is
+            // stretched: a global 1440 × 721 grid over 0 to 60°N by 0 to 10°E
+            // was drawn 2:1, so it takes the window's shape instead (#2664).
+            let (width, height) = box_dims(degree_aspect(window), bounds_override.is_some());
             let target = TargetRaster {
                 width,
                 height,
@@ -1511,6 +1520,34 @@ pub(crate) fn degree_aspect(window: LonLatBox) -> Option<f64> {
         .filter(|a| a.is_finite())
 }
 
+/// Raster dims for an array grid drawn in a window's shape (#2664): on Web
+/// Mercator always, and on Equirectangular over a Bounds window.
+///
+/// The width is the grid's `ni`, so no column of longitude is dropped:
+/// longitude is linear across the raster on both targets. The height
+/// follows from `aspect`, the window's width : height as the target draws
+/// it. Below [`MIN_REPROJECTED_LONG_EDGE`] both edges are scaled up together
+/// before rounding, so the aspect is rounded at the size the raster is drawn
+/// at, as [`box_raster_dims`] does. A 0.1° grid over 0 to 85°N by 0 to 10°E
+/// keeps its 101 columns; at the longer edge, `max(ni, nj)` on the height,
+/// it had 47. The caller holds the result to [`MAX_DERIVED_RASTER_PIXELS`].
+///
+/// `None` (no proportions) or a grid with no columns keeps `ni × nj`.
+#[cfg(feature = "render")]
+fn array_raster_dims(ni: u32, nj: u32, aspect: Option<f64>) -> (u32, u32) {
+    let Some(aspect) = aspect.filter(|_| ni > 0) else {
+        return (ni, nj);
+    };
+    let (w, h) = (f64::from(ni), f64::from(ni) / aspect);
+    let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
+    let scale = (floor / w.max(h)).max(1.0);
+    // `as u32` saturates, and both edges keep at least one pixel.
+    (
+        ((w * scale).round() as u32).max(1),
+        ((h * scale).round() as u32).max(1),
+    )
+}
+
 /// Raster dims for a lat/lon-box target whose source array carries no
 /// geographic shape (#515).
 ///
@@ -1536,11 +1573,6 @@ pub(crate) fn degree_aspect(window: LonLatBox) -> Option<f64> {
 /// Rounded at the source's own size, a 2 × 2 grid had two pixels to show
 /// its window's shape with: a 1:1.5 window was drawn 360 × 720, not
 /// 480 × 720, and a 1000:1 one 720 × 360 (#2650).
-///
-/// Web Mercator sizes every source here, an array grid too. Its rows are
-/// even in Mercator `y`, so an array's `ni × nj`, its shape in degrees, is
-/// not its shape on the map: a 20 × 20 grid over 50 to 70°N is about 0.48:1
-/// there, and was drawn 720 × 720 (#2664).
 ///
 /// `aspect` is the window's width : height as the target draws it: in
 /// degrees on Equirectangular ([`degree_aspect`]), on the map on Web Mercator

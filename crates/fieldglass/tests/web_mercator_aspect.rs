@@ -119,8 +119,9 @@ fn assert_mercator_shape(label: &str, map: &Projected) {
 
 /// A regular grid drawn over a named window away from the equator, the
 /// issue's first example: 50 to 51°N by 10 to 11.5°E is about 0.954:1 on the
-/// map, and was drawn at the array's 2:1 floored to 720 × 360. Equirectangular
-/// keeps the array's shape, as it did.
+/// map, and was drawn at the array's 2:1 floored to 720 × 360. On
+/// Equirectangular the same window is 1.5:1 in degrees, and was drawn at the
+/// array's 2:1 too.
 #[test]
 fn a_named_window_at_50n_keeps_its_shape_on_web_mercator() {
     let geometry = latlon(40, 20, (60.0, 41.0), (0.0, 39.0));
@@ -131,7 +132,28 @@ fn a_named_window_at_50n_keeps_its_shape_on_web_mercator() {
     assert_eq!((map.width, map.height), (687, 720));
     assert_mercator_shape("named window", &map);
     let flat = draw(&source, Projection::Equirectangular, Some(window));
-    assert_eq!((flat.width, flat.height), (720, 360), "unchanged");
+    assert_eq!((flat.width, flat.height), (720, 480));
+}
+
+/// A Bounds window on an array grid takes the window's shape in degrees on
+/// Equirectangular, at the grid's own width, so no longitude column is
+/// dropped. A global 1° grid over 0 to 60°N by 0 to 10°E is 1:6 and was drawn
+/// at the grid's 2:1, 720 × 362. Over its own extent, with no Bounds, the
+/// grid is still the 1:1 copy at `ni × nj` (#515).
+#[test]
+fn a_bounds_window_on_an_array_grid_keeps_its_shape_on_equirectangular() {
+    let geometry = latlon(360, 181, (90.0, -90.0), (0.0, 359.0));
+    let source = source(&geometry, "regular_ll");
+    let window = [0.0, 60.0, 0.0, 10.0];
+    let flat = draw(&source, Projection::Equirectangular, Some(window));
+    assert_eq!(flat.bounds, Some(window));
+    assert_eq!((flat.width, flat.height), (360, 2_160));
+    assert_shape("1:6 window", &flat, degree_aspect(window));
+    let wide = [40.0, 50.0, -20.0, 40.0];
+    let flat = draw(&source, Projection::Equirectangular, Some(wide));
+    assert_eq!((flat.width, flat.height), (720, 120), "6:1 window, floored");
+    let own = draw(&source, Projection::Equirectangular, None);
+    assert_eq!((own.width, own.height), (720, 362), "unchanged");
 }
 
 /// A regular 20 × 20 grid over 50 to 70°N, the issue's second example, over
@@ -147,19 +169,33 @@ fn a_square_array_far_from_the_equator_is_drawn_tall_on_web_mercator() {
     assert_mercator_shape("20 × 20 at 50–70°N", &map);
 }
 
-/// An array grid past the display floor keeps its long edge, so nothing is
-/// downsampled, and takes the Mercator shape for the other: 1,000 × 500 over
+/// An array grid past the display floor keeps its width, every column of
+/// longitude, and takes the Mercator shape for the height: 1,000 × 500 over
 /// 40° by 20° at 50 to 70°N is about 0.96:1 on the map, and was drawn at the
 /// array's own 2:1. Equirectangular keeps the array's shape.
 #[test]
-fn an_array_past_the_floor_keeps_its_long_edge_in_the_mercator_shape() {
+fn an_array_past_the_floor_keeps_its_width_in_the_mercator_shape() {
     let geometry = latlon(1_000, 500, (70.0, 50.0), (0.0, 40.0));
     let source = source(&geometry, "regular_ll");
     let map = draw(&source, Projection::WebMercator, None);
-    assert_eq!(map.width.max(map.height), 1_000);
+    assert_eq!(map.width, 1_000);
     assert_mercator_shape("1,000 × 500 at 50–70°N", &map);
     let flat = draw(&source, Projection::Equirectangular, None);
     assert_eq!((flat.width, flat.height), (1_000, 500), "unchanged");
+}
+
+/// A window much taller than wide keeps every column of the grid. A 0.1°
+/// grid over 0 to 85°N by 0 to 10°E is 101 × 851, about 0.056:1 on the map.
+/// Sized at its long edge on the height, 851 tall made it 47 wide, dropping
+/// more than half its longitude columns; at its width it is 101 wide.
+#[test]
+fn a_tall_window_keeps_every_column_on_web_mercator() {
+    let geometry = latlon(101, 851, (85.0, 0.0), (0.0, 10.0));
+    let source = source(&geometry, "regular_ll");
+    let map = draw(&source, Projection::WebMercator, None);
+    assert_eq!(map.width, 101);
+    assert!(map.height > 1_700, "{} tall", map.height);
+    assert_mercator_shape("0.1° over 0–85°N", &map);
 }
 
 /// The whole ±85.0511° band is the square web map, where Equirectangular
@@ -282,18 +318,38 @@ fn the_probe_reads_every_pixel_project_draws_on_web_mercator() {
         let options = options(Projection::WebMercator, bounds);
         let map = project(&source, &values, &options).expect("projects");
         assert_mercator_shape(label, &map);
-        let mut present = 0;
-        for py in 0..map.height {
-            for px in 0..map.width {
-                let k = (py * map.width + px) as usize;
-                let probe = probe_pixel(&source, &values, &options, px, py)
-                    .expect("probes")
-                    .expect("a pixel of the raster");
-                let drawn = (map.mask[k] == 1).then_some(map.values[k]);
-                assert_eq!(probe.value, drawn, "{label}: pixel ({px}, {py})");
-                present += usize::from(drawn.is_some());
-            }
-        }
-        assert!(present > 0, "{label}: something is drawn");
+        assert_probe_matches(label, &source, &values, &options, &map);
     }
+    // And on Equirectangular over a Bounds window, which an array grid now
+    // draws in the window's shape.
+    let source = source(&regular, "regular_ll");
+    let values = values(&source);
+    let options = options(Projection::Equirectangular, Some([52.0, 68.0, 2.0, 6.0]));
+    let map = project(&source, &values, &options).expect("projects");
+    assert_shape("Bounds 1:4", &map, 0.25);
+    assert_probe_matches("Equirectangular Bounds", &source, &values, &options, &map);
+}
+
+/// Every pixel of `map` probes to the value `project` drew there.
+#[track_caller]
+fn assert_probe_matches(
+    label: &str,
+    source: &Source<'_>,
+    values: &[Option<f64>],
+    options: &RenderOptions,
+    map: &Projected,
+) {
+    let mut present = 0;
+    for py in 0..map.height {
+        for px in 0..map.width {
+            let k = (py * map.width + px) as usize;
+            let probe = probe_pixel(source, values, options, px, py)
+                .expect("probes")
+                .expect("a pixel of the raster");
+            let drawn = (map.mask[k] == 1).then_some(map.values[k]);
+            assert_eq!(probe.value, drawn, "{label}: pixel ({px}, {py})");
+            present += usize::from(drawn.is_some());
+        }
+    }
+    assert!(present > 0, "{label}: something is drawn");
 }

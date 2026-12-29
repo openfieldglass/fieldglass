@@ -284,17 +284,19 @@ fn the_overlay_and_contour_projections_use_the_named_size() {
     }
 }
 
-/// With the option absent nothing moves: the render is the raster this build
-/// produced before #465, display floor and all.
+/// With the option absent the render is the derived raster, display floor
+/// and all, not the caller's.
 ///
-/// Pinned as numbers rather than recomputed from `ni × nj`, because the rule
-/// being pinned *is* the derivation — the source's shape raised until its long
-/// edge reaches `MIN_REPROJECTED_LONG_EDGE` (#514). A test that re-derived it
-/// would agree with a broken derivation.
+/// Pinned as numbers rather than recomputed, because the rule being pinned
+/// *is* the derivation. Over a Bounds window an array grid keeps its own
+/// width and takes the window's shape, 59° by 26° here (#2664), and is raised
+/// until its long edge reaches `MIN_REPROJECTED_LONG_EDGE` (#514). A test
+/// that re-derived it would agree with a broken derivation.
 #[test]
 fn an_unnamed_size_renders_exactly_as_before() {
-    // GFS is 144 × 73, floored to a 720 long edge. HRRR is already past it.
-    for (path, want) in [(GFS, (720, 365)), (HRRR, (1799, 1059))] {
+    // GFS is 144 wide, floored to a 720 long edge. HRRR is already past it.
+    // Before #2664 they kept their own shapes, 720 × 365 and 1799 × 1059.
+    for (path, want) in [(GFS, (720, 317)), (HRRR, (1799, 793))] {
         let s = subject(path);
         let plain = fieldglass::render::project(&s.source(), &s.cells, &conus(None))
             .unwrap_or_else(|e| panic!("{path}: {e}"));

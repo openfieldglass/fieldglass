@@ -868,15 +868,17 @@ impl WebMercator {
     /// Width : height of the clamped [`extent`](Self::extent) on the map,
     /// whatever raster this target was built with: the longitude span in
     /// radians over the span of Mercator `y = ln(tan(π/4 + φ/2))` between the
-    /// two latitudes, the `y` the rows are spaced evenly in. A
-    /// raster in this ratio has square pixels on the ground at the window's
-    /// middle, as a web map's tiles do. 1° by 1.5° of latitude and longitude
-    /// at 50°N is about 0.954:1, and the whole ±85.0511° band over 360° is
-    /// 1:1.
+    /// two latitudes, the `y` the rows are spaced evenly in. A raster in
+    /// this ratio has square pixels, as a web map's tiles do. 1° by 1.5° of
+    /// latitude and longitude at 50°N is about 0.954:1, and the whole
+    /// ±85.0511° band over 360° is 1:1.
     ///
-    /// `None` when the extent has no proportions: no span on either axis,
-    /// which is what a latitude band wholly outside the cutoff clamps to,
-    /// edges the wrong way round, or a corner that is not finite.
+    /// The ratio is of the extent after [`new`](Self::new) clamps its
+    /// latitudes, so an infinite latitude counts as the ±85.0511° cutoff:
+    /// −∞ to +∞ over 360° is 1:1. `None` when the clamped extent has no
+    /// span on either axis (which is what a latitude band wholly outside the
+    /// cutoff clamps to), has its edges the wrong way round, has a longitude
+    /// that is not finite, or has a latitude that is NaN.
     pub fn aspect_ratio(&self) -> Option<f64> {
         let across = (self.lon_max - self.lon_min) * DEG2RAD;
         let down = mercator_y(self.lat_max) - mercator_y(self.lat_min);
@@ -2400,6 +2402,15 @@ mod tests {
         // Both edges the wrong way round make a positive quotient, not a
         // window.
         assert_eq!(ratio(20.0, 10.0, 5.0, 0.0), None);
+        assert_eq!(ratio(10.0, 20.0, f64::NAN, 10.0), None);
+        // An infinite latitude is clamped to the cutoff first, so it is a
+        // window: 10°N to the cutoff over 10°, and the whole band.
+        let to_cutoff = ratio(10.0, f64::INFINITY, 0.0, 10.0).expect("clamped");
+        let at_cutoff = ratio(10.0, WEB_MERCATOR_MAX_LAT, 0.0, 10.0).expect("proportions");
+        assert!(near(to_cutoff, at_cutoff, 1e-12), "{to_cutoff}");
+        assert!(near(to_cutoff, 0.058_8, 1e-3), "{to_cutoff}");
+        let band = ratio(f64::NEG_INFINITY, f64::INFINITY, -180.0, 180.0).expect("clamped");
+        assert!(near(band, 1.0, 1e-12), "{band}");
     }
 
     #[test]
