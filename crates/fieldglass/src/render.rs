@@ -1488,6 +1488,13 @@ pub(crate) fn require_source_view(geometry: &GridGeometry, ni: u32, nj: u32) -> 
 /// rule [`world_raster_dims`] applies to the whole-world targets — and the
 /// aspect of the resolved extent fixes the other.
 ///
+/// A source whose longer edge is under [`MIN_REPROJECTED_LONG_EDGE`] takes
+/// that floor as its longer edge here, so the aspect is rounded at the size
+/// the raster is drawn at, which [`raise_to_min_raster`] then leaves alone.
+/// Rounded at the source's own size, a 2 × 2 grid had two pixels to show
+/// its window's shape with: a 1:1.5 window was drawn 360 × 720, not
+/// 480 × 720, and a 1000:1 one 720 × 360 (#2650).
+///
 /// A degenerate window (no extent on one axis, or non-finite corners) has no
 /// aspect to honor, so the source shape stands.
 #[cfg(feature = "render")]
@@ -1498,7 +1505,7 @@ fn box_raster_dims(ni: u32, nj: u32, extent: LonLatBox) -> (u32, u32) {
         return (ni, nj);
     }
     let aspect = geo_w / geo_h;
-    let long_edge = f64::from(ni.max(nj));
+    let long_edge = f64::from(ni.max(nj).max(MIN_REPROJECTED_LONG_EDGE));
     let (w, h) = if aspect >= 1.0 {
         (long_edge, long_edge / aspect)
     } else {
@@ -5887,6 +5894,21 @@ mod resolved_options_tests {
             box_raster_dims(96, 768, LonLatBox::new(0.0, f64::NAN, 0.0, 40.0)),
             (96, 768)
         );
+    }
+
+    /// A grid smaller than the display floor has its window's aspect rounded
+    /// at the floor, not at its own size (#2650): a 2 × 2 grid has two pixels
+    /// to show any shape with.
+    #[test]
+    fn a_small_grid_takes_its_window_shape_at_the_display_floor() {
+        let tall = LonLatBox::new(36.0, 37.5, 20.0, 21.0);
+        assert_eq!(box_raster_dims(2, 2, tall), (480, 720));
+        let narrow = LonLatBox::new(37.0, 37.001, 20.0, 21.0);
+        assert_eq!(box_raster_dims(2, 2, narrow), (720, 1));
+        // Past the floor, the source's own long edge stands.
+        assert_eq!(box_raster_dims(1000, 10, tall).1, 1000);
+        // And the floor leaves what it is given alone.
+        assert_eq!(raise_to_min_raster(box_raster_dims(2, 2, tall)), (480, 720));
     }
 
     #[test]

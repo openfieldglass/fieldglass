@@ -44,6 +44,12 @@ const ATTR_RECORD_HEAP_ID_OFFSET: usize = 0;
 /// ID, in both record types (8 and 9).
 const ATTR_RECORD_FLAGS_OFFSET: usize = 8;
 
+/// Where a name-index (type 8) attribute record's name hash is: after its
+/// heap ID, message flags and 4-byte creation order. The hash is the
+/// lookup3 checksum of the attribute's name (III.A.2, "Version 2 B-trees",
+/// record type 8: "Hash of Name").
+const ATTR_RECORD_NAME_HASH_OFFSET: usize = 13;
+
 /// Attribute message flag bit 0 (versions 2 and 3): the datatype field holds
 /// a Shared Message record.
 const ATTR_DATATYPE_SHARED: u8 = 0x01;
@@ -265,18 +271,28 @@ pub(crate) fn list_attributes_with_unread<S: ByteSource + ?Sized>(
     Ok((attributes, unread.map(|unread| unread.notes(false))))
 }
 
-/// The numeric attributes on the object header at `object_header_address`, as
-/// [`list_attributes`] lists them less every string held in the global heap
-/// but `_Unsigned`. For a value decode, which reads only numbers
-/// (`_FillValue`, `missing_value`) and that flag (#2550), so it reads no
-/// global heap for text it would not use.
+/// The numeric attributes named in `names` on the object header at
+/// `object_header_address`, as [`list_attributes`] lists them less every
+/// string held in the global heap but `_Unsigned`. For a value decode, which
+/// reads only numbers (`_FillValue`, `missing_value`, the valid range) and
+/// that flag (#2550), so it reads no global heap for text it would not use.
+///
+/// An attribute of another name is passed over as [`message_bodies_named_in`]
+/// passes it over (#2615): one in dense storage before its message is read,
+/// by the name hash its index record holds, so a decode loads no heap block
+/// for it.
 pub(crate) fn list_numeric_attributes<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    names: &'static [&'static str],
 ) -> Result<Vec<Hdf5Attribute>, FieldglassError> {
     let mut file = ClaimedRanges::default();
-    let mut bodies = message_bodies_in(source, object_header_address, probe, &mut file)?;
+    let only = Bodies {
+        only: Some(names),
+        ..Bodies::default()
+    };
+    let mut bodies = bodies_in(source, object_header_address, probe, &mut file, only)?;
     // Only a string can pass the text budget or be damaged in the global
     // heap, and a value decode reads none, so what the listing reports left
     // out here is nothing it would have used. A dense message past the cap
@@ -975,8 +991,11 @@ pub(crate) struct Bodies {
     /// The only attributes kept, when not every one is wanted (#2273). A
     /// message whose name is read and not among them is passed over before
     /// any message it shares is read through, so it costs the listing
-    /// nothing. One whose name is not known until it is read, a whole
-    /// shared attribute message, is read and then kept only if named.
+    /// nothing. A dense one whose name hash is none of theirs is passed
+    /// over before its message is read (#2615). One whose name is not known
+    /// until it is read, a whole shared attribute message in the header, or
+    /// a dense one whose hash is one of theirs, is read and then kept only
+    /// if named.
     only: Option<&'static [&'static str]>,
 }
 
@@ -1330,8 +1349,10 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
 
 /// [`message_bodies_in`], keeping only the attributes named in `names`
 /// (#2273): one whose name is read and not among them is passed over before
-/// any message it shares is read through or charged to the listing. One
-/// whose name is not read is kept, as it may be among them.
+/// any message it shares is read through or charged to the listing. A dense
+/// one whose record in the name index holds a name hash that none of them
+/// has is passed over before its message is read (#2615). Any other whose
+/// name is not read is kept, as it may be among them.
 pub(crate) fn message_bodies_named_in<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
@@ -1456,9 +1477,34 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
         )));
     }
 
+    // Asked for some attributes only, a record of the name index whose name
+    // hash is none of theirs names another attribute, and is passed over
+    // before its message is read (#2615): libhdf5 finds an attribute by
+    // name the same way (`H5A__dense_open` searches the index by the
+    // lookup3 hash of the name, then compares the name). A hash that
+    // matches may still be another name's, which `Bodies::add` passes over
+    // once the message is read. A type 9 index, which the format does not
+    // put here, holds no hash, so every record of one is read.
+    let wanted: Option<Vec<u32>> = out.only.filter(|_| btree_type == 8).map(|names| {
+        names
+            .iter()
+            .map(|name| object_header::checksum_lookup3(name.as_bytes()))
+            .collect()
+    });
     // One per listing, so no heap object is read twice (#899 review).
     let mut reads = heap::HeapReads::new(file);
     for record in records {
+        if let Some(wanted) = &wanted {
+            let hash = record
+                .get(ATTR_RECORD_NAME_HASH_OFFSET..ATTR_RECORD_NAME_HASH_OFFSET + 4)
+                .ok_or_else(|| {
+                    FieldglassError::Parse("attribute record too small for its name hash".into())
+                })?;
+            let hash = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
+            if !wanted.contains(&hash) {
+                continue;
+            }
+        }
         let id = record
             .get(ATTR_RECORD_HEAP_ID_OFFSET..ATTR_RECORD_HEAP_ID_OFFSET + heap.heap_id_len)
             .ok_or_else(|| {

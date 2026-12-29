@@ -2262,8 +2262,9 @@ impl GridGeometry {
     /// area, a single cell or cells on one parallel or meridian, is framed
     /// over a square around them, of the line's length or 1° for a single
     /// cell, clipped at the poles (#2083, #2614). A spread across the line
-    /// under a hundredth of the grid's cutoff counts as none, so a column
-    /// stored as float32 is framed as an exact one (#2630). Its
+    /// under a fiftieth of the grid's own nearest spacing counts as none,
+    /// whatever cutoff [`SpatialIndex::with_max_distance`] sets, so a column
+    /// stored as float32 is framed as an exact one (#2630, #2651). Its
     /// `lonlat_bbox` stays the cells' own extent. Before 0.7.0 such a grid's
     /// window was that extent, which encloses no area.
     ///
@@ -2285,6 +2286,8 @@ impl GridGeometry {
     /// unrotating that, which is a larger change than the gap warrants — the
     /// same conclusion [`contour_seam_wraps`](Self::contour_seam_wraps) reaches
     /// about the same family, for the same reason, through the same predicate.
+    ///
+    /// [`SpatialIndex::with_max_distance`]: crate::SpatialIndex::with_max_distance
     pub fn render_window(&self) -> Option<LonLatBox> {
         if let Self::Lookup(index) = self {
             return index.render_window();
