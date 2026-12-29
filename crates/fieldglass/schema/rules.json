@@ -655,7 +655,7 @@
           "url": "https://zarr-specs.readthedocs.io/en/latest/v3/data-types/index.html"
         }
       ],
-      "title": "An array's fill_value is a value of its data type, spelled as the type allows: for an integer type, a whole number in its range, and for a float's bit pattern, the type's width"
+      "title": "An array's fill_value is a value of its data type, spelled as the type allows: for an integer type, a whole number in its range, and for a float's bit pattern, the type's width. A v2 fill_value read as its _FillValue is no number that rounds to zero"
     },
     {
       "id": "zarr.metadata.node-type",

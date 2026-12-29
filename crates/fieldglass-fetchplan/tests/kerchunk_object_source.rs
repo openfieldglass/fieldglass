@@ -2478,8 +2478,9 @@ fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
     assert_ne!(unreadable, v3_bad);
     assert!(fill(&[V3_ROOT, ("a/zarr.json", &unreadable)]).is_empty());
     // A `float32` fill read as the zero it rounds to (#2663), which masks
-    // every stored zero as a v2 array's `_FillValue`, unless a `.zattrs`
-    // states one of its own; and a string fill, written in its quotes.
+    // every stored zero as a v2 array's `_FillValue`, and is said only
+    // then, not when a `.zattrs` states one of its own; and a string fill,
+    // written in its quotes.
     let tiny = V2_ARRAY.replace(r#""fill_value":null"#, r#""fill_value":1e-46"#);
     let zeroed = fill(&[V2_ROOT, ("a/.zarray", &tiny)]);
     assert_eq!(zeroed.len(), 1);
@@ -2495,12 +2496,8 @@ fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
         ("a/.zarray", &tiny),
         ("a/.zattrs", r#"{"_FillValue":2}"#),
     ]);
-    assert!(
-        own[0]
-            .1
-            .ends_with("so a chunk the store never wrote reads as 0"),
-        "{own:?}"
-    );
+    // Its own `_FillValue` takes the fill's place, so 0 hides nothing.
+    assert!(own.is_empty(), "{own:?}");
     let text = v3_bad.replace(r#""fill_value":40000"#, r#""fill_value":"100""#);
     let quoted = fill(&[V3_ROOT, ("a/zarr.json", &text)]);
     assert!(

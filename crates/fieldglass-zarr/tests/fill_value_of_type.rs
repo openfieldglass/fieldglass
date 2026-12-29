@@ -9,9 +9,11 @@
 //!   type. zarr-python 3.3.0 refuses to open such an array
 //!   (`OverflowError: Python integer 40000 out of bounds for int16`,
 //!   `TypeError: Invalid type: 0.5. Expected an integer.`); the owner's rule
-//!   is to read past bad input and say so. It reads a string of digits such
-//!   as `"100"` as that number, and `true` and `false` as 1 and 0, where
-//!   these read as missing, as v3 permits only a number there (#2663).
+//!   is to read past bad input and say so. It reads a string that is an
+//!   integer, such as `"100"` or `"-5"`, as that integer (it refuses
+//!   `"100.0"`, and `"-5"` on a `uint8`), and `true` and `false` as 1 and 0,
+//!   where these read as missing, as v3 permits only a number there
+//!   (#2663).
 //! - **A `float32` one is the nearest `float32` (#2620).** The Zarr v3 data
 //!   types say a float `fill_value` number "will be rounded to the nearest
 //!   representable value", and zarr-python 3.3.0 reads a v2 one so too: 0.1
@@ -20,8 +22,8 @@
 //!   no `float32` is, so a v2 array, whose `fill_value` is presented as its
 //!   `_FillValue` as xarray reads it, masked its absent chunks but not the
 //!   stored 0.1 that xarray masks. One that rounds to zero, such as 1e-46,
-//!   is that zero and is said (#2663): as a v2 `_FillValue` it masks every
-//!   stored zero, as xarray does.
+//!   is that zero (#2663): as a v2 `_FillValue` it masks every stored zero,
+//!   as xarray does, and that is said.
 //! - **A `float32` sentinel attribute is read as the nearest `float32`
 //!   (#2620).** A JSON number has no type of its own, so a `missing_value`
 //!   of 0.1 on a `float32` can only mean the `float32` 0.1, and CF gives a
@@ -700,12 +702,14 @@ fn an_array_the_store_leaves_out_has_no_fill_value_finding() {
 }
 
 /// A `float32` `fill_value` that is not zero but rounds to zero, such as
-/// 1e-46, is read as that zero, as zarr-python 3.3.0 reads it, and said
-/// (#2663). A v2 one is the array's `_FillValue`, so a physical read masks
-/// every stored zero, as xarray 2026.12.0 does: it can only mask the
-/// unwritten chunks, which hold zero, by masking zero. Before, it did so
-/// with no finding. The same 1e-46 as a `.zattrs` `_FillValue` matches no
-/// stored value and is reported as ignored, as it masks nothing.
+/// 1e-46, is read as that zero, as zarr-python 3.3.0 reads it (#2663). A
+/// v2 one is the array's `_FillValue`, so a physical read masks every
+/// stored zero, as xarray 2026.12.0 does: it can only mask the unwritten
+/// chunks, which hold zero, by masking zero. That is said. Where the fill
+/// is no `_FillValue`, in v3 or beside a `.zattrs` `_FillValue`, 0 is just
+/// the fill's value, as v3 rounds a float fill, and nothing is said. The
+/// same 1e-46 as a `.zattrs` `_FillValue` matches no stored value and is
+/// reported as ignored, as it masks nothing.
 ///
 /// zarr-python 3.3.0 reads the v2 `fill_value` 1e-46 as `float32(0.0)` and
 /// -1e-46 as `float32(-0.0)`; xarray 2026.12.0 reads stored [0, 2 | 0, 3]
@@ -774,7 +778,9 @@ fn a_float32_fill_value_that_rounds_to_zero_is_read_as_zero_and_said() {
     };
     assert_eq!(
         found(&store, FILL),
-        [zeroed("a", "0"), zeroed("both", "0"), zeroed("neg", "-0")]
+        // Not `both`, whose `fill_value` is no `_FillValue`: 0 hides nothing
+        // there.
+        [zeroed("a", "0"), zeroed("neg", "-0")]
     );
     let messages: Vec<_> = store
         .findings()
@@ -783,22 +789,14 @@ fn a_float32_fill_value_that_rounds_to_zero_is_read_as_zero_and_said() {
         .map(|f| (f.action(), f.message().to_string()))
         .collect();
     assert_eq!(
-        messages[..2],
-        [
-            (
-                ReaderAction::Repaired,
-                "the fill_value 1e-46 in \"a/.zarray\" of the float32 \"a\" rounds to 0 in its \
-                 data type, so it is read as 0, and as the array's _FillValue it masks every \
-                 stored zero in a physical read"
-                    .to_string()
-            ),
-            (
-                ReaderAction::Repaired,
-                "the fill_value 1e-46 in \"both/.zarray\" of the float32 \"both\" rounds to 0 in \
-                 its data type, so a chunk the store never wrote reads as 0"
-                    .to_string()
-            ),
-        ]
+        messages[0],
+        (
+            ReaderAction::Repaired,
+            "the fill_value 1e-46 in \"a/.zarray\" of the float32 \"a\" rounds to 0 in its \
+             data type, so it is read as 0, and as the array's _FillValue it masks every \
+             stored zero in a physical read"
+                .to_string()
+        )
     );
     // The attribute is said under its own rule, as ignored.
     let attr: Vec<_> = store
@@ -834,19 +832,9 @@ fn a_float32_fill_value_that_rounds_to_zero_is_read_as_zero_and_said() {
     let read = [Some(0.0), Some(2.0), Some(0.0), Some(0.0)];
     assert_eq!(raw(&v3, "a"), read);
     assert_eq!(physical(&v3, "a"), read);
-    let finding = v3
-        .findings()
-        .into_iter()
-        .find(|f| f.rule().id() == FILL)
-        .expect("a finding");
-    assert_eq!(finding.action(), ReaderAction::Repaired);
-    assert_eq!(finding.object(), Some("a/zarr.json"));
-    assert_eq!(finding.used(), Some("0"));
-    assert_eq!(
-        finding.message(),
-        "the fill_value 1e-46 in \"a/zarr.json\" of the float32 \"a\" rounds to 0 in its data \
-         type, so a chunk the store never wrote reads as 0"
-    );
+    // v3 rounds a float fill to the nearest value of its type, so 0 is its
+    // value there, as 0.1's is the nearest `float32`: no finding.
+    assert!(v3.findings().is_empty(), "{:?}", v3.findings());
 }
 
 /// A fill finding's message writes a string fill in its quotes, so the
@@ -894,7 +882,7 @@ fn a_fill_value_finding_writes_a_string_in_its_quotes() {
             var.to_string(),
             found.to_string(),
             format!(
-                "the fill_value {written} in \"{var}/zarr.json\" of the {ty} \"{var}\" is no \
+                "the fill_value{written} in \"{var}/zarr.json\" of the {ty} \"{var}\" is no \
                  value of its data type, so a chunk the store never wrote reads as missing"
             ),
         )
@@ -902,12 +890,12 @@ fn a_fill_value_finding_writes_a_string_in_its_quotes() {
     assert_eq!(
         findings,
         [
-            row("f", "false", "false", "int16"),
-            row("l", "a list", "a list", "int16"),
-            row("n", "nan", "\"nan\"", "float32"),
-            row("q", "a\\\"b\\n", "\"a\\\"b\\n\"", "int16"),
-            row("s", "100", "\"100\"", "int16"),
-            row("t", "true", "true", "int16"),
+            row("f", "false", " false", "int16"),
+            row("l", "a list", ", a list,", "int16"),
+            row("n", "nan", " \"nan\"", "float32"),
+            row("q", "a\\\"b\\n", " \"a\\\"b\\n\"", "int16"),
+            row("s", "100", " \"100\"", "int16"),
+            row("t", "true", " true", "int16"),
         ]
     );
 

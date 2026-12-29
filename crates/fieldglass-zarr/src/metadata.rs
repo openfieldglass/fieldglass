@@ -594,8 +594,8 @@ impl ArrayMetadata {
     /// A `float32` fill is the nearest `float32` to the number stated, as
     /// v3 rounds it and zarr-python reads it in both editions, so 0.1 is
     /// 0.10000000149011612, the value a stored 0.1 holds (#2620), and 1e-46,
-    /// which rounds to zero, is 0, which a store lists as a finding
-    /// (#2663). A `bool` fill of `false` or `true`, or 0 or 1, is 0 or 1.
+    /// which rounds to zero, is 0, which a store lists as a finding where
+    /// it is a v2 array's `_FillValue` (#2663). A `bool` fill of `false` or `true`, or 0 or 1, is 0 or 1.
     /// `None` for a fill that is no value of the data type, such as 40000
     /// on an `int16`, 0.5 on any integer type or 2 on a `bool`: an absent
     /// chunk then reads as missing, and a store lists the fill as a finding
@@ -684,8 +684,9 @@ pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem>
 }
 
 /// A `fill_value` as a finding gives it: `found`, the value bare (#2408),
-/// and `written`, as the document writes it, for the message, so a string
-/// keeps its quotes and `"100"` is not taken for the number 100 (#2663).
+/// and `written`, as a message names it after "the fill_value": ` 100`, a
+/// string in its quotes so `"100"` is not taken for the number 100, or
+/// `, a list,` for a list or an object, which holds no one value (#2663).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Stated {
     pub(crate) found: String,
@@ -694,9 +695,14 @@ pub(crate) struct Stated {
 
 impl Stated {
     fn of(value: &Value) -> Self {
+        let written = crate::rules::as_written(value);
         Self {
             found: crate::rules::bare(value),
-            written: crate::rules::as_written(value),
+            written: if value.is_array() || value.is_object() {
+                format!(", {written},")
+            } else {
+                format!(" {written}")
+            },
         }
     }
 }
@@ -740,7 +746,8 @@ pub(crate) enum FillProblem {
 /// ("round half to even", v3's Data types, Permitted fill values), so a
 /// number past the `float32` range is an infinity, as zarr-python 3.3.0
 /// reads it, and one so near zero that it rounds to zero, such as 1e-46, is
-/// that zero, said as [`Fill::Zeroed`] (#2663). A bit pattern is read as
+/// that zero ([`Fill::Zeroed`], which a store says where it is a v2
+/// array's `_FillValue`, #2663). A bit pattern is read as
 /// the bits of the data type, as v3 states it ("the hex representation of
 /// the bit pattern"): one of another number of digits than the type's
 /// width, such as `"0x3f800000"` on a `float64`, is read as those bits all
@@ -757,9 +764,11 @@ pub(crate) enum FillProblem {
 /// integer type, or 2 on a `bool`, is no value of it: v3 permits only a
 /// number for an integer type. zarr-python 3.3.0 refuses to open an
 /// integer array whose fill is a number out of range, a fraction, a list
-/// or a string such as `"NaN"`, but reads a string of digits such as
-/// `"100"` as that number and `true` and `false` as 1 and 0, in both
-/// editions, and reads 2 on a `bool` as `True` (#2663).
+/// or a string that is no integer, such as `"NaN"` or `"100.0"`, but reads
+/// a string that is an integer, such as `"100"` or `"-5"`, as that integer
+/// (refusing one out of range, such as `"-5"` on a `uint8`), and `true` and
+/// `false` as 1 and 0, in both editions, and reads 2 on a `bool` as `True`
+/// (#2663).
 fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
     use crate::dtype::ScalarKind;
     let Some(value) = value.filter(|v| !v.is_null()) else {

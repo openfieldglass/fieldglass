@@ -190,32 +190,36 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 /// (#2619): a chunk the store never wrote reads as missing, not as that
 /// value, which no stored element holds. zarr-python 3.3.0 refuses to open
 /// an integer array whose fill is a number out of range, a fraction or a
-/// string such as `"NaN"`, but reads a string of digits such as `"100"` as
-/// that number and `true` as 1 (#2663). Read as written when it is a bit
-/// pattern of another width, such as `"0x3f800000"` on a `float64`: its
-/// digits are read as the type's own bits, as v3 states a bit pattern,
-/// where zarr-python 3.3.0 reads its width from its digits. Repaired when it is a number that is not zero
-/// but rounds to zero on a `float32`, such as 1e-46 (#2663): it is read as
-/// that zero, as zarr-python 3.3.0 reads it, and a v2 array's `fill_value`
-/// is its `_FillValue`, so a physical read then masks every stored zero, as
-/// xarray 2026.12.0 does.
+/// string that is no integer, such as `"NaN"`, but reads a string that is
+/// an integer, such as `"100"` or `"-5"`, as that integer and `true` as 1
+/// (#2663). Read as written when it is a bit pattern of another width, such
+/// as `"0x3f800000"` on a `float64`: its digits are read as the type's own
+/// bits, as v3 states a bit pattern, where zarr-python 3.3.0 reads its
+/// width from its digits.
+///
+/// Repaired when a v2 array's `fill_value` is its `_FillValue` and is a
+/// number that is not zero but rounds to zero on a `float32`, such as
+/// 1e-46 (#2663): it is read as that zero, as zarr-python 3.3.0 reads it,
+/// so a physical read masks every stored zero, as xarray 2026.12.0 does.
+/// Elsewhere it is not listed: a v3 float fill "will be rounded to the
+/// nearest representable value", so 0 is its value as 0.1's is the nearest
+/// `float32`, and as no `_FillValue` it hides nothing.
 pub(crate) static FILL_VALUE: Rule = Rule::new(
     "zarr.metadata.fill-value",
     "An array's fill_value is a value of its data type, spelled as the type allows: for an \
      integer type, a whole number in its range, and for a float's bit pattern, the type's \
-     width",
+     width. A v2 fill_value read as its _FillValue is no number that rounds to zero",
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
 /// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
 /// root), whose document `key` states the `fill_value` that `problem`
-/// describes. `presented` says the `fill_value` is the array's
-/// `_FillValue`, as a v2 one is when its attributes state none.
+/// describes. A [`FillProblem::Zeroed`](crate::metadata::FillProblem)
+/// is listed only for a `fill_value` that is the array's `_FillValue`.
 pub(crate) fn fill_finding(
     key: &DocKey,
     array: Option<&str>,
     problem: &crate::metadata::FillProblem,
-    presented: bool,
 ) -> Finding {
     use crate::metadata::FillProblem;
     let named = |type_name: &str| {
@@ -229,7 +233,7 @@ pub(crate) fn fill_finding(
             key.object(),
             array,
             format!(
-                "the fill_value {stated} in {doc} of {array} is no value of its data type, so a \
+                "the fill_value{stated} in {doc} of {array} is no value of its data type, so a \
                  chunk the store never wrote reads as missing",
                 stated = stated.written,
                 doc = key.shown(),
@@ -251,7 +255,7 @@ pub(crate) fn fill_finding(
             key.object(),
             array,
             format!(
-                "the fill_value {stated} in {doc} of {array} is a bit pattern of {digits} hex \
+                "the fill_value{stated} in {doc} of {array} is a bit pattern of {digits} hex \
                  digits, where a {type_name}'s has {width}; it is read as those bits, {value}",
                 stated = stated.written,
                 value = shown_number(*value),
@@ -268,22 +272,15 @@ pub(crate) fn fill_finding(
             value,
         } => {
             let zero = shown_number(*value);
-            let then = if presented {
-                format!(
-                    "it is read as {zero}, and as the array's _FillValue it masks every stored \
-                     zero in a physical read"
-                )
-            } else {
-                format!("a chunk the store never wrote reads as {zero}")
-            };
             finding_in(
                 &FILL_VALUE,
                 ReaderAction::Repaired,
                 key.object(),
                 array,
                 format!(
-                    "the fill_value {stated} in {doc} of {array} rounds to {zero} in its data \
-                     type, so {then}",
+                    "the fill_value{stated} in {doc} of {array} rounds to {zero} in its data \
+                     type, so it is read as {zero}, and as the array's _FillValue it masks every \
+                     stored zero in a physical read",
                     stated = stated.written,
                     doc = key.shown(),
                     array = named(type_name),
