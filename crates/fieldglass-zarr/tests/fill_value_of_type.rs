@@ -518,6 +518,12 @@ fn a_bool_fill_value_is_read_as_zero_or_one() {
         ("zero/.zattrs", zattrs("")),
         ("two/.zarray", v2_bool("2")),
         ("two/.zattrs", zattrs("")),
+        ("onef/.zarray", v2_bool("1.0")),
+        ("onef/.zattrs", zattrs("")),
+        ("zerof/.zarray", v2_bool("0.0")),
+        ("zerof/.zattrs", zattrs("")),
+        ("nan/.zarray", v2_bool(r#""NaN""#)),
+        ("nan/.zattrs", zattrs("")),
     ]);
     assert_eq!(raw(&v2, "f"), [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]);
     assert_eq!(physical(&v2, "f"), [Some(1.0), None, None, None]);
@@ -525,7 +531,17 @@ fn a_bool_fill_value_is_read_as_zero_or_one() {
     assert_eq!(raw(&v2, "one"), [Some(1.0); 4]);
     assert_eq!(raw(&v2, "zero"), [Some(0.0); 4]);
     assert_eq!(raw(&v2, "two"), [None; 4]);
-    assert_eq!(found(&v2, FILL), [row("two", "two/.zarray", "2", "bool")]);
+    // `1.0` is 1, as `100.0` is 100 on an integer type.
+    assert_eq!(raw(&v2, "onef"), [Some(1.0); 4]);
+    assert_eq!(raw(&v2, "zerof"), [Some(0.0); 4]);
+    assert_eq!(raw(&v2, "nan"), [None; 4]);
+    assert_eq!(
+        found(&v2, FILL),
+        [
+            row("nan", "nan/.zarray", "NaN", "bool"),
+            row("two", "two/.zarray", "2", "bool"),
+        ]
+    );
 
     let v3 = open(&[
         (
@@ -566,6 +582,11 @@ fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
             "wide/zarr.json",
             zarr_json("float32", r#""0x3ff0000000000000""#, ""),
         ),
+        // Leading zeros make it 16 digits for a `float32`: read as 1.0.
+        (
+            "padded/zarr.json",
+            zarr_json("float32", r#""0x000000003f800000""#, ""),
+        ),
         // A sign is no hex digit.
         (
             "signed/zarr.json",
@@ -578,6 +599,7 @@ fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
     // More bits than a `float32` has is no value of it.
     assert_eq!(raw(&store, "wide"), [None; 4]);
     assert_eq!(raw(&store, "signed"), [None; 4]);
+    assert_eq!(raw(&store, "padded"), [Some(1.0); 4]);
     let findings: Vec<_> = store
         .findings()
         .into_iter()
@@ -601,6 +623,14 @@ fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
                 "0x3f800000".to_string(),
                 "16 hex digits".to_string(),
                 format!("{bits:e}"),
+            ),
+            (
+                "padded/zarr.json".to_string(),
+                ReaderAction::ReadAsWritten,
+                "0x000000003f800000".to_string(),
+                "8 hex digits".to_string(),
+                // In decimal, not `1e0`.
+                "1".to_string(),
             ),
             (
                 "signed/zarr.json".to_string(),
@@ -632,5 +662,35 @@ fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
              pattern of 8 hex digits, where a float64's has 16; it is read as those bits, \
              {bits:e}"
         )
+    );
+}
+
+/// An array the store leaves out, such as one whose `shape` is no list, has
+/// no chunk read as anything, so its `fill_value` is not said to be wrong:
+/// what is said is that the array is left out.
+#[test]
+fn an_array_the_store_leaves_out_has_no_fill_value_finding() {
+    let unreadable = String::from_utf8(zarr_json("int16", "40000", ""))
+        .unwrap()
+        .replace(r#""shape": [4]"#, r#""shape": "x""#);
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("a/zarr.json", unreadable.into_bytes()),
+        ("b/zarr.json", zarr_json("int16", "40000", "")),
+    ]);
+    let source: &dyn ArraySource = &store;
+    let listed: Vec<String> = source
+        .group()
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(listed, ["b"]);
+    assert_eq!(
+        found(&store, FILL),
+        [row("b", "b/zarr.json", "40000", "int16")]
     );
 }

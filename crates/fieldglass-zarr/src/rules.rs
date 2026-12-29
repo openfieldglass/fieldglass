@@ -243,14 +243,27 @@ pub(crate) fn fill_finding(
             array,
             format!(
                 "the fill_value {stated} in {doc} of {array} is a bit pattern of {digits} hex \
-                 digits, where a {type_name}'s has {width}; it is read as those bits, {value:e}",
+                 digits, where a {type_name}'s has {width}; it is read as those bits, {value}",
+                value = shown_number(*value),
                 doc = key.shown(),
                 array = named(type_name),
             ),
         )
         .with_found(stated.clone())
         .with_expected(format!("{width} hex digits"))
-        .with_used(format!("{value:e}")),
+        .with_used(shown_number(*value)),
+    }
+}
+
+/// A number as a finding shows it: as written in decimal (`1`, `0.5`),
+/// unless that would run to many zeros, as a tiny bit pattern's value
+/// would, which is shown with an exponent (`5.263544247e-315`).
+fn shown_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if !value.is_finite() || magnitude == 0.0 || (1e-5..1e16).contains(&magnitude) {
+        format!("{value}")
+    } else {
+        format!("{value:e}")
     }
 }
 

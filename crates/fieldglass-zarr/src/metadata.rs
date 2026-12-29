@@ -639,7 +639,9 @@ enum Fill {
 /// What is wrong with an array document's `fill_value`, for its
 /// `zarr.metadata.fill-value` finding (#2619): `None` for one that is a
 /// value of the data type, spelled as the type allows, and for a document
-/// whose data type this crate does not read (the array is left out).
+/// the store does not read as an array's, such as one whose data type this
+/// crate does not read or whose `shape` is no list: the array is left out,
+/// so no chunk of it is read as anything.
 pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem> {
     let dtype = match edition {
         3 => DType::parse_v3(document.get("data_type")?.as_str()?),
@@ -647,7 +649,15 @@ pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem>
     }
     .ok()?;
     let type_name = dtype.v3_name();
-    match fill_of(document.get("fill_value"), dtype) {
+    let problem = fill_of(document.get("fill_value"), dtype);
+    // Read whole only for a fill that is wrong, which is rare, so an array
+    // whose fill is right costs the walk no second parse.
+    if matches!(problem, Fill::OutOfType(_) | Fill::Hex { .. })
+        && ArrayMetadata::from_document(document, edition, "zarr.json").is_err()
+    {
+        return None;
+    }
+    match problem {
         Fill::OutOfType(stated) => Some(FillProblem::OutOfType { stated, type_name }),
         Fill::Hex { value, digits } => Some(FillProblem::HexWidth {
             stated: crate::rules::bare(document.get("fill_value")?),
@@ -701,8 +711,8 @@ pub(crate) enum FillProblem {
 /// An integer type takes a whole number "within the representable range of
 /// the data type", compared exactly, 64 bits included (#2619); zarr-python
 /// 3.3.0 takes `100.0` and `1e2` on an `int16` as 100, and so does this. A
-/// `bool` takes `false` and `true`, and 0 and 1, as zarr-python 3.3.0 reads
-/// them. Anything else on these types, such as 40000 on an `int16`,
+/// `bool` takes `false` and `true`, and 0 and 1 (`1.0` and `0.0` too), as
+/// zarr-python 3.3.0 reads them. Anything else on these types, such as 40000 on an `int16`,
 /// `"NaN"` or a hex string on any integer type, or 2 on a `bool`, is no
 /// value of it. zarr-python 3.3.0 refuses to open such an integer array,
 /// and reads 2 on a `bool` as `True`.
@@ -715,8 +725,9 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
     match dtype.kind {
         ScalarKind::Bool => match value {
             Value::Bool(b) => Fill::Value(f64::from(u8::from(*b))),
-            Value::Number(n) => match n.as_u64() {
-                Some(b @ (0 | 1)) => Fill::Value(b as f64),
+            // 1.0 is 1 here as `100.0` is 100 on an integer type.
+            Value::Number(n) => match n.as_f64() {
+                Some(b) if b == 0.0 || b == 1.0 => Fill::Value(b.abs()),
                 _ => out_of_type(),
             },
             _ => out_of_type(),

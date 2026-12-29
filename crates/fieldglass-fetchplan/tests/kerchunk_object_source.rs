@@ -2473,4 +2473,8 @@ fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
         entry[0].1.contains(r#"entry "/a" of "zarr.json""#),
         "{entry:?}"
     );
+    // An array the walk leaves out, its `shape` no list, has none.
+    let unreadable = v3_bad.replace(r#""shape":[4]"#, r#""shape":"x""#);
+    assert_ne!(unreadable, v3_bad);
+    assert!(fill(&[V3_ROOT, ("a/zarr.json", &unreadable)]).is_empty());
 }
