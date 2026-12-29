@@ -689,10 +689,13 @@ fn a_netcdf4_entry_of_no_value_of_its_type_is_said() {
 
 /// A netCDF attribute has a type of its own, so a `double` `missing_value`
 /// of 0.1 on a `float` is kept as stated, matching no stored value, and is
-/// reported as not used (#2620). netCDF4-python 1.7.4 warns "missing_value
-/// not used since it cannot be safely cast to variable data type" and masks
-/// nothing, and xarray 2026.7.0 compares it as a `double` and masks nothing,
-/// in a classic and a NetCDF-4 file alike. A Zarr store, whose numbers have
+/// reported as not used (#2620), as netCDF4-python reads it: 1.7.4 warns
+/// "missing_value not used since it cannot be safely cast to variable data
+/// type" and masks nothing, in a classic and a NetCDF-4 file alike, and
+/// 1.7.6 masks nothing either. xarray 2026.12.0 diverges: it casts the
+/// sentinel to the `float` (pydata/xarray#11824) and masks the stored 0.1;
+/// xarray 2026.7.0 masked nothing. Whether a netCDF reader should follow
+/// xarray here is an open question for the owner. A Zarr store, whose numbers have
 /// no type, reads such a sentinel as the nearest `float32`
 /// (`zarr_float32_sentinels_and_fill_values_through_a_session`).
 #[test]
@@ -807,18 +810,19 @@ fn zarr_float32_sentinels_and_fill_values_through_a_session() {
         .collect();
     assert_eq!(
         wire,
+        // The walk's findings, the fill value's among them, come first.
         [
-            (
-                "cf.attribute.value-of-type".to_string(),
-                ReaderAction::Repaired,
-                "attribute \"missing_value\"".to_string(),
-                "0.1".to_string(),
-            ),
             (
                 "zarr.metadata.fill-value".to_string(),
                 ReaderAction::Ignored,
                 "s/.zarray".to_string(),
                 "40000".to_string(),
+            ),
+            (
+                "cf.attribute.value-of-type".to_string(),
+                ReaderAction::Repaired,
+                "attribute \"missing_value\"".to_string(),
+                "0.1".to_string(),
             ),
         ]
     );

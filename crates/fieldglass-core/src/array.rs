@@ -1855,26 +1855,32 @@ pub trait ArraySource {
         false
     }
 
-    /// Whether this container's CF rule reads a `byte` whose valid range is
-    /// one of unsigned bytes as unsigned, as
-    /// [`CfUnpacking::from_nug_attributes`] does (#2570), rather than as
-    /// [`CfUnpacking::from_typed_attributes`] does. The same answer says
-    /// whether it keeps a `float` sentinel that is no `float` as stated,
-    /// as a netCDF attribute has a type of its own, rather than read it as
-    /// the nearest `float` (#2620).
+    /// Whether this container's attributes carry a type of their own, as a
+    /// netCDF attribute does, so its CF rule is
+    /// [`CfUnpacking::from_nug_attributes`] rather than
+    /// [`CfUnpacking::from_typed_attributes`]. Two things follow from it:
     ///
-    /// `false` by default. A netCDF reader answers `true`: the NUG lets a
-    /// byte's bounds be "of a signed integral type to specify the intended
-    /// range", which a netCDF attribute's own type can be. Placement and the
-    /// listing read a coordinate's or a variable's bounds and unsigned view
-    /// themselves, and read them so too, as the container reads its data
-    /// ([`CfUnpacking::for_container`]).
+    /// - A `byte` whose valid range is one of unsigned bytes is read as
+    ///   unsigned (#2570): the NUG lets a byte's bounds be "of a signed
+    ///   integral type to specify the intended range", which a netCDF
+    ///   attribute's own type can be.
+    /// - A `_FillValue` or `missing_value` on a `float` that is no `float`,
+    ///   such as a `double` 0.1, is kept as stated, as a value of the type
+    ///   it is stored in, and matches no stored value. A container whose
+    ///   attribute numbers have no type, such as a Zarr store's JSON, reads
+    ///   it as the nearest `float` instead (#2620).
+    ///
+    /// `false` by default. A netCDF reader answers `true`. Placement and the
+    /// listing read a coordinate's or a variable's bounds, sentinels and
+    /// unsigned view themselves, and read them so too, as the container
+    /// reads its data ([`CfUnpacking::for_container`]).
     ///
     /// A wrapper that forwards its reads to another source forwards this
     /// too, as it does [`presents_attribute`](Self::presents_attribute):
-    /// left at the default, it reads a netCDF byte coordinate's range and
-    /// view otherwise than the source it wraps reads that byte's data.
-    fn reads_byte_ranges_as_unsigned(&self) -> bool {
+    /// left at the default, it reads a netCDF coordinate's range, sentinels
+    /// and view otherwise than the source it wraps reads that variable's
+    /// data.
+    fn attributes_are_typed(&self) -> bool {
         false
     }
 
@@ -2372,7 +2378,9 @@ impl PhonyDimensions {
 /// read them so. Nor does it read a sentinel as the nearest `float`: a
 /// netCDF attribute has a type of its own, so a `double` 0.1 on a `float`
 /// is kept as stated and matches no stored value, as netCDF4-python 1.7.4
-/// ("cannot be safely cast") and xarray read it.
+/// and 1.7.6 read it ("cannot be safely cast"). xarray 2026.12.0 casts it
+/// to the `float` and masks the stored 0.1; xarray 2026.7.0 masked
+/// nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2592,10 +2600,18 @@ fn holds_sentinel(element_type: &ElementType, value: f64) -> bool {
 /// of their own, as a Zarr store's JSON numbers do: there 0.1 can only be
 /// meant as a value of the array's type, as the Zarr v3 data types read a
 /// float `fill_value` ("rounded to the nearest representable value"), and
-/// the CF conventions give a sentinel the type of its variable. A netCDF
-/// attribute has its own type, so a `double` 0.1 on a `float` is no value
-/// of it, which netCDF4-python 1.7.4 does not use ("cannot be safely
-/// cast") and xarray compares as a `double`, matching nothing.
+/// the CF conventions give a sentinel the type of its variable. xarray
+/// 2026.12.0 reads a Zarr sentinel so too (pydata/xarray#11824 casts every
+/// float `_FillValue` and `missing_value` within the type's range to the
+/// stored type); xarray 2026.7.0 compared it as a `double` and masked
+/// nothing. One that rounds to zero, such as 1e-46, is kept as stated,
+/// where xarray 2026.12.0 casts it to 0 and masks every stored zero.
+///
+/// A netCDF attribute has its own type, so a `double` 0.1 on a `float` is
+/// no value of it, which netCDF4-python 1.7.4 and 1.7.6 do not use
+/// ("cannot be safely cast"). xarray 2026.12.0 casts it and masks the
+/// stored 0.1 in a netCDF file too, which a netCDF reader's rule does not
+/// follow.
 pub(crate) fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> {
     if *element_type != ElementType::Float(32) || holds_sentinel(element_type, value) {
         return None;
@@ -2968,8 +2984,7 @@ impl CfUnpacking {
     }
 
     /// [`from_nug_attributes`](Self::from_nug_attributes) for a container
-    /// that [reads byte ranges as
-    /// unsigned](ArraySource::reads_byte_ranges_as_unsigned), and
+    /// whose [attributes are typed](ArraySource::attributes_are_typed), and
     /// [`from_typed_attributes`](Self::from_typed_attributes) otherwise.
     #[must_use]
     pub fn for_container(
@@ -2977,11 +2992,7 @@ impl CfUnpacking {
         element_type: &ElementType,
         attributes: &[Attribute],
     ) -> Self {
-        Self::typed(
-            element_type,
-            attributes,
-            source.reads_byte_ranges_as_unsigned(),
-        )
+        Self::typed(element_type, attributes, source.attributes_are_typed())
     }
 
     /// `nug` is a netCDF reader's rule: its attributes have types of their

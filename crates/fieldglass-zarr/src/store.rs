@@ -25,9 +25,10 @@
 //!
 //! [`ArraySource::read_region`] resolves the chunks the region covers from the
 //! grid, spells their keys from core, prefetches exactly those in one batch,
-//! and then reads them. An absent chunk is the fill value — a sparse array is a
-//! normal one — and a chunk at a ragged edge is stored full-size, so only the
-//! part inside the region is copied out.
+//! and then reads them. An absent chunk is the fill value, or missing when the
+//! array states none of its type (a sparse array is a normal one), and a
+//! chunk at a ragged edge is stored full-size, so only the part inside the
+//! region is copied out.
 //!
 //! # Where CF comes from
 //!
@@ -537,25 +538,13 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
     /// so it reads nothing.
     fn out_of_type_findings(&self) -> Vec<fieldglass_core::Finding> {
-        use fieldglass_core::array::{CfUnpacking, ElementType};
+        use fieldglass_core::array::CfUnpacking;
         let mut each = Vec::new();
         for (name, stored) in &self.arrays {
             let Some(array) = ArraySource::array(self, name) else {
                 continue;
             };
-            // No other type has an entry that is no value of it.
-            let type_name = match array.element_type {
-                ElementType::Int(8) => "int8",
-                ElementType::Int(16) => "int16",
-                ElementType::Int(32) => "int32",
-                ElementType::Int(64) => "int64",
-                ElementType::Uint(8) => "uint8",
-                ElementType::Uint(16) => "uint16",
-                ElementType::Uint(32) => "uint32",
-                ElementType::Uint(64) => "uint64",
-                ElementType::Float(32) => "float32",
-                _ => continue,
-            };
+            let type_name = stored.meta.dtype().v3_name();
             for entry in CfUnpacking::out_of_type(&array.element_type, &array.attributes) {
                 // The presented `fill_value` is no attribute the array states.
                 if stored.presented_fill && entry.attribute() == "_FillValue" {
@@ -573,41 +562,6 @@ impl<O: ObjectSource> ZarrStore<O> {
                 )
             },
             |(name, type_name, entry)| entry.finding(name, type_name, None),
-        )
-    }
-
-    /// The [`FILL_VALUE`](crate::rules::FILL_VALUE) findings, one for each
-    /// array whose `fill_value` is no value of its data type (#2619), which
-    /// [`ArraySource::findings`] lists last. Built from the listing, so it
-    /// reads nothing.
-    fn fill_findings(&self) -> Vec<fieldglass_core::Finding> {
-        let each: Vec<(&str, &StoredArray, &str)> = self
-            .arrays
-            .iter()
-            .filter_map(|(name, stored)| {
-                Some((name.as_str(), stored, stored.meta.fill_out_of_type()?))
-            })
-            .collect();
-        fieldglass_core::listed(
-            &each,
-            |_| (&crate::rules::FILL_VALUE, ReaderAction::Ignored),
-            |&(name, stored, stated)| {
-                let prefix = &stored.prefix;
-                // Where the walk read the document, as its other findings
-                // name it (#2511, #2577).
-                let key = match (stored.meta.zarr_format(), stored.consolidated) {
-                    (3, true) => DocKey::Entry(name.to_string()),
-                    (3, false) => DocKey::Stored(format!("{prefix}{V3_ROOT}")),
-                    (_, true) => DocKey::Zmetadata(format!("{prefix}.zarray")),
-                    _ => DocKey::Stored(format!("{prefix}.zarray")),
-                };
-                crate::rules::fill_out_of_type(
-                    &key,
-                    crate::rules::array_named(name, true),
-                    zarr_type_name(stored.meta.dtype()),
-                    stated,
-                )
-            },
         )
     }
 
@@ -893,7 +847,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule from the walk, the last counting the rest. Empty for a store
-    /// whose metadata breaks none of these. What this crate does not yet
+    /// whose metadata breaks none of these. Among them, a
+    /// `zarr.metadata.fill-value` finding for each array whose `fill_value`
+    /// is no value of its data type, such as 40000 on an `int16`, which an
+    /// absent chunk reads as missing in place of (#2619), or a float's bit
+    /// pattern of another width. What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///
@@ -912,22 +870,12 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// an attribute the array states. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), the last
     /// counting the rest.
-    ///
-    /// Then one `zarr.metadata.fill-value` finding for each array whose
-    /// `fill_value` is no value of its data type, such as 40000 on an
-    /// `int16` (#2619), which an absent chunk reads as missing in place of.
-    /// Located at the array as above, with the document that states it as
-    /// its object, as the walk's findings name it, and the value as stated
-    /// as its `found`. At most
-    /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), the last
-    /// counting the rest.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
         let mut out = self.objects.findings();
         if let Some(notes) = &self.notes {
             out.extend(notes.found.findings());
         }
         out.extend(self.out_of_type_findings());
-        out.extend(self.fill_findings());
         out
     }
 
@@ -1185,6 +1133,7 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
         attributes_unread(found, &key(), array, document.get("attributes"));
     }
     if is_array {
+        fill_finding(&document, 3, name, &key, found);
         Node::Array {
             document,
             attributes,
@@ -1961,7 +1910,36 @@ fn v2_read_node(
     };
     match refused {
         Some(why) => refused_group(&why, &held.key(prefix, ".zgroup"), found),
-        None => v2_node(prefix, held, zarray, zattrs, found),
+        None => {
+            if let Some(zarray) = &zarray {
+                fill_finding(zarray, 2, &name, &|| held.key(prefix, ".zarray"), found);
+            }
+            v2_node(prefix, held, zarray, zattrs, found)
+        }
+    }
+}
+
+/// The `zarr.metadata.fill-value` finding of the array `name` whose
+/// document, `key`, states a `fill_value` that is no value of its data
+/// type, or a bit pattern of another width (#2619). Made where the walk
+/// reads the document, so it names the document as the walk's other
+/// findings do, an entry by its key as written (#2511, #2577).
+fn fill_finding(
+    document: &Value,
+    edition: u8,
+    name: &str,
+    key: &dyn Fn() -> DocKey,
+    found: &mut Found,
+) {
+    // Only a finding met is counted, so the cap is asked after.
+    if let Some(problem) = crate::metadata::fill_problem(document, edition)
+        && found.wants(&crate::rules::FILL_VALUE)
+    {
+        found.push(crate::rules::fill_finding(
+            &key(),
+            crate::rules::array_named(name, true),
+            &problem,
+        ));
     }
 }
 
@@ -3388,23 +3366,6 @@ fn attributes_of(object: &Map<String, Value>) -> Vec<Attribute> {
 }
 
 /// The model's element type for a Zarr dtype.
-/// The v3 name of a data type, as a finding names it: `int16`, `float32`.
-fn zarr_type_name(dtype: DType) -> &'static str {
-    match (dtype.kind, dtype.size) {
-        (ScalarKind::Bool, _) => "bool",
-        (ScalarKind::Int, 1) => "int8",
-        (ScalarKind::Int, 2) => "int16",
-        (ScalarKind::Int, 4) => "int32",
-        (ScalarKind::Int, _) => "int64",
-        (ScalarKind::Uint, 1) => "uint8",
-        (ScalarKind::Uint, 2) => "uint16",
-        (ScalarKind::Uint, 4) => "uint32",
-        (ScalarKind::Uint, _) => "uint64",
-        (ScalarKind::Float, 4) => "float32",
-        (ScalarKind::Float, _) => "float64",
-    }
-}
-
 fn element_type(dtype: DType) -> ElementType {
     let bits = u8::try_from(dtype.size * 8).unwrap_or(u8::MAX);
     match dtype.kind {

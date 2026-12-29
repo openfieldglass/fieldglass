@@ -22,11 +22,17 @@
 //!   (#2620).** A JSON number has no type of its own, so a `missing_value`
 //!   of 0.1 on a `float32` can only mean the `float32` 0.1, and CF gives a
 //!   sentinel the type of its variable. It masks the stored 0.1, and is
-//!   reported as repaired. xarray 2026.7.0 compares such an attribute as a
-//!   `double` and masks nothing: a known divergence.
+//!   reported as repaired. xarray 2026.12.0 does the same: it casts a float
+//!   `_FillValue` or `missing_value` within the type's range to the stored
+//!   type (pydata/xarray#11824). xarray 2026.7.0 compared it as a `double`
+//!   and masked nothing. One divergence from xarray 2026.12.0: a sentinel
+//!   that rounds to zero, such as 1e-46, is kept as stated here, where
+//!   xarray casts it to 0 and masks every stored zero.
+//! - **A `bool` array's `fill_value`** of `false`, `true`, 0 or 1 is 0 or 1,
+//!   as zarr-python 3.3.0 reads it.
 //!
-//! zarr-python 3.3.0 and xarray 2026.7.0 (numpy 2.4.6) read the same
-//! documents as the values below, but for the divergences named.
+//! zarr-python 3.3.0 (numpy 2.4.6) reads the same documents as the values
+//! below, but for the divergences named.
 
 // A region over a one-dimensional array is a slice of one range.
 #![allow(clippy::single_range_in_vec_init)]
@@ -271,6 +277,19 @@ fn a_consolidated_fill_value_finding_names_the_document_it_was_read_from() {
          int16 \"a\" is no value of its data type, so a chunk the store never wrote reads as \
          missing"
     );
+    // An entry keyed otherwise than its name is named as written (#2511).
+    let root = format!(
+        r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata": {{
+            "kind": "inline", "must_understand": false, "metadata": {{"/a": {entry}}}}}}}"#
+    );
+    let v3 = open(&[("zarr.json", root.into_bytes()), ("a/c/0", shorts(&[1, 2]))]);
+    assert_eq!(raw(&v3, "a"), [Some(1.0), Some(2.0), None, None]);
+    assert_eq!(
+        message(&v3),
+        "the fill_value 40000 in the consolidated_metadata entry \"/a\" of \"zarr.json\" of the \
+         int16 \"a\" is no value of its data type, so a chunk the store never wrote reads as \
+         missing"
+    );
 }
 
 #[test]
@@ -288,8 +307,9 @@ fn a_float32_fill_value_is_the_nearest_float32() {
         ("d/.zarray", zarray("<f8", "0.1")),
         ("d/.zattrs", zattrs("")),
     ]);
-    // zarr-python 3.3.0: [0.1f, 2, 0.1f, 0.1f]. xarray 2026.7.0, which reads
-    // the v2 `fill_value` as the `_FillValue`: [nan, 2, nan, nan].
+    // zarr-python 3.3.0: [0.1f, 2, 0.1f, 0.1f]. xarray 2026.7.0 and
+    // 2026.12.0, which read the v2 `fill_value` as the `_FillValue`:
+    // [nan, 2, nan, nan].
     assert_eq!(
         raw(&store, "a"),
         [Some(tenth), Some(2.0), Some(tenth), Some(tenth)]
@@ -468,4 +488,149 @@ fn a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement() {
         assert!(placed[0].is_nan(), "{name}: {placed:?}");
         assert_eq!(placed[1..], [10.0, 20.0, 30.0], "{name}");
     }
+}
+
+/// A `bool` array's `fill_value` of `false`, `true`, 0 or 1 is 0 or 1, as
+/// zarr-python 3.3.0 reads it, and an absent chunk holds it. A v2 one is
+/// presented as the `_FillValue`, so a physical read masks the stored
+/// `false`s of a fill of `false`, as xarray masks them. Anything else, such
+/// as 2, is no value of a `bool`: zarr-python 3.3.0 reads 2 as `True`.
+#[test]
+fn a_bool_fill_value_is_read_as_zero_or_one() {
+    let v2_bool = |fill: &str| {
+        format!(
+            r#"{{"zarr_format": 2, "shape": [4], "chunks": [2], "dtype": "|b1",
+                "compressor": null, "fill_value": {fill}, "filters": null, "order": "C"}}"#
+        )
+        .into_bytes()
+    };
+    let v2 = open(&[
+        (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+        ("f/.zarray", v2_bool("false")),
+        ("f/.zattrs", zattrs("")),
+        ("f/0", vec![1, 0]),
+        ("t/.zarray", v2_bool("true")),
+        ("t/.zattrs", zattrs("")),
+        ("t/0", vec![1, 0]),
+        ("one/.zarray", v2_bool("1")),
+        ("one/.zattrs", zattrs("")),
+        ("zero/.zarray", v2_bool("0")),
+        ("zero/.zattrs", zattrs("")),
+        ("two/.zarray", v2_bool("2")),
+        ("two/.zattrs", zattrs("")),
+    ]);
+    assert_eq!(raw(&v2, "f"), [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]);
+    assert_eq!(physical(&v2, "f"), [Some(1.0), None, None, None]);
+    assert_eq!(raw(&v2, "t"), [Some(1.0), Some(0.0), Some(1.0), Some(1.0)]);
+    assert_eq!(raw(&v2, "one"), [Some(1.0); 4]);
+    assert_eq!(raw(&v2, "zero"), [Some(0.0); 4]);
+    assert_eq!(raw(&v2, "two"), [None; 4]);
+    assert_eq!(found(&v2, FILL), [row("two", "two/.zarray", "2", "bool")]);
+
+    let v3 = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("f/zarr.json", zarr_json("bool", "false", "")),
+        ("f/c/0", vec![1, 0]),
+        ("t/zarr.json", zarr_json("bool", "true", "")),
+        ("one/zarr.json", zarr_json("bool", "1", "")),
+        ("zero/zarr.json", zarr_json("bool", "0", "")),
+    ]);
+    // v3's `fill_value` is no `_FillValue`, so nothing is masked.
+    assert_eq!(
+        physical(&v3, "f"),
+        [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]
+    );
+    assert_eq!(raw(&v3, "t"), [Some(1.0); 4]);
+    assert_eq!(raw(&v3, "one"), [Some(1.0); 4]);
+    assert_eq!(raw(&v3, "zero"), [Some(0.0); 4]);
+    assert!(found(&v3, FILL).is_empty());
+}
+
+/// A float's bit pattern is read as the bits of the data type, as v3
+/// states it, and one of another width is said. zarr-python 3.3.0 reads
+/// its width from its digits instead: `"0x3f800000"` on a `float64` is 1.0
+/// to it, and here the `float64` of those bits, 5.26e-315.
+#[test]
+fn a_bit_pattern_of_another_width_is_read_as_the_types_bits_and_said() {
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        ("d/zarr.json", zarr_json("float64", r#""0x3f800000""#, "")),
+        ("f/zarr.json", zarr_json("float32", r#""0x3f800000""#, "")),
+        (
+            "wide/zarr.json",
+            zarr_json("float32", r#""0x3ff0000000000000""#, ""),
+        ),
+        // A sign is no hex digit.
+        (
+            "signed/zarr.json",
+            zarr_json("float32", r#""0x+3f800000""#, ""),
+        ),
+    ]);
+    let bits = f64::from_bits(0x3f80_0000);
+    assert_eq!(raw(&store, "d"), [Some(bits); 4]);
+    assert_eq!(raw(&store, "f"), [Some(1.0); 4]);
+    // More bits than a `float32` has is no value of it.
+    assert_eq!(raw(&store, "wide"), [None; 4]);
+    assert_eq!(raw(&store, "signed"), [None; 4]);
+    let findings: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == FILL)
+        .map(|f| {
+            (
+                f.object().unwrap_or_default().to_string(),
+                f.action(),
+                f.found().unwrap_or_default().to_string(),
+                f.expected().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            (
+                "d/zarr.json".to_string(),
+                ReaderAction::ReadAsWritten,
+                "0x3f800000".to_string(),
+                "16 hex digits".to_string(),
+                format!("{bits:e}"),
+            ),
+            (
+                "signed/zarr.json".to_string(),
+                ReaderAction::Ignored,
+                "0x+3f800000".to_string(),
+                "a value of float32".to_string(),
+                "missing".to_string(),
+            ),
+            (
+                "wide/zarr.json".to_string(),
+                ReaderAction::Ignored,
+                "0x3ff0000000000000".to_string(),
+                "a value of float32".to_string(),
+                "missing".to_string(),
+            ),
+        ]
+    );
+    let message = store
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == FILL)
+        .expect("a finding")
+        .message()
+        .to_string();
+    assert_eq!(
+        message,
+        format!(
+            "the fill_value 0x3f800000 in \"d/zarr.json\" of the float64 \"d\" is a bit \
+             pattern of 8 hex digits, where a float64's has 16; it is read as those bits, \
+             {bits:e}"
+        )
+    );
 }

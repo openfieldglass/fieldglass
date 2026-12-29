@@ -403,17 +403,18 @@ impl ChunkDecoder {
         &self.chain
     }
 
-    /// The array's fill value, when it states a numeric one.
+    /// The array's fill value, when it states one that is a value of its
+    /// element type.
     ///
     /// The string spellings both editions use for what JSON cannot hold —
     /// `"NaN"`, `"Infinity"`, `"-Infinity"`, and v3's hex bit patterns — are
     /// read as the numbers they name. A `float32` fill is the nearest
     /// `float32` to the number stated, as [`ArrayMetadata::fill_value`]
-    /// reads it (#2620). `None` covers "no fill value", one no number
-    /// expresses, such as a structured dtype's base64 blob, which is not
-    /// invented here, and one that is no value of the element type, such as
-    /// 40000 on an `int16`, which a chunk the store never wrote reads as
-    /// missing in place of (#2619).
+    /// reads it (#2620), and a `bool` fill is 0 or 1. `None` covers "no
+    /// fill value", one no number expresses, such as a structured dtype's
+    /// base64 blob, which is not invented here, and one that is no value of
+    /// the element type, such as 40000 on an `int16`, which a chunk the
+    /// store never wrote reads as missing in place of (#2619).
     #[must_use]
     pub fn fill_value(&self) -> Option<f64> {
         self.fill_value

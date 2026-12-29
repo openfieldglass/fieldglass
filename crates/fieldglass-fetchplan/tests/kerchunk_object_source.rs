@@ -2423,3 +2423,54 @@ fn both_readers_name_the_zmetadata_for_its_entries() {
         ]
     );
 }
+
+/// A `fill_value` that is no value of the array's data type is a
+/// `zarr.metadata.fill-value` finding to both readers, named as the walk
+/// names the document (#2619): its own key, the `.zmetadata`, or a v3
+/// root's `zarr.json` with the entry's path as written there.
+#[test]
+fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
+    let bad = V2_ARRAY.replace(r#""dtype":"<f4""#, r#""dtype":"<i2""#);
+    let bad = bad.replace(r#""fill_value":null"#, r#""fill_value":40000"#);
+    let v3_bad = V3_ARRAY
+        .replace(r#""data_type":"float32""#, r#""data_type":"int16""#)
+        .replace(r#""fill_value":0"#, r#""fill_value":40000"#);
+    let fill = |documents: &[(&str, &str)]| -> Vec<(String, String)> {
+        let documents: Vec<(String, String)> = documents
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        agreed_findings(&documents)
+            .into_iter()
+            .filter(|f| f.rule().id() == "zarr.metadata.fill-value")
+            .map(|f| {
+                (
+                    f.object().unwrap_or_default().to_string(),
+                    f.message().to_string(),
+                )
+            })
+            .collect()
+    };
+    let walked = fill(&[V2_ROOT, ("a/.zarray", &bad)]);
+    assert_eq!(walked.len(), 1);
+    assert_eq!(walked[0].0, "a/.zarray");
+    let v3 = fill(&[V3_ROOT, ("a/zarr.json", &v3_bad)]);
+    assert_eq!(v3.len(), 1);
+    assert_eq!(v3[0].0, "a/zarr.json");
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"a/.zarray":{bad}}}}}"#
+    );
+    let consolidated = fill(&[(".zmetadata", &zmetadata)]);
+    assert_eq!(consolidated.len(), 1);
+    assert_eq!(consolidated[0].0, ".zmetadata");
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"/a":{v3_bad}}}}}}}"#
+    );
+    let entry = fill(&[("zarr.json", &root)]);
+    assert_eq!(entry.len(), 1);
+    assert_eq!(entry[0].0, "zarr.json");
+    assert!(
+        entry[0].1.contains(r#"entry "/a" of "zarr.json""#),
+        "{entry:?}"
+    );
+}

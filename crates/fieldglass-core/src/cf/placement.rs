@@ -986,7 +986,7 @@ fn masked(
     // A `float` sentinel that is no `float`, such as 0.1, is the nearest one
     // where the container's rule reads it so (#2620). Empty, so allocating
     // nothing, for every other array.
-    let narrowed: Vec<f64> = if source.reads_byte_ranges_as_unsigned() {
+    let narrowed: Vec<f64> = if source.attributes_are_typed() {
         Vec::new()
     } else {
         fill.iter()
@@ -1003,7 +1003,7 @@ fn masked(
     let view = UnsignedView::of_nug(
         &entry.array.element_type,
         &entry.array.attributes,
-        source.reads_byte_ranges_as_unsigned(),
+        source.attributes_are_typed(),
     );
     let mut rule: Option<Option<CfUnpacking>> = None;
     for v in &mut values {
@@ -1059,7 +1059,7 @@ fn coordinate_scale(source: &dyn ArraySource, entry: &Entry<'_>) -> impl Fn(f64)
     let view = UnsignedView::of_nug(
         &entry.array.element_type,
         attributes,
-        source.reads_byte_ranges_as_unsigned(),
+        source.attributes_are_typed(),
     );
     let identity = scale == 1.0 && offset == 0.0;
     move |v| {
