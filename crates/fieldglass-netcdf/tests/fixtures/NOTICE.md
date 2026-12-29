@@ -3676,6 +3676,42 @@ finding, and 300, and `nbu`'s 255s, which `_Unsigned` "false" leaves
 signed, are `cf.attribute.value-of-type` findings
 (`crates/fieldglass/tests/nug_byte_sentinel.rs`).
 
+## Byte grids read as unsigned by their valid range (`netcdf_nug_byte_listed_classic.nc`)
+
+Built for #2632 by `tools/build_netcdf_nug_byte_listed_fixture.py` (run from
+the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3), reproducible byte
+for byte. A NETCDF3_CLASSIC file of six 2 x 2 `byte` variables on `y` and
+`x`, each holding the stored -1, 0, 5 and -128, with `short` bounds and no
+`_Unsigned`: `gdal` (`valid_range` 0, 255), `minmax` (`valid_min` 0,
+`valid_max` 255), `b200` (`valid_range` 0, 200), `signed` (`valid_range`
+-100, 100), `plain` (none) and `past` (`valid_range` 0, 300). Unlike the
+bytes of `netcdf_nug_byte_classic.nc`, these are data variables a listing
+offers, so the conformance suite's `reads_as/nug_byte/` cases record
+`readsAs` for them. `crates/fieldglass/tests/reads_as.rs` requires the file
+to list and read as the same variables written by the test.
+
+netCDF4-python 1.7.4 reads every one as signed, `--` being a masked cell:
+
+```
+gdal    [-1, 0, 5, -128]
+minmax  [--, 0, 5, --]
+b200    [-1, 0, 5, -128]
+signed  [-1, 0, 5, --]
+plain   [-1, 0, 5, -128]
+past    [-1, 0, 5, -128]
+```
+
+It warns "not used since it cannot be safely cast to variable data type"
+for `gdal`'s, `b200`'s and `past`'s `valid_range` and `minmax`'s
+`valid_max`, and uses `minmax`'s `valid_min` of 0 alone.
+
+**Known divergence.** As for `netcdf_nug_byte_classic.nc`, Fieldglass reads
+a byte whose valid range is one of unsigned bytes as unsigned (#2570):
+`gdal`, `minmax` and `b200` list `readsAs` `ubyte` and read as 255, 0, 5 and
+128, with `b200`'s 255 past its range and masked. `signed`, `plain` and
+`past` stay `byte`, `signed` masking -128, and `past`'s
+`valid_range` left out whole, as 300 is no byte.
+
 ## Mask attributes in every storage (`hdf5_mask_attributes.h5`, `hdf5_mask_attributes_shared.h5`)
 
 Built for #2615 by `tools/build_hdf5_mask_attribute_fixtures.py` (run from

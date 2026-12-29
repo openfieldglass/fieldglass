@@ -2479,8 +2479,9 @@ pub fn cases() -> Vec<Case> {
     // A variable whose values read as another type than it declares
     // (#2561): GOES-16's `CMI` is a `short` and `DQF` a `byte`, each with
     // `_Unsigned = "true"`, so they list `readsAs` as `ushort` and `ubyte`.
-    // Every other recorded listing has `readsAs` equal to `dtype`, so a host
-    // that copies `dtype` into it is seen by either runner. One that drops
+    // Every recorded listing but this and the two below has `readsAs` equal
+    // to `dtype`, so a host that copies `dtype` into it is seen by either
+    // runner. One that drops
     // the key is seen by the browser module's runner, which compares key
     // sets exactly; the addon's compares only the keys the host gave.
     out.push(Case {
@@ -2488,6 +2489,64 @@ pub fn cases() -> Vec<Case> {
         fixture: format!("{NC}goes16_abi_cmip.nc"),
         op: Op::Variables,
         args: Args::default(),
+    });
+
+    // The netCDF byte half of the same rule (#2570, #2632): a `byte` with no
+    // `_Unsigned` whose valid range is one of unsigned bytes reads as
+    // `ubyte`, from a classic file of 2 x 2 byte grids
+    // (`tools/build_netcdf_nug_byte_listed_fixture.py`). `gdal`, `minmax` and
+    // `b200` list `ubyte`; `signed`, `plain` and `past` stay `byte`. And a
+    // slice of `gdal`, whose stored -1 and -128 cross as 255 and 128.
+    let nug_byte = format!("{NC}netcdf_nug_byte_listed_classic.nc");
+    out.push(Case {
+        id: "reads_as/nug_byte/variables".to_string(),
+        fixture: nug_byte.clone(),
+        op: Op::Variables,
+        args: Args::default(),
+    });
+    out.push(Case {
+        id: "reads_as/nug_byte/decode_slice".to_string(),
+        fixture: nug_byte,
+        op: Op::DecodeSlice,
+        args: Args {
+            dtype: Some(Dtype::Auto),
+            variable: Some(0),
+            y_dim: Some(0),
+            x_dim: Some(1),
+            selection: Some(Selection::new()),
+            ..Args::default()
+        },
+    });
+
+    // The Zarr half of the same rule (#2632), from a hand-built zipped v2
+    // store (`tools/build_zarr_reads_as_fixture.py`): `us`, a `<i2`, and
+    // `ub`, a `|i1`, each with `_Unsigned`, list `ushort` and `ubyte`; `sf`
+    // with `_Unsigned = "false"` and `s` with none stay `short`; and `b`, a
+    // `|i1` with `valid_range [0, 255]`, and `bm`, with `valid_min` 0 and
+    // `valid_max` 255, stay `byte`, as a Zarr byte's range does not make it
+    // unsigned (#2590) where a netCDF byte's does. And a slice of `us`, the
+    // last listed, whose stored -1 crosses as 65535, as `readsAs` says.
+    // `zarr/` ids, so the browser module's default entry, which reads no
+    // Zarr, skips them.
+    let reads_as_zarr = format!("{ZIPS}reads_as_v2.zarr.zip");
+    out.push(Case {
+        id: "zarr/reads_as_v2/variables".to_string(),
+        fixture: reads_as_zarr.clone(),
+        op: Op::Variables,
+        args: Args::default(),
+    });
+    out.push(Case {
+        id: "zarr/reads_as_v2/decode_slice".to_string(),
+        fixture: reads_as_zarr,
+        op: Op::DecodeSlice,
+        args: Args {
+            dtype: Some(Dtype::Auto),
+            variable: Some(5),
+            y_dim: Some(0),
+            x_dim: Some(1),
+            selection: Some(Selection::new()),
+            ..Args::default()
+        },
     });
 
     // A variable this build cannot read (#1136): `bz` is stored through
