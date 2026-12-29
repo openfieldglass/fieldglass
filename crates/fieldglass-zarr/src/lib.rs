@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! One known difference from reading a netCDF file directly. A classic or
+//! Two known differences from reading a netCDF file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -46,6 +46,17 @@
 //! and is reported too. A `valid_min` stated on its own beside such a
 //! `valid_max` still applies, so a `valid_min` of 0 masks the bytes the file
 //! reads as 128 and up.
+//!
+//! A netCDF variable with no `_FillValue` holds its type's default fill in
+//! a cell nobody wrote, such as 9.969209968386869e36 for a `float` or
+//! -32767 for a `short`. Opened with `fieldglass-netcdf`, that cell is
+//! missing, as netCDF4-python and `ncdump` read it (a `byte`'s default fill
+//! is data either way). kerchunk 0.2.10 writes such a variable with a
+//! `fill_value` of `null` and no `_FillValue`, from a classic file and a
+//! NetCDF-4 one alike, so through its reference the default fill reads as
+//! a value, as on any Zarr array, and nothing is reported. An `_Unsigned`
+//! short reads it as 32769. kerchunk's own read through zarr-python does
+//! not mask it either.
 //!
 //! # Decoding one chunk you already hold
 //!

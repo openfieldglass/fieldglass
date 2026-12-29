@@ -1,0 +1,75 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "ub/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"|i1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "ub/.zattrs": "{\"_Unsigned\":\"true\",\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "ub/0": [
+   "{{u}}",
+   348,
+   4
+  ],
+  "ui/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\">i4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "ui/.zattrs": "{\"_Unsigned\":\"true\",\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "ui/0": [
+   "{{u}}",
+   360,
+   16
+  ],
+  "ur/.zarray": "{\"shape\":[4],\"chunks\":[1],\"dtype\":\">i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "ur/.zattrs": "{\"_Unsigned\":\"true\",\"_ARRAY_DIMENSIONS\":[\"t\"]}",
+  "ur/0": [
+   "{{u}}",
+   376,
+   2
+  ],
+  "ur/1": [
+   "{{u}}",
+   384,
+   2
+  ],
+  "ur/2": [
+   "{{u}}",
+   392,
+   2
+  ],
+  "ur/3": [
+   "{{u}}",
+   400,
+   2
+  ],
+  "us/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\">i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "us/.zattrs": "{\"_Unsigned\":\"true\",\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "us/0": [
+   "{{u}}",
+   352,
+   8
+  ],
+  "w/.zarray": "{\"shape\":[4],\"chunks\":[1],\"dtype\":\">i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "w/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\"]}",
+  "w/0": [
+   "{{u}}",
+   380,
+   2
+  ],
+  "w/1": [
+   "{{u}}",
+   388,
+   2
+  ],
+  "w/2": [
+   "{{u}}",
+   396,
+   2
+  ],
+  "w/3": [
+   "{{u}}",
+   404,
+   2
+  ]
+ },
+ "templates": {
+  "u": "netcdf_unsigned_unwritten_classic.nc"
+ },
+ "version": 1
+}

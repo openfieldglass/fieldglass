@@ -1,0 +1,17 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "t/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "t/0": [
+   "{{u}}",
+   6144,
+   16
+  ]
+ },
+ "templates": {
+  "u": "default_fill_netcdf4.nc"
+ },
+ "version": 1
+}
