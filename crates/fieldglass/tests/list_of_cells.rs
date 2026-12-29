@@ -201,21 +201,6 @@ fn a_list_that_encloses_no_area_warps_over_a_window_around_it() {
 fn the_map_pipeline_sizes_and_frames_a_list_as_the_warp_does() {
     use fieldglass::render::{RenderOptions, project};
 
-    fn source(field: &Field) -> fieldglass::Source<'_> {
-        fieldglass::Source {
-            geometry: Ok(&field.georef.geometry),
-            ni: field.ni,
-            nj: field.nj,
-            scan: fieldglass::Scan::north_down(),
-            family: "curvilinear",
-            points_per_row: None,
-        }
-    }
-    let values = |field: &Field| -> Vec<Option<f64>> {
-        (0..field.ni * field.nj)
-            .map(|k| Some(f64::from(k)))
-            .collect()
-    };
     let equirect = || {
         RenderOptions::new(
             "equirectangular".parse().expect("a projection"),
@@ -234,12 +219,116 @@ fn the_map_pipeline_sizes_and_frames_a_list_as_the_warp_does() {
     options.bounds_lat_max = Some(10.0);
     options.bounds_lon_min = Some(40.0);
     options.bounds_lon_max = Some(60.0);
-    let square = project(&source(&line), &values(&line), &options).expect("projects");
+    let square = project(&map_source(&line), &map_values(&line), &options).expect("projects");
     let floor = fieldglass::render::MIN_REPROJECTED_LONG_EDGE;
     assert_eq!((square.width, square.height), (floor, floor));
 
     let (_, cell) = open(&[50.0], &[10.0]);
-    let framed = project(&source(&cell), &values(&cell), &equirect()).expect("projects");
+    let framed = project(&map_source(&cell), &map_values(&cell), &equirect()).expect("projects");
     assert_near(framed.bounds.expect("a box"), [49.5, 50.5, 9.5, 10.5]);
     assert!(framed.mask.contains(&1), "the cell is drawn");
+}
+
+/// The source the map pipeline reads off a decoded list.
+fn map_source(field: &Field) -> fieldglass::Source<'_> {
+    fieldglass::Source {
+        geometry: Ok(&field.georef.geometry),
+        ni: field.ni,
+        nj: field.nj,
+        scan: fieldglass::Scan::north_down(),
+        family: "curvilinear",
+        points_per_row: None,
+    }
+}
+
+/// A list's values, one a cell.
+fn map_values(field: &Field) -> Vec<Option<f64>> {
+    (0..field.ni * field.nj)
+        .map(|k| Some(f64::from(k)))
+        .collect()
+}
+
+/// The raster `render::project` draws a list at, with no size named, on
+/// `projection` over `bounds` (`[lat_min, lat_max, lon_min, lon_max]`) or
+/// over the list's own window.
+fn map_dims(field: &Field, projection: &str, bounds: Option<[f64; 4]>) -> (u32, u32) {
+    let mut options = fieldglass::render::RenderOptions::new(
+        projection.parse().expect("a projection"),
+        Resampling::Nearest,
+    );
+    if let Some([lat_min, lat_max, lon_min, lon_max]) = bounds {
+        options.bounds_lat_min = Some(lat_min);
+        options.bounds_lat_max = Some(lat_max);
+        options.bounds_lon_min = Some(lon_min);
+        options.bounds_lon_max = Some(lon_max);
+    }
+    let map = fieldglass::render::project(&map_source(field), &map_values(field), &options)
+        .expect("projects");
+    (map.width, map.height)
+}
+
+/// A list of a few cells drawn on a lat/lon map with no size named takes
+/// its window's shape at the display floor (#2660). Its own one-pixel-a-cell
+/// raster has an edge of about √cells, too few pixels to show the shape
+/// with, and the floor then scaled that rounded shape up: 3 cells over a
+/// 1.5:1 window were drawn 720 × 360, 4 over a 1:1.5 one 720 × 720, and 8
+/// over a 20:1 one 720 × 90. The Web Mercator view sizes from the same
+/// window, so it is drawn at the same raster.
+#[test]
+fn a_list_of_a_few_cells_is_drawn_in_its_windows_shape() {
+    let (_, three) = open(&[50.0, 50.4, 50.8], &[10.0, 10.5, 11.0]);
+    let (_, four) = open(&[50.0, 50.5, 51.0, 51.5], &[10.0, 10.3, 10.6, 11.0]);
+    let eight_lats = [50.0, 50.1, 50.2, 50.3, 50.4, 50.5, 50.6, 50.7];
+    let eight_lons = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0];
+    let (_, eight) = open(&eight_lats, &eight_lons);
+    for projection in ["equirectangular", "web_mercator"] {
+        assert_eq!(
+            map_dims(&three, projection, Some([50.0, 51.0, 10.0, 11.5])),
+            (720, 480),
+            "{projection}: 3 cells over 1.5:1"
+        );
+        assert_eq!(
+            map_dims(&four, projection, Some([50.0, 51.5, 10.0, 11.0])),
+            (480, 720),
+            "{projection}: 4 cells over 1:1.5"
+        );
+        assert_eq!(
+            map_dims(&eight, projection, Some([50.0, 51.0, 0.0, 20.0])),
+            (720, 36),
+            "{projection}: 8 cells over 20:1"
+        );
+    }
+    // Over its own window, the 1° by 1.5° box its cells span, the list of
+    // four is drawn in that box's shape too.
+    assert_eq!(map_dims(&four, "equirectangular", None), (480, 720));
+}
+
+/// A list of a few cells on a world map keeps the projection's own aspect
+/// at the display floor (#2660). The list's long edge, 2 pixels for 3 cells,
+/// had the projection's aspect rounded at it before the floor scaled it up,
+/// so Robinson and Equal Earth were both drawn 720 × 360, a 2:1 canvas, not
+/// their 1.97:1 and 2.05:1.
+#[test]
+fn a_list_of_a_few_cells_keeps_a_world_maps_aspect() {
+    let (_, three) = open(&[50.0, 50.4, 50.8], &[10.0, 10.5, 11.0]);
+    assert_eq!(map_dims(&three, "mollweide", None), (720, 360));
+    assert_eq!(map_dims(&three, "robinson", None), (720, 365));
+    assert_eq!(map_dims(&three, "equal_earth", None), (720, 350));
+}
+
+/// A list long enough to reach the display floor on its own keeps its
+/// one-pixel-a-cell raster on a lat/lon map (#2660): only a list short of
+/// the floor takes its window's shape there. 1,088 cells over a 484:1
+/// window are 726 × 1, where the window's shape at that long edge would be
+/// 726 × 2.
+#[test]
+fn a_list_that_reaches_the_floor_keeps_about_one_pixel_a_cell() {
+    let n = 1_088;
+    let lats: Vec<f64> = (0..n).map(|k| if k % 2 == 0 { 0.2 } else { 0.3 }).collect();
+    let lons: Vec<f64> = (0..n).map(|k| 242.0 * k as f64 / (n - 1) as f64).collect();
+    let (_, line) = open(&lats, &lons);
+    assert_eq!(
+        map_dims(&line, "equirectangular", Some([0.0, 0.5, 0.0, 242.0])),
+        (726, 1)
+    );
 }

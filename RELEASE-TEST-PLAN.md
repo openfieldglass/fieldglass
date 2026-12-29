@@ -2775,6 +2775,17 @@ reads. What no test judges is the editor's file page.
   it. `a_global_grid_covers_every_meridian_whatever_its_cutoff` in
   `crates/fieldglass-core/tests/spatial_index.rs` covers it.
 
+- **#2660, a list of a few cells and a small grid on a Robinson or Equal
+  Earth map are drawn in the right shape.** The Robinson and Equal Earth
+  canvas of a grid under the display floor moves by at most 10 rows of 360,
+  which is not visible by eye. Mollweide does not move. A list too short to
+  reach the floor is built in the tests. ICON-D2 keeps 941 × 576
+  (`crates/fieldglass/tests/unstructured_attach.rs`).
+  `crates/fieldglass/tests/list_of_cells.rs` pins the list sizes through
+  `render::project`, `crates/fieldglass/src/render.rs` the Robinson and
+  Equal Earth sizes, and the napi characterization golden the 40 Robinson
+  and Equal Earth renders that moved.
+
 - **#2621, a GeoTIFF no-data, scale or offset read as other than stated is
   listed.** Findings are added, which the editor does not show, and no sample
   in this plan states a no-data that begins with a non-ASCII space, or a

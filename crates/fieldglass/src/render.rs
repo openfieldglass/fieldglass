@@ -1195,7 +1195,8 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// keeping its aspect ([`fit_derived_raster`], #918). A grid that is a list
 /// of cells sizes from [`sizing_shape`] and, on the box targets, from
 /// [`list_raster_dims`] over the box, in place of its `ni × nj`, which is a
-/// cell count by one. A lookup grid's own window is `core`'s
+/// cell count by one; one short of the floor takes the box's shape at the
+/// floor (#2660). A lookup grid's own window is `core`'s
 /// [`GridGeometry::render_window`] (#2083, #2614).
 ///
 /// [`ResolvedOptions::size`] is the caller's own raster when they named one
@@ -1263,9 +1264,17 @@ fn build_warp_target(
             // display scale rather than at the data's (#514).
             // A list of cells takes about one pixel a cell in the window's
             // proportions, so a narrow list over a wide window is not drawn
-            // at its long edge squared (#2083).
+            // at its long edge squared (#2083). One whose long edge falls
+            // short of the floor takes the window's shape at the floor, as
+            // any other lookup grid does: rounded at its own size, 3 cells
+            // over a 1.5:1 window were 2 × 1 and drawn 720 × 360 (#2660).
             None => derived(if let Some(cells) = list_of {
-                list_raster_dims(cells, window)
+                let (w, h) = list_raster_dims(cells, window);
+                if w.max(h) < MIN_REPROJECTED_LONG_EDGE {
+                    box_raster_dims(w, h, window)
+                } else {
+                    (w, h)
+                }
             } else if shapeless_axes {
                 box_raster_dims(ni, nj, window)
             } else {
@@ -1411,6 +1420,13 @@ pub(crate) fn sizing_shape(geometry: &GridGeometry, ni: u32, nj: u32) -> (u32, u
 /// least one pixel and at most one per cell, so a sliver window gives a strip
 /// of the cells rather than a raster wider than the list. The caller still
 /// holds the result to [`MAX_DERIVED_RASTER_PIXELS`].
+///
+/// This is the raster itself only where no display floor applies, as for
+/// `Session::warp`'s default. The lat/lon-box targets of [`project`] draw a
+/// list whose long edge here falls short of [`MIN_REPROJECTED_LONG_EDGE`] in
+/// the window's shape at that floor ([`box_raster_dims`]), because an edge of
+/// about √cells has too few pixels to show the shape with: 3 cells over a
+/// 1.5:1 window are 2 × 1 here and drawn 720 × 480 (#2660).
 #[cfg(feature = "render")]
 pub(crate) fn list_raster_dims(cells: u64, window: LonLatBox) -> (u32, u32) {
     let aspect = Some((window.lon_max - window.lon_min) / (window.lat_max - window.lat_min))
@@ -1518,15 +1534,20 @@ fn box_raster_dims(ni: u32, nj: u32, extent: LonLatBox) -> (u32, u32) {
 
 /// Raster dims for a whole-world target of the given width : height ratio.
 /// Height is the source's larger edge, so nothing is downsampled short of the
-/// pixel budget, and width
+/// pixel budget, unless the floor below sets it, and width
 /// follows from the projection's own aspect so the map body keeps its true
 /// proportions — 2:1 for Mollweide, ≈1.97:1 for Robinson, ≈2.05:1 for Equal
 /// Earth. These targets have no lat/lon-box extent to echo back to the UI.
 ///
-/// The ratio is the whole of this function's job: the caller floors the result
-/// with [`raise_to_min_raster`] and caps it with [`fit_derived_raster`], both of
-/// which scale the two edges together and so leave the proportions chosen here
-/// intact.
+/// The ratio is the whole of this function's job. A raster whose width falls
+/// short of [`MIN_REPROJECTED_LONG_EDGE`] is given that floor as its width
+/// here, so the ratio is rounded at the size the raster is drawn at. Rounded
+/// at the source's own size, a source whose longer edge is 2 cells was 4 × 2
+/// on Robinson and Equal Earth alike, and drawn 720 × 360, not 720 × 365 and
+/// 720 × 350 (#2660). The caller floors anything this leaves under the floor
+/// with [`raise_to_min_raster`], which leaves this result alone, and caps it
+/// with [`fit_derived_raster`], which scales the two edges together and so
+/// keeps the proportions chosen here.
 #[cfg(feature = "render")]
 fn world_raster_dims(ni: u32, nj: u32, aspect: f64) -> (u32, u32) {
     let height = ni.max(nj);
@@ -1534,7 +1555,11 @@ fn world_raster_dims(ni: u32, nj: u32, aspect: f64) -> (u32, u32) {
     // so an enormous source clamps at `u32::MAX` rather than wrapping to a tiny
     // raster. A zero-size source stays zero-size, as it did before.
     let width = (height as f64 * aspect).round() as u32;
-    (width, height)
+    if height == 0 || width >= MIN_REPROJECTED_LONG_EDGE {
+        return (width, height);
+    }
+    let floor = MIN_REPROJECTED_LONG_EDGE;
+    (floor, ((f64::from(floor) / aspect).round() as u32).max(1))
 }
 
 /// The shortest long edge a *reprojected* raster is drawn at (#514).
@@ -5916,19 +5941,49 @@ mod resolved_options_tests {
         // Height is the source's larger edge; width follows the projection's own
         // aspect, so the three world maps are *not* interchangeable rasters.
         assert_eq!(
-            world_raster_dims(100, 200, Mollweide::ASPECT_RATIO),
-            (400, 200)
+            world_raster_dims(100, 400, Mollweide::ASPECT_RATIO),
+            (800, 400)
         );
         assert_eq!(
-            world_raster_dims(100, 200, Robinson::ASPECT_RATIO),
-            (394, 200)
+            world_raster_dims(100, 400, Robinson::ASPECT_RATIO),
+            (789, 400)
         );
         assert_eq!(
-            world_raster_dims(100, 200, EqualEarth::ASPECT_RATIO),
-            (411, 200)
+            world_raster_dims(100, 400, EqualEarth::ASPECT_RATIO),
+            (822, 400)
         );
         // A degenerate source stays degenerate rather than wrapping.
         assert_eq!(world_raster_dims(0, 0, Robinson::ASPECT_RATIO), (0, 0));
+    }
+
+    /// A source whose world raster falls short of the display floor has the
+    /// projection's ratio rounded at the floor, not at its own size (#2660):
+    /// a source whose longer edge is 2 cells has 4 pixels across to show
+    /// 1.97:1 with.
+    #[test]
+    fn a_small_source_takes_its_world_maps_shape_at_the_display_floor() {
+        assert_eq!(world_raster_dims(2, 1, Mollweide::ASPECT_RATIO), (720, 360));
+        assert_eq!(world_raster_dims(2, 1, Robinson::ASPECT_RATIO), (720, 365));
+        assert_eq!(
+            world_raster_dims(2, 1, EqualEarth::ASPECT_RATIO),
+            (720, 350)
+        );
+        // 26 × 14, the HEALPix `Nside 4` case of #514, was 51 × 26 here
+        // and drawn 720 × 367.
+        assert_eq!(
+            world_raster_dims(26, 14, Robinson::ASPECT_RATIO),
+            (720, 365)
+        );
+        // Just past the floor, the source's own height stands.
+        assert_eq!(
+            world_raster_dims(366, 1, Robinson::ASPECT_RATIO),
+            (722, 366)
+        );
+        // And the floor leaves what it is given alone.
+        assert_eq!(
+            raise_to_min_raster(world_raster_dims(2, 1, Robinson::ASPECT_RATIO)),
+            (720, 365)
+        );
     }
 
     /// A width without a height, or the other way round, is a refusal rather
