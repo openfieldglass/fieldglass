@@ -622,6 +622,17 @@ pub(crate) struct Masked {
 }
 
 impl Masked {
+    /// Every attribute [`Self::of_variable`] reads, so a reader that looks
+    /// attributes up by name can read these and no others (#2615).
+    pub(crate) const ATTRIBUTES: [&'static str; 6] = [
+        "_FillValue",
+        "missing_value",
+        "_Unsigned",
+        "valid_range",
+        "valid_min",
+        "valid_max",
+    ];
+
     /// Nothing masked.
     #[cfg(test)]
     pub(crate) const NONE: Self = Self {
@@ -662,7 +673,13 @@ impl Masked {
         nc_type: NcType,
         attributes: impl Iterator<Item = MaskSource<'a>> + Clone,
     ) -> Self {
-        let named = |name: &str| attributes.clone().find(|a| a.name == name);
+        let named = |name: &str| {
+            debug_assert!(
+                Self::ATTRIBUTES.contains(&name),
+                "{name} is read for the mask and missing from `Masked::ATTRIBUTES`"
+            );
+            attributes.clone().find(|a| a.name == name)
+        };
         let (fill, missing) = (named("_FillValue"), named("missing_value"));
         // A numeric `_Unsigned` displays as a number, never `true`. A text
         // bound has no values, as the view reads it.

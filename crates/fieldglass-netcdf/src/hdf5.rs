@@ -2867,13 +2867,20 @@ mod declared_tests {
         assert_eq!(lost, ["station", "x"]);
     }
 
-    /// A string coordinate variable whose dense attribute storage is damaged
-    /// is not a scale the reader can know, so a reference to it is damage,
+    /// A string coordinate variable whose `CLASS` record names the huge
+    /// object its `comment` record names is not a scale the reader can know,
     /// and the file still opens, as it did before its attributes were read
     /// (#2273). The same damage to a described scale leaves the scale out
     /// (#2403), and the variable on it names its dimension as left out.
+    ///
+    /// The declined scale's attributes are looked up by name (#2615), so the
+    /// `comment` record, whose name hash is none of theirs, is not read, and
+    /// the second claim on the object is never made. What is read is a
+    /// `CLASS` past the heap-object cap, as with the `comment` record taken
+    /// out: a dimension not read, not damage. libhdf5 opening `CLASS` by name
+    /// reads that one record too.
     #[test]
-    fn a_declined_scale_with_damaged_attributes_is_damage() {
+    fn a_declined_scale_whose_class_is_past_the_cap_leaves_axes_unnamed() {
         let mut outcomes = Vec::new();
         for which in 0..2 {
             let file = class_past_the_cap(which, false);
@@ -2898,7 +2905,11 @@ mod declared_tests {
                         assert!(note.contains("its dimension \"x\" is left out"), "{note}");
                         assert!(meta.dimensions.iter().all(|d| d.name != "x"));
                     } else {
-                        assert!(note.contains("damaged"), "{note}");
+                        assert_eq!(
+                            note,
+                            "attribute \"DIMENSION_LIST\" not read: a dimension it names was \
+                             not read, so its axes are unnamed."
+                        );
                         // `x` is still a scale.
                         assert!(meta.dimensions.iter().any(|d| d.name == "x"));
                     }

@@ -3675,3 +3675,50 @@ nothing. Each repaired entry is a `netcdf.attribute.unsigned-sentinel`
 finding, and 300, and `nbu`'s 255s, which `_Unsigned` "false" leaves
 signed, are `cf.attribute.value-of-type` findings
 (`crates/fieldglass/tests/nug_byte_sentinel.rs`).
+
+## Mask attributes in every storage (`hdf5_mask_attributes.h5`, `hdf5_mask_attributes_shared.h5`)
+
+Built for #2615 by `tools/build_hdf5_mask_attribute_fixtures.py` (run from
+the repo root, under the 4 GB memory cap) with h5py 3.16.0 (libhdf5 2.0.0),
+`libver="latest"`: 18,358 and 13,364 bytes. The plain file rebuilds byte
+for byte. Object header timestamps are turned off, the committed type's
+too (h5py's `TypeID.commit` takes no creation property list, so the
+builder commits it through libhdf5's `H5Tcommit2`), but libhdf5 still
+writes them in the shared file's superblock extension header, so a rebuild
+of that file differs in those four timestamps and that header's checksum
+(bytes 54 to 69 and 93 to 96).
+A value decode looks up by name the attributes its mask reads, and these
+files hold each of them in every storage an attribute can have.
+
+Each file has twelve datasets. Six sets of attributes are each written on
+`<set>_compact`, in the object header, and on `<set>_dense`, after ten
+`int32` attributes `a00` to `a09`, which puts all of them in dense storage
+(libhdf5 keeps eight compact). The `short` data is [-999, 1, 5, -32767, -1,
+7] and the `byte` data [-1, 1, 2, -127, 3].
+
+- `fill`: `short`, `_FillValue = -999`, `missing_value = 5`.
+- `unsigned`: `short`, `_Unsigned = "true"` (fixed-length text, as
+  netCDF-C writes it), `missing_value = 65535` (`<u2`).
+- `range`: `byte`, `valid_range = [0, 255]`, `_FillValue = 255`, both
+  `short`.
+- `minmax`: `byte`, `valid_min = 0`, `valid_max = 255`, `_FillValue = 255`,
+  all `short`.
+- `none`: `short`, no mask attribute; the compact dataset has `units = "1"`.
+- `committed`: `fill`'s attributes, of the committed datatype `short_t`
+  (`<i2`), so each attribute's datatype is a shared message.
+
+`hdf5_mask_attributes_shared.h5` is the same, in a file whose creation
+property list has one shared message index, for attribute messages at a
+minimum size of 1 byte, set through ctypes as for `hdf5_sohm.h5`. Every
+attribute message is then in the shared message heap: a compact one is a
+shared message in the object header, and a dense one a name-index record
+flagged as shared.
+
+h5py reads every attribute back from every dataset, and the builder checks
+which datasets h5py reports past the compact count. netCDF-C 4.9.3
+(netCDF4-python 1.7.4) refuses to open either file ("NetCDF: HDF error"),
+so the masks `tests/hdf5_mask_attributes.rs` expects are Fieldglass's rule
+(`Masked::of_variable`), which the compact fixtures above check against
+netCDF4-python: `fill` and `committed` mask positions 0 and 2, `unsigned`
+3 and 4, `range` and `minmax` 0, and `none` 3. The test asserts each
+storage gives the same mask as the compact dataset in the plain file.

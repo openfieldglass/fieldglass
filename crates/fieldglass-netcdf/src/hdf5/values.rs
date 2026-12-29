@@ -3024,7 +3024,12 @@ fn masked_values<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     datatype: &Datatype,
 ) -> Result<Masked, FieldglassError> {
-    let attrs = attribute::list_numeric_attributes(source, object_header_address, probe)?;
+    let attrs = attribute::list_numeric_attributes(
+        source,
+        object_header_address,
+        probe,
+        &Masked::ATTRIBUTES,
+    )?;
     // Use the typed first element, not the rendered display string: the display
     // text is rounded to a few decimals, so reparsing it would not bit-match the
     // decoded value and float sentinels would silently fail to mask.
