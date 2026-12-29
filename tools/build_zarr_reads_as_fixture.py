@@ -19,11 +19,10 @@ A v2 store of six 2 x 2 arrays on ``y`` and ``x``, each in one chunk at
 These are the arrays of ``zarr()`` in ``crates/fieldglass/tests/reads_as.rs``,
 which requires this archive to list and read as that store does.
 
-xarray writes ``_Unsigned`` on a Zarr array only through its CF encoder, and
-no writer the repository pins writes the other attributes on a byte, so the
-documents are written by hand and the archive with Python's ``zipfile``,
-entries stored (method 0), each modification time pinned to 2026-01-01 so a
-rebuild writes the same bytes.
+The documents are written by hand, so each attribute is exactly as stated
+here, and the archive with Python's ``zipfile``, entries stored (method 0),
+each modification time pinned to 2026-01-01 so a rebuild writes the same
+bytes, as ``tools/build_zarr_left_out_fixture.py`` writes its archives.
 
 Run from the repo root (standard library only):
 
