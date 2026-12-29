@@ -191,11 +191,10 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 /// value, which no stored element holds. zarr-python 3.3.0 refuses to open
 /// an integer array whose fill is a number out of range, a fraction or a
 /// string such as `"NaN"`, but reads a string of digits such as `"100"` as
-/// that number and `true` as 1 (#2663). Read as
-/// written when it is a bit pattern of another width, such as
-/// `"0x3f800000"` on a `float64`: its digits are read as the type's own
-/// bits, as v3 states a bit pattern, where zarr-python 3.3.0 reads its
-/// width from its digits. Repaired when it is a number that is not zero
+/// that number and `true` as 1 (#2663). Read as written when it is a bit
+/// pattern of another width, such as `"0x3f800000"` on a `float64`: its
+/// digits are read as the type's own bits, as v3 states a bit pattern,
+/// where zarr-python 3.3.0 reads its width from its digits. Repaired when it is a number that is not zero
 /// but rounds to zero on a `float32`, such as 1e-46 (#2663): it is read as
 /// that zero, as zarr-python 3.3.0 reads it, and a v2 array's `fill_value`
 /// is its `_FillValue`, so a physical read then masks every stored zero, as

@@ -594,12 +594,12 @@ impl ArrayMetadata {
     /// A `float32` fill is the nearest `float32` to the number stated, as
     /// v3 rounds it and zarr-python reads it in both editions, so 0.1 is
     /// 0.10000000149011612, the value a stored 0.1 holds (#2620), and 1e-46,
-    /// which no `float32` but zero is near, is 0, which a store lists as a
-    /// finding (#2663). A `bool`
-    /// fill of `false` or `true`, or 0 or 1, is 0 or 1. `None` for a fill
-    /// that is no value of the data type, such as 40000 on an `int16`, 0.5
-    /// on any integer type or 2 on a `bool`: an absent chunk then reads as
-    /// missing, and a store lists the fill as a finding (#2619).
+    /// which rounds to zero, is 0, which a store lists as a finding
+    /// (#2663). A `bool` fill of `false` or `true`, or 0 or 1, is 0 or 1.
+    /// `None` for a fill that is no value of the data type, such as 40000
+    /// on an `int16`, 0.5 on any integer type or 2 on a `bool`: an absent
+    /// chunk then reads as missing, and a store lists the fill as a finding
+    /// (#2619).
     pub fn fill_value(&self) -> Option<f64> {
         self.fill_value
     }
@@ -740,10 +740,11 @@ pub(crate) enum FillProblem {
 /// ("round half to even", v3's Data types, Permitted fill values), so a
 /// number past the `float32` range is an infinity, as zarr-python 3.3.0
 /// reads it, and one so near zero that it rounds to zero, such as 1e-46, is
-/// that zero, said as [`Fill::Zeroed`] (#2663). A bit pattern is read as the bits of the data type, as v3
-/// states it ("the hex representation of the bit pattern"): one of another
-/// number of digits than the type's width, such as `"0x3f800000"` on a
-/// `float64`, is read as those bits all the same, and said ([`Fill::Hex`]).
+/// that zero, said as [`Fill::Zeroed`] (#2663). A bit pattern is read as
+/// the bits of the data type, as v3 states it ("the hex representation of
+/// the bit pattern"): one of another number of digits than the type's
+/// width, such as `"0x3f800000"` on a `float64`, is read as those bits all
+/// the same, and said ([`Fill::Hex`]).
 /// zarr-python 3.3.0 reads its width from its digits instead, so it reads
 /// that one as 1.0. One with more bits than the type has is no value of it.
 ///
