@@ -174,24 +174,12 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         };
         // The hand-built archives that break the specification on purpose:
         // the repairs, and a consolidated store with damaged entries (#2511).
-        if name.starts_with("repairs_") || name == "left_out_consolidated_v3" {
-            continue;
-        }
-        // Hand-built too, for its attributes (#2632): `b`'s `valid_range` and
-        // `bm`'s `valid_max` of 255 are no byte, and are reported so.
-        if name == "reads_as_v2" {
-            let past = |attribute: &str| {
-                row(
-                    "cf.attribute.value-of-type",
-                    "ignored",
-                    &format!("attribute \"{attribute}\""),
-                )
-            };
-            assert_eq!(
-                found(&zipped(name)),
-                [past("valid_range"), past("valid_max")],
-                "{name}"
-            );
+        // And one whose byte bounds of 255 are no byte, each a finding, which
+        // `crates/fieldglass/tests/reads_as.rs` holds (#2632).
+        if name.starts_with("repairs_")
+            || name == "left_out_consolidated_v3"
+            || name == "reads_as_v2"
+        {
             continue;
         }
         assert_eq!(found(&zipped(name)), [], "{name}");

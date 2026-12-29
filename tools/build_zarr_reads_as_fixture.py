@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build ``reads_as_v2.zarr.zip``, the zipped Zarr store behind #2632: the
 arrays whose values read as another type than they declare, beside ones that
-read as declared, for the conformance suite's ``zarr/reads_as/variables``
-case (#2561).
+read as declared, for the conformance suite's ``zarr/reads_as_v2/`` cases
+(#2561).
 
 A v2 store of six 2 x 2 arrays on ``y`` and ``x``, each in one chunk at
 ``<name>/0.0``, uncompressed, ``fill_value`` null, holding the stored values

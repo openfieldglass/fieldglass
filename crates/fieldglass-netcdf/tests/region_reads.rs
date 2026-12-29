@@ -582,6 +582,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf_nug_byte_classic.nc"),
     ),
     (
+        "netcdf_nug_byte_listed_classic.nc",
+        include_bytes!("fixtures/netcdf_nug_byte_listed_classic.nc"),
+    ),
+    (
         "netcdf_unsigned_classic.nc",
         include_bytes!("fixtures/netcdf_unsigned_classic.nc"),
     ),

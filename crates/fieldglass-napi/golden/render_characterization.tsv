@@ -3026,6 +3026,31 @@ netcdf/netcdf_nug_byte_classic.nc#cu	combine/a_minus_b/render/source/nearest	ok 
 netcdf/netcdf_nug_byte_classic.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
 netcdf/netcdf_nug_byte_classic.nc#cu	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	86bd82d44ef93abd
 netcdf/netcdf_nug_byte_classic.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf_nug_byte_listed_classic.nc	file	parsed=true fields=6	fc2e3e9795c31991
+netcdf/netcdf_nug_byte_listed_classic.nc#b200	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	96984c250fb31d33
+netcdf/netcdf_nug_byte_listed_classic.nc#b200	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#b200	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#b200	render/source/nearest	ok w=2 h=2 opaque=3	7c5b1dbbbbddf7c3
+netcdf/netcdf_nug_byte_listed_classic.nc#gdal	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf_nug_byte_listed_classic.nc#gdal	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#gdal	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#gdal	render/source/nearest	ok w=2 h=2 opaque=4	d850e7a5782f333e
+netcdf/netcdf_nug_byte_listed_classic.nc#minmax	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf_nug_byte_listed_classic.nc#minmax	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#minmax	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#minmax	render/source/nearest	ok w=2 h=2 opaque=4	d850e7a5782f333e
+netcdf/netcdf_nug_byte_listed_classic.nc#past	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf_nug_byte_listed_classic.nc#past	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#past	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#past	render/source/nearest	ok w=2 h=2 opaque=4	9a552b05348aeb32
+netcdf/netcdf_nug_byte_listed_classic.nc#plain	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf_nug_byte_listed_classic.nc#plain	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#plain	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#plain	render/source/nearest	ok w=2 h=2 opaque=4	9a552b05348aeb32
+netcdf/netcdf_nug_byte_listed_classic.nc#signed	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	cd79e02475541bd3
+netcdf/netcdf_nug_byte_listed_classic.nc#signed	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_nug_byte_listed_classic.nc#signed	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_nug_byte_listed_classic.nc#signed	render/source/nearest	ok w=2 h=2 opaque=3	21eca2241f6270a9
 netcdf/netcdf_numeric_calendar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_numeric_calendar.nc#t	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	5ca776aff4b01688
 netcdf/netcdf_numeric_calendar.nc#t	meta	family=latlon ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	488e980aad618839

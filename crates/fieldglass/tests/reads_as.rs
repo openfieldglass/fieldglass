@@ -159,11 +159,17 @@ fn classic_bytes(vars: &[(&str, &[ShortAttribute<'_>])]) -> Vec<u8> {
     out
 }
 
+/// The same variables as written by netCDF-C, as the conformance suite's
+/// `reads_as/nug_byte/` cases open them
+/// (`tools/build_netcdf_nug_byte_listed_fixture.py`, #2632).
+const NUG_BYTE_LISTED: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf_nug_byte_listed_classic.nc");
+
 #[test]
 fn a_netcdf_byte_with_an_unsigned_range_reads_as_ubyte() {
     // The `short` range GDAL's netCDF driver writes on a byte band, which
     // the NUG allows for byte data (#2570).
-    let file = classic_bytes(&[
+    let built = classic_bytes(&[
         ("gdal", &[("valid_range", &[0, 255])]),
         ("minmax", &[("valid_min", &[0]), ("valid_max", &[255])]),
         ("b200", &[("valid_range", &[0, 200])]),
@@ -173,20 +179,23 @@ fn a_netcdf_byte_with_an_unsigned_range_reads_as_ubyte() {
         ("plain", &[]),
         ("past", &[("valid_range", &[0, 300])]),
     ]);
-    let session = Session::open(file).expect("opens");
-    let listed = types(&session);
-    let want: [(&str, &str, &[f64]); 6] = [
-        ("gdal", "ubyte", &[255.0, 0.0, 5.0, 128.0]),
-        ("minmax", "ubyte", &[255.0, 0.0, 5.0, 128.0]),
-        ("b200", "ubyte", &[0.0, 5.0, 128.0]),
-        ("signed", "byte", &[-1.0, 0.0, 5.0]),
-        ("plain", "byte", &[-1.0, 0.0, 5.0, -128.0]),
-        ("past", "byte", &[-1.0, 0.0, 5.0, -128.0]),
-    ];
-    for (name, reads_as, read) in want {
-        assert_eq!(of(&listed, name), pair("byte", reads_as), "{name}");
-        // The values read as the type the listing names.
-        assert_eq!(values(&session, name), read, "{name}");
+    for (file, bytes) in [("built", built), ("committed", NUG_BYTE_LISTED.to_vec())] {
+        let session = Session::open(bytes).expect("opens");
+        let listed = types(&session);
+        let want: [(&str, &str, &[f64]); 6] = [
+            ("gdal", "ubyte", &[255.0, 0.0, 5.0, 128.0]),
+            ("minmax", "ubyte", &[255.0, 0.0, 5.0, 128.0]),
+            ("b200", "ubyte", &[0.0, 5.0, 128.0]),
+            ("signed", "byte", &[-1.0, 0.0, 5.0]),
+            ("plain", "byte", &[-1.0, 0.0, 5.0, -128.0]),
+            ("past", "byte", &[-1.0, 0.0, 5.0, -128.0]),
+        ];
+        assert_eq!(listed.len(), want.len(), "{file}: {listed:?}");
+        for (name, reads_as, read) in want {
+            assert_eq!(of(&listed, name), pair("byte", reads_as), "{file}: {name}");
+            // The values read as the type the listing names.
+            assert_eq!(values(&session, name), read, "{file}: {name}");
+        }
     }
 }
 
@@ -314,4 +323,34 @@ fn a_zarr_array_reads_as_unsigned_under_unsigned_only() {
             assert_eq!(values(&session, name), read, "{store}: {name}");
         }
     }
+}
+
+#[test]
+fn the_zipped_zarr_store_reports_each_byte_bound_past_a_byte() {
+    // `b`'s `valid_range` and `bm`'s `valid_max` of 255 are no byte, so the
+    // rule leaves them out (#2570) and says so, through the host's path.
+    let session = Session::open(ZIPPED.to_vec()).expect("opens");
+    let found: Vec<[String; 4]> = session
+        .findings()
+        .iter()
+        .map(|f| {
+            let wire = serde_json::to_value(f).expect("serializes");
+            let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+            [
+                text(&wire["rule"]),
+                text(&wire["action"]),
+                text(&wire["location"]["variable"]),
+                text(&wire["object"]),
+            ]
+        })
+        .collect();
+    let past = |variable: &str, attribute: &str| {
+        [
+            "cf.attribute.value-of-type".to_string(),
+            "ignored".to_string(),
+            variable.to_string(),
+            format!("attribute \"{attribute}\""),
+        ]
+    };
+    assert_eq!(found, [past("b", "valid_range"), past("bm", "valid_max")]);
 }
