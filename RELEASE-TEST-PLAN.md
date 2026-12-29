@@ -2764,9 +2764,13 @@ by the Mercator formula.
       degrees south near the top of the image.
 - [ ] **An Equirectangular Bounds window keeps its shape.** Switch to
       Equirectangular and set Bounds to 0 to 60 N and 0 to 10 E. The image
-      is six times as tall as it is wide, and Export PNG writes 120 × 720.
-      Clear Bounds: the whole world is drawn twice as wide as tall again.
-      Failure looks like the Bounds window drawn twice as wide as tall.
+      is six times as tall as it is wide, and Export PNG writes about
+      120 × 720. Clear Bounds: the whole world is drawn twice as wide as
+      tall again. Then zoom in with the wheel from the whole world: the
+      first tick turns Bounds to Manual, and the image keeps its size on
+      screen and the place under the pointer stays put. Failure looks like
+      the Bounds window drawn twice as wide as tall, or the map jumping a
+      few pixels on the first tick.
 
 ---
 
