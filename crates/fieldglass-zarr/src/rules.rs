@@ -189,10 +189,17 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 /// Ignored when it is no value of the type, such as 40000 on an `int16`
 /// (#2619): a chunk the store never wrote reads as missing, not as that
 /// value, which no stored element holds. zarr-python 3.3.0 refuses to open
-/// such an integer array. Read as written when it is a bit pattern of
-/// another width, such as `"0x3f800000"` on a `float64`: its digits are
-/// read as the type's own bits, as v3 states a bit pattern, where
-/// zarr-python 3.3.0 reads its width from its digits.
+/// an integer array whose fill is a number out of range, a fraction or a
+/// string such as `"NaN"`, but reads a string of digits such as `"100"` as
+/// that number and `true` as 1 (#2663). Read as
+/// written when it is a bit pattern of another width, such as
+/// `"0x3f800000"` on a `float64`: its digits are read as the type's own
+/// bits, as v3 states a bit pattern, where zarr-python 3.3.0 reads its
+/// width from its digits. Repaired when it is a number that is not zero
+/// but rounds to zero on a `float32`, such as 1e-46 (#2663): it is read as
+/// that zero, as zarr-python 3.3.0 reads it, and a v2 array's `fill_value`
+/// is its `_FillValue`, so a physical read then masks every stored zero, as
+/// xarray 2026.12.0 does.
 pub(crate) static FILL_VALUE: Rule = Rule::new(
     "zarr.metadata.fill-value",
     "An array's fill_value is a value of its data type, spelled as the type allows: for an \
@@ -203,11 +210,13 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
 
 /// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
 /// root), whose document `key` states the `fill_value` that `problem`
-/// describes.
+/// describes. `presented` says the `fill_value` is the array's
+/// `_FillValue`, as a v2 one is when its attributes state none.
 pub(crate) fn fill_finding(
     key: &DocKey,
     array: Option<&str>,
     problem: &crate::metadata::FillProblem,
+    presented: bool,
 ) -> Finding {
     use crate::metadata::FillProblem;
     let named = |type_name: &str| {
@@ -223,11 +232,12 @@ pub(crate) fn fill_finding(
             format!(
                 "the fill_value {stated} in {doc} of {array} is no value of its data type, so a \
                  chunk the store never wrote reads as missing",
+                stated = stated.written,
                 doc = key.shown(),
                 array = named(type_name),
             ),
         )
-        .with_found(stated.clone())
+        .with_found(stated.found.clone())
         .with_expected(format!("a value of {type_name}"))
         .with_used("missing"),
         FillProblem::HexWidth {
@@ -244,14 +254,46 @@ pub(crate) fn fill_finding(
             format!(
                 "the fill_value {stated} in {doc} of {array} is a bit pattern of {digits} hex \
                  digits, where a {type_name}'s has {width}; it is read as those bits, {value}",
+                stated = stated.written,
                 value = shown_number(*value),
                 doc = key.shown(),
                 array = named(type_name),
             ),
         )
-        .with_found(stated.clone())
+        .with_found(stated.found.clone())
         .with_expected(format!("{width} hex digits"))
         .with_used(shown_number(*value)),
+        FillProblem::Zeroed {
+            stated,
+            type_name,
+            value,
+        } => {
+            let zero = shown_number(*value);
+            let then = if presented {
+                format!(
+                    "it is read as {zero}, and as the array's _FillValue it masks every stored \
+                     zero in a physical read"
+                )
+            } else {
+                format!("a chunk the store never wrote reads as {zero}")
+            };
+            finding_in(
+                &FILL_VALUE,
+                ReaderAction::Repaired,
+                key.object(),
+                array,
+                format!(
+                    "the fill_value {stated} in {doc} of {array} rounds to {zero} in its data \
+                     type, so {then}",
+                    stated = stated.written,
+                    doc = key.shown(),
+                    array = named(type_name),
+                ),
+            )
+            .with_found(stated.found.clone())
+            .with_expected(format!("a value of {type_name}"))
+            .with_used(zero)
+        }
     }
 }
 
@@ -585,6 +627,17 @@ pub(crate) fn bare(value: &Value) -> String {
         Value::Array(_) => "a list".to_string(),
         Value::Object(_) => "an object".to_string(),
         scalar => scalar.to_string(),
+    }
+}
+
+/// A JSON value as a finding's message writes it: a string in quotes,
+/// escaped as [`quoted`] escapes it, so the string `"100"` is not taken for
+/// the number 100 (#2663); a number, `true`, `false` or `null` as JSON
+/// writes them; and a list or an object by its kind, as [`bare`] gives it.
+pub(crate) fn as_written(value: &Value) -> String {
+    match value {
+        Value::String(s) => quoted(s),
+        other => bare(other),
     }
 }
 

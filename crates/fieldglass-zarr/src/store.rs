@@ -1133,7 +1133,7 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
         attributes_unread(found, &key(), array, document.get("attributes"));
     }
     if is_array {
-        fill_finding(&document, 3, name, &key, found);
+        fill_finding(&document, 3, name, &key, false, found);
         Node::Array {
             document,
             attributes,
@@ -1912,7 +1912,14 @@ fn v2_read_node(
         Some(why) => refused_group(&why, &held.key(prefix, ".zgroup"), found),
         None => {
             if let Some(zarray) = &zarray {
-                fill_finding(zarray, 2, &name, &|| held.key(prefix, ".zarray"), found);
+                // A v2 `fill_value` is the array's `_FillValue` when its
+                // attributes state none (`present_fill_value`).
+                let presented = !matches!(
+                    zattrs,
+                    Some(Ok(Value::Object(attributes))) if attributes.contains_key("_FillValue")
+                );
+                let key = || held.key(prefix, ".zarray");
+                fill_finding(zarray, 2, &name, &key, presented, found);
             }
             v2_node(prefix, held, zarray, zattrs, found)
         }
@@ -1921,14 +1928,17 @@ fn v2_read_node(
 
 /// The `zarr.metadata.fill-value` finding of the array `name` whose
 /// document, `key`, states a `fill_value` that is no value of its data
-/// type, or a bit pattern of another width (#2619). Made where the walk
-/// reads the document, so it names the document as the walk's other
-/// findings do, an entry by its key as written (#2511, #2577).
+/// type, or a bit pattern of another width (#2619), or a number read as
+/// the zero it rounds to (#2663), which is its `_FillValue` when
+/// `presented`. Made where the walk reads the document, so it names the
+/// document as the walk's other findings do, an entry by its key as
+/// written (#2511, #2577).
 fn fill_finding(
     document: &Value,
     edition: u8,
     name: &str,
     key: &dyn Fn() -> DocKey,
+    presented: bool,
     found: &mut Found,
 ) {
     // Only a finding met is counted, so the cap is asked after.
@@ -1939,6 +1949,7 @@ fn fill_finding(
             &key(),
             crate::rules::array_named(name, true),
             &problem,
+            presented,
         ));
     }
 }

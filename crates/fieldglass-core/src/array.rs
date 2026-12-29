@@ -2605,7 +2605,10 @@ fn holds_sentinel(element_type: &ElementType, value: f64) -> bool {
 /// float `_FillValue` and `missing_value` within the type's range to the
 /// stored type); xarray 2026.7.0 compared it as a `double` and masked
 /// nothing. One that rounds to zero, such as 1e-46, is kept as stated,
-/// where xarray 2026.12.0 casts it to 0 and masks every stored zero.
+/// where xarray 2026.12.0 casts it to 0 and masks every stored zero. A
+/// Zarr v2 `fill_value` of 1e-46 is not read here: it is the value an
+/// unwritten chunk holds, which is 0, so it can only mask those chunks by
+/// masking 0, and the store reads it so and says so (#2663).
 ///
 /// A netCDF attribute has its own type, so a `double` 0.1 on a `float` is
 /// no value of it, which netCDF4-python 1.7.4 and 1.7.6 do not use
