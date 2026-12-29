@@ -7043,6 +7043,9 @@ mod list_raster_tests {
         // window.
         let reversed = LonLatBox::new(51.0, 50.0, 12.0, 10.0);
         assert_eq!(degree_aspect(reversed), None);
+        // An infinite edge spans a positive amount with no proportions.
+        let endless = LonLatBox::new(50.0, 51.0, 10.0, f64::INFINITY);
+        assert_eq!(degree_aspect(endless), None);
     }
 
     /// Each edge keeps at least one pixel and at most one a cell, so a sliver
