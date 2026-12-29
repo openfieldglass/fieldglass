@@ -288,16 +288,16 @@ fn the_overlay_and_contour_projections_use_the_named_size() {
 /// and all, not the caller's.
 ///
 /// Pinned as numbers rather than recomputed, because the rule being pinned
-/// *is* the derivation. Over a Bounds window an array grid keeps its own
-/// width and takes the window's shape, 59° by 26° here, scaled by how its
-/// `ni × nj` differs from its own window's shape (#2664), and is raised until
-/// its long edge reaches `MIN_REPROJECTED_LONG_EDGE` (#514). A test that
-/// re-derived it would agree with a broken derivation.
+/// *is* the derivation. Over a Bounds window a lat/lon grid takes the
+/// window's shape, 59° by 26° here, scaled by how its `ni × nj` differs from
+/// its own window's shape (#2664); a projected grid keeps its `ni × nj`.
+/// Either is raised until its long edge reaches `MIN_REPROJECTED_LONG_EDGE`
+/// (#514). A test that re-derived it would agree with a broken derivation.
 #[test]
 fn an_unnamed_size_renders_exactly_as_before() {
-    // GFS is 144 wide, floored to a 720 long edge. HRRR is already past it.
-    // Before #2664 they kept their own shapes, 720 × 365 and 1799 × 1059.
-    for (path, want) in [(GFS, (720, 322)), (HRRR, (1799, 1085))] {
+    // GFS is 144 wide, floored to a 720 long edge, and was 720 × 365 before
+    // #2664. HRRR, a Lambert grid, is already past the floor.
+    for (path, want) in [(GFS, (720, 322)), (HRRR, (1799, 1059))] {
         let s = subject(path);
         let plain = fieldglass::render::project(&s.source(), &s.cells, &conus(None))
             .unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -397,5 +397,47 @@ fn a_half_stated_size_is_refused_by_both_option_types() {
             .warp(&gfs.field, &warp)
             .expect_err("warp refuses {width:?} × {height:?}");
         assert_eq!(err.code(), "invalid_option");
+    }
+}
+
+/// A projected grid keeps its own `ni × nj` on Equirectangular under a
+/// Bounds window, as before #2664: its `ni × nj` is not its shape in degrees
+/// even over its own extent, so a window's shape scaled by it would carry
+/// that distortion into every box. Only a lat/lon or Gaussian grid takes the
+/// window's shape there. A rotated and a Lambert grid, with and without
+/// Bounds, draw the raster master drew: `ni × nj` floored to 720.
+#[test]
+fn a_projected_grid_under_bounds_keeps_its_own_raster_on_equirectangular() {
+    for (path, want) in [
+        (
+            "../fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2",
+            (372, 720),
+        ),
+        (
+            "../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2",
+            (720, 503),
+        ),
+        (HRRR, (1799, 1059)),
+    ] {
+        let s = subject(path);
+        let mut o = conus(None);
+        for bounds in [
+            None,
+            Some((24.0, 50.0, -125.0, -66.0)),
+            Some((0.0, 60.0, 0.0, 10.0)),
+        ] {
+            (
+                o.bounds_lat_min,
+                o.bounds_lat_max,
+                o.bounds_lon_min,
+                o.bounds_lon_max,
+            ) = match bounds {
+                Some((a, b, c, d)) => (Some(a), Some(b), Some(c), Some(d)),
+                None => (None, None, None, None),
+            };
+            let map = fieldglass::render::project(&s.source(), &s.cells, &o)
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!((map.width, map.height), want, "{path} over {bounds:?}");
+        }
     }
 }

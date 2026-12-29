@@ -1260,38 +1260,41 @@ fn build_warp_target(
     // The two box arms ask the same question, so it is answered once here
     // rather than twice below. `aspect` is the window's width : height as
     // the target draws it: in degrees on Equirectangular, on the map on Web
-    // Mercator. `array_aspect` is the aspect an array grid is drawn at
-    // instead of its own `ni × nj` ([`array_raster_dims`]), or `None` to keep
-    // `ni × nj`, which is its shape only in degrees and only over its own
-    // extent.
-    let box_dims = |aspect: Option<f64>, array_aspect: Option<Option<f64>>| -> (u32, u32) {
-        match size {
-            Some(dims) => dims,
-            // The window's shape, then floored so the seam, the map body edge
-            // and the overlays that must register against them resolve at
-            // display scale rather than at the data's (#514).
-            // A list of cells takes about one pixel a cell in the window's
-            // proportions, so a narrow list over a wide window is not drawn
-            // at its long edge squared (#2083). One whose long edge falls
-            // short of the floor takes the window's shape at the floor, as
-            // any other lookup grid does: rounded at its own size, 3 cells
-            // over a 1.5:1 window were 2 × 1 and drawn 720 × 360 (#2660).
-            None => derived(if let Some(cells) = list_of {
-                let (w, h) = list_raster_dims(cells, aspect);
-                if w.max(h) < MIN_REPROJECTED_LONG_EDGE {
-                    box_raster_dims(w, h, aspect)
+    // Mercator. `array_shape` gives an array grid's columns and aspect when
+    // it is drawn in the window's shape ([`array_raster_dims`]) rather than
+    // at its own `ni × nj`, which is its shape only in degrees, only over its
+    // own extent and only for a lat/lon or Gaussian grid. It is asked only of
+    // an array grid, so a lookup grid never computes its own window for it.
+    let box_dims =
+        |aspect: Option<f64>, array_shape: Option<&dyn Fn() -> (f64, Option<f64>)>| -> (u32, u32) {
+            match size {
+                Some(dims) => dims,
+                // The window's shape, then floored so the seam, the map body edge
+                // and the overlays that must register against them resolve at
+                // display scale rather than at the data's (#514).
+                // A list of cells takes about one pixel a cell in the window's
+                // proportions, so a narrow list over a wide window is not drawn
+                // at its long edge squared (#2083). One whose long edge falls
+                // short of the floor takes the window's shape at the floor, as
+                // any other lookup grid does: rounded at its own size, 3 cells
+                // over a 1.5:1 window were 2 × 1 and drawn 720 × 360 (#2660).
+                None => derived(if let Some(cells) = list_of {
+                    let (w, h) = list_raster_dims(cells, aspect);
+                    if w.max(h) < MIN_REPROJECTED_LONG_EDGE {
+                        box_raster_dims(w, h, aspect)
+                    } else {
+                        (w, h)
+                    }
+                } else if shapeless_axes {
+                    box_raster_dims(ni, nj, aspect)
+                } else if let Some(array_shape) = array_shape {
+                    let (columns, array_aspect) = array_shape();
+                    array_raster_dims(ni, nj, columns, array_aspect)
                 } else {
-                    (w, h)
-                }
-            } else if shapeless_axes {
-                box_raster_dims(ni, nj, aspect)
-            } else if let Some(array_aspect) = array_aspect {
-                array_raster_dims(ni, nj, array_aspect)
-            } else {
-                (ni, nj)
-            }),
-        }
-    };
+                    (ni, nj)
+                }),
+            }
+        };
     match target_kind {
         WarpTarget::Equirectangular => {
             let window = bounds_override.unwrap_or_else(window_of_source);
@@ -1302,13 +1305,23 @@ fn build_warp_target(
                 lon_max,
             } = window;
             // An array grid over its own extent is a 1:1 copy at `ni × nj`
-            // (#515). Over a Bounds window of another shape that copy is
-            // stretched: a global 1440 × 721 grid over 0 to 60°N by 0 to 10°E
-            // was drawn 2:1, so it takes the window's shape instead (#2664),
-            // as [`bounds_array_aspect`] scales it.
-            let array_aspect = bounds_override
-                .map(|_| bounds_array_aspect(ni, nj, window, geometry_render_window(geometry)));
-            let (width, height) = box_dims(degree_aspect(window), array_aspect);
+            // (#515). Over a Bounds window of another shape a lat/lon or
+            // Gaussian grid's copy is stretched: a global 1440 × 721 grid over
+            // 0 to 60°N by 0 to 10°E was drawn 2:1, so it takes the window's
+            // shape instead, at the columns the window covers (#2664). A
+            // projected grid's `ni × nj` is not its shape in degrees even over
+            // its own extent, so it keeps `ni × nj` here as it always has.
+            let bounds_shape = || {
+                let own = window_of_source();
+                (
+                    covered_columns(ni, window, own),
+                    bounds_array_aspect(ni, nj, window, own),
+                )
+            };
+            let array_shape: Option<&dyn Fn() -> (f64, Option<f64>)> = (bounds_override.is_some()
+                && array_is_its_degree_shape(geometry))
+            .then_some(&bounds_shape);
+            let (width, height) = box_dims(degree_aspect(window), array_shape);
             let target = TargetRaster {
                 width,
                 height,
@@ -1337,7 +1350,17 @@ fn build_warp_target(
             let on_the_map =
                 WebMercator::new(0, 0, lat_min, lat_max, lon_min, lon_max, lon_periodic)
                     .aspect_ratio();
-            let (width, height) = box_dims(on_the_map, Some(on_the_map));
+            // An array grid takes that aspect at the columns the window covers,
+            // all `ni` of them over its own extent.
+            let mercator_shape = || {
+                let own = if bounds_override.is_some() {
+                    window_of_source()
+                } else {
+                    window
+                };
+                (covered_columns(ni, window, own), on_the_map)
+            };
+            let (width, height) = box_dims(on_the_map, Some(&mercator_shape));
             let merc = WebMercator::new(
                 width,
                 height,
@@ -1547,25 +1570,47 @@ fn bounds_array_aspect(ni: u32, nj: u32, window: LonLatBox, own: LonLatBox) -> O
     Some(scaled.unwrap_or(wanted))
 }
 
-/// Raster dims for an array grid drawn in a window's shape (#2664): on Web
-/// Mercator always, and on Equirectangular over a Bounds window.
+/// The grid columns `window` covers, of the `ni` across the grid's own
+/// window `own`: `ni` times the share of `own`'s longitude span that
+/// `window` spans, at least one and at most `ni` (#2664).
 ///
-/// The width is the grid's `ni`, so no column of longitude is dropped:
-/// longitude is linear across the raster on both targets. The height
-/// follows from `aspect`, the window's width : height as the target draws
-/// it. Below [`MIN_REPROJECTED_LONG_EDGE`] both edges are scaled up together
-/// before rounding, so the aspect is rounded at the size the raster is drawn
-/// at, as [`box_raster_dims`] does. A 0.1° grid over 0 to 85°N by 0 to 10°E
-/// keeps its 101 columns; at the longer edge, `max(ni, nj)` on the height,
-/// it had 47. The caller holds the result to [`MAX_DERIVED_RASTER_PIXELS`].
+/// So a Bounds box over the grid's own window covers all `ni`, and the
+/// panel's zoom keeps drawing the copy it started from. A narrower box
+/// covers fewer, and a wider one, zoomed out past the grid, still draws `ni`
+/// at most, as before. Against an `own` with no longitude span, a single
+/// column, the share is infinite or NaN and the window covers `ni`: `min`
+/// takes the number over a NaN.
+#[cfg(feature = "render")]
+fn covered_columns(ni: u32, window: LonLatBox, own: LonLatBox) -> f64 {
+    let share = (window.lon_max - window.lon_min) / (own.lon_max - own.lon_min);
+    let ni = f64::from(ni);
+    (ni * share).min(ni).max(1.0)
+}
+
+/// Raster dims for an array grid drawn in a window's shape (#2664): on Web
+/// Mercator always, and on Equirectangular for a lat/lon or Gaussian grid
+/// over a Bounds window.
+///
+/// The width is `columns`, the grid columns the window covers
+/// ([`covered_columns`]), so no column of longitude in view is dropped and
+/// none outside it is drawn: longitude is linear across the raster on both
+/// targets. The height follows from `aspect`, the window's width : height as
+/// the target draws it. Below [`MIN_REPROJECTED_LONG_EDGE`] both edges are
+/// scaled up together before rounding, so the aspect is rounded at the size
+/// the raster is drawn at, as [`box_raster_dims`] does. A 0.1° grid over 0 to
+/// 85°N by 0 to 10°E keeps its 101 columns; at the longer edge, `max(ni, nj)`
+/// on the height, it had 47. With the grid's whole `ni` as the width, a
+/// global 0.25° grid over 0 to 50°N by 0 to 1°E was 1157 × 57966, 67 million
+/// pixels; at the 4 columns it covers it is 14 × 720. The caller holds the
+/// result to [`MAX_DERIVED_RASTER_PIXELS`].
 ///
 /// `None` (no proportions) or a grid with no columns keeps `ni × nj`.
 #[cfg(feature = "render")]
-fn array_raster_dims(ni: u32, nj: u32, aspect: Option<f64>) -> (u32, u32) {
+fn array_raster_dims(ni: u32, nj: u32, columns: f64, aspect: Option<f64>) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|_| ni > 0) else {
         return (ni, nj);
     };
-    let (w, h) = (f64::from(ni), f64::from(ni) / aspect);
+    let (w, h) = (columns, columns / aspect);
     let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
     let scale = (floor / w.max(h)).max(1.0);
     // `as u32` saturates, and both edges keep at least one pixel.
@@ -3293,6 +3338,20 @@ fn has_forward_map(geometry: &GridGeometry) -> bool {
         // `Geostationary` and `Unsupported`, and any family added later.
         _ => false,
     }
+}
+
+/// Whether a grid's `ni × nj` is its shape in degrees over its own window:
+/// regular lat/lon and Gaussian grids, whose columns are meridians evenly
+/// spaced in longitude and whose rows are latitudes (Gaussian rows nearly
+/// evenly), and the reduced families, which reach here as their regular
+/// siblings (#2664). A Mercator grid's rows are even in Mercator `y`, not in
+/// latitude, and a rotated or projected grid's rows cross latitudes.
+#[cfg(feature = "render")]
+fn array_is_its_degree_shape(geometry: &GridGeometry) -> bool {
+    matches!(
+        geometry,
+        GridGeometry::LatLon(_) | GridGeometry::Gaussian(_)
+    )
 }
 
 /// Whether every row of a grid is a circle of latitude, which is what
@@ -6053,18 +6112,46 @@ mod resolved_options_tests {
     fn an_array_grid_keeps_its_width_in_the_windows_shape() {
         // Past the floor, the width is `ni` whatever the shape: a tall window
         // does not take columns away.
-        assert_eq!(array_raster_dims(1_000, 500, Some(0.5)), (1_000, 2_000));
-        assert_eq!(array_raster_dims(1_000, 500, Some(4.0)), (1_000, 250));
+        assert_eq!(
+            array_raster_dims(1_000, 500, 1_000.0, Some(0.5)),
+            (1_000, 2_000)
+        );
+        assert_eq!(
+            array_raster_dims(1_000, 500, 1_000.0, Some(4.0)),
+            (1_000, 250)
+        );
         // Under it, both edges scale together before rounding.
-        assert_eq!(array_raster_dims(20, 20, Some(0.48)), (346, 720));
-        assert_eq!(array_raster_dims(40, 20, Some(1.5)), (720, 480));
+        assert_eq!(array_raster_dims(20, 20, 20.0, Some(0.48)), (346, 720));
+        assert_eq!(array_raster_dims(40, 20, 40.0, Some(1.5)), (720, 480));
         // No proportions, or no columns, keep the array's own shape.
-        assert_eq!(array_raster_dims(40, 20, None), (40, 20));
-        assert_eq!(array_raster_dims(0, 20, Some(1.0)), (0, 20));
+        assert_eq!(array_raster_dims(40, 20, 40.0, None), (40, 20));
+        assert_eq!(array_raster_dims(0, 20, 0.0, Some(1.0)), (0, 20));
     }
 
     /// A Bounds window's shape is scaled by how the grid's `ni × nj` differs
     /// from its own window's shape, so a box over that window is `ni × nj`.
+    #[test]
+    fn a_window_covers_its_share_of_the_grids_columns() {
+        let own = LonLatBox::new(-90.0, 90.0, 0.0, 359.0);
+        let cover = |lon_min, lon_max| {
+            covered_columns(360, LonLatBox::new(0.0, 10.0, lon_min, lon_max), own)
+        };
+        assert_eq!(cover(0.0, 359.0), 360.0, "its own window: every column");
+        assert!(
+            (cover(0.0, 35.9) - 36.0).abs() < 1e-9,
+            "{}",
+            cover(0.0, 35.9)
+        );
+        // Wider than the grid, zoomed out past it: still `ni`, as before.
+        assert_eq!(cover(-180.0, 540.0), 360.0);
+        // Narrower than a column: one.
+        assert_eq!(cover(0.0, 0.1), 1.0);
+        // No span of its own, or none in the window: `ni`, or one.
+        let line = LonLatBox::new(-90.0, 90.0, 5.0, 5.0);
+        assert_eq!(covered_columns(1, line, line), 1.0);
+        assert_eq!(covered_columns(360, own, line), 360.0);
+    }
+
     #[test]
     fn a_bounds_window_scales_by_the_grids_own_shape() {
         // 16 × 31 cells of 2°, whose centers span 30° by 60°.
@@ -9105,6 +9192,14 @@ mod plus_y_tests {
             lon_last: 315.0,
             n_parallels: 2,
         })
+    }
+
+    /// Only a lat/lon or Gaussian grid's `ni × nj` is its shape in degrees,
+    /// so only those take a Bounds window's shape on Equirectangular (#2664).
+    #[test]
+    fn only_a_lat_lon_or_gaussian_grid_is_its_degree_shape() {
+        assert!(array_is_its_degree_shape(&gaussian(60.0, -60.0)));
+        assert!(!array_is_its_degree_shape(&lambert(6_371_229.0, 3000.0)));
     }
 
     /// `+y` is read from the geometry wherever it states one, whatever the

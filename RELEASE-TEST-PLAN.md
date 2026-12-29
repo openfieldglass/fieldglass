@@ -2741,7 +2741,9 @@ reads. What no test judges is the editor's file page.
 through `render::project` for a lat/lon grid, a curvilinear grid and a list
 of cells, over their own windows and over a named one, under the display
 floor and past it, on Web Mercator and on Equirectangular with Bounds, and
-checks that the probe reads every pixel the map draws. What no test judges
+checks that the probe reads every pixel the map draws.
+`crates/fieldglass/tests/sized_output_raster.rs` checks that a rotated or
+Lambert grid draws what it drew before, with Bounds or without. What no test judges
 is the picture the panel shows. **Priority**: every pixel's row is placed
 by the Mercator formula.
 
@@ -2764,8 +2766,7 @@ by the Mercator formula.
       degrees south near the top of the image.
 - [ ] **An Equirectangular Bounds window keeps its shape.** Switch to
       Equirectangular and set Bounds to 0 to 60 N and 0 to 10 E. The image
-      is six times as tall as it is wide, and Export PNG writes about
-      120 × 720. Clear Bounds: the whole world is drawn twice as wide as
+      is six times as tall as it is wide, and Export PNG writes 118 × 720. Clear Bounds: the whole world is drawn twice as wide as
       tall again. Then zoom in with the wheel from the whole world: the
       first tick turns Bounds to Manual, and the image keeps its size on
       screen and the place under the pointer stays put. Failure looks like

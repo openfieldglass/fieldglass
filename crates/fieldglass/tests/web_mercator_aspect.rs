@@ -137,12 +137,13 @@ fn a_named_window_at_50n_keeps_its_shape_on_web_mercator() {
     assert_eq!((flat.width, flat.height), (720, 493));
 }
 
-/// A Bounds window on an array grid takes the window's shape in degrees on
-/// Equirectangular, at the grid's own width, so no longitude column is
-/// dropped. A global 1° grid over 0 to 60°N by 0 to 10°E is 1:6 and was drawn
-/// at the grid's 2:1, 720 × 362. The shape is scaled by the grid's 360 × 181
-/// against its 360° by 180° window, about 0.5% here. Over its own extent,
-/// with no Bounds, the grid is still the 1:1 copy at `ni × nj` (#515).
+/// A Bounds window on a lat/lon grid takes the window's shape in degrees on
+/// Equirectangular, at the columns it covers. A global 1° grid over 0 to
+/// 60°N by 0 to 10°E is 1:6 and was drawn at the grid's 2:1, 720 × 362; it
+/// covers 10 columns, so it is 119 × 720. The shape is scaled by the
+/// grid's 360 × 181 against its own window, about 0.5% here. Over its own
+/// extent, with no Bounds, the grid is still the 1:1 copy at `ni × nj`
+/// (#515).
 #[test]
 fn a_bounds_window_on_an_array_grid_keeps_its_shape_on_equirectangular() {
     let geometry = latlon(360, 181, (90.0, -90.0), (0.0, 359.0));
@@ -154,13 +155,41 @@ fn a_bounds_window_on_an_array_grid_keeps_its_shape_on_equirectangular() {
     let window = [0.0, 60.0, 0.0, 10.0];
     let flat = draw(&source, Projection::Equirectangular, Some(window));
     assert_eq!(flat.bounds, Some(window));
-    assert_eq!(flat.width, 360, "every column");
+    assert_eq!((flat.width, flat.height), (119, 720), "10 columns, floored");
     assert_shape("1:6 window", &flat, degree_aspect(window) * scale);
-    assert_eq!((flat.width, flat.height), (360, 2_172));
     let wide = [40.0, 50.0, -20.0, 40.0];
     let flat = draw(&source, Projection::Equirectangular, Some(wide));
     assert_shape("6:1 window", &flat, degree_aspect(wide) * scale);
     assert_eq!(flat.width, 720, "floored");
+}
+
+/// A narrow Bounds box on a fine global grid is drawn at about the columns
+/// it covers, not at the grid's whole width. 0 to 50°N by 0 to 1°E on a
+/// 0.25° grid covers 4 columns: drawn 1440 wide it was 1157 × 57966 on
+/// Equirectangular, 67 million pixels and 1.6 s, and 1076 × 62338 on Web
+/// Mercator. At 4 columns it is a 720-tall strip on either.
+#[test]
+fn a_narrow_bounds_box_is_drawn_at_the_columns_it_covers() {
+    let geometry = latlon(1_440, 721, (90.0, -90.0), (0.0, 359.75));
+    let source = source(&geometry, "regular_ll");
+    let window = [0.0, 50.0, 0.0, 1.0];
+    for (projection, want) in [
+        (Projection::Equirectangular, degree_aspect(window)),
+        (Projection::WebMercator, mercator_aspect(window)),
+    ] {
+        let map = draw(&source, projection, Some(window));
+        let pixels = u64::from(map.width) * u64::from(map.height);
+        assert_eq!(map.height, 720, "{projection:?}: floored");
+        assert!(map.width <= 16, "{projection:?}: {} wide", map.width);
+        assert!(pixels < 16 * 720, "{projection:?}: {pixels} pixels");
+        // Within the 0.07% the lat/lon grid's own-window scale adds.
+        assert!(
+            (f64::from(map.width) - 720.0 * want).abs() <= 1.0,
+            "{projection:?}: {} × {}",
+            map.width,
+            map.height
+        );
+    }
 }
 
 /// A Bounds box equal to an array grid's own window draws the grid's own
