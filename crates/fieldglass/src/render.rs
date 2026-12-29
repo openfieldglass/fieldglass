@@ -1539,17 +1539,15 @@ fn box_raster_dims(ni: u32, nj: u32, extent: LonLatBox) -> (u32, u32) {
 /// proportions — 2:1 for Mollweide, ≈1.97:1 for Robinson, ≈2.05:1 for Equal
 /// Earth. These targets have no lat/lon-box extent to echo back to the UI.
 ///
-/// The ratio is the whole of this function's job: the caller floors the result
-/// with [`raise_to_min_raster`] and caps it with [`fit_derived_raster`], both of
-/// which scale the two edges together and so leave the proportions chosen here
-/// intact.
-///
-/// A raster whose width falls short of [`MIN_REPROJECTED_LONG_EDGE`] is
-/// given that floor as its width here, so the ratio is rounded at the size
-/// the raster is drawn at, which [`raise_to_min_raster`] then leaves alone.
-/// Rounded at the source's own size, a source whose longer edge is 2 cells
-/// was 4 × 2 on Robinson and Equal Earth alike, and drawn 720 × 360, not 720 × 365 and
-/// 720 × 350 (#2660).
+/// The ratio is the whole of this function's job. A raster whose width falls
+/// short of [`MIN_REPROJECTED_LONG_EDGE`] is given that floor as its width
+/// here, so the ratio is rounded at the size the raster is drawn at. Rounded
+/// at the source's own size, a source whose longer edge is 2 cells was 4 × 2
+/// on Robinson and Equal Earth alike, and drawn 720 × 360, not 720 × 365 and
+/// 720 × 350 (#2660). The caller floors anything this leaves under the floor
+/// with [`raise_to_min_raster`], which leaves this result alone, and caps it
+/// with [`fit_derived_raster`], which scales the two edges together and so
+/// keeps the proportions chosen here.
 #[cfg(feature = "render")]
 fn world_raster_dims(ni: u32, nj: u32, aspect: f64) -> (u32, u32) {
     let height = ni.max(nj);
