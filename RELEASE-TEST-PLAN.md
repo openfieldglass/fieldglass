@@ -2961,7 +2961,10 @@ reads. What no test judges is the editor's file page.
   `netcdf4_unsigned.nc`, `goes16_abi_cmip.nc` and a Zarr v2 store, a byte
   with a valid range of unsigned bytes on a classic file built in the test,
   and plain shorts and bytes, and reads each one's values. The conformance
-  case `reads_as/variables` checks that both hosts hand `readsAs` on.
+  case `reads_as/variables` checks that both hosts hand `readsAs` on, and
+  the `zarr/reads_as_v2/` cases (#2632) check it for a Zarr store: `_Unsigned`
+  short and byte arrays, and bytes with a valid range of 0 to 255, which stay
+  `byte`.
 
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
   sample in this plan fails a read on cue.
