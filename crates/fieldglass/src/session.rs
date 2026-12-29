@@ -7108,7 +7108,7 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         if crate::render::lists_cells(geometry, field.ni, field.nj) {
             crate::render::fit_derived_raster(crate::render::list_raster_dims(
                 u64::from(field.ni) * u64::from(field.nj),
-                window,
+                crate::render::degree_aspect(window),
             ))
         } else {
             (field.ni, field.nj)

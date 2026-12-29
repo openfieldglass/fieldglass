@@ -973,7 +973,11 @@ fn the_cap_leaves_the_whole_map_alone() {
 /// What `MAX_FULL_ARROW_SHARE`'s documentation says of the #1046 fixture: at
 /// the automatic spacing, on every target at its own size, a full-length arrow
 /// is about a twelfth of the raster's shorter side (0.06 to 0.09 of it), so
-/// the quarter cap does not touch a whole-map view.
+/// the quarter cap does not touch a whole-map view. Web Mercator is the one
+/// exception, and further still from the cap: its whole-world raster is
+/// square (#2664), so the 24 arrows across its width are about a twentieth
+/// of that side (0.04 to 0.06), where a 2:1 map's shorter side is half its
+/// width.
 #[cfg(feature = "grib2")]
 #[test]
 fn a_whole_map_arrow_on_the_gfs_fixture_is_about_a_twelfth_of_the_map() {
@@ -1013,8 +1017,13 @@ fn a_whole_map_arrow_on_the_gfs_fixture_is_about_a_twelfth_of_the_map() {
         .unwrap_or_else(|e| panic!("{projection}: {e}"));
         let key = arrows.reference_length.expect("arrows were drawn");
         let share = key / shorter_side(&source, &values, &o);
+        let about = if projection == "web_mercator" {
+            0.04..=0.06
+        } else {
+            0.06..=0.09
+        };
         assert!(
-            (0.06..=0.09).contains(&share),
+            about.contains(&share),
             "{projection}: a full-length arrow is {share} of the shorter side"
         );
     }

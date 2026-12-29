@@ -864,6 +864,25 @@ impl WebMercator {
     pub fn extent(&self) -> LonLatBox {
         LonLatBox::new(self.lat_min, self.lat_max, self.lon_min, self.lon_max)
     }
+
+    /// Width : height of the clamped [`extent`](Self::extent) on the map,
+    /// whatever raster this target was built with: the longitude span in
+    /// radians over the span of [`mercator_y`] between the two latitudes. A
+    /// raster in this ratio has square pixels on the ground at the window's
+    /// middle, as a web map's tiles do. 1° by 1.5° of latitude and longitude
+    /// at 50°N is about 0.954:1, and the whole ±85.0511° band over 360° is
+    /// 1:1.
+    ///
+    /// `None` when the extent has no proportions: no span on either axis,
+    /// which is what a latitude band wholly outside the cutoff clamps to,
+    /// edges the wrong way round, or a corner that is not finite.
+    pub fn aspect_ratio(&self) -> Option<f64> {
+        let across = (self.lon_max - self.lon_min) * DEG2RAD;
+        let down = mercator_y(self.lat_max) - mercator_y(self.lat_min);
+        (across > 0.0 && down > 0.0)
+            .then(|| across / down)
+            .filter(|a| a.is_finite())
+    }
 }
 
 /// Hoisted Web Mercator map: row 0 at Mercator `y_max`, stepping by `d_y`
@@ -2354,6 +2373,32 @@ mod tests {
         }
         // Equator maps to Y = 0.
         assert!(near(mercator_y(0.0), 0.0, 1e-12));
+    }
+
+    /// The ratio a Web Mercator raster keeps square ground pixels at (#2664),
+    /// against values worked from EPSG:3857's `y = ln(tan(π/4 + φ/2))`
+    /// outside this crate.
+    #[test]
+    fn web_mercator_aspect_ratio_is_its_extent_on_the_map() {
+        let ratio = |lat_min, lat_max, lon_min, lon_max| {
+            WebMercator::new(0, 0, lat_min, lat_max, lon_min, lon_max, false).aspect_ratio()
+        };
+        let at_50n = ratio(50.0, 51.0, 10.0, 11.5).expect("proportions");
+        assert!(near(at_50n, 0.954_069_575_897, 1e-9), "{at_50n}");
+        let band = ratio(50.0, 70.0, 0.0, 20.0).expect("proportions");
+        assert!(near(band, 0.481_648_199_512, 1e-9), "{band}");
+        // Clamped to the cutoff, the whole world is the square web map.
+        let world = ratio(-90.0, 90.0, -180.0, 180.0).expect("proportions");
+        assert!(near(world, 1.0, 1e-12), "{world}");
+        // No proportions: a band that clamps to one edge, no longitude
+        // span, a corner that is not finite.
+        assert_eq!(ratio(86.0, 89.0, 0.0, 10.0), None);
+        assert_eq!(ratio(10.0, 20.0, 5.0, 5.0), None);
+        assert_eq!(ratio(10.0, f64::NAN, 0.0, 10.0), None);
+        assert_eq!(ratio(10.0, 20.0, 0.0, f64::INFINITY), None);
+        // Both edges the wrong way round make a positive quotient, not a
+        // window.
+        assert_eq!(ratio(20.0, 10.0, 5.0, 0.0), None);
     }
 
     #[test]

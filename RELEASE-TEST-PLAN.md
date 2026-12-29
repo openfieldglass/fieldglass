@@ -2735,6 +2735,35 @@ reads. What no test judges is the editor's file page.
 
 ---
 
+## 53. A Web Mercator map away from the equator is drawn in its true shape (#2664)
+
+`crates/fieldglass/tests/web_mercator_aspect.rs` pins the raster sizes
+through `render::project` for a lat/lon grid, a curvilinear grid and a list
+of cells, over their own windows and over a named one, under the display
+floor and past it, and checks that the probe reads every pixel the map
+draws. What no test judges is the picture the panel shows. **Priority**:
+every pixel's row is placed by the Mercator formula.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
+
+- [ ] **The whole world is square.** Draw the field in Web Mercator with
+      Coastlines on. The image is as tall as it is wide, Greenland looks
+      about as large as South America, and the coastlines sit on the
+      field's land and sea edges. Failure looks like an image twice as wide
+      as it is tall, with every continent flattened.
+- [ ] **A window at 50 to 60°N is taller than wide.** Set Bounds to 50 to
+      60 N and -10 to 2 E. In Web Mercator the image is about two thirds as
+      wide as it is tall, and Great Britain has the shape a web map gives
+      it. Failure looks like an image wider than it is tall, with Great
+      Britain squat.
+- [ ] **The probe reads the cell under the pointer.** In that window, hover
+      over the coast of Scotland and then over the North Sea. The readout's
+      latitude and longitude are those of the place under the pointer, to
+      about one grid step. Failure looks like a readout a few degrees
+      south of the pointer near the top of the image.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
