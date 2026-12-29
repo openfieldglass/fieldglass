@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Two known differences from reading a netCDF file directly. A classic or
+//! Three known differences from reading a netCDF file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -57,6 +57,14 @@
 //! a value, as on any Zarr array, and nothing is reported. An `_Unsigned`
 //! short reads it as 32769. kerchunk's own read through zarr-python does
 //! not mask it either.
+//!
+//! A `double` `_FillValue` or `missing_value` on a `float` variable, such
+//! as 0.1, is no value of a `float`. Opened with `fieldglass-netcdf`, it is
+//! kept as stated, matches no stored value and is reported as not used, as
+//! netCDF4-python reads it. Through a kerchunk reference it is a JSON
+//! number, which has no type of its own, so it is read as the nearest
+//! `float` (#2620): it masks the stored 0.1 and is reported as repaired
+//! under `cf.attribute.value-of-type`, as xarray 2026.12.0 reads it.
 //!
 //! # Decoding one chunk you already hold
 //!
