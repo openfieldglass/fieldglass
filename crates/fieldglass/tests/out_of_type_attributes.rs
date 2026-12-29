@@ -839,6 +839,7 @@ fn zarr_float32_sentinels_and_fill_values_through_a_session() {
 /// masks every stored zero through a `Session`, as xarray 2026.12.0 does,
 /// and the `Session` lists why (#2663). A string fill on an `int16` is
 /// written in its quotes.
+#[cfg(feature = "zarr")]
 #[test]
 fn a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session() {
     use fieldglass::{DecodeOptions, Selection, Values};
