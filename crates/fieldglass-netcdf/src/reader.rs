@@ -153,7 +153,7 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// `Vec<Option<f64>>` — `Some(v)` for present points, `None` where the
     /// element equals the variable's `_FillValue` or CF `missing_value`, or,
     /// when it has no `_FillValue` or one that is no value of its type (0.5
-    /// on an integer), its type's netCDF default fill (`NC_FILL_FLOAT` and
+    /// on an integer, 1e-46 on a `float`), its type's netCDF default fill (`NC_FILL_FLOAT` and
     /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
     /// no default fill masked. A variable that states `_Unsigned = "true"`
     /// (#2550), whose codes stay as their signed type stores them here, has
@@ -161,7 +161,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// 1.7.6 masks it (#2612). A sentinel such a variable states past the signed
     /// range, such as 65535 on a `short`, masks the stored value it stands
     /// for, -1, and so does one from 128 to 255 on a `byte` read as unsigned
-    /// because its valid range is one of unsigned bytes (#2596). The default
+    /// because its valid range is one of unsigned bytes (#2596). On a
+    /// `float`, a sentinel that is no `float` but rounds to one, such as a
+    /// `double` 1e20, masks that nearest `float` (#2700). The default
     /// fill is matched by value, so a value
     /// that was written and equals it is masked as well, as netCDF4-python
     /// reads it. A 64-bit integer variable is compared as

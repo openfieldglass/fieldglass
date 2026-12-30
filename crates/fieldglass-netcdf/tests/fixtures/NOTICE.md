@@ -3352,7 +3352,12 @@ with the float32 1.1 in cell 1) and `fexact` (1.5, a float32, in cell 1).
 netCDF4-python 1.7.4 reads `ftiny` as `--, 0, 1, 2`, `fpoint` as
 `--, 1.100000023841858, 2, 3` and `fexact` as `9.969209968386869e+36, --, 2, 3`:
 the first two fills are not used and the default is masked; the third is
-used. Fieldglass reads all three the same way.
+used. Fieldglass reads `ftiny` and `fexact` the same way. It reads `fpoint`
+as `9.969209968386869e+36, --, 2, 3`: the CF conventions give a `_FillValue`
+the type of its variable, so a float64 1.1 on a float32 is read as the
+nearest float32 and used, and reported as repaired (#2700; the section on
+`netcdf4_narrowed_sentinel.nc` has the evidence). 1e-46 rounds to zero, so
+`ftiny`'s is still not used.
 
 **Known divergence: netCDF4-python 1.7.4 masks a byte's default fill
 when filling is on (fixed in 1.7.6).** 1.7.4 masks -127 in `b` and 255 in
@@ -3675,6 +3680,58 @@ nothing. Each repaired entry is a `netcdf.attribute.unsigned-sentinel`
 finding, and 300, and `nbu`'s 255s, which `_Unsigned` "false" leaves
 signed, are `cf.attribute.value-of-type` findings
 (`crates/fieldglass/tests/nug_byte_sentinel.rs`).
+
+## A `double` sentinel on a `float` (`netcdf_narrowed_sentinel_classic.nc`, `netcdf4_narrowed_sentinel.nc`)
+
+Built for #2700 by `tools/build_netcdf_narrowed_sentinel_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6), h5py 3.16.0 and scipy 1.18.0, reproducible byte for byte. Each
+variable is a `float` on `(y, x)`, 2 by 2, with `double` sentinels, its
+data written as stored; the values below are in C order. netCDF4-python writes `fm`, `fz` and `fp` in both files.
+netCDF-C refuses a `_FillValue` of another type than its variable
+(NC_EBADTYPE), so `sf` and `sz` are written by scipy's `netcdf_file` into
+the NETCDF3_CLASSIC `netcdf_narrowed_sentinel_classic.nc`, and by h5py, as
+contiguous datasets, into the NetCDF-4 `netcdf4_narrowed_sentinel.nc`.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on, and xarray 2026.7.0,
+read both files alike, `--` being a masked cell:
+
+```
+var  netCDF4-python                stored                         attributes (double)
+fm   [1e20, 1, -999.9, 2]          [1e20, 1, -999.9, 2]           missing_value 1e20, -999.9
+fz   [0, 3.4028235e38, 1, 2]       [0, 3.4028235e38, 1, 2]        missing_value 1e-46, 1e40
+fp   [0.2, 2, 4, 6]                [0.1, 1, 2, 3]                 scale_factor 2; missing_value 0.1
+sf   [1e20, 1, --, 2]              [1e20, 1, 9.96921e36, 2]       _FillValue 1e20
+sz   [0, 1, --, 2]                 [0, 1, 9.96921e36, 2]          _FillValue 1e-46
+```
+
+It warns "not used since it cannot be safely cast to variable data type"
+for every sentinel, and masks netCDF's default `float` fill in place of
+each `_FillValue` it does not use. xarray 2026.7.0 masks no sentinel
+either.
+
+**Known divergence (owner decision on #2700).** The CF conventions give a
+`_FillValue` and a `missing_value` the type of their data variable
+(Appendix A, type D; 2.5.1), so Fieldglass reads a `double` one on a
+`float` as the nearest `float`, as xarray 2026.12.0 does
+(pydata/xarray#11824), and reports it as repaired under
+`cf.attribute.value-of-type`. One that rounds to zero (1e-46) or past the
+`float` range (1e40) is kept as stated, matches nothing, and is reported
+as ignored. So Fieldglass reads, raw and then physical:
+
+```
+var  raw                         physical
+fm   [--, 1, -999.9, 2]          [--, 1, --, 2]
+fz   [0, 3.4028235e38, 1, 2]     [0, 3.4028235e38, 1, 2]
+fp   [--, 1, 2, 3]               [--, 2, 4, 6]
+sf   [--, 1, 9.96921e36, 2]      [--, 1, 9.96921e36, 2]
+sz   [0, 1, --, 2]               [0, 1, --, 2]
+```
+
+The raw decode masks the first `missing_value` entry only, as on any
+variable, and the CF rule the rest. `sf`'s narrowed `_FillValue` is used,
+so the default fill there is data; `sz`'s is not, so the default fill is
+masked in its place (`crates/fieldglass/tests/narrowed_sentinel.rs`).
 
 ## Byte grids read as unsigned by their valid range (`netcdf_nug_byte_listed_classic.nc`)
 

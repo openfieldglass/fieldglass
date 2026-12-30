@@ -19,8 +19,8 @@
 //! netCDF4-python 1.7.4 (netCDF-C 4.9.3), reading the same classic bytes
 //! written to disk, warns "not used since it cannot be safely cast" for
 //! every entry the findings below name, and reads `s` as `[--, 1, 2, 3]`,
-//! `mv` and `vmin` as `[5, 6, 7, 8]`, `vmax` as `[5, 6, 7, -1]`, `f` as
-//! `[--, 1.1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
+//! `mv` and `vmin` as `[5, 6, 7, 8]`, `vmax` as `[5, 6, 7, -1]`,
+//! `s3` as `[--, 2, 3, 4]`,
 //! `vr`, whose `valid_range` it ignores whole, as `[0, 1, 2, 3]`, `fmin`
 //! as `[1, 1.1, 2, 3]`, `sfrac` as `[0, 1, 2, 3]` and `ok` as
 //! `[--, 1, 2, 3]`, as Fieldglass does. On bytes holding
@@ -30,6 +30,11 @@
 //! reading the `valid_range` in its place, does not report. Known
 //! divergences:
 //!
+//! - `f`, a `double` `_FillValue` of 1.1 on a float holding the default
+//!   fill and the `float` 1.1: netCDF4-python ignores it and reads
+//!   `[--, 1.1, 2, 3]`. Fieldglass reads it as the nearest float, as the
+//!   CF conventions give a sentinel the type of its variable (#2700), and
+//!   reads `[9.96921e36, --, 2, 3]`.
 //! - `fmax`, a `double` `valid_max` of 1.1 on a float: netCDF4-python
 //!   ignores it and reads `[1, 1.1, 2, 3]`. Fieldglass reads it as the
 //!   nearest float, a value of the variable's type, which the NUG says a
@@ -455,7 +460,7 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
             row("vmin", "valid_min", "40000", "short", ""),
             row("vmax", "valid_max", "32768", "short", ""),
             row("vr", "valid_range", "40000", "short", ""),
-            row("f", "_FillValue", "1.1", "float", "9.96921e36"),
+            row("f", "_FillValue", "1.1", "float", "1.100000023841858"),
             row("u", "valid_max", "70000", "short", ""),
             row("u2", "_FillValue", "70000", "short", "-32767"),
             row("s2", "_FillValue", "40000", "short", ""),
@@ -504,11 +509,12 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
         [Some(0.0), None, Some(128.0), Some(5.0)]
     );
     assert_eq!(physical(&source, "mv"), some([5.0, 6.0, 7.0, 8.0]));
-    // The sentinel the decode reads is replaced by the default fill.
+    // The sentinel the decode reads is replaced by the default fill, but
+    // for one a `float` reads as its nearest, which is used (#2700).
     assert_eq!(raw(&source, "s"), [None, Some(1.0), Some(2.0), Some(3.0)]);
     assert_eq!(
         raw(&source, "f"),
-        [None, Some(f64::from(1.1_f32)), Some(2.0), Some(3.0)]
+        [Some(f64::from(FLOAT_FILL)), None, Some(2.0), Some(3.0)]
     );
     // `_Unsigned`: -1 is the repaired fill, -3 is 65533, and the bound of
     // 70000 is not used.
@@ -666,7 +672,8 @@ const H5PY: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/h5py_
 fn a_netcdf4_entry_of_no_value_of_its_type_is_said() {
     let source = arrays(H5PY);
     // In the view's order. Each `_FillValue` here is the one the decode
-    // reads, so each names the default fill masked in its place; `fi32`'s
+    // reads, so each not used names the default fill masked in its place;
+    // `fpoint`'s 1.1 is read as the nearest `float` (#2700), and `fi32`'s
     // int -7 and `fexact`'s 1.5 are values of their types.
     let float_fill = "9.96921e36";
     assert_eq!(
@@ -680,58 +687,64 @@ fn a_netcdf4_entry_of_no_value_of_its_type_is_said() {
                 "-9223372036854775806"
             ),
             row("fneg", "_FillValue", "-1", "uint64", "18446744073709551614"),
-            row("fpoint", "_FillValue", "1.1", "float", float_fill),
+            row("fpoint", "_FillValue", "1.1", "float", "1.100000023841858"),
             row("ftiny", "_FillValue", "1e-46", "float", float_fill),
             row("shalf", "_FillValue", "0.5", "short", "-32767"),
         ]
     );
 }
 
-/// A netCDF attribute has a type of its own, so a `double` `missing_value`
-/// of 0.1 on a `float` is kept as stated, matching no stored value, and is
-/// reported as not used (#2620), as netCDF4-python reads it: 1.7.4 warns
-/// "missing_value not used since it cannot be safely cast to variable data
-/// type" and masks nothing, in a classic and a NetCDF-4 file alike, and
-/// 1.7.6 masks nothing either. xarray 2026.12.0 diverges: it casts the
-/// sentinel to the `float` (pydata/xarray#11824) and masks the stored 0.1;
-/// xarray 2026.7.0 masked nothing. Whether a netCDF reader should follow
-/// xarray here is an open question for the owner. A Zarr store, whose numbers have
-/// no type, reads such a sentinel as the nearest `float32`
+/// A `double` `missing_value` of 0.1 on a netCDF `float` is read as the
+/// nearest `float`, so it masks the stored 0.1, and is reported as repaired
+/// (#2700): the CF conventions give a sentinel the type of its variable, and
+/// xarray 2026.12.0 reads it so (pydata/xarray#11824). netCDF4-python 1.7.4
+/// and 1.7.6 warn "missing_value not used since it cannot be safely cast to
+/// variable data type" and mask nothing, as xarray 2026.7.0 did. A Zarr
+/// store, whose numbers have no type, reads such a sentinel so too
 /// (`zarr_float32_sentinels_and_fill_values_through_a_session`).
 #[test]
-fn a_netcdf_double_sentinel_on_a_float_is_kept_as_stated() {
-    let tenth = f64::from(0.1_f32);
+fn a_netcdf_double_sentinel_on_a_float_is_its_nearest_float() {
     let file = classic(&[floats(
         "fmv",
         [0.1, 2.0, 3.0, 4.0],
         vec![("missing_value", Value::Double(vec![0.1]))],
     )]);
     let source = arrays(&file);
-    let values = [tenth, 2.0, 3.0, 4.0].map(Some).to_vec();
+    let values = vec![None, Some(2.0), Some(3.0), Some(4.0)];
     assert_eq!(physical(&source, "fmv"), values);
     assert_eq!(raw(&source, "fmv"), values);
     assert_eq!(
         out_of_type(&source),
-        [row("fmv", "missing_value", "0.1", "float", "")]
+        [row(
+            "fmv",
+            "missing_value",
+            "0.1",
+            "float",
+            "0.10000000149011612"
+        )]
     );
 
-    // Placement reads a coordinate's so too: the stored 0.1 is a latitude.
+    // Placement reads a coordinate's so too: the stored 0.1 is no
+    // longitude. It is the second entry, which the decode does not mask, and
+    // a longitude is placed by no CF rule, so placement reads it as the
+    // nearest `float` itself.
     let file = classic_on(
         &[("y", 2), ("x", 2)],
         &[Var {
             dims: vec![0, 1],
             ..floats(
-                "lat",
+                "lon",
                 [0.1, 10.0, 20.0, 30.0],
                 vec![
-                    ("units", Value::Text("degrees_north")),
-                    ("missing_value", Value::Double(vec![0.1])),
+                    ("units", Value::Text("degrees_east")),
+                    ("missing_value", Value::Double(vec![-999.0, 0.1])),
                 ],
             )
         }],
     );
-    let placed = fieldglass_core::cf::coordinate_plane(&arrays(&file), "lat").expect("placed");
-    assert_eq!(placed, [tenth, 10.0, 20.0, 30.0]);
+    let placed = fieldglass_core::cf::coordinate_plane(&arrays(&file), "lon").expect("placed");
+    assert!(placed[0].is_nan(), "{placed:?}");
+    assert_eq!(placed[1..], [10.0, 20.0, 30.0]);
 }
 
 /// The Zarr fixes of #2619 and #2620 as a host reads them, through a

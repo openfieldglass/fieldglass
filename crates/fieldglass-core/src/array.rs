@@ -1858,17 +1858,13 @@ pub trait ArraySource {
     /// Whether this container's attributes carry a type of their own, as a
     /// netCDF attribute does, so its CF rule is
     /// [`CfUnpacking::from_nug_attributes`] rather than
-    /// [`CfUnpacking::from_typed_attributes`]. Two things follow from it:
-    ///
-    /// - A `byte` whose valid range is one of unsigned bytes is read as
-    ///   unsigned (#2570): the NUG lets a byte's bounds be "of a signed
-    ///   integral type to specify the intended range", which a netCDF
-    ///   attribute's own type can be.
-    /// - A `_FillValue` or `missing_value` on a `float` that is no `float`,
-    ///   such as a `double` 0.1, is kept as stated, as a value of the type
-    ///   it is stored in, and matches no stored value. A container whose
-    ///   attribute numbers have no type, such as a Zarr store's JSON, reads
-    ///   it as the nearest `float` instead (#2620).
+    /// [`CfUnpacking::from_typed_attributes`]. One thing follows from it: a
+    /// `byte` whose valid range is one of unsigned bytes is read as unsigned
+    /// (#2570). The NUG lets a byte's bounds be "of a signed integral type
+    /// to specify the intended range", which a netCDF attribute's own type
+    /// can be. A `_FillValue` or `missing_value` on a `float` that is no
+    /// `float`, such as a `double` 0.1, is read as the nearest `float`
+    /// either way ([`narrowed_sentinel`], #2620, #2700).
     ///
     /// `false` by default. A netCDF reader answers `true`. Placement and the
     /// listing read a coordinate's or a variable's bounds, sentinels and
@@ -2364,23 +2360,20 @@ impl PhonyDimensions {
 /// in its place. A bound inside a `float`'s range that is no `float` is
 /// read as the nearest one, where netCDF4-python leaves it out. So is a
 /// `_FillValue` or `missing_value` inside a `float`'s range that is no
-/// `float`, such as 0.1 (#2620): a container that rule serves, such as a
-/// Zarr store, states its attributes as numbers with no type of their own,
-/// and the conventions give a sentinel the type of its variable. Any other
-/// sentinel that is no value of the type is kept, and matches no stored
-/// value. A container reports each such entry,
+/// `float`, such as 0.1 ([`narrowed_sentinel`], #2620, #2700): the
+/// conventions give a sentinel the type of its variable. xarray 2026.12.0
+/// casts it to the `float` and masks the stored 0.1; xarray 2026.7.0 and
+/// netCDF4-python 1.7.4 and 1.7.6 masked nothing ("cannot be safely
+/// cast"). Any other sentinel that is no value of the type, such as one
+/// that rounds to zero or past the `float` range, is kept, and matches no
+/// stored value. A container reports each such entry,
 /// [`out_of_type`](Self::out_of_type) listing them.
 ///
 /// [`from_nug_attributes`](Self::from_nug_attributes), a netCDF reader's
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
 /// such as 0 to 255, as unsigned: the NUG lets byte bounds be "of a signed
 /// integral type to specify the intended range". netCDF4-python does not
-/// read them so. Nor does it read a sentinel as the nearest `float`: a
-/// netCDF attribute has a type of its own, so a `double` 0.1 on a `float`
-/// is kept as stated and matches no stored value, as netCDF4-python 1.7.4
-/// and 1.7.6 read it ("cannot be safely cast"). xarray 2026.12.0 casts it
-/// to the `float` and masks the stored 0.1; xarray 2026.7.0 masked
-/// nothing.
+/// read them so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2592,30 +2585,35 @@ fn holds_sentinel(element_type: &ElementType, value: f64) -> bool {
 }
 
 /// The nearest `float32` to a `_FillValue` or `missing_value` entry on a
-/// `float32` array that is none, for a rule that reads it so (#2620):
-/// `None` for an entry that is a value of the type, for one past the
-/// `float32` range or so small it rounds to zero, and for any other type.
+/// `float32` array that is none, as every [`CfUnpacking`] rule reads it
+/// (#2620, #2700): `None` for an entry that is a value of the type, for one
+/// past the `float32` range or so small it rounds to zero, and for any
+/// other type.
 ///
-/// A rule reads it so when its container's attribute numbers carry no type
-/// of their own, as a Zarr store's JSON numbers do: there 0.1 can only be
-/// meant as a value of the array's type, as the Zarr v3 data types read a
-/// float `fill_value` ("rounded to the nearest representable value"), and
-/// the CF conventions give a sentinel the type of its variable. xarray
-/// 2026.12.0 reads a Zarr sentinel so too (pydata/xarray#11824 casts every
-/// float `_FillValue` and `missing_value` within the type's range to the
-/// stored type); xarray 2026.7.0 compared it as a `double` and masked
-/// nothing. One that rounds to zero, such as 1e-46, is kept as stated,
-/// where xarray 2026.12.0 casts it to 0 and masks every stored zero. A
-/// Zarr v2 `fill_value` of 1e-46 is not read here: it is the value an
-/// unwritten chunk holds, which is 0, so it can only mask those chunks by
-/// masking 0, and the store reads it so and says so (#2663).
+/// The CF conventions give a sentinel the type of its variable (Appendix A,
+/// type D), and `_FillValue` "the same type as its variable" (2.5.1), so a
+/// `double` 0.1 on a `float` can only be meant as the `float` 0.1. A Zarr
+/// store's JSON numbers have no type of their own, and the Zarr v3 data
+/// types read a float `fill_value` so too ("rounded to the nearest
+/// representable value"). A netCDF attribute has a type of its own, and a
+/// `double` one on a `float` is read so as well, the narrowing reported as
+/// a repair. xarray 2026.12.0 reads both so (pydata/xarray#11824 casts
+/// every float `_FillValue` and `missing_value` within the type's range to
+/// the stored type); xarray 2026.7.0 compared it as a `double` and masked
+/// nothing, and netCDF4-python 1.7.4 does not use it ("cannot be safely
+/// cast").
 ///
-/// A netCDF attribute has its own type, so a `double` 0.1 on a `float` is
-/// no value of it, which netCDF4-python 1.7.4 and 1.7.6 do not use
-/// ("cannot be safely cast"). xarray 2026.12.0 casts it and masks the
-/// stored 0.1 in a netCDF file too, which a netCDF reader's rule does not
-/// follow.
-pub(crate) fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> {
+/// One that rounds to zero, such as 1e-46, is kept as stated, where xarray
+/// 2026.12.0 casts it to 0 and masks every stored zero. A Zarr v2
+/// `fill_value` of 1e-46 is not read here: it is the value an unwritten
+/// chunk holds, which is 0, so it can only mask those chunks by masking 0,
+/// and the store reads it so and says so (#2663).
+///
+/// It is for a reader that compares a variable's values with its sentinels
+/// itself before the rule runs, such as a netCDF decode masking a
+/// `_FillValue`, so that it reads them as the rule does.
+#[must_use]
+pub fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> {
     if *element_type != ElementType::Float(32) || holds_sentinel(element_type, value) {
         return None;
     }
@@ -2778,8 +2776,7 @@ pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE];
 /// type, which the NUG says a bound's type "should match": the stored 1.1
 /// is then inside a `valid_max` of 1.1. A `_FillValue` or `missing_value`
 /// inside a `float`'s range that is no `float`, such as 0.1, is read so by
-/// [`CfUnpacking::from_typed_attributes`] too (#2620), and kept as stated
-/// by [`CfUnpacking::from_nug_attributes`]. Any other such
+/// both rules too (#2620, #2700). Any other such
 /// sentinel is kept, as stated, but no stored value equals it, so it masks
 /// none: a container that puts it in for a value it never stored, such as a
 /// Zarr v2 `fill_value` read for an absent chunk, still has that value
@@ -3002,11 +2999,9 @@ impl CfUnpacking {
     /// own, and the NUG's byte exception holds.
     fn typed(element_type: &ElementType, attributes: &[Attribute], nug: bool) -> Self {
         let mut rule = Self::from_attributes(attributes);
-        if !nug {
-            for fill in &mut rule.fill {
-                if let Some(narrowed) = narrowed_sentinel(element_type, *fill) {
-                    *fill = narrowed;
-                }
+        for fill in &mut rule.fill {
+            if let Some(narrowed) = narrowed_sentinel(element_type, *fill) {
+                *fill = narrowed;
             }
         }
         let view = UnsignedView::of_nug(element_type, attributes, nug);
@@ -3042,7 +3037,7 @@ impl CfUnpacking {
     /// that is a `float` or `NaN`. A sentinel inside a `float`'s range that
     /// is no `float` is listed as read as the nearest one, as
     /// [`from_typed_attributes`](Self::from_typed_attributes) reads it
-    /// (#2620). A `double`, a half-precision float and a
+    /// (#2620, #2700). A `double`, a half-precision float and a
     /// non-numeric array take any value. A 64-bit integer's range is
     /// compared in `f64`, as its stored values are, so a value one rounding
     /// past an end, such as 2^63 on an `int64`, is taken as in it.
@@ -3062,9 +3057,9 @@ impl CfUnpacking {
 
     /// [`out_of_type`](Self::out_of_type) for the rule
     /// [`from_nug_attributes`](Self::from_nug_attributes) reads: a `byte`
-    /// read as unsigned by its range takes bounds from 0 to 255, and a
-    /// sentinel inside a `float`'s range that is no `float` is listed as not
-    /// used, as that rule keeps it.
+    /// read as unsigned by its range takes bounds from 0 to 255. A sentinel
+    /// inside a `float`'s range that is no `float` is listed as read as the
+    /// nearest one, as that rule reads it (#2700).
     #[must_use]
     pub fn out_of_type_nug(
         element_type: &ElementType,
@@ -3087,8 +3082,8 @@ impl CfUnpacking {
                     continue;
                 }
                 let kind = match narrowed_sentinel(element_type, stated) {
-                    Some(narrowed) if !nug => EntryKind::Narrowed(narrowed),
-                    _ => EntryKind::Unused,
+                    Some(narrowed) => EntryKind::Narrowed(narrowed),
+                    None => EntryKind::Unused,
                 };
                 out.push(OutOfTypeEntry::new(name, stated, kind));
             }
@@ -3145,9 +3140,9 @@ impl CfUnpacking {
     }
 
     /// The declared fill sentinels, in packed units, every one as stated,
-    /// but for one a rule from
-    /// [`from_typed_attributes`](Self::from_typed_attributes) reads as the
-    /// nearest `float` (#2620). For an `_Unsigned` array, in the stored type.
+    /// but for one the rule reads as the nearest `float`
+    /// ([`narrowed_sentinel`], #2620, #2700). For an `_Unsigned` array, in
+    /// the stored type.
     pub fn fill_values(&self) -> &[f64] {
         &self.fill
     }
@@ -4479,32 +4474,35 @@ mod tests {
         assert_eq!(narrowed[0].read_as(), Some(f64::from(1.1_f32)));
         assert!(listed(&float, &[Attribute::number("valid_max", f64::NAN)]).is_empty());
         // A sentinel inside the range that is no float is read as the
-        // nearest one by a typed rule (#2620), and kept as stated by a
-        // netCDF one, whose attributes have types of their own.
+        // nearest one, by a typed rule (#2620) and a netCDF one alike
+        // (#2700).
         let tenth = f64::from(0.1_f32);
         let stated = [Attribute::numbers("missing_value", vec![0.1, 1e-46, 1e40])];
-        let typed = CfUnpacking::from_typed_attributes(&float, &stated);
-        assert_eq!(typed.fill_values(), [tenth, 1e-46, 1e40]);
-        assert_eq!(typed.value(tenth), None);
-        // Rounding to zero, it is not read as a zero.
-        assert_eq!(typed.value(0.0), Some(0.0));
-        let nug = CfUnpacking::from_nug_attributes(&float, &stated);
-        assert_eq!(nug.fill_values(), [0.1, 1e-46, 1e40]);
-        assert_eq!(nug.value(tenth), Some(tenth));
         let read_as = |entries: Vec<OutOfTypeEntry>| {
             entries
                 .iter()
                 .map(|e| (e.stated(), e.read_as()))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            read_as(CfUnpacking::out_of_type(&float, &stated)),
-            [(0.1, Some(tenth)), (1e-46, None), (1e40, None)]
-        );
-        assert_eq!(
-            read_as(CfUnpacking::out_of_type_nug(&float, &stated)),
-            [(0.1, None), (1e-46, None), (1e40, None)]
-        );
+        for (rule, entries) in [
+            (
+                CfUnpacking::from_typed_attributes(&float, &stated),
+                CfUnpacking::out_of_type(&float, &stated),
+            ),
+            (
+                CfUnpacking::from_nug_attributes(&float, &stated),
+                CfUnpacking::out_of_type_nug(&float, &stated),
+            ),
+        ] {
+            assert_eq!(rule.fill_values(), [tenth, 1e-46, 1e40]);
+            assert_eq!(rule.value(tenth), None);
+            // Rounding to zero, it is not read as a zero.
+            assert_eq!(rule.value(0.0), Some(0.0));
+            assert_eq!(
+                read_as(entries),
+                [(0.1, Some(tenth)), (1e-46, None), (1e40, None)]
+            );
+        }
         // A `double` keeps it as stated.
         let double = CfUnpacking::from_typed_attributes(&ElementType::Float(64), &stated);
         assert_eq!(double.fill_values(), [0.1, 1e-46, 1e40]);

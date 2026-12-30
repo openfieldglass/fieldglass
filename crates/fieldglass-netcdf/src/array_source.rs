@@ -261,7 +261,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// stored type once that repair is made, as
     /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
-    /// stored value. When it is the first `_FillValue` entry, the one the
+    /// stored value. A bound or a sentinel on a `float` that is read as the
+    /// nearest `float`, such as a `double` 1e20, is a repair instead, whose
+    /// `used` is that `float` (#2700). When the entry is not used and is the
+    /// first `_FillValue` entry, the one the
     /// decode reads, of a type that has a default fill, the finding names
     /// that default fill, which is masked in its place, as its `used`: for
     /// a signed integer that states `_Unsigned = "true"`, as its stored type
@@ -315,7 +318,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// `true`: a netCDF attribute has a type of its own, so a variable's
     /// rule is
     /// [`CfUnpacking::from_nug_attributes`](crate::array::CfUnpacking::from_nug_attributes)
-    /// (#2570, #2620).
+    /// (#2570).
     fn attributes_are_typed(&self) -> bool {
         true
     }
@@ -350,7 +353,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// of unsigned bytes (#2570). On either, each sentinel this masks is
     /// read as the stored value it stands for when it is stated past the
     /// signed range, so a `missing_value` of 255 on such a byte masks the
-    /// stored -1 (#2596).
+    /// stored -1 (#2596). On a `float`, each that is no `float` but rounds
+    /// to one, such as a `double` 1e20, masks that nearest `float` (#2700).
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest

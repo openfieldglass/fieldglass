@@ -3007,8 +3007,9 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
 }
 
 /// The values that mask a point: the `_FillValue` and the CF
-/// `missing_value` *attributes*, and, when there is no `_FillValue` or it
-/// is no value of the dataset's type, the default fill of that type
+/// `missing_value` *attributes*, on a `float` the nearest `float` to one
+/// that is none (#2700), and, when there is no `_FillValue` or it is no
+/// value of the dataset's type, the default fill of that type
 /// (#2496), the stored type's for one that states `_Unsigned = "true"`
 /// (#2612), with a sentinel
 /// stated as an unsigned value taken as the stored value it stands for
