@@ -89,6 +89,7 @@ async function focusWalkthrough(p: FieldglassEditorProvider): Promise<void> {
     // (#2682), so focusing the group brings the map forward. The
     // walkthrough's own tab is chosen there.
     const at = open.tabs.findIndex((t) => t.input === undefined && /Welcome|Walkthrough/.test(t.label));
+    assert.ok(at >= 0, "the walkthrough's tab is in its group");
     if (!open.tabs[at].isActive) await vscode.commands.executeCommand(`workbench.action.openEditorAtIndex${at + 1}`);
   }
   await waitUntil(() => (p.panelCommands.active() ? undefined : true), "the walkthrough to be the active editor");
