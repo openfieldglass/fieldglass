@@ -547,7 +547,8 @@ pub(super) fn read_ranged<O: ObjectSource>(
     let index = match sharded.index_of(objects, key)? {
         Held::Absent => return Ok(()),
         // `owed` was asked first and named nothing, so this is a source that
-        // changed its answer.
+        // changed its answer: `Parse`, not the `NotFetched` a first answer of
+        // "never given" would be (#2667).
         Held::Owed(_) => {
             return Err(FieldglassError::Parse(format!(
                 "the index of {key} is no longer in the store's source",

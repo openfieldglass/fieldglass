@@ -596,10 +596,12 @@ let crossCompare: CrossRider | null = null;
 // moved to (#1070).
 let linkedRender = false;
 
-// A change the host asked for (#1070) while the page waited for its
-// first answer, which drops a render asked for then: asked for once
-// that answer is in.
+// A change the host asked for (#1070), or any render asked for after the
+// ready (#2682), while the page waited for its first answer, which drops
+// a render asked for then: asked for once that answer is in.
 let renderOwed = false;
+// Whether the page has posted its ready, which asks for its first render.
+let readyPosted = false;
 function renderAsTold() {
   if (mountAnswered) requestRender();
   else renderOwed = true;
@@ -2280,7 +2282,12 @@ function requestRender(forPlayback?: boolean | Event) {
     snapshotState();
   }
   if (!mountAnswered) {
-    // Initial mount: provider posts ready-options-default automatically.
+    // Before the ready is posted, the ready itself asks for the controls
+    // as they are. After it, a change made before the ready's answer
+    // (a command run on a page loading again, a quick click) is asked
+    // for once that answer is in, rather than dropped: it moved the
+    // controls, and the picture has to follow them (#2682).
+    if (readyPosted) renderOwed = true;
     return;
   }
   // A render not asked for draws no camera the map beside was moved to
@@ -8003,6 +8010,7 @@ if (keptAtLoad) {
   drawnRequest = askedRequest({ seq });
   pictureKept = true;
   vscode.postMessage(Object.assign({ type: 'ready', seq }, options, rider));
+  readyPosted = true;
 } else {
   const restoring = restoringSelection();
   const rider: Rider = Object.assign({}, sliceFields(), compareRequest(), restoring ? { restoring } : {});
@@ -8012,6 +8020,7 @@ if (keptAtLoad) {
   const asking = restoring && restoring.kind === 'message' ? restoring.index : null;
   const seq = newAsk(readyOptions, rider, asking !== null ? fieldKey(asking) : undefined);
   vscode.postMessage(Object.assign({ type: 'ready', seq }, readyOptions, rider));
+  readyPosted = true;
 }
 // The view is saved as the page loads, with the kept picture the ready
 // asks for, so the save keeps it (#1427). A dropped Field B or V

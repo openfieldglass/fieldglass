@@ -3517,6 +3517,9 @@ fn read<O: ObjectSource>(
         None
     } else {
         let sharded = sharded::Sharded::of(array)?.ok_or_else(|| {
+            // `Parse`, not `NotFetched` as `PrefetchedObjects::get` would say:
+            // `owed_of` just named nothing for this key, so the source
+            // contradicted itself (#2667).
             FieldglassError::Parse(format!(
                 "{} was given only by range, and is not a shard",
                 quoted(&ranged[0])

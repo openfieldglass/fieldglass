@@ -61,7 +61,7 @@ fn a_range_given_with_two_sizes() {
     let error = store.insert_range("s", 5, 0, b"ab".to_vec()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        parse("\"s\" was given as 1 byte long, and now as 5")
+        "invalid request: \"s\" was given as 1 byte long, and now as 5"
     );
 }
 
@@ -112,7 +112,8 @@ fn one_coefficient() {
     let error = evaluate_spherical_harmonic(&[0.0], 0, 0.0, 0.0).unwrap_err();
     assert_eq!(
         error.to_string(),
-        parse("spectral synthesis: got 1 coefficient value, expected (T+1)(T+2) = 2 for T=0")
+        "invalid request: spectral synthesis: got 1 coefficient value, expected (T+1)(T+2) = 2 \
+         for T=0"
     );
 }
 
