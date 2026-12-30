@@ -86,18 +86,41 @@ function checkField(what, grid, want, tol) {
 const sixDigits = (exp) => Math.max(Math.abs(exp) * 5e-6, 1e-9);
 const absolute = (t) => () => t;
 
+// The names a selection keys `dims` by, in order: `dimensionKeys` in
+// extension/src/webview/render-panel/view-record.ts, mirrored because this
+// script cannot import TypeScript. A later use of a name is `name#2`, or the
+// next number that is no dimension's own name and no earlier key.
+function dimensionKeys(dims) {
+  const own = new Set(dims.map((d) => d.name));
+  const taken = new Set();
+  const uses = new Map();
+  return dims.map((d) => {
+    const n = (uses.get(d.name) ?? 0) + 1;
+    uses.set(d.name, n);
+    let key = d.name;
+    for (let k = n; n > 1; k++) {
+      key = `${d.name}#${k}`;
+      if (!own.has(key) && !taken.has(key)) break;
+    }
+    taken.add(key);
+    return key;
+  });
+}
+
 // Open a NetCDF file and decode the first 2-D slice of `name`.
 function decodeVariable(handle, name) {
   const v = handle.variables().find((x) => x.name === name);
   assert.ok(v, `no variable ${name}`);
   // Every axis that is not drawn, held at its first step, by name.
-  const held = v.dims.filter((_, i) => i !== v.defaultYDim && i !== v.defaultXDim);
+  const held = dimensionKeys(v.dims).filter(
+    (_, i) => i !== v.defaultYDim && i !== v.defaultXDim,
+  );
   return handle.decodeSlice(
     {
       variable: v.index,
       yDim: v.defaultYDim,
       xDim: v.defaultXDim,
-      selection: Object.fromEntries(held.map((d) => [d.name, { index: 0 }])),
+      selection: Object.fromEntries(held.map((key) => [key, { index: 0 }])),
     },
     { dtype: 'f64' },
   );

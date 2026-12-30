@@ -170,6 +170,7 @@ GUARDED = (
     "tools/check_wasm_bundle_size.py",
     "tools/check_native_declarations.py",
     "tools/with-window-manager.sh",
+    "extension/scripts/smoke-native.cjs",
     # Not run by a required check's step, but each holds one that is. The
     # verified-kernel checker and its self-test (pre-commit hooks) keep
     # verify.yml's WATCHED list complete and the kernels' `#[path]` includes
