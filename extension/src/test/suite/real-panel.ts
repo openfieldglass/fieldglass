@@ -2495,9 +2495,9 @@ export async function openReal(
     // A hidden page is torn down (`retainContextWhenHidden: false`) and loads
     // again when it is shown, by any means: a click on its tab, `reveal`, the
     // editor in front of it closing. What it says after it was hidden is the
-    // next load's, so `ask` waits for that load's `ready`. On VS Code 1.85 a
-    // message posted before it is never delivered and its `postMessage`
-    // never settles, which hung every Compare With… test (#2682).
+    // next load's, so `ask` waits for that load's `ready`. On VS Code 1.85
+    // the `postMessage` of a question posted before it never settles, which
+    // hung every Compare With… test (#2682).
     panel.onDidChangeViewState(() => {
       if (!panel.visible) loadFrom = received.length;
     });
