@@ -405,8 +405,8 @@ fn a_half_stated_size_is_refused_by_both_option_types() {
 
 /// A rotated or projected grid on Equirectangular takes its window's shape
 /// in degrees with or without Bounds (#2683): its `ni × nj` is not that
-/// shape even over its own extent. Its own window is drawn with about as many
-/// pixels as it has cells, floored to 720, and a Bounds box keeps that
+/// shape even over its own extent. Its own window is drawn with the pixels
+/// its `ni × nj` copy had after the 720 floor, and a Bounds box keeps that
 /// raster's pixels a degree across. Master drew 372 × 720, 720 × 503 and
 /// 1799 × 1059 whatever the box.
 #[test]
@@ -439,15 +439,17 @@ fn a_projected_grid_takes_the_windows_shape_on_equirectangular() {
         }
     }
     // Rows: each grid with no Bounds, over CONUS and over 0 to 60°N by 0 to
-    // 10°E. The small grids sit on the 720 floor; HRRR's 2105 columns cover
-    // 0.806 of themselves over CONUS and 0.137 over the 10° box.
+    // 10°E. With no Bounds the small grids keep the pixels of their copy at
+    // the 720 floor (372 × 720 and 720 × 503), in their window's shape; under
+    // Bounds they cover few enough columns to sit on the floor. HRRR's 2105
+    // columns cover 0.806 of themselves over CONUS and 0.137 over the 10° box.
     assert_eq!(
         got,
         [
-            (720, 257),
+            (866, 310),
             (720, 317),
             (120, 720),
-            (720, 342),
+            (874, 415),
             (720, 317),
             (120, 720),
             (2105, 905),

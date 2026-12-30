@@ -2779,7 +2779,8 @@ by the Mercator formula.
 `crates/fieldglass/tests/projected_degree_shape.rs` checks, through
 `render::project`, that every committed rotated or projected fixture is drawn
 within 1% of its window's shape in degrees, that HRRR has about one pixel a
-cell, and that Bounds over a grid's own window draws the same raster. What no
+cell, that a grid under the floor keeps its copy's pixels, and that Bounds
+over a grid's own window draws the same raster. What no
 test judges is the picture the panel shows. **Priority**: the first zoom tick.
 
 **`F: crates/fieldglass-grib2/tests/fixtures/hrrr_complex_spd_lambert.grib2`**
@@ -2796,7 +2797,7 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
 **`F: crates/fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2`**
 
 - [ ] **A rotated grid is wide.** In Equirectangular, Export PNG writes
-      720 × 257, and the field spans 0 to 180°E. Failure looks like a PNG of
+      866 × 310, and the field spans 0 to 180°E. Failure looks like a PNG of
       372 × 720, taller than wide.
 
 ---
