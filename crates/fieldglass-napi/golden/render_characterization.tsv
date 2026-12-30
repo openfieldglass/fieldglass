@@ -2821,6 +2821,27 @@ netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	combine/a_minus_b/render/source/
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	meta	family=source ni=5 nj=3 reprojectable=false supports=source_view	f22aaeee80636fa3
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/source/nearest	ok w=5 h=3 opaque=15	c4533badc393cf83
+netcdf/netcdf4_narrowed_sentinel.nc	file	parsed=true fields=5	fc2e3b9795c31478
+netcdf/netcdf4_narrowed_sentinel.nc#fm	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=2	6f44f47148395e8e
+netcdf/netcdf4_narrowed_sentinel.nc#fm	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_narrowed_sentinel.nc#fm	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_narrowed_sentinel.nc#fm	render/source/nearest	ok w=2 h=2 opaque=2	ddec4671dceab802
+netcdf/netcdf4_narrowed_sentinel.nc#fp	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	96984c250fb31d33
+netcdf/netcdf4_narrowed_sentinel.nc#fp	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_narrowed_sentinel.nc#fp	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_narrowed_sentinel.nc#fp	render/source/nearest	ok w=2 h=2 opaque=3	f413c386528ca1f2
+netcdf/netcdf4_narrowed_sentinel.nc#fz	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf4_narrowed_sentinel.nc#fz	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_narrowed_sentinel.nc#fz	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_narrowed_sentinel.nc#fz	render/source/nearest	ok w=2 h=2 opaque=4	656da2333b3f3010
+netcdf/netcdf4_narrowed_sentinel.nc#sf	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	96984c250fb31d33
+netcdf/netcdf4_narrowed_sentinel.nc#sf	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_narrowed_sentinel.nc#sf	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_narrowed_sentinel.nc#sf	render/source/nearest	ok w=2 h=2 opaque=3	4a572139a2379c34
+netcdf/netcdf4_narrowed_sentinel.nc#sz	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	45334368830af8b3
+netcdf/netcdf4_narrowed_sentinel.nc#sz	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_narrowed_sentinel.nc#sz	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_narrowed_sentinel.nc#sz	render/source/nearest	ok w=2 h=2 opaque=3	d5d9013af808ba08
 netcdf/netcdf4_nug_byte.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf4_nug_byte.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf4_nug_byte.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	ee023003d8f3bf35
@@ -3013,6 +3034,27 @@ netcdf/netcdf_classic_dummy.nc#w_1204	meta	family=source ni=8 nj=0 reprojectable
 netcdf/netcdf_classic_dummy.nc#w_1204	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_default_fill_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/netcdf_narrowed_sentinel_classic.nc	file	parsed=true fields=5	fc2e3b9795c31478
+netcdf/netcdf_narrowed_sentinel_classic.nc#fm	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=2	6f44f47148395e8e
+netcdf/netcdf_narrowed_sentinel_classic.nc#fm	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_narrowed_sentinel_classic.nc#fm	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_narrowed_sentinel_classic.nc#fm	render/source/nearest	ok w=2 h=2 opaque=2	ddec4671dceab802
+netcdf/netcdf_narrowed_sentinel_classic.nc#fp	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	96984c250fb31d33
+netcdf/netcdf_narrowed_sentinel_classic.nc#fp	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_narrowed_sentinel_classic.nc#fp	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_narrowed_sentinel_classic.nc#fp	render/source/nearest	ok w=2 h=2 opaque=3	f413c386528ca1f2
+netcdf/netcdf_narrowed_sentinel_classic.nc#fz	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf_narrowed_sentinel_classic.nc#fz	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_narrowed_sentinel_classic.nc#fz	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_narrowed_sentinel_classic.nc#fz	render/source/nearest	ok w=2 h=2 opaque=4	656da2333b3f3010
+netcdf/netcdf_narrowed_sentinel_classic.nc#sf	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	96984c250fb31d33
+netcdf/netcdf_narrowed_sentinel_classic.nc#sf	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_narrowed_sentinel_classic.nc#sf	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_narrowed_sentinel_classic.nc#sf	render/source/nearest	ok w=2 h=2 opaque=3	4a572139a2379c34
+netcdf/netcdf_narrowed_sentinel_classic.nc#sz	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=3	45334368830af8b3
+netcdf/netcdf_narrowed_sentinel_classic.nc#sz	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf_narrowed_sentinel_classic.nc#sz	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf_narrowed_sentinel_classic.nc#sz	render/source/nearest	ok w=2 h=2 opaque=3	d5d9013af808ba08
 netcdf/netcdf_nug_byte_classic.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_nug_byte_classic.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
 netcdf/netcdf_nug_byte_classic.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	ee023003d8f3bf35
