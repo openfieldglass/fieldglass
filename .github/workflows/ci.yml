@@ -528,6 +528,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # The script `release.yml` runs on each target before publishing, here on
+      # the linux-x64 addon, so an API change it did not follow fails the PR
+      # (#2681).
+      - name: Smoke test the native addon
+        run: node extension/scripts/smoke-native.cjs extension/bin/fieldglass.linux-x64-gnu.node
+
       # `extension/src/native.ts` declares the native module's shapes by hand and
       # napi-rs generates the same shapes into `extension/bin/index.d.ts`. Two
       # statements of one interface, and nothing compared them: #659 added four

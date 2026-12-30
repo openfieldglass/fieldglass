@@ -157,6 +157,7 @@ check(
         "tools/check_wasm_bundle_size.py",
         "tools/check_native_declarations.py",
         "tools/with-window-manager.sh",
+        "extension/scripts/smoke-native.cjs",
         # Hook scripts that hold a guarded gate, and a cargo config that can
         # redirect what the guarded perf harness runs (#2637 review).
         "tools/check_verified_kernels.py",
