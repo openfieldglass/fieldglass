@@ -158,7 +158,7 @@ jobs:
           python-version: '3.12'
 
       - name: Regenerate, diff, and compare with libaec
-        run: python3 tools/aec_oracle.py
+        run: python3 -I tools/aec_oracle.py
 
   # The one check of this workflow that branch protection requires (#2431),
   # so its name must not change. It always runs, so it reports on every run,
