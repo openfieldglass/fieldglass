@@ -344,7 +344,8 @@ These notes shape the two hosts:
   the same pair for the two latitude-and-longitude box targets. There, the
   default when it isn't named isn't `ni × nj`, but that shape raised to at
   least a 720-pixel long edge (#514), or the window's shape for a
-  coordinate-lookup grid (#515). The size also reaches the overlay and contour
+  coordinate-lookup grid (#515), and on Equirectangular for a rotated or
+  projected grid, at about one pixel a cell (#2683). The size also reaches the overlay and contour
   projections and the pixel probe there, so a host that sets it for one must
   set it for all of them.
 - Zoom. For JPEG 2000 ([5.40](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml)) fields, #463 lets the app decode at a lower
