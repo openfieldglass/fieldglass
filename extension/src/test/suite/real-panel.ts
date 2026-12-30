@@ -215,6 +215,13 @@ export interface PageState {
   /** Whether each field the panel shows or hides as its toggle changes
    *  (#1260) is on screen, `visible` or `hidden`, by element id. */
   fieldVisibility: Record<"graticule-spacing-label" | "contour-interval-label" | "contours-only-label" | "bounds-manual-fields", string | null>;
+  /** Each dependent group of the drawer (#2685), by id, `null` where the
+   *  page has none: whether it is on screen, whether it is dimmed (a
+   *  disabled fieldset, or a wrapper marked `aria-disabled`), and how many
+   *  of the controls in it the Tab key reaches. */
+  dependents: Record<DependentGroup, DependentState | null>;
+  /** Where the drawer and its switches sit (#2685). */
+  geometry: DrawerGeometry;
   vectorStatus: string;
   /** The text of the option each of the U and V pickers shows, `null` for
    *  one with none picked: the names the Vectors note quotes (#2389). */
@@ -697,6 +704,41 @@ export interface DrawerSectionState {
   box: Box;
 }
 
+/** The dependent groups of the drawer (#2685). */
+export const DEPENDENT_GROUPS = [
+  "graticule-dep",
+  "contour-dep",
+  "vector-dep",
+  "compare-field-b-group",
+  "compare-dims",
+  "range-manual-fields",
+  "bounds-manual-fields",
+] as const;
+export type DependentGroup = (typeof DEPENDENT_GROUPS)[number];
+
+/** One dependent group as the page shows it (#2685). */
+export interface DependentState {
+  shown: boolean;
+  dimmed: boolean;
+  /** The controls in it that the Tab key reaches. */
+  tabbable: number;
+  /** Its accessible name's source: `aria-labelledby`'s text, else its
+   *  legend's, else `aria-label`. */
+  name: string;
+  role: string | null;
+}
+
+/** What the on/off invariant reads (#2685): the drawer's and the page's
+ *  scroll extent and position, and the top of each switch and each section
+ *  header, `null` for one not on screen. */
+export interface DrawerGeometry {
+  drawerScrollHeight: number;
+  drawerScrollTop: number;
+  pageScrollHeight: number;
+  pageScrollY: number;
+  tops: Record<string, number | null>;
+}
+
 /** The map-first layout (#1054). */
 export interface PanelLayout {
   /** The controls drawer, `null` on a page without one. */
@@ -999,6 +1041,46 @@ const DRIVER = `
     // by its own hidden attribute or an ancestor's, or by visibility.
     function seen(el) {
       return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' ? 'visible' : 'hidden';
+    }
+    // The drawer's dependent groups and where its switches sit (#2685).
+    const DEPENDENTS = ${JSON.stringify(DEPENDENT_GROUPS)};
+    const TRIGGERS = {
+      graticule: '#overlay-graticule',
+      contours: '#overlay-contours',
+      arrows: '#overlay-vectors',
+      compare: '#compare-op',
+      range: 'input[name="range-mode"][value="manual"]',
+      bounds: 'input[name="bounds-mode"][value="manual"]',
+    };
+    function dependentState(el) {
+      if (!el) return null;
+      const tabbable = Array.from(el.querySelectorAll('input, select, button, textarea'))
+        .filter((c) => !c.disabled && c.tabIndex >= 0 && c.getClientRects().length > 0 && !c.closest('legend')).length;
+      const named = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map((id) => (byId(id) ? byId(id).textContent.trim() : '')).join(' ');
+      const legend = el.querySelector(':scope > legend');
+      return {
+        shown: el.getClientRects().length > 0,
+        dimmed: (el.tagName === 'FIELDSET' && el.disabled) || el.getAttribute('aria-disabled') === 'true',
+        tabbable: tabbable,
+        name: plain(named || (legend ? legend.textContent.trim() : '') || el.getAttribute('aria-label') || ''),
+        role: el.getAttribute('role'),
+      };
+    }
+    function drawerGeometry() {
+      const drawer = byId('drawer');
+      const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null);
+      const tops = {};
+      for (const key of Object.keys(TRIGGERS)) tops[key] = top(document.querySelector(TRIGGERS[key]));
+      document.querySelectorAll('.drawer-section').forEach((s) => { tops['section-' + s.dataset.section] = top(s.querySelector('summary')); });
+      const page = document.scrollingElement || document.documentElement;
+      return {
+        drawerScrollHeight: drawer ? drawer.scrollHeight : 0,
+        drawerScrollTop: drawer ? drawer.scrollTop : 0,
+        pageScrollHeight: page.scrollHeight,
+        pageScrollY: window.scrollY,
+        tops: tops,
+      };
     }
     // The map-first layout (#1054): the drawer, its sections, what the page
     // saved of them, and where the pieces around the map sit. A page from
@@ -1387,6 +1469,8 @@ const DRIVER = `
         fieldVisibility: Object.fromEntries(
           ['graticule-spacing-label', 'contour-interval-label', 'contours-only-label', 'bounds-manual-fields']
             .map((id) => [id, byId(id) ? seen(byId(id)) : null])),
+        dependents: Object.fromEntries(DEPENDENTS.map((id) => [id, dependentState(byId(id))])),
+        geometry: drawerGeometry(),
         vectorStatus: byId('vector-status').textContent,
         vectorPicked: ['vector-field-u', 'vector-field-v'].map((id) => {
           const sel = byId(id);
@@ -2075,6 +2159,13 @@ const DRIVER = `
           if ('click' in a) { el.click(); continue; }
           // The page scrolled until the element is at the top of the window.
           if ('scroll' in a) { el.scrollIntoView({ block: 'start' }); continue; }
+          // A scroll container scrolled to its end, or back to its start
+          // (#2685): the element itself, or the page for \`body\`.
+          if ('scrollTo' in a) {
+            const box = a.id === 'body' ? (document.scrollingElement || document.documentElement) : el;
+            box.scrollTop = a.scrollTo === 'end' ? box.scrollHeight : 0;
+            continue;
+          }
           // A wheel turned over the element, at its middle. Whether the page
           // canceled it, so the browser would not also scroll the page, is
           // reported as wheelPrevented.
@@ -2234,6 +2325,9 @@ export interface RealPanel {
       click?: boolean;
       /** Scroll the page until it is at the top of the window. */
       scroll?: boolean;
+      /** Scroll this scroll container (the page, for `body`) to its end or
+       *  its start. */
+      scrollTo?: "end" | "start";
       /** Turn the mouse wheel this far over it, with Ctrl held if `ctrlKey`. */
       wheelY?: number;
       ctrlKey?: boolean;
