@@ -747,6 +747,64 @@ fn a_netcdf_double_sentinel_on_a_float_is_its_nearest_float() {
     assert_eq!(placed[1..], [10.0, 20.0, 30.0]);
 }
 
+/// Two edges of #2700's narrowing, in a classic file read as a host reads
+/// it.
+///
+/// A `double` `missing_value` past the `float` range as stated, such as
+/// 3.4028235e38, is overflow and kept as stated, though it would round to
+/// the largest `float`: the stored `f32::MAX` is data, and the entry is
+/// ignored. xarray 2026.12.0 checks the stated value against the range too.
+///
+/// An `int` `missing_value` of 16777217 on a `float` is no `float`, and is
+/// read as the nearest one, 16777216, which it masks, as the CF conventions
+/// give a sentinel the type of its variable. Neither netCDF4-python 1.7.4
+/// nor xarray 2026.12.0 masks it, a known divergence (the fixtures'
+/// NOTICE.md).
+#[test]
+fn a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed() {
+    let file = classic(&[
+        floats(
+            "fover",
+            [f32::MAX, 1.0, 2.0, 3.0],
+            vec![("missing_value", Value::Double(vec![3.402_823_5e38]))],
+        ),
+        floats(
+            "fint",
+            [16_777_216.0, 1.0, 2.0, 3.0],
+            vec![("missing_value", Value::Int(vec![16_777_217]))],
+        ),
+    ]);
+    let source = arrays(&file);
+    let max = Some(f64::from(f32::MAX));
+    assert_eq!(
+        physical(&source, "fover"),
+        [max, Some(1.0), Some(2.0), Some(3.0)]
+    );
+    assert_eq!(
+        raw(&source, "fover"),
+        [max, Some(1.0), Some(2.0), Some(3.0)]
+    );
+    let masked = vec![None, Some(1.0), Some(2.0), Some(3.0)];
+    assert_eq!(physical(&source, "fint"), masked);
+    assert_eq!(raw(&source, "fint"), masked);
+    assert_eq!(
+        out_of_type(&source),
+        [
+            row("fover", "missing_value", "3.4028235e38", "float", ""),
+            row("fint", "missing_value", "16777217", "float", "16777216.0"),
+        ]
+    );
+    // The same through a `Session`.
+    let session = Session::open(file).expect("opens");
+    let actions: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "cf.attribute.value-of-type")
+        .map(|f| f.action())
+        .collect();
+    assert_eq!(actions, [ReaderAction::Ignored, ReaderAction::Repaired]);
+}
+
 /// The Zarr fixes of #2619 and #2620 as a host reads them, through a
 /// `Session`: a `fill_value` that is no value of an `int16` leaves the
 /// absent chunk missing and is a finding, a `float32` `fill_value` of 0.1

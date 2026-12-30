@@ -2586,9 +2586,11 @@ fn holds_sentinel(element_type: &ElementType, value: f64) -> bool {
 
 /// The nearest `float32` to a `_FillValue` or `missing_value` entry on a
 /// `float32` array that is none, as every [`CfUnpacking`] rule reads it
-/// (#2620, #2700): `None` for an entry that is a value of the type, for one
-/// past the `float32` range or so small it rounds to zero, and for any
-/// other type.
+/// (#2620, #2700). `None` for an entry that is a value of the type; for one
+/// whose magnitude is past the largest `float32`, 3.4028234663852886e38,
+/// even one so close it would round to it, as xarray 2026.12.0 checks the
+/// value as stated against the type's range; for one so small it rounds to
+/// zero; and for a type this does not narrow.
 ///
 /// The CF conventions give a sentinel the type of its variable (Appendix A,
 /// type D), and `_FillValue` "the same type as its variable" (2.5.1), so a
@@ -2617,10 +2619,15 @@ pub fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> 
     if *element_type != ElementType::Float(32) || holds_sentinel(element_type, value) {
         return None;
     }
+    // Past the range, as stated, is overflow, even where it rounds to the
+    // largest `float32`: no `float32` is that value.
+    if value.abs() > f64::from(f32::MAX) {
+        return None;
+    }
     let narrowed = value as f32;
     // A sentinel that rounds to zero, such as 1e-46, is not read as a zero:
     // it would mask every stored zero.
-    (narrowed.is_finite() && (narrowed != 0.0 || value == 0.0)).then(|| f64::from(narrowed))
+    (narrowed != 0.0 || value == 0.0).then(|| f64::from(narrowed))
 }
 
 /// How a `valid_min`, `valid_max` or `valid_range` entry is read on an
@@ -4477,7 +4484,10 @@ mod tests {
         // nearest one, by a typed rule (#2620) and a netCDF one alike
         // (#2700).
         let tenth = f64::from(0.1_f32);
-        let stated = [Attribute::numbers("missing_value", vec![0.1, 1e-46, 1e40])];
+        let stated = [Attribute::numbers(
+            "missing_value",
+            vec![0.1, 1e-46, 1e40, 3.402_823_5e38],
+        )];
         let read_as = |entries: Vec<OutOfTypeEntry>| {
             entries
                 .iter()
@@ -4494,18 +4504,28 @@ mod tests {
                 CfUnpacking::out_of_type_nug(&float, &stated),
             ),
         ] {
-            assert_eq!(rule.fill_values(), [tenth, 1e-46, 1e40]);
+            assert_eq!(rule.fill_values(), [tenth, 1e-46, 1e40, 3.402_823_5e38]);
             assert_eq!(rule.value(tenth), None);
             // Rounding to zero, it is not read as a zero.
             assert_eq!(rule.value(0.0), Some(0.0));
+            // Past the range as stated, it is not read as the largest float,
+            // which it would round to.
+            let max = f64::from(f32::MAX);
+            assert!(3.402_823_5e38 > max && 3.402_823_5e38_f64 as f32 == f32::MAX);
+            assert_eq!(rule.value(max), Some(max));
             assert_eq!(
                 read_as(entries),
-                [(0.1, Some(tenth)), (1e-46, None), (1e40, None)]
+                [
+                    (0.1, Some(tenth)),
+                    (1e-46, None),
+                    (1e40, None),
+                    (3.402_823_5e38, None)
+                ]
             );
         }
         // A `double` keeps it as stated.
         let double = CfUnpacking::from_typed_attributes(&ElementType::Float(64), &stated);
-        assert_eq!(double.fill_values(), [0.1, 1e-46, 1e40]);
+        assert_eq!(double.fill_values(), [0.1, 1e-46, 1e40, 3.402_823_5e38]);
         // A range used lists the end it narrows.
         assert_eq!(
             listed(&float, &[Attribute::numbers("valid_range", vec![1.5, 1.1])]),

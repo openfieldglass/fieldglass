@@ -59,11 +59,13 @@
 //! not mask it either. So too for a variable whose `_FillValue` is not
 //! used, such as a `double` 1e-46 on a `float`, which rounds to zero: the
 //! file masks the default fill in its place, and the reference does not.
+//! kerchunk 0.2.10 writes a NetCDF-4 variable's `_FillValue` as the array's
+//! `fill_value`, cast to its data type, so that 1e-46 reaches the reference
+//! as 0, which masks every stored zero.
 //!
-//! A `double` `_FillValue` or `missing_value` on a `float` variable, such
-//! as 0.1, reads the same both ways: as the nearest `float`, which masks
-//! the stored 0.1 and is reported as repaired under
-//! `cf.attribute.value-of-type` (#2620, #2700).
+//! A `double` `_FillValue` or `missing_value` on a `float` that is no
+//! `float`, such as 0.1, is no difference: both read it as the nearest
+//! `float` (#2620, #2700).
 //!
 //! # Decoding one chunk you already hold
 //!

@@ -3733,6 +3733,35 @@ variable, and the CF rule the rest. `sf`'s narrowed `_FillValue` is used,
 so the default fill there is data; `sz`'s is not, so the default fill is
 masked in its place (`crates/fieldglass/tests/narrowed_sentinel.rs`).
 
+xarray 2026.12.0 (netCDF4 and scipy engines, both files) reads `fm`, `fp`
+and `sf` as Fieldglass does. It casts 1e-46 to 0, so it reads `fz` as
+`[--, 3.4028235e38, 1, 2]` and `sz` as `[--, 1, 9.96921e36, 2]`, masking
+the stored 0; Fieldglass keeps such a sentinel as stated, as it does on
+Zarr (#2663).
+
+Two more edges, in a classic file the test builds
+(`a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed`,
+`crates/fieldglass/tests/out_of_type_attributes.rs`), measured with
+netCDF4-python 1.7.6 and xarray 2026.12.0 on the same bytes written by
+netCDF4-python:
+
+- A `double` `missing_value` of 3.4028235e38 on a `float` holding
+  `f32::MAX`. It is past the `float` range as stated, though it would round
+  to `f32::MAX`. Fieldglass keeps it as stated and reports it as ignored;
+  netCDF4-python and xarray 2026.12.0 mask nothing either.
+- **Known divergence:** an `int` `missing_value` of 16777217 on a `float`
+  holding 16777216. It is no `float`, so Fieldglass reads it as the nearest
+  one, 16777216, masks that cell and reports a repair, as the CF
+  conventions give a sentinel the type of its variable. netCDF4-python
+  1.7.6 and xarray 2026.12.0 mask nothing.
+
+kerchunk 0.2.10's reference to `netcdf4_narrowed_sentinel.nc` is in
+`crates/fieldglass/tests/fixtures/kerchunk_netcdf/` (that directory's
+NOTICE.md entry). kerchunk 0.2.10 cannot translate
+`netcdf_narrowed_sentinel_classic.nc`: `NetCDF3ToZarr` takes a variable's
+`missing_value` as its `fill_value` with `float()`, which raises
+`TypeError` on `fm`'s two entries.
+
 ## Byte grids read as unsigned by their valid range (`netcdf_nug_byte_listed_classic.nc`)
 
 Built for #2632 by `tools/build_netcdf_nug_byte_listed_fixture.py` (run from

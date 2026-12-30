@@ -219,29 +219,37 @@ fn a_netcdf4_double_sentinel_on_a_float_masks_its_nearest_float() {
     check("netcdf4", NETCDF4);
 }
 
-/// A kerchunk reference to `fm` and `sf` of `file` reads the same cells as
-/// missing as the file opened directly, `fz` and `sz` too. The reference
-/// states the sentinels as the JSON numbers a reference carries them as,
-/// and each chunk is the range of the file that holds the variable's bytes.
+/// A kerchunk reference to each file reads the same cells as missing as the
+/// file opened directly, but where the reference's writer changed what the
+/// file states.
+///
+/// The NetCDF-4 reference is kerchunk 0.2.10's own output
+/// (`tools/build_kerchunk_netcdf_narrowed_sentinel_fixtures.py`, provenance
+/// in `tests/fixtures/NOTICE.md`). kerchunk keeps a `missing_value` in
+/// `.zattrs` as stated, and moves a `_FillValue` into `fill_value`, cast to
+/// `float32`: `sf`'s 1e20 is the `float` it narrows to, and `sz`'s 1e-46 is
+/// 0. The classic file has no kerchunk reference: kerchunk 0.2.10's
+/// `NetCDF3ToZarr` refuses it (`float()` on `fm`'s two-entry
+/// `missing_value` raises `TypeError`). Its reference is built here as
+/// kerchunk lays one out, each chunk the range of the file that holds the
+/// variable's bytes and each sentinel the JSON number the file states.
 #[cfg(all(feature = "zarr", feature = "fetchplan"))]
 mod kerchunk {
     use super::*;
     use fieldglass_fetchplan::{KerchunkObjects, KerchunkRefs};
     use serde_json::json;
 
-    /// The one range of `file` that holds `stored` in `order`, as a
-    /// reference names it.
-    fn chunk(file: &[u8], stored: &[f64], big_endian: bool) -> serde_json::Value {
+    /// kerchunk's reference to `netcdf4_narrowed_sentinel.nc`, whose
+    /// template `u` is the file's name.
+    const NETCDF4_REFS: &str =
+        include_str!("fixtures/kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json");
+
+    /// The one range of `file` that holds `stored`, big-endian as a classic
+    /// file stores it, as a reference names it.
+    fn chunk(file: &[u8], stored: &[f64]) -> serde_json::Value {
         let bytes: Vec<u8> = stored
             .iter()
-            .flat_map(|&x| {
-                let x = x as f32;
-                if big_endian {
-                    x.to_be_bytes()
-                } else {
-                    x.to_le_bytes()
-                }
-            })
+            .flat_map(|&x| (x as f32).to_be_bytes())
             .collect();
         let at: Vec<usize> = file
             .windows(bytes.len())
@@ -253,107 +261,129 @@ mod kerchunk {
         json!(["{{u}}", at[0], bytes.len()])
     }
 
-    fn reference(file: &[u8], big_endian: bool) -> KerchunkObjects<Vec<u8>> {
-        let dtype = if big_endian { ">f4" } else { "<f4" };
+    /// A reference to every variable of the classic file.
+    fn classic_reference() -> KerchunkRefs {
         let zarray = json!({
-            "zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": dtype,
+            "zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": ">f4",
             "compressor": null, "fill_value": null, "filters": null, "order": "C",
         })
         .to_string();
-        let zattrs = |sentinel: &str, values: serde_json::Value| {
-            json!({ "_ARRAY_DIMENSIONS": ["y", "x"], sentinel: values }).to_string()
-        };
         let mut refs = serde_json::Map::new();
         refs.insert(
             ".zgroup".into(),
             json!(json!({ "zarr_format": 2 }).to_string()),
         );
-        for (name, stored, sentinel, values) in [
+        for (name, stored, attrs) in [
             (
                 "fm",
                 [1e20, 1.0, -999.9, 2.0],
-                "missing_value",
-                json!([1e20, -999.9]),
+                json!({ "missing_value": [1e20, -999.9] }),
             ),
             (
                 "fz",
                 [0.0, f64::from(f32::MAX), 1.0, 2.0],
-                "missing_value",
-                json!([1e-46, 1e40]),
+                json!({ "missing_value": [1e-46, 1e40] }),
+            ),
+            (
+                "fp",
+                [0.1, 1.0, 2.0, 3.0],
+                json!({ "scale_factor": 2.0, "missing_value": 0.1 }),
             ),
             (
                 "sf",
                 [1e20, 1.0, DEFAULT_FILL, 2.0],
-                "_FillValue",
-                json!(1e20),
+                json!({ "_FillValue": 1e20 }),
             ),
             (
                 "sz",
                 [0.0, 1.0, DEFAULT_FILL, 2.0],
-                "_FillValue",
-                json!(1e-46),
+                json!({ "_FillValue": 1e-46 }),
             ),
         ] {
+            let mut attrs = attrs;
+            attrs["_ARRAY_DIMENSIONS"] = json!(["y", "x"]);
             refs.insert(format!("{name}/.zarray"), json!(zarray));
-            refs.insert(format!("{name}/.zattrs"), json!(zattrs(sentinel, values)));
-            refs.insert(format!("{name}/0.0"), chunk(file, &stored, big_endian));
+            refs.insert(format!("{name}/.zattrs"), json!(attrs.to_string()));
+            refs.insert(format!("{name}/0.0"), chunk(CLASSIC, &stored));
         }
         let doc = json!({ "version": 1, "templates": { "u": "file.nc" }, "refs": refs });
-        let refs = KerchunkRefs::parse(&doc.to_string()).expect("the reference parses");
-        let mut objects = KerchunkObjects::new(refs);
-        objects.insert("file.nc", file.to_vec());
-        objects
+        KerchunkRefs::parse(&doc.to_string()).expect("the reference parses")
     }
 
-    fn agree(name: &str, file: &[u8], big_endian: bool) {
-        let direct = Session::open(file.to_vec()).expect("opens");
-        let referenced = Session::open_store(reference(file, big_endian)).expect("opens");
-        for var in ["fm", "fz", "sf"] {
-            assert_eq!(
-                plane(&referenced, var),
-                plane(&direct, var),
-                "{name}: {var}"
-            );
-        }
-        // netCDF's default fill is data in a reference, which states no
-        // `_FillValue` it could stand in for (the crate's known
-        // differences), so `sz` agrees but for that cell.
-        assert_eq!(
-            plane(&referenced, "sz"),
-            [Some(0.0), Some(1.0), Some(DEFAULT_FILL), Some(2.0)],
-            "{name}: sz"
-        );
-        assert_eq!(plane(&direct, "sz")[..2], [Some(0.0), Some(1.0)]);
-        // And both report the same repairs.
-        let repairs = |session: &Session| {
-            let mut kept: Vec<_> = findings(session)
-                .into_iter()
-                .filter(|f| f.0 != "fp")
-                .map(|(var, action, object, found, used)| {
-                    // A reference masks no default fill in place of a
-                    // `_FillValue` it does not use.
-                    let used = if used == "9.96921e36" {
-                        String::new()
-                    } else {
-                        used
-                    };
-                    (var, action, object, found, used)
-                })
-                .collect();
-            kept.sort_by(|a, b| a.0.cmp(&b.0));
-            kept
-        };
-        assert_eq!(repairs(&referenced), repairs(&direct), "{name}: findings");
+    fn opened(refs: KerchunkRefs, name: &str, file: &[u8]) -> Session {
+        let mut objects = KerchunkObjects::new(refs);
+        objects.insert(name, file.to_vec());
+        Session::open_store(objects).expect("the reference opens")
+    }
+
+    /// The `cf.attribute.value-of-type` findings of `fm`, `fz` and `fp`, the
+    /// variables whose sentinels a reference states as the file does, by
+    /// variable.
+    fn sentinel_findings(session: &Session) -> Vec<(String, ReaderAction, String, String, String)> {
+        let mut kept: Vec<_> = findings(session)
+            .into_iter()
+            .filter(|f| ["fm", "fz", "fp"].contains(&f.0.as_str()))
+            .collect();
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        kept
     }
 
     #[test]
     fn a_reference_to_a_classic_file_masks_the_same_cells() {
-        // A classic file stores its values big-endian.
-        agree("classic", CLASSIC, true);
+        let direct = Session::open(CLASSIC.to_vec()).expect("opens");
+        let referenced = opened(classic_reference(), "file.nc", CLASSIC);
+        for var in ["fm", "fz", "fp", "sf"] {
+            assert_eq!(plane(&referenced, var), plane(&direct, var), "{var}");
+        }
+        // netCDF's default fill is data in a reference, which masks none in
+        // place of a `_FillValue` it does not use (the `fieldglass-zarr`
+        // crate's known differences), so `sz` agrees but for that cell.
+        assert_eq!(
+            plane(&referenced, "sz"),
+            [Some(0.0), Some(1.0), Some(DEFAULT_FILL), Some(2.0)]
+        );
+        assert_eq!(plane(&direct, "sz")[..2], [Some(0.0), Some(1.0)]);
+        assert_eq!(sentinel_findings(&referenced), sentinel_findings(&direct));
+        // `sf`'s is a repair both ways.
+        let sf = |session: &Session| {
+            findings(session)
+                .into_iter()
+                .filter(|f| f.0 == "sf")
+                .map(|f| (f.1, f.3, f.4))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sf(&referenced), sf(&direct));
     }
 
     #[test]
-    fn a_reference_to_a_netcdf4_file_masks_the_same_cells() {
-        agree("netcdf4", NETCDF4, false);
+    fn kerchunks_reference_to_a_netcdf4_file_masks_the_same_cells() {
+        let direct = Session::open(NETCDF4.to_vec()).expect("opens");
+        let refs = KerchunkRefs::parse(NETCDF4_REFS).expect("the committed reference parses");
+        let referenced = opened(refs, "netcdf4_narrowed_sentinel.nc", NETCDF4);
+        // kerchunk kept the `missing_value`s, and wrote `sf`'s `_FillValue`
+        // as the `float` it narrows to, so these read alike.
+        for var in ["fm", "fz", "fp", "sf"] {
+            assert_eq!(plane(&referenced, var), plane(&direct, var), "{var}");
+        }
+        // `sz`'s 1e-46 is written as 0, which masks the stored 0, and the
+        // default fill is data (the crate's known differences).
+        assert_eq!(
+            plane(&referenced, "sz"),
+            [None, Some(1.0), Some(DEFAULT_FILL), Some(2.0)]
+        );
+        assert_eq!(
+            plane(&direct, "sz"),
+            [Some(0.0), Some(1.0), None, Some(2.0)]
+        );
+        assert_eq!(sentinel_findings(&referenced), sentinel_findings(&direct));
+        // The `_FillValue`s are a reference's `fill_value`s, so no attribute
+        // is left for a finding.
+        assert!(
+            findings(&referenced)
+                .iter()
+                .all(|f| f.0 != "sf" && f.0 != "sz"),
+            "{:?}",
+            findings(&referenced)
+        );
     }
 }

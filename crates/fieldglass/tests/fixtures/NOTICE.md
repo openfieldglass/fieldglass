@@ -1052,6 +1052,48 @@ In the NetCDF-4 file `ur`'s dataset is two records long while its dimension
 | `kerchunk_netcdf/netcdf_unsigned_unwritten_classic.nc.kerchunk.json` | 1902 | `2365428c166c414d2d059a356620a63cf21d5ddab549d4ecb1d27fd60f34dc1d` |
 | `kerchunk_netcdf/netcdf4_unsigned_unwritten.nc.kerchunk.json` | 1972 | `8287321be27db7dd3c41d2f7adbbc7b41bd78f4e82cc7dc50b05f47b7a5a90a1` |
 
+## A kerchunk reference to a `double` sentinel on a `float` (#2700)
+
+`kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk
+0.2.10's `SingleHdf5ToZarr` output for
+`fieldglass-netcdf/tests/fixtures/netcdf4_narrowed_sentinel.nc` (its
+`NOTICE.md`), which is not copied here. Built by
+`tools/build_kerchunk_netcdf_narrowed_sentinel_fixtures.py` in the venv
+above (kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.6),
+reproducible byte for byte, with the same two settings: inline threshold 0,
+and the URL moved to a template `u` holding the bare file name.
+`tests/narrowed_sentinel.rs` reads it.
+
+kerchunk keeps each `missing_value` in `.zattrs` as stated, with
+`fill_value: null`, and moves each `_FillValue` into the array's
+`fill_value`, cast to `<f4`: `sf`'s 1e20 is written as
+1.0000000200408773e20 and `sz`'s 1e-46 as 0.0, with no `_FillValue` left
+in `.zattrs`. Read by netCDF4-python 1.7.6 from the file, by zarr-python
+through the reference, and by Fieldglass both ways (`_` is missing):
+
+```
+var  netCDF4-python            zarr-python                  Fieldglass, file          Fieldglass, reference
+fm   [1e20, 1, -999.9, 2]      [1e20, 1, -999.9, 2]         [_, 1, _, 2]              [_, 1, _, 2]
+fz   [0, 3.4028235e38, 1, 2]   [0, 3.4028235e38, 1, 2]      [0, 3.4028235e38, 1, 2]   [0, 3.4028235e38, 1, 2]
+fp   [0.2, 2, 4, 6]            [0.1, 1, 2, 3] (raw)         [_, 2, 4, 6]              [_, 2, 4, 6]
+sf   [1e20, 1, _, 2]           [1e20, 1, 9.96921e36, 2]     [_, 1, 9.96921e36, 2]     [_, 1, 9.96921e36, 2]
+sz   [0, 1, _, 2]              [0, 1, 9.96921e36, 2]        [0, 1, _, 2]              [_, 1, 9.96921e36, 2]
+```
+
+Through the reference, `sz`'s 0 is the v2 `fill_value` presented as its
+`_FillValue`, so it masks the stored 0, as xarray 2026.12.0 reads the file;
+the default fill is data, as for any variable read through a reference (the
+`fieldglass-zarr` crate's known differences).
+
+kerchunk 0.2.10 cannot translate the classic
+`netcdf_narrowed_sentinel_classic.nc`: `NetCDF3ToZarr` takes a variable's
+`missing_value` as its `fill_value` with `float()`, which raises
+`TypeError` on `fm`'s two entries. The test builds that reference by hand.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` | 1792 | `1052630d7d95d9760e5bbe7a7a73c8a0fd2cdd3cc84607cedd7d0cf0008dc32c` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so
