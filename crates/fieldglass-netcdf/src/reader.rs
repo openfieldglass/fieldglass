@@ -218,9 +218,14 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// # Errors
     ///
-    /// A region of the wrong rank or past the variable's shape, one of more
-    /// than [`fieldglass_core::MAX_FIELD_POINTS`] elements, and anything a whole
-    /// decode of the variable would refuse for its type or storage.
+    /// A region of the wrong rank
+    /// ([`ArrayError::WrongRank`](fieldglass_core::array::ArrayError::WrongRank)),
+    /// past the variable's shape
+    /// ([`ArrayError::PointOutOfRange`](fieldglass_core::array::ArrayError::PointOutOfRange)),
+    /// with a range that runs backward ([`FieldglassError::InvalidRequest`]),
+    /// or of more than [`fieldglass_core::MAX_FIELD_POINTS`] elements, and
+    /// anything a whole decode of the variable would refuse for its type or
+    /// storage.
     pub fn decode_region_raw(
         &self,
         var_index: usize,
@@ -489,8 +494,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// # Errors
     ///
     /// As [`Self::fetch_plan`], and as [`Self::decode_region_raw`] refuses a
-    /// region: the wrong rank, past the variable's shape, or of more than
-    /// [`fieldglass_core::MAX_FIELD_POINTS`] elements.
+    /// region: the wrong rank, past the variable's shape, with a range that
+    /// runs backward, or of more than [`fieldglass_core::MAX_FIELD_POINTS`]
+    /// elements, each as the kind that method names.
     pub fn region_fetch_plan(
         &self,
         var_index: usize,
@@ -590,20 +596,44 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// hold one view and take [`Self::decode_plane`] per variable, which also
     /// reads only the plane rather than the whole variable.
     ///
-    /// Errors for a decodable index the view has no variable for — a NetCDF-4
-    /// pure-dimension placeholder, which carries no attributes and so has no
-    /// physical form. The raw method still reads it. The view is resolved
-    /// before the decode so that failure costs nothing.
+    /// The view is resolved before the decode so that a refusal costs
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`FieldglassError::OutOfRange`] past the last variable, as
+    /// [`Self::decode_variable_raw`] refuses it, and
+    /// [`FieldglassError::InvalidRequest`] for a decodable index the view has
+    /// no variable for: a NetCDF-4 pure-dimension placeholder, which carries
+    /// no attributes and so has no physical form. The raw method still reads
+    /// it. Then whatever the view or the raw decode refuses.
     pub fn decode_variable_physical(
         &self,
         var_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let view = self.view()?;
-        let var = view.var(var_index).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "no variable at decode index {var_index}, so no CF attributes to unpack with"
-            ))
-        })?;
+        let Some(var) = view.var(var_index) else {
+            // Past the last variable, refused as the raw decode refuses it
+            // before it reads anything; otherwise the index names a dataset
+            // that is no variable.
+            match &self.backing {
+                NetcdfBacking::Classic(header) => {
+                    if var_index >= header.variables.len() {
+                        return Err(FieldglassError::out_of_range(
+                            var_index,
+                            header.variables.len(),
+                        ));
+                    }
+                }
+                NetcdfBacking::Hdf5(probe) => {
+                    Hdf5Dataset::find(&probe.addressed(&self.source), probe, var_index)?;
+                }
+            }
+            return Err(FieldglassError::invalid_request(format!(
+                "decode index {var_index} is a dimension with no variable, so it has no CF \
+                 attributes to unpack with; read it with decode_variable_raw"
+            )));
+        };
         Ok(var.unpack(&self.decode_variable_raw(var_index)?))
     }
 

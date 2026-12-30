@@ -416,11 +416,13 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range, or a failure of the source.
+    /// [`FieldglassError::OutOfRange`] past the last message, or a failure of
+    /// the source.
     pub fn pds_extension(&self, message_index: usize) -> Result<Cow<'_, [u8]>, FieldglassError> {
-        let msg = self.messages.get(message_index).ok_or_else(|| {
-            FieldglassError::Parse(format!("no message at index {message_index}"))
-        })?;
+        let msg = self
+            .messages
+            .get(message_index)
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?;
         // The scan held `section_len` to at least 28 and to the message, so
         // neither the subtraction nor the range can leave it.
         let extension = u64::from(msg.pds.section_len.saturating_sub(PDS_CORE_LEN));
@@ -443,12 +445,13 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range. Before 0.7.0 it read the two octets, and a
-    /// failure of the source was an error too.
+    /// [`FieldglassError::OutOfRange`] past the last message. Before 0.7.0 it
+    /// read the two octets, and a failure of the source was an error too.
     pub fn number_included(&self, message_index: usize) -> Result<u16, FieldglassError> {
-        let msg = self.messages.get(message_index).ok_or_else(|| {
-            FieldglassError::Parse(format!("no message at index {message_index}"))
-        })?;
+        let msg = self
+            .messages
+            .get(message_index)
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?;
         Ok(msg.number_included)
     }
 
@@ -486,11 +489,12 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range.
+    /// [`FieldglassError::OutOfRange`] past the last message.
     pub fn ensemble_member(&self, message_index: usize) -> Result<Option<u8>, FieldglassError> {
-        let msg = self.messages.get(message_index).ok_or_else(|| {
-            FieldglassError::Parse(format!("no message at index {message_index}"))
-        })?;
+        let msg = self
+            .messages
+            .get(message_index)
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?;
         Ok(msg.ensemble_member)
     }
 
@@ -512,14 +516,16 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range, or a failure of the source.
+    /// [`FieldglassError::OutOfRange`] past the last message, or a failure of
+    /// the source.
     pub fn ensemble_member_octets(
         &self,
         message_index: usize,
     ) -> Result<Vec<std::ops::RangeInclusive<usize>>, FieldglassError> {
-        let msg = self.messages.get(message_index).ok_or_else(|| {
-            FieldglassError::Parse(format!("no message at index {message_index}"))
-        })?;
+        let msg = self
+            .messages
+            .get(message_index)
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?;
         if msg.ensemble_member.is_none() {
             return Ok(Vec::new());
         }
@@ -544,14 +550,17 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range, or a failure of the source.
+    /// [`FieldglassError::OutOfRange`] past the last message,
+    /// [`FieldglassError::Parse`] for a message that leaves its grid
+    /// description no octets, or a failure of the source.
     pub fn gds_octets(
         &self,
         message_index: usize,
     ) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
-        let msg = self.messages.get(message_index).ok_or_else(|| {
-            FieldglassError::Parse(format!("no message at index {message_index}"))
-        })?;
+        let msg = self
+            .messages
+            .get(message_index)
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?;
         if msg.gds.is_none() {
             return Ok(None);
         }
@@ -576,7 +585,7 @@ impl<S: ByteSource> Grib1Reader<S> {
         let range = self
             .messages
             .get(message_index)
-            .ok_or_else(|| FieldglassError::Parse(format!("no message at index {message_index}")))?
+            .ok_or_else(|| FieldglassError::out_of_range(message_index, self.messages.len()))?
             .bds_range;
         let want = range.len.min(BDS_HEADER_PREFIX as u64);
         let prefix = ByteRange::new(range.start, want);

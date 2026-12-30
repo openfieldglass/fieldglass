@@ -569,15 +569,16 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// one by that name.
     fn stored(&self, array: &str) -> Result<&StoredArray, FieldglassError> {
         self.arrays.get(array).ok_or_else(|| {
-            let why = self
-                .problems
-                .iter()
-                .find(|l| l.name == array)
-                .map_or_else(String::new, |l| format!(": {}", l.reason));
-            FieldglassError::Parse(format!(
-                "this store holds no readable array {array}{why}",
+            let said = format!(
+                "this store holds no readable array {array}",
                 array = quoted(array)
-            ))
+            );
+            // An array the store left out is refused with the store's reason;
+            // a name it holds nothing under is the caller's request (#2697).
+            match self.problems.iter().find(|l| l.name == array) {
+                Some(left_out) => FieldglassError::Parse(format!("{said}: {}", left_out.reason)),
+                None => FieldglassError::invalid_request(said),
+            }
         })
     }
 }

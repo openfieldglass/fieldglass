@@ -1247,7 +1247,11 @@ fn a_name_that_is_no_array_is_refused() {
         arrays.read_region("image_1", &[0..1, 0..1, 0..1]),
         arrays.read_region_physical("image_1", &[0..1, 0..1, 0..1]),
     ] {
-        assert!(matches!(read, Err(FieldglassError::Parse(_))), "{read:?}");
+        // The caller's request, not damage (#2697).
+        assert!(
+            matches!(read, Err(FieldglassError::InvalidRequest { .. })),
+            "{read:?}"
+        );
     }
     assert_eq!(arrays.unpacking("image_1", &[0..1, 0..1, 0..1]), None);
 }

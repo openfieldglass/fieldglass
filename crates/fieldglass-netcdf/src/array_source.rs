@@ -374,7 +374,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         let var = found
             .and_then(|at| self.view().vars.get(at))
             .ok_or_else(|| {
-                FieldglassError::Parse(format!(
+                // The caller's name, not damage (#2697).
+                FieldglassError::invalid_request(format!(
                     "this file holds no variable {array}",
                     array = quoted(array)
                 ))

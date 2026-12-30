@@ -1966,7 +1966,7 @@ pub trait ArraySource {
     ///
     /// # Errors
     ///
-    /// What `read_region` returns, and [`FieldglassError::Parse`](crate::FieldglassError::Parse)
+    /// What `read_region` returns, and [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
     /// for an array the container does not hold when `read_region` has not
     /// already refused it. The default also refuses,
     /// as [`FieldglassError::UnsupportedSection`](crate::FieldglassError::UnsupportedSection),
@@ -1979,7 +1979,7 @@ pub trait ArraySource {
     ) -> Result<Vec<Option<f64>>, crate::FieldglassError> {
         let raw = self.read_region(array, region)?;
         if self.array(array).is_none() {
-            return Err(crate::FieldglassError::Parse(format!(
+            return Err(crate::FieldglassError::invalid_request(format!(
                 "this container holds no array {array}",
                 array = quoted(array)
             )));

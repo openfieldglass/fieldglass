@@ -440,8 +440,10 @@ impl<S> GeoTiffArrays<S> {
         Ok(())
     }
 
+    /// An array the caller named and the file does not hold: the caller's
+    /// request, not damage (#2697).
     fn no_such_array(array: &str) -> FieldglassError {
-        FieldglassError::Parse(format!(
+        FieldglassError::invalid_request(format!(
             "this GeoTIFF holds no array {array}",
             array = quoted(array)
         ))

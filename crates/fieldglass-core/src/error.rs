@@ -28,8 +28,8 @@
 //!   and calls again.
 //! - [`InvalidRequest`](FieldglassError::InvalidRequest): the caller asked
 //!   for something the call refuses whatever the file holds, such as a
-//!   spectral synthesis onto a grid past its budgets. Nothing about the file
-//!   is wrong.
+//!   spectral synthesis onto a grid past its budgets, or for an array by a
+//!   name the container does not hold. Nothing about the file is wrong.
 //! - [`Located`](FieldglassError::Located): any of the above, with where in
 //!   the file it happened. A reader adds a [`FieldglassErrorLocation`] at its section and
 //!   message boundaries, and [`FieldglassError::kind`] looks past it.
@@ -184,8 +184,9 @@ pub enum FieldglassError {
     /// the wrong length, byte ranges handed to a
     /// [`PrefetchedObjects`](crate::bytes::PrefetchedObjects) that disagree
     /// about their object (which a remote object rewritten between two
-    /// fetches can cause, as well as a host's mistake), or a forward search
-    /// for no bytes at all. The file is not damaged, as
+    /// fetches can cause, as well as a host's mistake), a forward search
+    /// for no bytes at all, an array by a name the container does not hold,
+    /// or a slice that draws one axis twice (#2697). The file is not damaged, as
     /// [`Self::Parse`] would say, and the source did not fail, so it is not
     /// [`is_source_failure`](Self::is_source_failure). The caller fixes the
     /// request; calling again with the same one fails the same way.

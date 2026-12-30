@@ -260,8 +260,10 @@ fn declined_space_view(gm_attrs: &[Attribute], x: &Axis, y: &Axis) -> GridGeomet
     }
 }
 
+/// An array the caller named and the source does not hold: the caller's
+/// request, not damage (#2697).
 fn no_such_array(array: &str) -> FieldglassError {
-    FieldglassError::Parse(format!(
+    FieldglassError::invalid_request(format!(
         "this container holds no array {array}",
         array = quoted(array)
     ))
@@ -316,8 +318,9 @@ pub fn slice_axes_refusal(array: &str, rank: usize, y_dim: usize, x_dim: usize) 
 ///
 /// # Errors
 ///
-/// An array the source does not hold, axes that are equal or out of range, a
-/// coordinate that fails to read, and a masked or non-finite value where a
+/// An array the source does not hold and two axes that are the same, each
+/// [`FieldglassError::InvalidRequest`]; an axis out of range,
+/// [`FieldglassError::OutOfRange`]; a coordinate that fails to read, and a masked or non-finite value where a
 /// position has to be — a 1-D axis, or a WRF corner — since shifting past it
 /// would move the grid (#1172). And a coordinate that says it is a latitude
 /// and holds one more than 0.001° past a pole, in a 1-D axis, a 2-D pair or
@@ -480,20 +483,19 @@ fn place_in(
     absent: &dyn Fn(&str) -> bool,
 ) -> Result<SlicePlacement, FieldglassError> {
     let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
-    // One axis twice is `WrongLayout` and an axis past the rank `OutOfRange`,
-    // as before #1804; only the first carries the shared wording, since the
-    // second states its numbers in its own fields.
-    if y_dim == x_dim
-        && let Some(refusal) = slice_axes_refusal(array, entry.dims.len(), y_dim, x_dim)
-    {
-        return Err(FieldglassError::WrongLayout(refusal));
-    }
+    // An axis past the rank is `OutOfRange`, and one axis twice the caller's
+    // request (#2697), as `extract_plane` and `read_plane` refuse them; only
+    // the second carries the shared wording, since the first states its
+    // numbers in its own fields.
     let (Some(y_axis), Some(x_axis)) = (entry.dims.get(y_dim), entry.dims.get(x_dim)) else {
         return Err(FieldglassError::out_of_range(
             y_dim.max(x_dim),
             entry.dims.len(),
         ));
     };
+    if let Some(refusal) = slice_axes_refusal(array, entry.dims.len(), y_dim, x_dim) {
+        return Err(FieldglassError::invalid_request(refusal));
+    }
     // (0) A placement the container states itself, such as a GeoTIFF's own
     // tags (#1980), ahead of every CF rule: it reads no coordinate, so
     // `absent` has nothing to answer for.
@@ -654,7 +656,8 @@ fn place_in(
 ///
 /// # Errors
 ///
-/// An array the source does not hold, a coordinate that fails to read, and a
+/// An array the source does not hold ([`FieldglassError::InvalidRequest`]),
+/// a coordinate that fails to read, and a
 /// latitude array that says it is one, by a `units` of `degrees_north` or a
 /// `standard_name` of `latitude`, with a cell more than 0.001° past a pole
 /// (#1305). The error names the lowest and highest latitude. Such an array
@@ -910,7 +913,8 @@ fn pair_degrees(
 ///
 /// # Errors
 ///
-/// An array the source does not hold, and a failure reading it.
+/// An array the source does not hold ([`FieldglassError::InvalidRequest`]),
+/// and a failure reading it.
 pub fn coordinate_plane(
     source: &dyn ArraySource,
     array: &str,
