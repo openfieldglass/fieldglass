@@ -148,9 +148,11 @@ fn read_objects(objects: &JsValue) -> Result<PrefetchedObjects, JsValue> {
             ranges
         };
         for (offset, bytes) in ranges {
+            // Ranges that disagree about their object are the core's
+            // `InvalidRequest`, which converts to `invalid_option` (#2667).
             store
                 .insert_range(key.clone(), size, offset, bytes)
-                .map_err(|e| invalid(e.to_string()))?;
+                .map_err(|e| throw(fieldglass::Error::from(e)))?;
         }
     }
     Ok(store)

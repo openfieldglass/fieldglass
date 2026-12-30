@@ -820,7 +820,9 @@ impl ObjectSource for MemoryObjects {
 /// was given, and [`object_size`](ObjectSource::object_size). Its whole object
 /// was never given, so [`unfetched`](ObjectSource::unfetched) names it and
 /// [`get`](ObjectSource::get) refuses it rather than answering `None`, which
-/// would read the object as absent.
+/// would read the object as absent. That refusal, and
+/// [`get_range`](ObjectSource::get_range)'s for bytes never given, is
+/// [`FieldglassError::NotFetched`] naming the key.
 ///
 /// ```
 /// use fieldglass_core::bytes::{ByteRange, ObjectSource, PrefetchedObjects};
@@ -887,10 +889,11 @@ impl PrefetchedObjects {
     ///
     /// # Errors
     ///
-    /// A range that runs past `size`, a `size` other than one already given
-    /// for the key (or than its whole object's length), and a key already
-    /// given as absent: each says the host's fetches disagree about the
-    /// object.
+    /// [`FieldglassError::InvalidRequest`] for a range that runs past `size`,
+    /// a `size` other than one already given for the key (or than its whole
+    /// object's length), and a key already given as absent: each says the
+    /// host's fetches disagree about the object. Nothing is kept from a
+    /// refused call.
     pub fn insert_range(
         &mut self,
         key: impl Into<String>,
@@ -901,14 +904,14 @@ impl PrefetchedObjects {
         let key = key.into();
         let end = offset.checked_add(bytes.len() as u64);
         if end.is_none_or(|end| end > size) {
-            return Err(FieldglassError::Parse(format!(
+            return Err(FieldglassError::invalid_request(format!(
                 "bytes {offset}..+{} of {key} run past its stated size of {size}",
                 bytes.len(),
                 key = quoted(&key)
             )));
         }
         let disagrees = |given: u64| {
-            FieldglassError::Parse(format!(
+            FieldglassError::invalid_request(format!(
                 "{key} was given as {} long, and now as {size}",
                 counted(given, "byte"),
                 key = quoted(&key)
@@ -945,7 +948,7 @@ impl PrefetchedObjects {
                 }
             }
             Some(Fetched::Absent) => {
-                return Err(FieldglassError::Parse(format!(
+                return Err(FieldglassError::invalid_request(format!(
                     "{key} was given as absent (a 404), and now with bytes",
                     key = quoted(&key)
                 )));
@@ -1006,11 +1009,12 @@ impl ObjectSource for PrefetchedObjects {
         match self.objects.get(key) {
             None | Some(Fetched::Absent) => Ok(None),
             Some(Fetched::Whole(bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-            // `None` would read the object as one the store never wrote.
-            Some(Fetched::Ranges { .. }) => Err(FieldglassError::Parse(format!(
-                "only byte ranges of {key} were given, not the whole object",
-                key = quoted(key)
-            ))),
+            // `None` would read the object as one the store never wrote. The
+            // whole object is what was never given, so it is named whole, as
+            // `unfetched` names it (#2667).
+            Some(Fetched::Ranges { .. }) => {
+                Err(FieldglassError::not_fetched(vec![key.to_string()]))
+            }
         }
     }
 
@@ -1054,12 +1058,9 @@ impl ObjectSource for PrefetchedObjects {
     ) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
         match self.ranged(key, range) {
             Ok(part) => Ok(part.map(Cow::Borrowed)),
-            Err(true) => Err(FieldglassError::Parse(format!(
-                "bytes {}..+{} of {key} were never given",
-                range.start,
-                range.len,
-                key = quoted(key)
-            ))),
+            // The host has not fetched those bytes: the key, as
+            // `unfetched_ranges` would name the range (#2667).
+            Err(true) => Err(FieldglassError::not_fetched(vec![key.to_string()])),
             Err(false) => Err(FieldglassError::Parse(format!(
                 "bytes {}..+{} of {key} run past the object's end",
                 range.start,
@@ -1228,8 +1229,11 @@ pub fn scan_windows(ceiling: usize) -> impl Iterator<Item = usize> {
 /// `O(log G)` reads up to [`MAX_WINDOW_BYTES`] and one read per window after
 /// that, where a naive search over a transport would cost one per byte.
 ///
-/// A `span` of zero is refused: every position would trivially match nothing
-/// at all, which is a caller bug rather than an answer.
+/// # Errors
+///
+/// [`FieldglassError::InvalidRequest`] for a `span` of zero: every position
+/// would trivially match nothing at all, which is a caller bug rather than an
+/// answer. Then whatever reading `source` returns.
 pub fn find_forward<S: ByteSource + ?Sized>(
     source: &S,
     from: u64,
@@ -1237,8 +1241,8 @@ pub fn find_forward<S: ByteSource + ?Sized>(
     mut hit: impl FnMut(&[u8]) -> bool,
 ) -> Result<Option<u64>, FieldglassError> {
     if span == 0 {
-        return Err(FieldglassError::Parse(
-            "a forward search needs a non-empty span".to_string(),
+        return Err(FieldglassError::invalid_request(
+            "a forward search needs a non-empty span",
         ));
     }
     let size = source.size();
@@ -2220,10 +2224,7 @@ mod cursor_tests {
         let absent = store.insert_range("gone", 4, 0, b"ab".to_vec());
         says(absent.unwrap_err(), "\"gone\" was given as absent");
         let ranges_only = store.get("s");
-        says(
-            ranges_only.unwrap_err(),
-            "only byte ranges of \"s\" were given",
-        );
+        says(ranges_only.unwrap_err(), "1 key is not fetched: \"s\"");
         let past_end = store.get_range("s", ByteRange::new(18, 4));
         says(past_end.unwrap_err(), "of \"s\" run past the object's end");
     }

@@ -18,6 +18,7 @@
 //! decoder would agree with each other while both being wrong.
 
 use fieldglass_core::FINDINGS_PER_RULE;
+use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteRange, ObjectSource};
 use fieldglass_core::testing::{OneRange, Recording};
 use fieldglass_fetchplan::{FetchPlanError, Finding, KerchunkObjects, KerchunkRefs, ReaderAction};
@@ -138,7 +139,14 @@ fn an_unfetched_object_is_an_error_not_an_absent_chunk() {
     );
 
     // And directly through the seam, so the claim does not depend on the walker.
-    assert!(objects.get("temp/0.0").is_err());
+    // The host left out a source, so it is the caller's request that is
+    // refused, not a damaged document (#2667).
+    let err = objects.get("temp/0.0").expect_err("no object was given");
+    assert!(
+        matches!(err.kind(), FieldglassError::InvalidRequest { .. }),
+        "{err:?}"
+    );
+    assert!(err.to_string().starts_with("invalid request: "), "{err}");
     // An absent key is still absent, not an error: the two cases stay distinct.
     assert!(
         objects
