@@ -2492,6 +2492,15 @@ export async function openReal(
       return post(m);
     };
     webview.onDidReceiveMessage((m) => received.push(m));
+    // A hidden page is torn down (`retainContextWhenHidden: false`) and loads
+    // again when it is shown, by any means: a click on its tab, `reveal`, the
+    // editor in front of it closing. What it says after it was hidden is the
+    // next load's, so `ask` waits for that load's `ready`. On VS Code 1.85 a
+    // message posted before it is never delivered and its `postMessage`
+    // never settles, which hung every Compare With… test (#2682).
+    panel.onDidChangeViewState(() => {
+      if (!panel.visible) loadFrom = received.length;
+    });
     made = panel;
     return panel;
   };

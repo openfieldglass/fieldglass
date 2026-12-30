@@ -24,6 +24,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 
+import { anySignal } from "./abort-signals";
 import type { ElementKey, PointFeatures, Report, ReportElements, ReportMessage } from "./api.generated";
 import { HandleLeases } from "./handle-leases";
 import { codiconStyles, escapeHtml, FOCUS_RING_CSS, nonce, pageScriptTags, THEME_CONTROLS_CSS } from "./html";
@@ -178,12 +179,13 @@ export class BufrPages {
   }
 
   /** A signal for a new request of `kind` on `open`: it aborts the one
-   *  before of the same kind, and aborts with the page. */
+   *  before of the same kind, and aborts with the page. (`anySignal`, not
+   *  `AbortSignal.any`, which VS Code 1.85's Node lacks: #2682.) */
   private supersede(open: Open, kind: RequestKind): AbortSignal {
     open.latest.get(kind)?.abort(new Error(`replaced by a newer ${kind} request`));
     const mine = new AbortController();
     open.latest.set(kind, mine);
-    return AbortSignal.any([open.stop.signal, mine.signal]);
+    return anySignal([open.stop.signal, mine.signal]);
   }
 
   /** Whether `open` is still `panel`'s page, so an answer is still wanted. */

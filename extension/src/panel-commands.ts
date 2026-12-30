@@ -255,11 +255,17 @@ export class PanelCommandRunner {
         },
       });
     });
-    const posted = await panel.webview.postMessage({ type: "runCommand", id, action, ...extra });
-    if (!posted) {
+    // Not awaited before the answer: on VS Code 1.85, a message posted to a
+    // page loading again after it was hidden is delivered, but its
+    // `postMessage` never settles, and the command never finished (#2682).
+    // The answer's timer bounds the wait either way.
+    const unsent = () => {
       this.waiting.get(id)?.answer(undefined);
       this.waiting.delete(id);
-    }
+    };
+    panel.webview.postMessage({ type: "runCommand", id, action, ...extra }).then((posted) => {
+      if (!posted) unsent();
+    }, unsent);
     const answer = await answered;
     // The map was closed while it ran the command: the user closed it, and
     // needs no word about it.
