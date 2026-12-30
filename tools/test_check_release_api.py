@@ -932,6 +932,31 @@ def base_package() -> dict:
                     "fieldglass.limit": {"type": "integer"},
                 },
             },
+            "colors": [
+                {
+                    "id": "fieldglass.mapCoastlines",
+                    "description": "Coastlines.",
+                    "defaults": {"light": "foreground", "dark": "foreground"},
+                },
+                {"id": "fieldglass.mapLakes", "description": "Lakes.", "defaults": {"light": "#4f9fd8", "dark": "#4f9fd8"}},
+            ],
+            "walkthroughs": [
+                {
+                    "id": "fieldglass.gettingStarted",
+                    "title": "Get Started",
+                    "description": "Open a file.",
+                    "steps": [
+                        {
+                            "id": "openSample",
+                            "title": "Open the sample",
+                            "description": "[Open](command:fieldglass.openSample)",
+                            "media": {"svg": "media/open.svg", "altText": "The map."},
+                            "completionEvents": ["onCommand:fieldglass.openSample"],
+                        },
+                        {"id": "export", "title": "Export", "media": {"svg": "media/export.svg", "altText": "Export."}},
+                    ],
+                }
+            ],
         },
     }
 
@@ -1232,6 +1257,122 @@ class WhatAContributionMatches(unittest.TestCase):
             package_problems(lambda c: editor(c).update(priority={"textEditor": "builtin", "diffEditor": "default"})),
             [],
         )
+
+
+def walkthrough(c: dict) -> dict:
+    return c["walkthroughs"][0]
+
+
+class ColorsAndWalkthroughs(unittest.TestCase):
+    """#2617: a theme names a color by id, and a command opens a walkthrough or step by id."""
+
+    def test_a_removed_color_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: c["colors"].pop(1)),
+            ["color id 'fieldglass.mapLakes' removed"],
+        )
+
+    def test_a_color_id_compares_case_sensitively(self):
+        # VS Code keys colors by exact string (`colorsById`, colorUtils.ts).
+        self.assertEqual(
+            package_problems(lambda c: c["colors"][1].update(id="fieldglass.maplakes")),
+            ["color id 'fieldglass.mapLakes' removed"],
+        )
+
+    def test_a_removed_walkthrough_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: c["walkthroughs"].clear()),
+            ["walkthrough id 'fieldglass.gettingStarted' removed"],
+        )
+
+    def test_a_removed_step_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: walkthrough(c)["steps"].pop(0)),
+            ["walkthrough 'fieldglass.gettingStarted': step id 'openSample' removed"],
+        )
+
+    def test_a_step_id_compares_case_sensitively(self):
+        self.assertEqual(
+            package_problems(lambda c: walkthrough(c)["steps"][1].update(id="Export")),
+            ["walkthrough 'fieldglass.gettingStarted': step id 'export' removed"],
+        )
+
+    def test_a_step_moved_to_another_walkthrough_fails(self):
+        def edit(c):
+            c["walkthroughs"].append({"id": "fieldglass.more", "title": "More", "steps": [walkthrough(c)["steps"].pop()]})
+
+        self.assertEqual(package_problems(edit), ["walkthrough 'fieldglass.gettingStarted': step id 'export' removed"])
+
+    def test_changed_defaults_titles_descriptions_and_media_pass(self):
+        def edit(c):
+            c["colors"][0]["defaults"] = {"light": "#000000", "dark": "#ffffff", "highContrast": "contrastBorder"}
+            c["colors"][0]["description"] = "Shores."
+            walk = walkthrough(c)
+            walk.update(title="Start here", description="Another.", icon="media/icon.png", featuredFor=["*.nc"])
+            step = walk["steps"][0]
+            step.update(title="Open it", description="Elsewhere.", completionEvents=[])
+            step["media"] = {"image": "media/open.png", "altText": "A picture."}
+            walk["steps"].reverse()
+
+        self.assertEqual(package_problems(edit), [])
+
+    def test_additions_pass(self):
+        def edit(c):
+            c["colors"].append({"id": "fieldglass.mapRivers", "description": "Rivers.", "defaults": {}})
+            walkthrough(c)["steps"].append({"id": "probe", "title": "Probe", "media": {}})
+            c["walkthroughs"].append({"id": "fieldglass.zarr", "title": "Zarr", "steps": []})
+
+        self.assertEqual(package_problems(edit), [])
+
+    def test_a_color_field_with_no_rule_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: c["colors"][0].update(when="true")),
+            [
+                "working tree color 'fieldglass.mapCoastlines' has ['when'], which this check has no rule for; "
+                "add one to tools/check_release_api.py"
+            ],
+        )
+
+    def test_a_walkthrough_field_with_no_rule_fails(self):
+        problems = package_problems(lambda c: walkthrough(c).update(when="fieldglass.ready"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("working tree walkthrough 'fieldglass.gettingStarted' has ['when']", problems[0])
+
+    def test_a_step_field_with_no_rule_fails(self):
+        problems = package_problems(lambda c: walkthrough(c)["steps"][0].update(when="false"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("walkthrough 'fieldglass.gettingStarted' step 'openSample' has ['when']", problems[0])
+
+    def test_a_field_with_no_rule_on_the_baseline_fails(self):
+        problems = contributes_problems(lambda c: c["colors"][0].update(extra=1), lambda c: None)
+        self.assertTrue(any(p.startswith("baseline color 'fieldglass.mapCoastlines' has ['extra']") for p in problems), problems)
+
+    def test_a_walkthrough_twice_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: c["walkthroughs"].append(copy.deepcopy(walkthrough(c))))
+
+    def test_steps_that_are_not_a_list_are_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: walkthrough(c).update(steps={}))
+
+    def test_a_step_without_an_id_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: walkthrough(c)["steps"].append({"title": "No id"}))
+
+    def test_a_color_without_an_id_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: c["colors"].append({"description": "No id"}))
+
+
+class TheRealPackage(unittest.TestCase):
+    def test_the_extension_package_against_itself_reports_nothing(self):
+        package = json.loads((chk.REPO / chk.PACKAGE).read_text(encoding="utf-8"))
+        self.assertEqual(chk.check_contributes(package, copy.deepcopy(package)), [])
+
+    def test_the_extension_package_has_colors_and_a_walkthrough(self):
+        # Keeps the rule above tied to what ships: if these keys go, so can it.
+        contributes = json.loads((chk.REPO / chk.PACKAGE).read_text(encoding="utf-8"))["contributes"]
+        self.assertTrue(contributes["colors"] and contributes["walkthroughs"][0]["steps"])
 
 
 class ContributesAdditions(unittest.TestCase):
