@@ -1618,8 +1618,8 @@ fn covered_columns(ni: u32, window: LonLatBox, own: LonLatBox) -> f64 {
 /// window `own` (#2683): as many pixels as it has cells, in `own`'s shape in
 /// degrees ([`list_raster_dims`]).
 ///
-/// That is the pixel count the `ni × nj` copy had, so the raster costs what it
-/// did and only its shape changes. Its columns follow the window, not the
+/// That is about the pixel count the `ni × nj` copy had, so the raster costs
+/// what it did and only its shape changes. Its columns follow the window, not the
 /// grid's `i` axis, which on a rotated or projected grid need not run east.
 /// Kept at `ni`, HRRR's 1799 × 1059 over its 2.32:1 window was 1799 × 774,
 /// 27% fewer pixels, and showed 55% of its cells to the 72% this does (and
