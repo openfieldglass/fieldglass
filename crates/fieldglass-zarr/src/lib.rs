@@ -74,9 +74,11 @@
 //! it masks every stored `false`, and on one whose fill is `true` every
 //! stored `true`. A flag such as a land/sea mask then shows half of its
 //! cells as missing. Here a read, raw or physical, keeps every stored
-//! `false` and `true` as 0 and 1, and reads only a chunk the store never
-//! wrote as missing, as the v2 spec's "uninitialized portions of the array"
-//! are. The fill is still what [`ArrayMetadata::fill_value`] gives. The case is
+//! `false` and `true` as 0 and 1. The v2 spec gives `fill_value` as the
+//! default value for "uninitialized portions of the array", and zarr-python
+//! reads a chunk the store never wrote as the fill; here, by the owner's
+//! decision on #2699, such a chunk reads as missing. The fill is still what
+//! [`ArrayMetadata::fill_value`] gives. The case is
 //! `tests/fixtures/zips/bool_fill_v2.zarr.zip`. A numeric v2 array's fill
 //! is its `_FillValue` when its attributes state none, as xarray reads it,
 //! and a v3 array's is never one.

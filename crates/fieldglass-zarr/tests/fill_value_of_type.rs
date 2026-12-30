@@ -497,10 +497,10 @@ fn a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement() {
 }
 
 /// A `bool` array's `fill_value` of `false`, `true`, 0 or 1 is 0 or 1, as
-/// zarr-python 3.3.0 reads it, and an absent chunk holds it in a raw read.
-/// A v2 one is no `_FillValue` (#2699): a physical read keeps the stored
+/// zarr-python 3.3.0 reads it. On v3 an absent chunk holds it. A v2 one is
+/// no `_FillValue` (#2699): a raw or physical read keeps the stored
 /// `false`s of a fill of `false`, where xarray masks them, and reads only the
-/// chunk never written as missing. Anything else, such as 2, is no value of
+/// chunk never written as missing, where zarr-python reads it as the fill. Anything else, such as 2, is no value of
 /// a `bool`: zarr-python 3.3.0 reads 2 as `True`.
 #[test]
 fn a_bool_fill_value_is_read_as_zero_or_one() {

@@ -53,9 +53,11 @@
 //!   A v2 `bool` array's fill is not presented (#2699): a flag has two
 //!   values, and zarr-python 2 writes a fill of `false` for a `bool` array
 //!   by default, so as xarray reads it half of a land/sea mask is missing.
-//!   Its stored `false` and `true` always read as 0 and 1, and a chunk the
-//!   store never wrote reads as missing, as the v2 spec's "uninitialized
-//!   portions of the array" are.
+//!   Its stored `false` and `true` always read as 0 and 1. A chunk the
+//!   store never wrote reads as missing, by the owner's decision on #2699;
+//!   the v2 spec makes `fill_value` the default value for "uninitialized
+//!   portions of the array", and zarr-python reads such a chunk as the
+//!   fill.
 //! * **Zarr v3 float `_FillValue`s are base64.** xarray writes the bytes of a
 //!   little-endian float, because JSON has no NaN. They are decoded to the
 //!   number, or a `-9999` sentinel would never match a stored `-9999`.
