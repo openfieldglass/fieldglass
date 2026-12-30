@@ -101,7 +101,9 @@ impl<S: ByteSource> KerchunkObjects<S> {
             return Ok(None);
         };
         let Some(source) = self.objects.get(&item.key) else {
-            return Err(FieldglassError::Parse(format!(
+            // The host's mistake, not the document's: `InvalidRequest`, not
+            // `Parse` (#2667).
+            return Err(FieldglassError::invalid_request(format!(
                 "the reference document puts {key} at {} of {}, and no source was given for \
                  that object — call `KerchunkObjects::insert` for every URL `urls()` lists",
                 match item.range.http_range_header() {
@@ -125,6 +127,15 @@ impl<S: ByteSource> KerchunkObjects<S> {
 }
 
 impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
+    /// The bytes the document gives `key`, inline or read from the object it
+    /// points into.
+    ///
+    /// # Errors
+    ///
+    /// [`FieldglassError::InvalidRequest`] for a key the document puts in an
+    /// object no [`insert`](KerchunkObjects::insert) gave a source for: the
+    /// host's mistake, named with the range, since an empty answer would read
+    /// as the fill value. Then whatever reading that source returns.
     fn get(&self, key: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
         // Inline first: a reference document exists so the metadata documents
         // answer without a fetch, and `range_of` says `None` for them anyway.

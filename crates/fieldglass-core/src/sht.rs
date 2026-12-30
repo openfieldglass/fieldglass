@@ -795,10 +795,11 @@ impl SpectralTruncation {
 /// # Errors
 ///
 /// [`FieldglassError::UnsupportedSection`] when the truncation is past
-/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
-/// when `coefficients` is not `(T+1)(T+2)` long, or when the truncation and
-/// the target grid together exceed [`MAX_SYNTHESIS_WORK`] or
-/// [`MAX_SYNTHESIS_CELLS`].
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and
+/// [`FieldglassError::InvalidRequest`] when `coefficients` is not
+/// `(T+1)(T+2)` long, or when the truncation and the target grid together
+/// exceed [`MAX_SYNTHESIS_WORK`] or [`MAX_SYNTHESIS_CELLS`]: the caller's
+/// arguments, not the file, are what is refused.
 pub fn synthesize_spherical_harmonic(
     coefficients: &[f64],
     truncation: u32,
@@ -830,9 +831,11 @@ pub fn synthesize_spherical_harmonic(
 /// # Errors
 ///
 /// [`FieldglassError::UnsupportedSection`] when the truncation is past
-/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
-/// when `coefficients` is not `(T+1)(T+2)` long, or when `L` and the target
-/// grid together exceed [`MAX_SYNTHESIS_WORK`] or [`MAX_SYNTHESIS_CELLS`].
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and
+/// [`FieldglassError::InvalidRequest`] when `coefficients` is not
+/// `(T+1)(T+2)` long, or when `L` and the target grid together exceed
+/// [`MAX_SYNTHESIS_WORK`] or [`MAX_SYNTHESIS_CELLS`]: the caller's arguments,
+/// not the file, are what is refused.
 pub fn synthesize_band_limited(
     coefficients: &[f64],
     truncation: u32,
@@ -861,8 +864,9 @@ pub fn synthesize_band_limited(
 /// # Errors
 ///
 /// [`FieldglassError::UnsupportedSection`] when the truncation is past
-/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
-/// when `coefficients` is not `(T+1)(T+2)` long.
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and
+/// [`FieldglassError::InvalidRequest`] when `coefficients` is not
+/// `(T+1)(T+2)` long.
 pub fn synthesize_map(
     coefficients: &[f64],
     truncation: u32,
@@ -897,8 +901,9 @@ pub fn synthesize_map(
 /// # Errors
 ///
 /// [`FieldglassError::UnsupportedSection`] when the truncation is past
-/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and [`FieldglassError::Parse`]
-/// when `coefficients` is not `(T+1)(T+2)` long.
+/// [`MAX_TRUNCATION`] ([`coefficient_count`]), and
+/// [`FieldglassError::InvalidRequest`] when `coefficients` is not
+/// `(T+1)(T+2)` long.
 pub fn evaluate_spherical_harmonic(
     coefficients: &[f64],
     truncation: u32,
@@ -922,7 +927,7 @@ pub fn evaluate_spherical_harmonic(
 fn check_coefficients(coefficients: &[f64], truncation: u32) -> Result<(), FieldglassError> {
     let expected = coefficient_count(truncation)?;
     if coefficients.len() != expected {
-        return Err(FieldglassError::Parse(format!(
+        return Err(FieldglassError::invalid_request(format!(
             "spectral synthesis: got {}, expected (T+1)(T+2) = {expected} for T={truncation}",
             counted(coefficients.len(), "coefficient value")
         )));
@@ -947,14 +952,14 @@ fn synthesize_within(
     let (nlat, nlon) = (latitudes_deg.len(), longitudes_deg.len());
     let work = synthesis_work(limit, nlat, nlon);
     if work > max_work {
-        return Err(FieldglassError::Parse(format!(
+        return Err(FieldglassError::invalid_request(format!(
             "spectral synthesis of T={limit} onto {nlon} × {nlat} points costs {work} \
              coefficient evaluations, over the budget of {max_work}"
         )));
     }
     let cells = synthesis_cells(limit, nlat, nlon);
     if cells > max_cells {
-        return Err(FieldglassError::Parse(format!(
+        return Err(FieldglassError::invalid_request(format!(
             "spectral synthesis of T={limit} onto {nlon} × {nlat} points allocates {cells} \
              values, over the budget of {max_cells}"
         )));

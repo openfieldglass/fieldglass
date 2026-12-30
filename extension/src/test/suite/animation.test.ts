@@ -515,4 +515,36 @@ suite("Time animation", () => {
       close();
     }
   });
+
+  // A page loaded again, stepped before its first render answers: Step
+  // Forward run from the walkthrough on VS Code 1.85, which brings forward a
+  // map the walkthrough hid (#2682). The step moved the label, and was
+  // dropped, so the map stayed on the frame before.
+  test("a step before the first render answers is drawn once it answers (#2682)", async function () {
+    this.timeout(60_000);
+    const { panel, close } = await openSteps();
+    try {
+      let holding = true;
+      const gate = panel.hold((m: Msg) => holding && m.type === "gridReady");
+      try {
+        panel.rebuild();
+        await waitUntil(() => gate.held.find(isType("gridReady")), "the reloaded page's first answer, held back");
+        const from = panel.received.length;
+        const stepped = await panel.drive([{ id: "anim-forward", click: true }]);
+        assert.match(stepped.animateLabel ?? "", /step 2 of/, "the step moves the label at once");
+        assert.deepStrictEqual(panel.received.slice(from).filter(isType("rerenderRequest")), [], "and waits for the first answer");
+        holding = false;
+        await gate.release();
+        const asked = await waitUntil(() => panel.received.slice(from).find(isType("rerenderRequest")), "the step asked for once the first render answered");
+        assert.strictEqual(asked.slice.sliceIndices[0], 1, "step 1");
+        const drawn = await panel.waitSent((m: Msg) => isType("gridReady")(m) && m.seq === asked.seq, 0, "the step drawn");
+        assert.strictEqual(drawn.type, "gridReady");
+      } finally {
+        holding = false;
+        await gate.release();
+      }
+    } finally {
+      close();
+    }
+  });
 });

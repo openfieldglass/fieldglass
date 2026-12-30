@@ -2817,6 +2817,15 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   `a_decode_reads_no_dense_attribute_its_mask_does_not_name`
   (`crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`).
 
+- **#2667, a caller's bad synthesis grid or range is `InvalidRequest`.** No
+  host reaches the spectral refusals: the editor, the npm package and the
+  addon synthesize only the map and single points. `openStore` given ranges
+  that disagree still throws `invalid_option`, which
+  `crates/fieldglass-wasm/tests/node/zarr.mjs` checks. The refusals are in
+  `crates/fieldglass-core/tests/invalid_request.rs` and the readers' in
+  `crates/fieldglass-grib1/tests/spectral_render.rs` and
+  `crates/fieldglass-grib2/tests/spectral_render.rs`.
+
 - **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
   Findings are added, which the editor does not show, and no value read
   changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and
@@ -4030,6 +4039,14 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   and one-editor suites measure the drawer, the list and the Bounds fields
   there, and `css-floor.test.ts` fails a CSS function newer than Chromium 114
   with no fallback before it. The manual pass runs on current VS Code.
+
+- **#2682, BUFR files and the walkthrough's map commands on VS Code 1.85.**
+  The release run's Electron suite on VS Code 1.85.0 checks it: the BUFR
+  page suites read reports and draw stations, and the onboarding suite runs
+  Step Forward and Export from the walkthrough and probes the new month.
+  `abort-signals.test.ts` covers the signal the BUFR page now builds, and
+  `api-floor.test.ts` fails a call newer than Node 18.15 or Chromium 114.
+  The manual pass runs on current VS Code.
 
 - **#2134, the source view after an ICON field.** The Electron test
   `icon-source-view.test.ts` drives the real panel from the source view over an
