@@ -303,3 +303,45 @@ fn uneven_points_get_at_least_t127() {
         .expect("synthesizes");
     assert!(range(&values) < 1e-9, "not the mean: {values:?}");
 }
+
+/// A grid past either synthesis budget is the caller's request, refused as
+/// `InvalidRequest`, not `Parse`, which would say the file is damaged
+/// (#2667). The work budget refuses 1 × 200,000 points at T383 and not at
+/// T63; the allocation budget refuses 9000 × 9000 at T63. Both calls, by
+/// band limit and in full.
+#[test]
+fn a_grid_past_the_synthesis_budgets_is_the_callers() {
+    use fieldglass_core::FieldglassError;
+    let t63 = Grib1Reader::from_bytes(SPECTRAL_T63.to_vec()).expect("parse");
+    let t383 = Grib1Reader::from_bytes(SPECTRAL_T383.to_vec()).expect("parse");
+    let refused = |result: Result<Vec<f64>, FieldglassError>, said: &str| {
+        let err = result.expect_err("refused");
+        assert!(
+            matches!(err.kind(), FieldglassError::InvalidRequest { .. }),
+            "{err:?}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.starts_with("invalid request: spectral synthesis of "),
+            "{text}"
+        );
+        assert!(text.contains(said), "{text}");
+    };
+    let one = [0.0];
+    let many = vec![0.0; 200_000];
+    refused(t383.synthesize_spectral_message(0, &many, &one), "costs");
+    refused(
+        t383.synthesize_spectral_message_full(0, &many, &one),
+        "costs",
+    );
+    assert!(t63.synthesize_spectral_message_full(0, &many, &one).is_ok());
+    let axis = vec![0.0; 9_000];
+    refused(
+        t63.synthesize_spectral_message(0, &axis, &axis),
+        "allocates",
+    );
+    refused(
+        t63.synthesize_spectral_message_full(0, &axis, &axis),
+        "allocates",
+    );
+}

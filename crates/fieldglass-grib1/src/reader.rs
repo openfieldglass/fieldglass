@@ -1048,8 +1048,9 @@ impl<S: ByteSource> Grib1Reader<S> {
     ///   (the output raster plus the phase tables, `(2(L+1)+1)·nlon`, and the
     ///   per-latitude sums; see
     ///   [`synthesis_cells`](fieldglass_core::sht::synthesis_cells)). Both are
-    ///   [`FieldglassError::Parse`], refused before anything is allocated. A
-    ///   single point is never refused;
+    ///   [`FieldglassError::InvalidRequest`], since the grid is the caller's,
+    ///   refused before anything is allocated. A single point is never
+    ///   refused;
     ///   [`evaluate_spectral_point`](Self::evaluate_spectral_point) reads one.
     pub fn synthesize_spectral_message(
         &self,

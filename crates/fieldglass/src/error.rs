@@ -1078,7 +1078,11 @@ impl From<FieldglassError> for Error {
         // the points one field may hold (#2556). Either code keeps the rule
         // the reader's check cites, which for `Unsupported` is a limit a
         // validator also reports, such as GRIB2's point and matrix-cell
-        // limits (#2573, #2572).
+        // limits (#2573, #2572). A request the reader refused whatever the
+        // file holds, such as a spectral synthesis grid past its budgets, is
+        // the caller's to fix, so it is `InvalidOption`, the code a host
+        // already branches on for its own bad input; no finding is made of
+        // it (ADR-0022) and it carries no rule (#2667).
         // Everything else is still the long tail.
         match kind {
             FieldglassError::ShortRead { at, got, wanted } => Self::ShortRead {
@@ -1089,6 +1093,9 @@ impl From<FieldglassError> for Error {
             },
             FieldglassError::NotFetched { keys, .. } => Self::NotFetched { keys, location },
             FieldglassError::Canceled => Self::Canceled,
+            FieldglassError::InvalidRequest { detail, .. } => {
+                Self::invalid_option(with_place(detail, &location))
+            }
             refused @ FieldglassError::Array(
                 fieldglass_core::array::ArrayError::VariableTooLarge { .. }
                 | fieldglass_core::array::ArrayError::FieldTooLarge { .. }
@@ -1225,6 +1232,32 @@ mod tests {
             assert!(!text.ends_with('.'), "{text}");
             assert!(!text.starts_with(char::is_uppercase), "{text}");
         }
+    }
+
+    /// A request a reader refused whatever the file holds is the caller's
+    /// `invalid_option`, in the reader's words with the place it was refused
+    /// at, when it has one; no new code reaches a host (#2667).
+    #[test]
+    fn a_readers_invalid_request_is_an_invalid_option() {
+        let bare = Error::from(FieldglassError::invalid_request("a grid of 9 points"));
+        assert_eq!(bare.code(), "invalid_option");
+        assert_eq!(bare.to_string(), "a grid of 9 points");
+        assert!(bare.location().is_none());
+        let located = Error::from(
+            FieldglassError::invalid_request("a grid of 9 points")
+                .at(fieldglass_core::FieldglassErrorLocation::message(2)),
+        );
+        assert_eq!(located.code(), "invalid_option");
+        assert_eq!(located.to_string(), "a grid of 9 points (at message 2)");
+        // The core's own synthesis refusal, end to end.
+        let refused = fieldglass_core::sht::synthesize_map(&[0.0; 5], 1).unwrap_err();
+        let api = Error::from(refused);
+        assert_eq!(api.code(), "invalid_option");
+        assert!(
+            api.to_string()
+                .starts_with("spectral synthesis: got 5 coefficient values"),
+            "{api}"
+        );
     }
 
     /// Each reader error maps to its own code: a mutation of the mapping (a

@@ -26,6 +26,10 @@
 //! - [`NotFetched`](FieldglassError::NotFetched): a keyed source was never
 //!   given objects the read needs. The keys are data, so a host fetches them
 //!   and calls again.
+//! - [`InvalidRequest`](FieldglassError::InvalidRequest): the caller asked
+//!   for something the call refuses whatever the file holds, such as a
+//!   spectral synthesis onto a grid past its budgets. Nothing about the file
+//!   is wrong.
 //! - [`Located`](FieldglassError::Located): any of the above, with where in
 //!   the file it happened. A reader adds a [`FieldglassErrorLocation`] at its section and
 //!   message boundaries, and [`FieldglassError::kind`] looks past it.
@@ -173,6 +177,25 @@ pub enum FieldglassError {
     /// [`CancelFlag`](crate::cancel::CancelFlag) (#1527).
     #[error("canceled")]
     Canceled,
+    /// The caller's request is refused, whatever the file holds (#2667).
+    ///
+    /// The arguments ask for something the call does not do: a spectral
+    /// synthesis onto a grid past its budgets or from a coefficient array of
+    /// the wrong length, byte ranges handed to a
+    /// [`PrefetchedObjects`](crate::bytes::PrefetchedObjects) that disagree
+    /// about their object, or a forward search for no bytes at all. The file
+    /// is not damaged, as
+    /// [`Self::Parse`] would say, and the source did not fail, so it is not
+    /// [`is_source_failure`](Self::is_source_failure). The caller fixes the
+    /// request; calling again with the same one fails the same way.
+    ///
+    /// Build one with [`FieldglassError::invalid_request`].
+    #[error("invalid request: {detail}")]
+    #[non_exhaustive]
+    InvalidRequest {
+        /// What was refused, and what it would have had to be.
+        detail: String,
+    },
     /// Another error, with where in the file it happened (#1072).
     ///
     /// Its text is the error's, then the place: `parse error: … (at message
@@ -503,6 +526,14 @@ impl FieldglassError {
         Self::NotFetched { keys }
     }
 
+    /// [`InvalidRequest`](Self::InvalidRequest) saying `detail`.
+    #[must_use]
+    pub fn invalid_request(detail: impl Into<String>) -> Self {
+        Self::InvalidRequest {
+            detail: detail.into(),
+        }
+    }
+
     /// This error, at `location`.
     ///
     /// An error that already has a location keeps what it knows and takes
@@ -606,7 +637,8 @@ impl FieldglassError {
             | Self::UnsupportedSection(_)
             | Self::WrongLayout(_)
             | Self::OutOfRange { .. }
-            | Self::Array(_) => false,
+            | Self::Array(_)
+            | Self::InvalidRequest { .. } => false,
             Self::Located { error, .. } => error.is_source_failure(),
         }
     }
@@ -1313,6 +1345,18 @@ mod tests {
         );
     }
 
+    /// A caller's refused request says so, not that the file is damaged
+    /// (#2667).
+    #[test]
+    fn an_invalid_request_reads_as_the_callers() {
+        let e = FieldglassError::invalid_request("a grid of 9 points");
+        assert!(
+            matches!(&e, FieldglassError::InvalidRequest { detail } if detail == "a grid of 9 points"),
+            "{e:?}"
+        );
+        assert_eq!(e.to_string(), "invalid request: a grid of 9 points");
+    }
+
     /// The four failures of a source are passed on, located or not; every
     /// error about the bytes is the answer's "cannot tell" (#2512).
     #[test]
@@ -1349,6 +1393,7 @@ mod tests {
                     shape: 2,
                     chunks: 3,
                 }),
+                FieldglassError::invalid_request("too big"),
             ]
         };
         let about_the_bytes = about_the_bytes()

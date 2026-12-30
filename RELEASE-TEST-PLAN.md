@@ -2790,6 +2790,15 @@ by the Mercator formula.
   `a_decode_reads_no_dense_attribute_its_mask_does_not_name`
   (`crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`).
 
+- **#2667, a caller's bad synthesis grid or range is `InvalidRequest`.** No
+  host reaches the spectral refusals: the editor, the npm package and the
+  addon synthesize only the map and single points. `openStore` given ranges
+  that disagree still throws `invalid_option`, which
+  `crates/fieldglass-wasm/tests/node/zarr.mjs` checks. The refusals are in
+  `crates/fieldglass-core/tests/invalid_request.rs` and the readers' in
+  `crates/fieldglass-grib1/tests/spectral_render.rs` and
+  `crates/fieldglass-grib2/tests/spectral_render.rs`.
+
 - **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
   Findings are added, which the editor does not show, and no value read
   changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and
