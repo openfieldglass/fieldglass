@@ -497,10 +497,11 @@ fn a_decimal_sentinel_on_a_float32_coordinate_is_masked_in_placement() {
 }
 
 /// A `bool` array's `fill_value` of `false`, `true`, 0 or 1 is 0 or 1, as
-/// zarr-python 3.3.0 reads it, and an absent chunk holds it. A v2 one is
-/// presented as the `_FillValue`, so a physical read masks the stored
-/// `false`s of a fill of `false`, as xarray masks them. Anything else, such
-/// as 2, is no value of a `bool`: zarr-python 3.3.0 reads 2 as `True`.
+/// zarr-python 3.3.0 reads it, and an absent chunk holds it in a raw read.
+/// A v2 one is no `_FillValue` (#2699): a physical read keeps the stored
+/// `false`s of a fill of `false`, where xarray masks them, and reads only the
+/// chunk never written as missing. Anything else, such as 2, is no value of
+/// a `bool`: zarr-python 3.3.0 reads 2 as `True`.
 #[test]
 fn a_bool_fill_value_is_read_as_zero_or_one() {
     let v2_bool = |fill: &str| {
@@ -531,15 +532,46 @@ fn a_bool_fill_value_is_read_as_zero_or_one() {
         ("nan/.zarray", v2_bool(r#""NaN""#)),
         ("nan/.zattrs", zattrs("")),
     ]);
-    assert_eq!(raw(&v2, "f"), [Some(1.0), Some(0.0), Some(0.0), Some(0.0)]);
-    assert_eq!(physical(&v2, "f"), [Some(1.0), None, None, None]);
-    assert_eq!(raw(&v2, "t"), [Some(1.0), Some(0.0), Some(1.0), Some(1.0)]);
-    assert_eq!(raw(&v2, "one"), [Some(1.0); 4]);
-    assert_eq!(raw(&v2, "zero"), [Some(0.0); 4]);
+    // A chunk never written is missing, and the stored `false` is 0.
+    for name in ["f", "t"] {
+        assert_eq!(raw(&v2, name), [Some(1.0), Some(0.0), None, None], "{name}");
+        assert_eq!(physical(&v2, name), [Some(1.0), Some(0.0), None, None]);
+    }
+    // A number is no different: 0 and 1 are a `bool`'s fill all the same.
+    for name in ["one", "zero", "onef", "zerof"] {
+        assert_eq!(raw(&v2, name), [None; 4], "{name}");
+        assert_eq!(physical(&v2, name), [None; 4], "{name}");
+    }
+    // So is a fill of 0 or 1 read: `1.0` is 1, as `100.0` is 100 on an
+    // integer type.
+    let fill = |stated: &str| {
+        let zarray = String::from_utf8(v2_bool(stated)).expect("utf-8");
+        fieldglass_zarr::ArrayMetadata::from_v2(&zarray)
+            .expect("reads")
+            .fill_value()
+    };
+    for (stated, want) in [
+        ("false", Some(0.0)),
+        ("true", Some(1.0)),
+        ("1", Some(1.0)),
+        ("0", Some(0.0)),
+        ("1.0", Some(1.0)),
+        ("0.0", Some(0.0)),
+        ("2", None),
+        (r#""NaN""#, None),
+    ] {
+        assert_eq!(fill(stated), want, "{stated}");
+    }
+    // A `bool` presents no `_FillValue` it does not state.
+    for name in ["f", "t", "one", "zero"] {
+        assert!(!v2.presents_attribute(name, "_FillValue"), "{name}");
+        let attributes = &v2.array(name).expect("listed").attributes;
+        assert!(
+            attributes.iter().all(|a| a.name != "_FillValue"),
+            "{name}: {attributes:?}"
+        );
+    }
     assert_eq!(raw(&v2, "two"), [None; 4]);
-    // `1.0` is 1, as `100.0` is 100 on an integer type.
-    assert_eq!(raw(&v2, "onef"), [Some(1.0); 4]);
-    assert_eq!(raw(&v2, "zerof"), [Some(0.0); 4]);
     assert_eq!(raw(&v2, "nan"), [None; 4]);
     assert_eq!(
         found(&v2, FILL),
@@ -569,6 +601,63 @@ fn a_bool_fill_value_is_read_as_zero_or_one() {
     assert_eq!(raw(&v3, "one"), [Some(1.0); 4]);
     assert_eq!(raw(&v3, "zero"), [Some(0.0); 4]);
     assert!(found(&v3, FILL).is_empty());
+}
+
+/// The v2 `bool` arrays zarr-python 2.18.7 writes: a `fill_value` of
+/// `false`, its default, or `true`, two rows written and the third never
+/// (`tools/build_zarr_bool_fill_fixture.py`, #2699). The fill hides no
+/// stored value: every stored `false` and `true` reads as 0 and 1, and only
+/// the row never written reads as missing, in a raw read and a physical one
+/// alike. xarray 2026.12.0 masks the stored `false`s of `flag_false` and
+/// the stored `true`s of `flag_true`, which is the difference
+/// `fieldglass_zarr`'s crate doc records; zarr-python 2.18.7 and 3.5.0 read
+/// the row never written as the fill. `count`, a `uint8` whose fill is 0,
+/// still masks its stored zeros in a physical read, as xarray does.
+#[cfg(feature = "zip")]
+#[test]
+fn a_v2_bool_fill_value_hides_no_stored_value() {
+    const ZIPPED: &[u8] = include_bytes!("fixtures/zips/bool_fill_v2.zarr.zip");
+    let objects = fieldglass_zarr::ZipObjects::new(ZIPPED.to_vec()).expect("an archive");
+    let store = ZarrStore::open(objects).expect("the store opens");
+    let read = |name: &str, region: &[std::ops::Range<u64>]| {
+        (
+            store.read_region(name, region).expect("reads"),
+            store.read_region_physical(name, region).expect("reads"),
+        )
+    };
+    let flags = [Some(0.0), Some(1.0), Some(1.0), Some(0.0), None, None];
+    for name in ["flag_false", "flag_true"] {
+        assert_eq!(
+            read(name, &[0..3, 0..2]),
+            (flags.to_vec(), flags.to_vec()),
+            "{name}"
+        );
+        assert!(!store.presents_attribute(name, "_FillValue"), "{name}");
+    }
+    // A read of the row never written alone, and of a part of the others.
+    assert_eq!(read("flag_false", &[2..3, 0..2]).1, [None, None]);
+    assert_eq!(read("flag_true", &[1..3, 1..2]).1, [Some(0.0), None]);
+    let level = [Some(0.0), Some(1.0), None];
+    assert_eq!(read("level", &[0..3]), (level.to_vec(), level.to_vec()));
+    // A numeric fill is still the array's `_FillValue`.
+    let (raw, physical) = read("count", &[0..3, 0..2]);
+    assert_eq!(raw, [0.0, 1.0, 2.0, 0.0, 0.0, 0.0].map(Some));
+    assert_eq!(physical, [None, Some(1.0), Some(2.0), None, None, None]);
+    assert!(store.presents_attribute("count", "_FillValue"));
+    // A right fill is no finding.
+    assert!(store.findings().iter().all(|f| f.rule().id() != FILL));
+    // The fill is still the value the document states, the one zarr-python
+    // reads an unwritten chunk as.
+    for (fill, want) in [("false", 0.0), ("true", 1.0), ("0", 0.0), ("1.0", 1.0)] {
+        let zarray = format!(
+            r#"{{"zarr_format": 2, "shape": [3, 2], "chunks": [1, 2], "dtype": "|b1",
+                "compressor": null, "fill_value": {fill}, "filters": null, "order": "C"}}"#
+        );
+        let decoder = fieldglass_zarr::ChunkDecoder::from_v2_metadata(&zarray).expect("reads");
+        assert_eq!(decoder.fill_value(), Some(want), "{fill}");
+        let meta = fieldglass_zarr::ArrayMetadata::from_v2(&zarray).expect("reads");
+        assert_eq!(meta.fill_value(), Some(want), "{fill}");
+    }
 }
 
 /// A float's bit pattern is read as the bits of the data type, as v3

@@ -66,6 +66,21 @@
 //! `float` (#2620): it masks the stored 0.1 and is reported as repaired
 //! under `cf.attribute.value-of-type`, as xarray 2026.12.0 reads it.
 //!
+//! # Where a read differs from xarray
+//!
+//! A Zarr v2 `bool` array's `fill_value` is not read as its `_FillValue`
+//! (#2699). xarray 2026.12.0 reads it as one, so on an array whose fill is
+//! `false`, which zarr-python 2.18.7 writes for a `bool` array by default,
+//! it masks every stored `false`, and on one whose fill is `true` every
+//! stored `true`. A flag such as a land/sea mask then shows half of its
+//! cells as missing. Here a read, raw or physical, keeps every stored
+//! `false` and `true` as 0 and 1, and reads only a chunk the store never
+//! wrote as missing, as the v2 spec's "uninitialized portions of the array"
+//! are. The fill is still what [`ArrayMetadata::fill_value`] gives. The case is
+//! `tests/fixtures/zips/bool_fill_v2.zarr.zip`. A numeric v2 array's fill
+//! is its `_FillValue` when its attributes state none, as xarray reads it,
+//! and a v3 array's is never one.
+//!
 //! # Decoding one chunk you already hold
 //!
 //! For the low-level path, `ChunkDecoder` reads an array's metadata document
@@ -429,7 +444,9 @@ impl ChunkDecoder {
     /// `"NaN"`, `"Infinity"`, `"-Infinity"`, and v3's hex bit patterns — are
     /// read as the numbers they name. A `float32` fill is the nearest
     /// `float32` to the number stated, as [`ArrayMetadata::fill_value`]
-    /// reads it (#2620), and a `bool` fill is 0 or 1. `None` covers "no
+    /// reads it (#2620), and a `bool` fill is 0 or 1, which on a v2 array
+    /// masks no stored value: a store reads a chunk it never wrote as
+    /// missing in its place (#2699). `None` covers "no
     /// fill value", one no number expresses, such as a structured dtype's
     /// base64 blob, which is not invented here, and one that is no value of
     /// the element type, such as 40000 on an `int16`, which a chunk the
