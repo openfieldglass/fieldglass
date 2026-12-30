@@ -303,6 +303,9 @@ async function slide(panel: RealPanel, dim: number, value: number): Promise<Page
   return panel.drive([{ selector: `#group-dims input[data-gdim="${dim}"]`, value }]);
 }
 
+
+/** The page as wide as `px`, inside the body's padding. */
+const pageWidth = (px: number) => ({ id: "body", width: `calc(${px}px - 3rem)` });
 suite("A GRIB file listed by group, with sliders (#2293)", function () {
   this.timeout(120_000);
 
@@ -418,6 +421,13 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     const { panel } = opened;
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first map");
+      // The sliders are measured at a set page width, with the drawer beside
+      // the map and wider than its narrowest. The window VS Code gives the
+      // test differs by version: stable's put the drawer under the map, and
+      // 1.85's left it beside at its 18rem minimum, where the Forecast's
+      // value fits beside its name by a fraction of a pixel and a runner's
+      // fonts put it under (#2682).
+      await panel.drive([pageWidth(1600)]);
       let from = panel.sent.length;
       await panel.drive([{ selector: `#inventory button.inv-draw[data-group="${rh}"]`, click: true }]);
       const drawn = await panel.waitSent(drawnOrRefused, from, "the humidity group drawn");

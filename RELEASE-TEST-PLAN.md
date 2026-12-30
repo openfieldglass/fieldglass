@@ -4013,6 +4013,14 @@ by the Mercator formula.
   there, and `css-floor.test.ts` fails a CSS function newer than Chromium 114
   with no fallback before it. The manual pass runs on current VS Code.
 
+- **#2682, BUFR files and the walkthrough's map commands on VS Code 1.85.**
+  The release run's Electron suite on VS Code 1.85.0 checks it: the BUFR
+  page suites read reports and draw stations, and the onboarding suite runs
+  Step Forward and Export from the walkthrough and probes the new month.
+  `abort-signals.test.ts` covers the signal the BUFR page now builds, and
+  `api-floor.test.ts` fails a call newer than Node 18.15 or Chromium 114.
+  The manual pass runs on current VS Code.
+
 - **#2134, the source view after an ICON field.** The Electron test
   `icon-source-view.test.ts` drives the real panel from the source view over an
   ICON field and back to an ordinary message, and checks what is drawn and the
