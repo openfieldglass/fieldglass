@@ -1285,6 +1285,10 @@ mod tests {
                 "not_fetched",
             ),
             (
+                FieldglassError::invalid_request("a grid past the budget"),
+                "invalid_option",
+            ),
+            (
                 FieldglassError::Array(ArrayError::VariableTooLarge {
                     elements: 1,
                     element_bytes: 2,
@@ -1300,6 +1304,17 @@ mod tests {
                 e.at(fieldglass_core::FieldglassErrorLocation::section(7, 99).in_message(2));
             let api = Error::from(located);
             assert_eq!(api.code(), code, "{text}");
+            // `invalid_option` has no location field: the place is in its
+            // text (#2667).
+            if code == "invalid_option" {
+                assert!(api.location().is_none(), "{text}");
+                assert!(
+                    api.to_string()
+                        .ends_with("(at message 2, section 7, byte 99)"),
+                    "{api}"
+                );
+                continue;
+            }
             let location = api.location().expect("a reader error says where");
             assert_eq!(location.message_index, Some(2), "{text}");
             assert_eq!(location.section, Some(7), "{text}");

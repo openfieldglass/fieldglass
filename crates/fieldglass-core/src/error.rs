@@ -179,12 +179,13 @@ pub enum FieldglassError {
     Canceled,
     /// The caller's request is refused, whatever the file holds (#2667).
     ///
-    /// The arguments ask for something the call does not do: a spectral
+    /// The arguments ask for something the call does not do, such as a spectral
     /// synthesis onto a grid past its budgets or from a coefficient array of
     /// the wrong length, byte ranges handed to a
     /// [`PrefetchedObjects`](crate::bytes::PrefetchedObjects) that disagree
-    /// about their object, or a forward search for no bytes at all. The file
-    /// is not damaged, as
+    /// about their object (which a remote object rewritten between two
+    /// fetches can cause, as well as a host's mistake), or a forward search
+    /// for no bytes at all. The file is not damaged, as
     /// [`Self::Parse`] would say, and the source did not fail, so it is not
     /// [`is_source_failure`](Self::is_source_failure). The caller fixes the
     /// request; calling again with the same one fails the same way.
