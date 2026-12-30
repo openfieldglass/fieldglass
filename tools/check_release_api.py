@@ -86,8 +86,12 @@ What fails, on the schema:
   is an error rather than unchecked.
 
 On `contributes`, what fails is a removed configuration key, a removed enum
-value or type of a setting, a removed command id, custom editor `viewType` or
-language id. A custom editor kept by `viewType` fails when it drops a
+value or type of a setting, a removed command id, custom editor `viewType`,
+language id, color id, walkthrough id, or step id of a walkthrough kept by
+`id` (#2617). VS Code looks those three up by exact string, and so does the
+comparison; a changed default, title, description or media passes. A field
+of a color, walkthrough or step that this script has no rule for fails,
+`when` included. A custom editor kept by `viewType` fails when it drops a
 `selector` `filenamePattern` or its priority is lowered (`default`, or unset,
 to `option` or `explicit`; `option` to `explicit`; for the editor and for
 diffs, read as current VS Code and as 1.85 read them). A language kept by
@@ -237,7 +241,16 @@ FORMATS: dict[str, tuple[float, float, int]] = {
 NUMBER_KEYWORDS = {"type", "format", "minimum", "maximum"}
 
 # The `contributes` keys this script has a rule for.
-CONTRIBUTES_RULES = {"languages", "customEditors", "commands", "configuration", "menus", "keybindings"}
+CONTRIBUTES_RULES = {
+    "languages",
+    "customEditors",
+    "commands",
+    "configuration",
+    "menus",
+    "keybindings",
+    "colors",
+    "walkthroughs",
+}
 # The fields of a custom editor and of a language this script has a rule for.
 # Each is compared below, or says nothing about which files match.
 EDITOR_FIELDS = {"viewType", "displayName", "selector", "priority"}
@@ -254,6 +267,16 @@ LANGUAGE_FIELDS = {
     "icon",
     "mimetypes",
 }
+# The fields of a color, a walkthrough and a walkthrough step this script has
+# a rule for (#2617): the id, compared below, and fields that say nothing
+# about which ids exist, so they may change (the schemas in
+# src/vs/workbench/services/themes/common/colorExtensionPoint.ts and
+# src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStartedExtensionPoint.ts).
+# A `when` is left out on purpose: it hides a walkthrough or step, and needs
+# a rule before one ships.
+COLOR_FIELDS = {"id", "description", "defaults"}
+WALKTHROUGH_FIELDS = {"id", "title", "icon", "description", "featuredFor", "steps"}
+STEP_FIELDS = {"id", "title", "description", "button", "media", "completionEvents", "doneOn"}
 # The language fields that say which files it matches, and what one entry is called.
 MATCHED_LISTS = {"extensions": "extension", "filenames": "filename", "filenamePatterns": "filenamePattern"}
 # A custom editor's priority, ranked as VS Code's `priorityToRank` ranks it
@@ -965,6 +988,88 @@ def check_matching(old: dict, new: dict) -> list[str]:
     return problems
 
 
+def listed(contributes: dict, key: str, where: str) -> list:
+    """`colors` or `walkthroughs`, which VS Code reads only as a list.
+
+    A single object registers nothing: the color extension point reports
+    "'configuration.colors' must be a array" (colorExtensionPoint.ts), and
+    the walkthrough service returns early unless `walkthroughs.length` is
+    set (gettingStartedService.ts). So where `as_list` takes an object as one
+    entry, as `commands` and `configuration` allow, this is an error.
+    """
+    value = contributes.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise CheckError(f"{where}: `{key}` is not a list, so VS Code registers none of it: {value!r}")
+    return value
+
+
+def walkthroughs(contributes: dict, where: str) -> dict[str, dict]:
+    """The walkthroughs by `id`, refusing what VS Code cannot read the same way.
+
+    VS Code files a walkthrough under `<extension id>#<id>`, logs "Skipping
+    attempt to overwrite walkthrough" for a later one of the same id and
+    keeps the first, and calls `steps.map(...)` (`_registerWalkthrough`,
+    gettingStartedService.ts). So a second walkthrough with an id and a
+    `steps` that is not a list are errors here.
+    """
+    out: dict[str, dict] = {}
+    for entry in listed(contributes, "walkthroughs", where):
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            raise CheckError(f"{where} walkthroughs: an entry without a string `id`: {entry!r}")
+        if entry["id"] in out:
+            raise CheckError(f"{where} walkthroughs: id {entry['id']!r} appears twice; VS Code keeps one")
+        steps = entry.get("steps")
+        if steps is not None and not isinstance(steps, list):
+            raise CheckError(f"{where} walkthrough {entry['id']!r}: `steps` is not a list: {steps!r}")
+        out[entry["id"]] = entry
+    return out
+
+
+def check_walkthroughs(old: dict, new: dict) -> list[str]:
+    """Colors and walkthroughs (#2617): an id removed, or a field with no rule.
+
+    A theme or `workbench.colorCustomizations` names a color by its id, and
+    `workbench.action.openWalkthrough` opens a walkthrough, or one of its
+    steps, by id. VS Code looks all of them up by exact string: a color in
+    `colorsById` (colorUtils.ts), a walkthrough with `walkthrough.id ===`
+    and a step as `<walkthrough>#<step>` (gettingStarted.contribution.ts).
+    So the ids compare case-sensitively here. A changed default, title,
+    description or media passes.
+    """
+    problems = []
+    old_walkthroughs, new_walkthroughs = walkthroughs(old, "baseline"), walkthroughs(new, "working tree")
+    for side, table, found in (("baseline", old, old_walkthroughs), ("working tree", new, new_walkthroughs)):
+        colors = {}
+        # `check_contributes` has already run `ids` over these, which refuses
+        # an entry without a string `id`. `listed` refuses a single object,
+        # which `as_list` there took as one entry.
+        for entry in listed(table, "colors", side):
+            colors.setdefault(entry["id"], {}).update(entry)
+        problems += unruled(side, "color", colors, COLOR_FIELDS)
+        problems += unruled(side, "walkthrough", found, WALKTHROUGH_FIELDS)
+        for name, entry in sorted(found.items()):
+            steps = {}
+            for step in entry.get("steps") or []:
+                if not isinstance(step, dict) or not isinstance(step.get("id"), str):
+                    raise CheckError(f"{side} walkthrough {name!r}: a step without a string `id`: {step!r}")
+                # `_registerWalkthrough` throws "Attempting to register step
+                # with id ... twice", so no step after it registers.
+                if step["id"] in steps:
+                    raise CheckError(f"{side} walkthrough {name!r}: step id {step['id']!r} appears twice")
+                steps[step["id"]] = step
+            problems += unruled(side, f"walkthrough {name!r} step", steps, STEP_FIELDS)
+    for name, before in sorted(old_walkthroughs.items()):
+        after = new_walkthroughs.get(name)
+        if after is None:
+            continue
+        was = {step["id"] for step in before.get("steps") or []}
+        now = {step["id"] for step in after.get("steps") or []}
+        problems += [f"walkthrough {name!r}: step id {step!r} removed" for step in sorted(was - now)]
+    return problems
+
+
 def check_contributes(old_pkg: dict, new_pkg: dict) -> list[str]:
     """Every public id in the old `contributes` that the new one dropped."""
     old = old_pkg.get("contributes", {})
@@ -982,12 +1087,15 @@ def check_contributes(old_pkg: dict, new_pkg: dict) -> list[str]:
     pairs = (
         ("languages", "id", "language id"),
         ("customEditors", "viewType", "custom editor viewType"),
+        ("colors", "id", "color id"),
+        ("walkthroughs", "id", "walkthrough id"),
     )
     for key, field, label in pairs:
         before = ids(as_list(old.get(key), key), field, f"baseline {key}")
         after = ids(as_list(new.get(key), key), field, key)
         problems += [f"{label} {name!r} removed" for name in sorted(before - after)]
     problems += check_matching(old, new)
+    problems += check_walkthroughs(old, new)
     before = public_commands(old, "baseline")
     after = public_commands(new, "working tree")
     problems += [f"command id {name!r} removed" for name in sorted(before - after)]
