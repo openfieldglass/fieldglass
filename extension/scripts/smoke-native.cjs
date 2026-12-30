@@ -90,12 +90,14 @@ const absolute = (t) => () => t;
 function decodeVariable(handle, name) {
   const v = handle.variables().find((x) => x.name === name);
   assert.ok(v, `no variable ${name}`);
+  // Every axis that is not drawn, held at its first step, by name.
+  const held = v.dims.filter((_, i) => i !== v.defaultYDim && i !== v.defaultXDim);
   return handle.decodeSlice(
     {
       variable: v.index,
       yDim: v.defaultYDim,
       xDim: v.defaultXDim,
-      sliceIndices: v.dims.map(() => 0),
+      selection: Object.fromEntries(held.map((d) => [d.name, { index: 0 }])),
     },
     { dtype: 'f64' },
   );
