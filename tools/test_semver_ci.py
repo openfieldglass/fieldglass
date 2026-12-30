@@ -16,9 +16,10 @@ the script itself on a real git repository holding a small cargo workspace:
 the base commit's manifests against a PR's, for each way a PR's manifests
 could turn the check off. They need `cargo` on the path. The #1906 cases
 cross-check `REQUIRED_CHECKS` against CONTRIBUTING.md's list of required
-checks and the job names in each owning workflow. The last cases (#2637)
-find every repo script the `REQUIRED_CHECKS` workflows run, and fail when
-one is not in `GUARDED`.
+checks and the job names in each owning workflow. The #2637 cases find
+every repo script the `REQUIRED_CHECKS` workflows run, and fail when one is
+not in `GUARDED`. The last cases (#2657) fail when one of them is run
+without `-I`, or puts a directory first on its module path.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from semver_ci import (  # noqa: E402
     GUARDED,
@@ -228,6 +229,66 @@ check("a path that only starts like a guarded one passes", rc == 0)
 
 rc, _, _ = run_guard_main([entry("sub/tools/semver-release-type")], [])
 check("a guarded name in another directory passes", rc == 0)
+
+# A file that changes what a guarded script runs without editing it (#2657).
+# Python looks in a script's own directory first unless it runs with -I, and
+# the scripts that import a sibling add that directory to their path; cargo
+# reads a `.cargo/config.toml` in any directory it runs from. Written out, so
+# none of them depends on what the guard computes.
+for path, why in [
+    ("tools/gettext.py", "a standard-library module name, as a module"),
+    ("tools/shutil.py", "the module check_changelog_required.py's argparse reaches"),
+    ("tools/json/__init__.py", "a standard-library module name, as a package"),
+    ("tools/json/decoder.py", "a file inside such a package"),
+    ("tools/Gettext.py", "a standard-library name in another case"),
+    ("tools/ctypes.cpython-312-x86_64-linux-gnu.so", "a standard-library name, as an extension module"),
+    ("tools/__pycache__/check_js_api.cpython-312.pyc", "a cached compile of a guarded script"),
+    ("tools/__pycache__/README", "anything in __pycache__"),
+    ("tools/__PyCache__/check_js_api.cpython-312.pyc", "__pycache__ in another case"),
+    ("tools/check_js_api.pyc", "a compiled script beside its source"),
+    ("tools/anything.PYO", "an optimized compiled module, in capitals"),
+    ("tools/release_notes.cpython-312-x86_64-linux-gnu.so", "a guarded sibling as an extension module"),
+    ("tools/release_notes/__init__.py", "a guarded sibling as a package"),
+    ("crates/fieldglass-perf/json.py", "a standard-library name beside report.py"),
+    ("crates/fieldglass-perf/corpus/gettext.py", "a standard-library name beside generate.py"),
+    ("crates/fieldglass-perf/corpus/generate/__init__.py", "a guarded script's name as a package"),
+    (".cargo/config", "the root cargo config's older name"),
+    ("crates/fieldglass-perf/.cargo/config.toml", "a cargo config in a crate"),
+    ("crates/fieldglass-core/fuzz/.cargo/config", "a nested cargo config's older name"),
+    ("tools/.cargo/config.toml", "a cargo config under tools/"),
+]:
+    for status in ("added", "modified", "removed"):
+        rc, out, _ = run_guard_main([entry("README.md"), entry(path, status)], [])
+        check(f"{status} {path} without the label fails ({why})", rc == 1 and guarded_refusal(path, out), out)
+    check(f"{path}: the failure says why it counts", f"{path} counts as guarded: " in out, out)
+    renamed = {"filename": path, "status": "renamed", "previous_filename": "tools/new_tool.py"}
+    rc, out, _ = run_guard_main([renamed], [])
+    check(f"renaming an ordinary file to {path} fails", rc == 1 and guarded_refusal(path, out), out)
+    rc, out, _ = run_guard_main([entry(path, "added")], [LABEL])
+    check(f"{path} with the label passes, flagged for review", rc == 0 and "::warning::" in out, out)
+
+# What these rules must leave alone: an ordinary new tool, a standard-library
+# name away from every guarded script, and names that only contain one.
+for path, why in [
+    ("tools/check_new_thing.py", "a real new tool with an ordinary name"),
+    ("tools/test_check_new_thing.py", "its self-test"),
+    ("tools/json_schema.py", "a name that starts with a standard-library name"),
+    ("tools/my_json.py", "a name that ends with one"),
+    ("tools/release_notes_extra.py", "a name that starts with a guarded sibling's"),
+    ("tools/check_js_api_test.txt", "a guarded script's name with more after it"),
+    ("crates/fieldglass-core/src/json.rs", "a standard-library name in a Rust crate"),
+    ("extension/scripts/json.js", "a standard-library name beside no Python script"),
+    ("crates/fieldglass-perf/src/main.rs", "the perf crate's own source"),
+    ("crates/fieldglass-perf/wasm/measure.mjs.map", "a file in the perf crate's wasm directory"),
+    ("docs/tools/gettext.py", "a standard-library name in another tools/ directory"),
+    ("tests/json.rs", "a standard-library name in a top-level directory as long as tools/"),
+    ("crates/fieldglass-core/cargo/config.toml", "a config.toml not under .cargo/"),
+    ("crates/fieldglass-core/.cargo/config.toml.bak", "a backup beside a cargo config"),
+    ("crates/fieldglass-core/.cargo/credentials.toml", "another file under .cargo/"),
+    ("tools/pycache/x.pyc", "compiled Python a directory down, in no package"),
+]:
+    rc, out, _ = run_guard_main([entry(path, "added")], [])
+    check(f"{path} passes ({why})", rc == 0 and "no guarded file" in out, out)
 
 many = [entry(f"crates/c/src/f{i}.rs") for i in range(250)]
 rc, out, _ = run_guard_main(many + [entry("tools/semver_ci.py")], [])
@@ -2753,6 +2814,117 @@ with tempfile.TemporaryDirectory() as tmp:
     run = f"bash {os.path.relpath(outside, REPO_REAL)}"
     problems = unguarded(required_scripts(with_step(run)), GUARDED)
     check("an added step is fine with a path outside the repository", problems == NOW_UNGUARDED, f"{run}: {problems!r}")
+
+
+print("guarded Python scripts run isolated (#2657)")
+
+# Without -I, Python puts the script's directory first on its module path,
+# so a file beside a guarded script could stand in for a module it imports.
+# The guard above refuses such files without the label; running every
+# guarded script with -I is the other half, so that one rule forgotten does
+# not reopen it. Every `python3 <script>.py` in a step of a required
+# workflow, or in a guarded shell script, that names a guarded script must
+# pass -I. Like the discovery above, this is a drift detector over the
+# plain spellings the workflows use, not a parser. The quoted argument of an
+# `echo` is skipped.
+PY_CALL = re.compile(r"\bpython3?((?:\s+-[A-Za-z]+)*)\s+(\S+\.py)(?![\w.-])")
+ECHOED = re.compile(r"""\becho\s+(?:"[^"]*"|'[^']*')""")
+
+
+def python_calls(workflows: dict[str, dict]) -> list[tuple[str, str, bool]]:
+    """(script, where, isolated) for each call of a guarded Python script."""
+    texts: list[tuple[str, str, str]] = []
+    for path, doc in workflows.items():
+        top = working_directory(doc, "")
+        for job_id, job in (doc.get("jobs") or {}).items():
+            in_job = working_directory(job, top)
+            for i, step in enumerate(job.get("steps") or []):
+                if "run" in step:
+                    where = f"{path}, job {job_id}, step {step.get('name', i)!r}"
+                    texts.append((str(step["run"]), str(step.get("working-directory", in_job)), where))
+    for script in GUARDED:
+        if script.endswith(".sh") and (REPO_REAL / script).is_file():
+            texts.append(((REPO_REAL / script).read_text(encoding="utf-8"), str(Path(script).parent), script))
+    calls = []
+    for text, base, where in texts:
+        text = DIR_VARIABLE.sub("./", text.replace("\\\n", " "))
+        # A quoted echo only prints a call (build.sh tells the reader how
+        # to run the size check); it runs nothing.
+        for flags, token in PY_CALL.findall(ECHOED.sub("echo", text)):
+            found = repo_script(token.strip("\"'"), base)
+            if found in GUARDED:
+                isolated = any("I" in flag for flag in flags.split())
+                calls.append((found, where, isolated))
+    return calls
+
+
+def not_isolated(workflows: dict[str, dict]) -> list[str]:
+    return [f"{script} runs without -I in {where}" for script, where, isolated in python_calls(workflows) if not isolated]
+
+
+check("every guarded Python script a required check runs gets -I", not_isolated(REQUIRED_WORKFLOWS) == [], "\n".join(not_isolated(REQUIRED_WORKFLOWS)))
+CALLS = python_calls(REQUIRED_WORKFLOWS)
+# The search must see each kind of call, or the check above passes over a
+# short list.
+for script, via in [
+    ("tools/check_packaged_crate_tests.py", "ci.yml"),
+    ("tools/check_wasm_bundle_size.py", "ci.yml"),
+    ("tools/check_nested_lockfiles.py", "fuzz.yml"),
+    ("tools/aec_oracle.py", "aec-oracle.yml"),
+    ("tools/check_changelog_required.py", "changelog-required.yml"),
+    ("tools/test_semver_ci.py", "semver.yml"),
+    ("tools/check_perf_gate.py", "crates/fieldglass-perf/run.sh"),
+    ("tools/fetch_perf_data.py", "crates/fieldglass-perf/run.sh"),
+    ("crates/fieldglass-perf/corpus/generate.py", "crates/fieldglass-perf/run.sh"),
+    ("crates/fieldglass-perf/report.py", "crates/fieldglass-perf/run.sh"),
+]:
+    check(f"the -I search sees {script} in {via}", any(s == script and via in w for s, w, _ in CALLS), repr(CALLS))
+for why, run in [
+    ("a plain call", "python3 tools/check_js_api.py --napi x.d.ts"),
+    ("python, not python3", "python tools/check_js_api.py"),
+    ("another flag only", "python3 -u tools/check_js_api.py"),
+    ("a ./ path", "python3 ./tools/check_js_api.py"),
+    ("a directory variable", 'python3 "$GITHUB_WORKSPACE/tools/check_js_api.py"'),
+    ("a continued line", "python3 \\\n  tools/check_js_api.py \\\n  --flag"),
+    ("a later call after an isolated one", "python3 -I tools/semver_ci.py baseline\npython3 tools/check_js_api.py"),
+    ("a call after an echo on the same line", "echo start; python3 tools/check_js_api.py"),
+]:
+    check(f"a guarded script without -I fails: {why}", any("tools/check_js_api.py runs without -I" in p for p in not_isolated(with_step(run))), run)
+for why, run in [
+    ("-I", "python3 -I tools/check_js_api.py"),
+    ("-I among other flags", "python3 -u -I tools/check_js_api.py"),
+    ("-I in a combined flag", "python3 -IS tools/check_js_api.py"),
+    ("an unguarded script", "python3 tools/check_workspace_lints.py"),
+    ("a quoted echo of a call", 'echo "run: python3 tools/check_js_api.py --help"'),
+]:
+    check(f"a step is fine with {why}", not_isolated(with_step(run)) == [], run)
+
+
+# The two guarded scripts that import a sibling add its directory to the
+# end of the module path, after the standard library. Put first, it lets a
+# file there stand in for a standard-library module even under -I.
+def path_first(source: str) -> bool:
+    """Whether `source` calls `sys.path.insert` or assigns into `sys.path`."""
+    import ast
+
+    for node in ast.walk(ast.parse(source)):
+        target = None
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "insert":
+            target = node.func.value
+        elif isinstance(node, (ast.Assign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            target = next((t.value for t in targets if isinstance(t, ast.Subscript)), None)
+        if target is not None and ast.unparse(target) == "sys.path":
+            return True
+    return False
+
+
+for script in (s for s in GUARDED if s.endswith(".py")):
+    source = (REPO_REAL / script).read_text(encoding="utf-8")
+    check(f"{script} does not put a directory first on the module path", not path_first(source))
+for source in ("sys.path.insert(0, here)", "sys.path.insert(1, here)", "sys.path[:0] = [here]", "sys.path[0] = here"):
+    check(f"putting a directory first is seen: {source}", path_first(source))
+check("appending a directory is fine", not path_first("sys.path.append(here)\nitems.insert(0, x)\nd[0] = 1"))
 
 if failures:
     print(f"{failures} failure(s)")
