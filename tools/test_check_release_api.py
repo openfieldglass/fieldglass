@@ -1359,6 +1359,24 @@ class ColorsAndWalkthroughs(unittest.TestCase):
         with self.assertRaises(chk.CheckError):
             package_problems(lambda c: walkthrough(c)["steps"].append({"title": "No id"}))
 
+    def test_a_step_id_twice_is_an_error(self):
+        # VS Code throws on the second and registers no step after it.
+        for side in ("old", "new"):
+            with self.subTest(side=side):
+                twice = lambda c: walkthrough(c)["steps"].append(copy.deepcopy(walkthrough(c)["steps"][0]))
+                none = lambda c: None
+                with self.assertRaises(chk.CheckError):
+                    contributes_problems(twice, none) if side == "old" else package_problems(twice)
+
+    def test_colors_or_walkthroughs_as_one_object_are_an_error(self):
+        # VS Code registers nothing from either unless it is a list.
+        for key in ("colors", "walkthroughs"):
+            for side in ("old", "new"):
+                with self.subTest(key=key, side=side):
+                    one = lambda c, key=key: c.update({key: c[key][0]})
+                    with self.assertRaisesRegex(chk.CheckError, f"`{key}` is not a list"):
+                        contributes_problems(one, lambda c: None) if side == "old" else package_problems(one)
+
     def test_a_color_without_an_id_is_an_error(self):
         with self.assertRaises(chk.CheckError):
             package_problems(lambda c: c["colors"].append({"description": "No id"}))

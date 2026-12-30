@@ -988,16 +988,34 @@ def check_matching(old: dict, new: dict) -> list[str]:
     return problems
 
 
+def listed(contributes: dict, key: str, where: str) -> list:
+    """`colors` or `walkthroughs`, which VS Code reads only as a list.
+
+    A single object registers nothing: the color extension point reports
+    "'configuration.colors' must be a array" (colorExtensionPoint.ts), and
+    the walkthrough service returns early unless `walkthroughs.length` is
+    set (gettingStartedService.ts). So where `as_list` takes an object as one
+    entry, as `commands` and `configuration` allow, this is an error.
+    """
+    value = contributes.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise CheckError(f"{where}: `{key}` is not a list, so VS Code registers none of it: {value!r}")
+    return value
+
+
 def walkthroughs(contributes: dict, where: str) -> dict[str, dict]:
     """The walkthroughs by `id`, refusing what VS Code cannot read the same way.
 
-    VS Code files a walkthrough under `<extension id>#<id>` and replaces an
-    earlier one of the same id (`gettingStartedContributions.set`,
-    gettingStartedService.ts), and it calls `steps.map(...)`, so a second
-    walkthrough with an id and a `steps` that is not a list are errors here.
+    VS Code files a walkthrough under `<extension id>#<id>`, logs "Skipping
+    attempt to overwrite walkthrough" for a later one of the same id and
+    keeps the first, and calls `steps.map(...)` (`_registerWalkthrough`,
+    gettingStartedService.ts). So a second walkthrough with an id and a
+    `steps` that is not a list are errors here.
     """
     out: dict[str, dict] = {}
-    for entry in as_list(contributes.get("walkthroughs"), f"{where} walkthroughs"):
+    for entry in listed(contributes, "walkthroughs", where):
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             raise CheckError(f"{where} walkthroughs: an entry without a string `id`: {entry!r}")
         if entry["id"] in out:
@@ -1024,9 +1042,11 @@ def check_walkthroughs(old: dict, new: dict) -> list[str]:
     old_walkthroughs, new_walkthroughs = walkthroughs(old, "baseline"), walkthroughs(new, "working tree")
     for side, table, found in (("baseline", old, old_walkthroughs), ("working tree", new, new_walkthroughs)):
         colors = {}
-        for entry in as_list(table.get("colors"), f"{side} colors"):
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
-                colors.setdefault(entry["id"], {}).update(entry)
+        # `check_contributes` has already run `ids` over these, which refuses
+        # an entry without a string `id`. `listed` refuses a single object,
+        # which `as_list` there took as one entry.
+        for entry in listed(table, "colors", side):
+            colors.setdefault(entry["id"], {}).update(entry)
         problems += unruled(side, "color", colors, COLOR_FIELDS)
         problems += unruled(side, "walkthrough", found, WALKTHROUGH_FIELDS)
         for name, entry in sorted(found.items()):
@@ -1034,7 +1054,11 @@ def check_walkthroughs(old: dict, new: dict) -> list[str]:
             for step in entry.get("steps") or []:
                 if not isinstance(step, dict) or not isinstance(step.get("id"), str):
                     raise CheckError(f"{side} walkthrough {name!r}: a step without a string `id`: {step!r}")
-                steps.setdefault(step["id"], {}).update(step)
+                # `_registerWalkthrough` throws "Attempting to register step
+                # with id ... twice", so no step after it registers.
+                if step["id"] in steps:
+                    raise CheckError(f"{side} walkthrough {name!r}: step id {step['id']!r} appears twice")
+                steps[step["id"]] = step
             problems += unruled(side, f"walkthrough {name!r} step", steps, STEP_FIELDS)
     for name, before in sorted(old_walkthroughs.items()):
         after = new_walkthroughs.get(name)
