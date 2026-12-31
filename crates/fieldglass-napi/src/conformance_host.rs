@@ -1091,7 +1091,7 @@ fn this_host_agrees_with_the_conformance_suite() {
         ("MessageListing", 24),
         ("VectorMismatch", 41),
         ("FindMessages", 29),
-        ("Variable", 10),
+        ("Variable", 13),
         ("MessageGroups", 4),
         ("AttachGrid", 1),
     ] {

@@ -814,7 +814,7 @@ fn every_variable_is_found_by_its_own_name() {
         for v in &variables {
             assert_eq!(&session.variable(&v.name).expect("its own name"), v);
             assert_eq!(
-                &variable_named(&variables, &v.name).expect("its own name"),
+                &variable_named(&variables, &[], &v.name).expect("its own name"),
                 v
             );
         }
