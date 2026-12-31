@@ -141,10 +141,12 @@ doesn't agree.
 - `flags.bufr` (#2754): one message of one subset, edition 4, master table
   version 38, encoded by eccodes 2.48.0, which the pinned 2.34.1 agrees with
   on every value. It holds flag table values with flags both set and clear,
-  of the tables whose entries say what a clear flag means: five 0 40 023
-  (bit 1 alone, bits 2 and 4, none, bits 1 to 4, and all ones, missing),
-  three 0 40 011 (bit 1 alone, bit 2 alone, none) and two 0 33 052 (bit 21
-  alone, and none). `--only flags.bufr` rebuilds it alone. eccodes won't set
+  of tables whose entries give both states or a key to several bits, and
+  set bits no entry names: eight 0 40 023 (bit 1 alone, bits 2 and 4, none,
+  bits 1 to 4, bits 2 to 5, bit 2 alone, bit 5 alone, and all ones,
+  missing), four 0 40 011 (bit 1 alone, bit 2 alone, none, bit 8 alone),
+  two 0 33 052 (bit 21 alone, and none) and two 0 25 096 (bits 1 and 3,
+  and none). `--only flags.bufr` rebuilds it alone. eccodes won't set
   0 31 031 by key, so that one is tested in `compressed.bufr`.
 
 eccodes 2.48.0 is the value oracle for the hand-built cases it encodes,
@@ -441,8 +443,9 @@ checks match, so they agree on these fixtures. The test compares the words
 without case, since eccodes writes them in capitals, and checks that every
 coded entry the reader decodes has a row and every row has an entry.
 
-The reader also gives a flag's entry when the flag is clear, if its text
-says what clear means, as 0 40 023's "C band status (0 = On, 1 = Off)" does
+The reader also gives a flag's entry when the flag is clear, if the
+generator marks its text as giving both states or as a key to several bits
+(`tables::FlagStates`), as 0 40 023's "C band status (0 = On, 1 = Off)"
 (#2754). eccodes' flag tables give a bit's meaning when set and nothing for
 one clear, so the oracle can't check those, and the test skips them. None
 of these five fixtures has such an entry, and the test holds that;

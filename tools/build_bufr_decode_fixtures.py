@@ -648,23 +648,30 @@ def cases() -> dict[str, list[dict]]:
 
 def flag_cases() -> list[dict]:
     """`flags.bufr` (#2754): flag table values with some flags set and some
-    clear, of the flag tables whose entries say what a clear flag means:
-    0 40 023 and 0 40 011, one flag per entry, and 0 33 052, one entry for
-    twenty bits. eccodes 2.48.0 encodes it. (0 31 031, one bit wide, is in
-    `compressed.bufr`; eccodes won't set a class 31 element by key.)"""
+    clear, of tables whose entries say what a clear flag means: 0 40 023,
+    0 40 011 and 0 25 096 one flag per entry, and 0 33 052 one entry for
+    twenty bits; and set bits no entry names. eccodes 2.48.0 encodes it.
+    (0 31 031, one bit wide, is in `compressed.bufr`; eccodes won't set a
+    class 31 element by key.)"""
     return [
         {
             "name": "flag tables with flags both set and clear",
             "bytes": encoded(
-                [40023, 40023, 40023, 40023, 40023, 40011, 40011, 40011, 33052, 33052],
+                [40023] * 8 + [40011] * 4 + [33052] * 2 + [25096] * 2,
                 {
                     # 5 bits: bit 1 alone, bits 2 and 4, none, bits 1 to 4,
-                    # and all five (missing).
-                    "auxiliaryAltimeterStateFlags": [0b10000, 0b01010, 0, 0b11110, MISSING],
-                    # 8 bits: bit 1 alone, bit 2 alone, none.
-                    "interpolationFlag": [0b10000000, 0b01000000, 0],
+                    # bits 2 to 5, bit 2 alone, bit 5 alone (no entry names
+                    # it), and all five (missing).
+                    "auxiliaryAltimeterStateFlags": [
+                        0b10000, 0b01010, 0, 0b11110, 0b01111, 0b01000, 0b00001, MISSING,
+                    ],
+                    # 8 bits: bit 1 alone, bit 2 alone, none, and bit 8
+                    # alone (no entry names it).
+                    "interpolationFlag": [0b10000000, 0b01000000, 0, 0b00000001],
                     # 21 bits: bit 21 alone, which no entry names, and none.
                     "sBandOceanRetrackingQuality": [1, 0],
+                    # 5 bits: bits 1 and 3, and none.
+                    "radiometerStateFlag": [0b10100, 0],
                 },
             ),
         },

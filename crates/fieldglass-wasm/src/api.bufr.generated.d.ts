@@ -288,19 +288,27 @@ export type ReportEntry =
      */
     value: ReportValue;
     /**
-     * What a code figure or a flag table's bits mean: the code
-     * table's entry for the figure, or the flag table's entry for
-     * each flag set and for each flag clear whose entry says what
-     * a clear flag means, as 0 31 031's "0 = Data present, 1 = Data
-     * not present" and 0 40 023's "C band status (0 = On, 1 = Off)"
-     * do. Such an entry is listed whether its flag is set or clear,
-     * and the value says which holds. A flag table's entries come
-     * in table order. `null` when the element isn't a code or flag
-     * table, when its value is missing, and when its table isn't
-     * bundled: the WMO publishes some elsewhere, and a local
-     * element's tables are its center's own. An empty list for a
-     * code figure the table doesn't list, and for a flag table
-     * value none of whose entries holds.
+     * What a code figure or a flag table's bits mean. For a code
+     * table, the entry for the figure. For a flag table, in table
+     * order (bit 1 is the most significant bit of the width):
+     * - the text of each entry with a bit set, as 0 08 042's
+     *   "Surface";
+     * - for an entry of one bit whose text gives both states, its
+     *   text then `: 1` when the bit is set and `: 0` when clear,
+     *   at every value, as "C band status (0 = On, 1 = Off): 0"
+     *   (0 40 023) or "0 = Data present, 1 = Data not present: 0"
+     *   (0 31 031);
+     * - the text of an entry of several bits that is a key to each
+     *   of them, at every value, as 0 33 052's;
+     * - `bit N set, not in the table` for a set bit no entry
+     *   covers.
+     *
+     * `null` when the element isn't a code or flag table, when its
+     * value is missing, and when its table isn't bundled: the WMO
+     * publishes some elsewhere, and a local element's tables are
+     * its center's own. An empty list for a code figure the table
+     * doesn't list, and for a flag table value with no bit set
+     * whose table has no entry that gives both states or is a key.
      */
     meanings: string[] | null;
   }

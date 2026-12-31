@@ -1281,6 +1281,56 @@ use super::{{Descriptor, Element, d, e}};
 {older_rs(older_b, older_d)}"""
 
 
+# A flag table entry whose text says what its flag means when clear as well
+# as when set (#2754): "0 = Data present", "(0 = On, 1 = Off)", "(0 if on,
+# 1 if off)", "(night if zero)", "if bit position is set to 0". A `0` that
+# ends a longer number (`10 =`, `1.0 =`) or starts one (`0.6`) is not one,
+# and nor is a percentage ("set to 0%").
+BOTH_STATES = re.compile(
+    r"(?<![\w.])0\s*=|(?<![\w.])0 if\b|\bif zero\b|\bset to 0\b(?![%.\d])",
+    re.IGNORECASE,
+)
+
+
+def flag_states(entry: CodeEntry) -> str:
+    """How a flag table entry reads: "set" for one whose text gives the
+    meaning of its bits set only, "both" for a one-bit entry whose text
+    gives both states, and "legend" for an entry of several bits whose text
+    is a key to each of them, set or clear (0 33 052's "0 = valid
+    measurement, 1 = invalid")."""
+    if entry.figure != "bits" or not BOTH_STATES.search(entry.name):
+        return "set"
+    return "both" if entry.first == entry.last else "legend"
+
+
+def flag_states_self_test() -> None:
+    """Stop if `flag_states` marks a text it must not, or misses one."""
+
+    def bits(first: int, last: int, name: str) -> CodeEntry:
+        return CodeEntry("bits", first, last, name, ())
+
+    cases = [
+        (bits(1, 1, "0 = Data present, 1 = Data not present"), "both"),
+        (bits(3, 3, "C band status (0 = On, 1 = Off)"), "both"),
+        (bits(1, 1, "0=clear"), "both"),
+        (bits(3, 3, "Channel 2 (0 if on, 1 if off)"), "both"),
+        (bits(19, 19, "Nadir view contains day-time data (night if zero)"), "both"),
+        (bits(1, 20, "if bit position is set to 1, then present, if bit position is set to 0, then absent"), "legend"),
+        (bits(1, 20, "one per data block containing: 0 = valid measurement, 1=invalid"), "legend"),
+        (bits(1, 1, "Mean sea-surface (MSS) interpolation flag"), "set"),
+        (bits(1, 1, "10 = ten"), "set"),
+        (bits(1, 1, "1.0 = one"), "set"),
+        (bits(1, 1, "AOT > 0.6"), "set"),
+        (bits(15, 15, "Soil moisture set to 0% (was between -25% and 0%)"), "set"),
+        (bits(8, 23, "Reserved (bits set to zero)"), "set"),
+        (bits(1, 1, "Reserved for 0 values"), "set"),
+        (CodeEntry("code", 0, 0, "0 = none", ()), "set"),
+    ]
+    for entry, want in cases:
+        if flag_states(entry) != want:
+            raise SystemExit(f"flag_states self-test: {entry.name!r} reads {flag_states(entry)!r}, not {want!r}")
+
+
 def code_entry_rs(entry: CodeEntry) -> str:
     figure = {
         "code": f"Figure::Code {{ first: {entry.first}, last: {entry.last} }}",
@@ -1289,7 +1339,10 @@ def code_entry_rs(entry: CodeEntry) -> str:
         "heading": "Figure::Heading",
     }[entry.figure]
     qualifiers = "&[" + ", ".join(rs(q) for q in entry.qualifiers) + "]"
-    return f"c({figure}, {rs(entry.name)}, {qualifiers})"
+    # Only a marked entry is written with another constructor, so the
+    # generated file names each one where a reviewer sees it.
+    constructor = {"set": "c", "both": "both", "legend": "legend"}[flag_states(entry)]
+    return f"{constructor}({figure}, {rs(entry.name)}, {qualifiers})"
 
 
 def render_code_flag(tables: dict[int, list[CodeEntry]], elsewhere: list[int]) -> str:
@@ -1312,7 +1365,7 @@ def render_code_flag(tables: dict[int, list[CodeEntry]], elsewhere: list[int]) -
 //! elements are code tables WMO publishes elsewhere (the Common Code
 //! Tables, the satellite list) and have no entries here.
 
-use super::{{CodeEntry, Figure, c}};
+use super::{{CodeEntry, Figure, both, c, legend}};
 
 /// Every code and flag table, as (descriptor, entries in table order), sorted
 /// by descriptor.
@@ -1392,6 +1445,7 @@ def main() -> int:
         args.cache.mkdir(parents=True, exist_ok=True)
 
     self_test()
+    flag_states_self_test()
     versions, latest_files = load(args.cache)
     found = changes(versions)
     if args.print_changes:

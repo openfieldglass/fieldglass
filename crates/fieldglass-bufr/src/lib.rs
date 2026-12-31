@@ -105,6 +105,8 @@ mod operators;
 mod reader;
 pub mod tables;
 
+#[cfg(all(feature = "wmo-tables", feature = "code-tables"))]
+pub use decode::FlagMeaning;
 #[cfg(feature = "wmo-tables")]
 pub use decode::{
     ElementEntry, Entry, MAX_MESSAGE_DESCRIPTORS, MAX_SUBSET_DESCRIPTORS,
