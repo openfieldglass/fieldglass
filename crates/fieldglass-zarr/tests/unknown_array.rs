@@ -1,5 +1,5 @@
 //! A read of an array the store does not hold is the caller's request,
-//! `InvalidRequest`, not `Parse`, which says the store is damaged (#2697).
+//! `NoSuchArray`, not `Parse`, which says the store is damaged (#2697).
 //! An array the store names but left out is the store's, refused for its
 //! cause as `LeftOut::refusal` gives it: `Parse` for a document that does
 //! not read, `UnsupportedSection` for a type this build does not read. Read
@@ -41,13 +41,13 @@ fn a_read_of_an_array_the_store_does_not_hold_is_the_callers() {
     for err in [
         store.read_region("nothing", &[0..1]).unwrap_err(),
         store.read_region_physical("nothing", &[0..1]).unwrap_err(),
+        store.chunk_keys("nothing", &[0..1]).unwrap_err(),
     ] {
         match err.kind() {
-            FieldglassError::InvalidRequest { detail, .. } => {
-                assert_eq!(detail, "this store holds no readable array \"nothing\"");
-            }
-            other => panic!("not InvalidRequest: {other:?}"),
+            FieldglassError::NoSuchArray { name, .. } => assert_eq!(name, "nothing"),
+            other => panic!("not NoSuchArray: {other:?}"),
         }
+        assert_eq!(err.to_string(), r#"no array is called "nothing""#);
     }
 }
 

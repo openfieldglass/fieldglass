@@ -270,12 +270,7 @@ fn no_such_array(source: &dyn ArraySource, array: &str) -> FieldglassError {
         .into_iter()
         .find(|l| l.name == array)
         .map_or_else(
-            || {
-                FieldglassError::invalid_request(format!(
-                    "this container holds no array {array}",
-                    array = quoted(array)
-                ))
-            },
+            || FieldglassError::no_such_array(array),
             |left_out| left_out.refusal(),
         )
 }
@@ -329,9 +324,10 @@ pub fn slice_axes_refusal(array: &str, rank: usize, y_dim: usize, x_dim: usize) 
 ///
 /// # Errors
 ///
-/// An array the source does not hold and two axes that are the same, each
-/// [`FieldglassError::InvalidRequest`] (an array the source left out is
-/// refused as [`LeftOut::refusal`](crate::array::LeftOut::refusal) says); an
+/// An array the source does not hold, [`FieldglassError::NoSuchArray`] (an
+/// array the source left out is refused as
+/// [`LeftOut::refusal`](crate::array::LeftOut::refusal) says); two axes that
+/// are the same, [`FieldglassError::InvalidRequest`]; an
 /// axis out of range,
 /// [`FieldglassError::OutOfRange`]; a coordinate that fails to read, and a
 /// masked or non-finite value where a position has to be — a 1-D axis, or a WRF corner — since shifting past it
@@ -671,7 +667,7 @@ fn place_in(
 ///
 /// # Errors
 ///
-/// An array the source does not hold ([`FieldglassError::InvalidRequest`],
+/// An array the source does not hold ([`FieldglassError::NoSuchArray`],
 /// or [`LeftOut::refusal`](crate::array::LeftOut::refusal) for one it left
 /// out),
 /// a coordinate that fails to read, and a
@@ -932,7 +928,7 @@ fn pair_degrees(
 ///
 /// # Errors
 ///
-/// An array the source does not hold ([`FieldglassError::InvalidRequest`],
+/// An array the source does not hold ([`FieldglassError::NoSuchArray`],
 /// or [`LeftOut::refusal`](crate::array::LeftOut::refusal) for one it left
 /// out),
 /// and a failure reading it.

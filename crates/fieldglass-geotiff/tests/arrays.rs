@@ -1249,7 +1249,7 @@ fn a_name_that_is_no_array_is_refused() {
     ] {
         // The caller's request, not damage (#2697).
         assert!(
-            matches!(read, Err(FieldglassError::InvalidRequest { .. })),
+            matches!(read, Err(FieldglassError::NoSuchArray { .. })),
             "{read:?}"
         );
     }

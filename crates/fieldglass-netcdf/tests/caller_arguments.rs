@@ -4,7 +4,8 @@
 //! `decode_variable_raw` refuses it; a region of the wrong rank `WrongRank`
 //! and one past an axis `PointOutOfRange`, as a GeoTIFF or Zarr region read
 //! refuses them; and a reversed range, the physical form of a dimension
-//! with no variable, or a name the file does not hold, `InvalidRequest`.
+//! with no variable `InvalidRequest`; a name the file does not hold
+//! `NoSuchArray`.
 //! Both backings are read, through the reader and through `ArraySource`.
 
 // A region over a one-dimensional array is a slice of one range.
@@ -30,6 +31,15 @@ fn refused(err: &FieldglassError, said: &str) {
             assert!(detail.contains(said), "{detail}");
         }
         other => panic!("not InvalidRequest: {other:?}"),
+    }
+    assert!(!err.is_source_failure(), "{err}");
+}
+
+/// `err` is `NoSuchArray` for `name`, and not a failure of the source.
+fn no_such(err: &FieldglassError, name: &str) {
+    match err.kind() {
+        FieldglassError::NoSuchArray { name: asked, .. } => assert_eq!(asked, name),
+        other => panic!("not NoSuchArray: {other:?}"),
     }
     assert!(!err.is_source_failure(), "{err}");
 }
@@ -210,11 +220,13 @@ fn a_name_the_file_does_not_hold_is_the_callers() {
     for bytes in [CLASSIC, NC4] {
         let arrays = NetcdfArrays::open(NetcdfReader::from_bytes(bytes.to_vec()).unwrap())
             .expect("the view resolves");
-        let said = "this file holds no variable \"nothing\"";
-        refused(&arrays.read_region("nothing", &[0..1]).unwrap_err(), said);
-        refused(
+        no_such(
+            &arrays.read_region("nothing", &[0..1]).unwrap_err(),
+            "nothing",
+        );
+        no_such(
             &arrays.read_region_physical("nothing", &[0..1]).unwrap_err(),
-            said,
+            "nothing",
         );
     }
 }

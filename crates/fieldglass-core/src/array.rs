@@ -1778,9 +1778,11 @@ pub trait ArraySource {
     ///
     /// # Errors
     ///
-    /// An array this container does not hold, a region of the wrong rank or
-    /// past the array's shape, and any failure reading or decoding the
-    /// storage behind it. A failure is the one array's: the rest of the
+    /// An array this container does not hold
+    /// ([`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray),
+    /// or [`LeftOut::refusal`] for one it left out), a region of the wrong
+    /// rank or past the array's shape, and any failure reading or decoding
+    /// the storage behind it. A failure is the one array's: the rest of the
     /// container stays readable.
     fn read_region(
         &self,
@@ -1997,7 +1999,7 @@ pub trait ArraySource {
     ///
     /// # Errors
     ///
-    /// What `read_region` returns, and [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
+    /// What `read_region` returns, and [`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray)
     /// for an array the container does not hold when `read_region` has not
     /// already refused it. The default also refuses,
     /// as [`FieldglassError::UnsupportedSection`](crate::FieldglassError::UnsupportedSection),
@@ -2010,10 +2012,7 @@ pub trait ArraySource {
     ) -> Result<Vec<Option<f64>>, crate::FieldglassError> {
         let raw = self.read_region(array, region)?;
         if self.array(array).is_none() {
-            return Err(crate::FieldglassError::invalid_request(format!(
-                "this container holds no array {array}",
-                array = quoted(array)
-            )));
+            return Err(crate::FieldglassError::no_such_array(array));
         }
         let rule = self.unpacking(array, region).ok_or_else(|| {
             crate::FieldglassError::UnsupportedSection(format!(

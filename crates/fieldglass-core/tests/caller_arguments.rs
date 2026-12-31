@@ -2,9 +2,9 @@
 //! calls use, not as `Parse`, which says the file is damaged (#2697): an axis
 //! past the rank is `OutOfRange`, a held-index vector of the wrong length
 //! `WrongRank`, a held index past its axis `PointOutOfRange`, and one axis
-//! named twice, an array the container does not hold, or a complex-packing
-//! expansion of no groups `InvalidRequest`. Each is reached through the public
-//! entry point a caller uses.
+//! named twice or a complex-packing expansion of no groups `InvalidRequest`,
+//! and an array the container does not hold `NoSuchArray`. Each is reached
+//! through the public entry point a caller uses.
 
 use std::ops::Range;
 
@@ -26,6 +26,15 @@ fn refused(err: &FieldglassError, said: &str) {
             assert!(detail.contains(said), "{detail}");
         }
         other => panic!("not InvalidRequest: {other:?}"),
+    }
+    assert!(!err.is_source_failure(), "{err}");
+}
+
+/// `err` is `NoSuchArray` for `name`, and not a failure of the source.
+fn no_such(err: &FieldglassError, name: &str) {
+    match err.kind() {
+        FieldglassError::NoSuchArray { name: asked, .. } => assert_eq!(asked, name),
+        other => panic!("not NoSuchArray: {other:?}"),
     }
     assert!(!err.is_source_failure(), "{err}");
 }
@@ -192,21 +201,21 @@ fn a_slice_placed_on_one_axis_twice_is_the_callers() {
 #[test]
 fn an_array_the_container_does_not_hold_is_the_callers() {
     let source = Source::new();
-    let said = "this container holds no array \"nothing\"";
-    refused(
+    let said = "nothing";
+    no_such(
         &slice_placement(&source, "nothing", 1, 2).unwrap_err(),
         said,
     );
-    refused(
+    no_such(
         &curvilinear_lookup(&source, "nothing", 1, 2).unwrap_err(),
         said,
     );
-    refused(&coordinate_plane(&source, "nothing").unwrap_err(), said);
+    no_such(&coordinate_plane(&source, "nothing").unwrap_err(), said);
     // The provided `read_region_physical`, past a `read_region` that read it.
     let err = source
         .read_region_physical("nothing", &[0..1, 0..1])
         .unwrap_err();
-    refused(&err, said);
+    no_such(&err, said);
     assert!(
         source
             .read_region_physical("data", &[0..1, 0..1, 0..1])

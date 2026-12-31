@@ -28,8 +28,11 @@
 //!   and calls again.
 //! - [`InvalidRequest`](FieldglassError::InvalidRequest): the caller asked
 //!   for something the call refuses whatever the file holds, such as a
-//!   spectral synthesis onto a grid past its budgets, or for an array by a
-//!   name the container does not hold. Nothing about the file is wrong.
+//!   spectral synthesis onto a grid past its budgets. Nothing about the
+//!   file is wrong.
+//! - [`NoSuchArray`](FieldglassError::NoSuchArray): the caller asked for an
+//!   array by a name the container does not hold. That is the caller's
+//!   request too, kept apart so a host can say which name was wrong.
 //! - [`Located`](FieldglassError::Located): any of the above, with where in
 //!   the file it happened. A reader adds a [`FieldglassErrorLocation`] at its section and
 //!   message boundaries, and [`FieldglassError::kind`] looks past it.
@@ -185,8 +188,9 @@ pub enum FieldglassError {
     /// [`PrefetchedObjects`](crate::bytes::PrefetchedObjects) that disagree
     /// about their object (which a remote object rewritten between two
     /// fetches can cause, as well as a host's mistake), a forward search
-    /// for no bytes at all, an array by a name the container does not hold,
-    /// or a slice that draws one axis twice (#2697). The file is not damaged, as
+    /// for no bytes at all, or a slice that draws one axis twice (#2697).
+    /// An array by a name the container does not hold is
+    /// [`Self::NoSuchArray`]. The file is not damaged, as
     /// [`Self::Parse`] would say, and the source did not fail, so it is not
     /// [`is_source_failure`](Self::is_source_failure). The caller fixes the
     /// request; calling again with the same one fails the same way.
@@ -197,6 +201,22 @@ pub enum FieldglassError {
     InvalidRequest {
         /// What was refused, and what it would have had to be.
         detail: String,
+    },
+    /// The caller named an array the container does not hold (#2697).
+    ///
+    /// No array, variable or image of the container is called `name`, and
+    /// none was left out under it: one the container lists in
+    /// [`ArraySource::left_out`](crate::array::ArraySource::left_out) is
+    /// refused as [`LeftOut::refusal`](crate::array::LeftOut::refusal) says.
+    /// Like [`Self::InvalidRequest`], the file is not damaged and the source
+    /// did not fail; the caller asks again by a name the container lists.
+    ///
+    /// Build one with [`FieldglassError::no_such_array`].
+    #[error("no array is called {}", quoted(.name))]
+    #[non_exhaustive]
+    NoSuchArray {
+        /// The name that was asked for, as given.
+        name: String,
     },
     /// Another error, with where in the file it happened (#1072).
     ///
@@ -536,6 +556,12 @@ impl FieldglassError {
         }
     }
 
+    /// [`NoSuchArray`](Self::NoSuchArray) for `name`.
+    #[must_use]
+    pub fn no_such_array(name: impl Into<String>) -> Self {
+        Self::NoSuchArray { name: name.into() }
+    }
+
     /// This error, at `location`.
     ///
     /// An error that already has a location keeps what it knows and takes
@@ -640,7 +666,8 @@ impl FieldglassError {
             | Self::WrongLayout(_)
             | Self::OutOfRange { .. }
             | Self::Array(_)
-            | Self::InvalidRequest { .. } => false,
+            | Self::InvalidRequest { .. }
+            | Self::NoSuchArray { .. } => false,
             Self::Located { error, .. } => error.is_source_failure(),
         }
     }
@@ -1359,6 +1386,17 @@ mod tests {
         assert_eq!(e.to_string(), "invalid request: a grid of 9 points");
     }
 
+    /// An unknown array name is the caller's, and says the name (#2697).
+    #[test]
+    fn an_unknown_array_name_reads_as_the_callers() {
+        let e = FieldglassError::no_such_array("t\"2m");
+        assert!(
+            matches!(&e, FieldglassError::NoSuchArray { name } if name == "t\"2m"),
+            "{e:?}"
+        );
+        assert_eq!(e.to_string(), r#"no array is called "t\"2m""#);
+    }
+
     /// The four failures of a source are passed on, located or not; every
     /// error about the bytes is the answer's "cannot tell" (#2512).
     #[test]
@@ -1396,6 +1434,7 @@ mod tests {
                     chunks: 3,
                 }),
                 FieldglassError::invalid_request("too big"),
+                FieldglassError::no_such_array("t2m"),
             ]
         };
         let about_the_bytes = about_the_bytes()

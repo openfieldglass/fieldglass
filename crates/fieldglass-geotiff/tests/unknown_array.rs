@@ -1,5 +1,5 @@
 //! A region read of an array the GeoTIFF does not hold is the caller's
-//! request, `InvalidRequest`, not `Parse`, which says the file is damaged
+//! request, `NoSuchArray`, not `Parse`, which says the file is damaged
 //! (#2697). Read through `ArraySource`, as a host reads it.
 
 use fieldglass_core::FieldglassError;
@@ -12,10 +12,8 @@ const NO_WIDTH: &[u8] = include_bytes!("fixtures/hand/second_ifd_no_width.tif");
 
 fn refused(err: &FieldglassError) {
     match err.kind() {
-        FieldglassError::InvalidRequest { detail, .. } => {
-            assert_eq!(detail, "this GeoTIFF holds no array \"nothing\"");
-        }
-        other => panic!("not InvalidRequest: {other:?}"),
+        FieldglassError::NoSuchArray { name, .. } => assert_eq!(name, "nothing"),
+        other => panic!("not NoSuchArray: {other:?}"),
     }
 }
 
@@ -45,7 +43,7 @@ fn a_region_of_an_image_left_out_is_the_files() {
             .unwrap_err(),
     ] {
         assert!(
-            !matches!(err.kind(), FieldglassError::InvalidRequest { .. }),
+            !matches!(err.kind(), FieldglassError::NoSuchArray { .. }),
             "{err}"
         );
         assert_eq!(err.to_string(), entry.refusal().to_string());
