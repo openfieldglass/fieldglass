@@ -91,15 +91,21 @@ async function shot(name: string): Promise<void> {
   execFileSync("import", ["-window", "root", path.join(dir, `${name}.png`)]);
 }
 
-/** Fail unless the whole note is drawn, inside a header that ends above the
- *  map. */
-function assertNoteWhole(state: PageState, what: string): void {
-  const note = state.turnedNoteLayout;
-  const header = state.layout.header;
-  assert.ok(note && header && state.layout.renderArea, `${what}: the note, the header and the map are shown`);
-  assert.ok(!note.clipped, `${what}: the note is cut off: ${JSON.stringify(note.box)}`);
-  assert.ok(note.box.bottom <= header.bottom + 0.5, `${what}: the note runs out of the header`);
-  assert.ok(header.bottom <= state.layout.renderArea.top + 0.5, `${what}: the header runs into the map`);
+/** The page at `px` wide, the body's padding of 1.5rem a side included, once
+ *  it has been laid out. */
+async function atWidth(panel: RealPanel, px: number): Promise<PageState> {
+  await panel.drive([{ id: "body", width: `calc(${px}px - 3rem)` }]);
+  await panel.pageTimer(60);
+  return panel.drive([]);
+}
+
+const WIDTHS = [300, 450, 900];
+
+/** How far under the header's top the map is, which neither the list above the
+ *  header nor a scrolled page changes. */
+function below(state: PageState): number {
+  assert.ok(state.layout.header, "the header is shown");
+  return state.image.top - state.layout.header.top;
 }
 
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
@@ -123,7 +129,7 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
     const note = (name: string) => {
       const meta = native.open(fixture(name)).message(0);
       const html = renderImagePanelHtml(fakeWebview(), meta, "summary", [], []);
-      const tag = /<div class="grid-note" id="grid-turned-note" role="note"( hidden)?>([^<]*)<\/div>/.exec(html);
+      const tag = /<details class="grid-note" id="grid-turned-note"( hidden)?>.*?<p id="grid-turned-full" role="note">([^<]*)<\/p>/.exec(html);
       assert.ok(tag, `${name}: the page has the note's place`);
       return tag[1] ? null : tag[2];
     };
@@ -150,31 +156,105 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
     }
   });
 
-  // The longer of the two notes, in both hosts, from a narrow panel to a wide
-  // one. The header's other lines are cut short with a tooltip; the note
-  // wraps, since a render panel has nowhere else to read it (#2672).
+  // The longer of the two notes, in both hosts. Its line is cut short like
+  // the header's others, and opens to the whole note over the map, since a
+  // render panel has nowhere else to read it (#2672).
   for (const [host, open] of [["the editor", openFile], ["a render panel", openPanel]] as const) {
-    test(`the whole note is readable in ${host}, narrow or wide`, async () => {
+    test(`the line opens to the whole note in ${host}, narrow or wide`, async () => {
       const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
+      const { panel } = opened;
+      const slug = host.replace(/^(the|a) /, "").replace(" ", "-");
       try {
-        await opened.panel.waitSent(isType("gridReady"), 0, "the first render");
-        const lines: number[] = [];
-        for (const px of [300, 450, 900]) {
-          await opened.panel.drive([{ id: "body", width: `calc(${px}px - 3rem)` }]);
-          await opened.panel.pageTimer(60);
-          const state = await opened.panel.drive([]);
-          await shot(`${host.replace(/^(the|a) /, "").replace(" ", "-")}-${px}`);
-          assert.match(state.turnedNote ?? "", /eccodes GRIB2 sample often state 0° by mistake.*is drawn\.$/);
-          assertNoteWhole(state, `${host}, ${px} px`);
-          const box = state.turnedNoteLayout!.box;
-          lines.push(box.bottom - box.top);
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        for (const px of WIDTHS) {
+          const what = `${host}, ${px} px`;
+          const shut = await atWidth(panel, px);
+          await shot(`${slug}-${px}`);
+          const note = shut.turnedNote ?? "";
+          assert.match(note, /eccodes GRIB2 sample often state 0° by mistake.*is drawn\.$/);
+          const line = shut.turnedDisclosure;
+          assert.ok(line && !line.open && !line.full, `${what}: the note starts closed`);
+          assert.strictEqual(line.expanded, "false", what);
+          assert.strictEqual(line.title, note, `${what}: the tooltip is the whole note`);
+
+          await panel.drive([{ id: "grid-turned-line", click: true }]);
+          await panel.pageTimer(60);
+          const opening = await panel.drive([]);
+          assert.strictEqual(below(opening), below(shut), `${what}: opening the note moved the map`);
+          await shot(`${slug}-${px}-open`);
+          const state = await panel.drive([{ id: "grid-turned-full", scroll: true }]);
+          const full = state.turnedDisclosure?.full;
+          assert.ok(state.turnedDisclosure?.open && full, `${what}: a click opens the note`);
+          assert.strictEqual(state.turnedDisclosure.expanded, "true", what);
+          assert.strictEqual(full.text, note, what);
+          assert.ok(!full.overflows, `${what}: the opened note overflows its box`);
+          assert.strictEqual(full.covered, false, `${what}: the opened note's last line is not on screen`);
+          const header = state.layout.header;
+          assert.ok(header && full.box.left >= header.left - 0.5 && full.box.right <= header.right + 0.5,
+            `${what}: the opened note is wider than the header`);
+
+          const again = await panel.drive([{ id: "grid-turned-line", click: true }]);
+          await panel.pageTimer(60);
+          assert.ok(again.turnedDisclosure && !again.turnedDisclosure.full, `${what}: a second click closes it`);
+          assert.strictEqual((await panel.drive([])).turnedDisclosure?.expanded, "false", what);
         }
-        assert.ok(lines[0] > lines[2], `the note takes more lines in a narrower panel: ${lines}`);
+      } finally {
+        await opened.close();
+      }
+    });
+
+    // Enter and Space open a `summary` themselves, which a script's key press
+    // does not reproduce: what the page owes is a `summary` in the Tab order
+    // that leaves both keys alone.
+    test(`the note's line takes the keyboard in ${host}`, async () => {
+      const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
+      const { panel } = opened;
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        const state = await panel.drive([{ id: "grid-turned-line", focus: true }]);
+        const line = state.turnedDisclosure;
+        assert.ok(line, "the note is shown");
+        assert.strictEqual(line.tag, "summary");
+        assert.strictEqual(line.tabIndex, 0);
+        assert.ok(line.focused, "the line takes focus");
+        for (const key of ["Enter", " "]) {
+          const pressed = await panel.drive([{ id: "grid-turned-line", key }]);
+          assert.strictEqual(pressed.toolbar.keyPrevented, false, `the page cancels ${JSON.stringify(key)}`);
+        }
       } finally {
         await opened.close();
       }
     });
   }
+
+  test("the map stays put as the editor moves between a turned grid and a standard one", async () => {
+    const bytes = Buffer.concat([
+      fixture("healpix_n4_ring.grib2"),
+      fixture("healpix_n4_ring_lo0.grib2"),
+      fixture("healpix_n2_nested_lo100p5.grib2"),
+    ]);
+    const opened = await openFile(await provider(), "three.grib2", bytes);
+    const { panel } = opened;
+    try {
+      // The file opens drawn on message 0, so each round starts at 1.
+      for (const px of WIDTHS) {
+        const tops: number[] = [];
+        for (const index of [1, 2, 0]) {
+          const drawn = await pickMessage(panel, index);
+          assert.ok(isType("gridReady")(drawn), `${drawn.error ?? ""}`);
+          const state = await atWidth(panel, px);
+          assert.strictEqual(!!state.turnedNote, index !== 0, `message ${index}: the note`);
+          // The header has room for the note's line because a turned grid
+          // has no "Not available" line under it.
+          assert.strictEqual(state.unavailable?.display, "none", `message ${index}`);
+          tops.push(below(state));
+        }
+        assert.ok(tops.every((t) => Math.abs(t - tops[0]) < 0.5), `${px} px: the map moved: ${tops}`);
+      }
+    } finally {
+      await opened.close();
+    }
+  });
 
   test("the note follows the message the editor moves to", async () => {
     const bytes = Buffer.concat([
@@ -198,6 +278,10 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
       assert.ok(!(notes[1] ?? "").includes("eccodes"), "only 0 can be the sample's");
       assert.strictEqual(notes[2], null, "the standard grid says nothing");
       assert.match(notes[3] ?? "", /turned 45° west/, "and the note comes back");
+      // The tooltip and the opened note follow with the line.
+      const open = (await panel.drive([{ id: "grid-turned-line", click: true }])).turnedDisclosure;
+      assert.strictEqual(open?.title, notes[3]);
+      assert.strictEqual(open?.full?.text, notes[3]);
     } finally {
       await opened.close();
     }
