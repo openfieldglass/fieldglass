@@ -2337,6 +2337,8 @@ export interface RealPanel {
   column(): vscode.ViewColumn | undefined;
   /** Whether the panel is on screen, as `WebviewPanel.visible`. */
   visible(): boolean;
+  /** `WebviewPanel.reveal` in `column`. */
+  reveal(column: vscode.ViewColumn, preserveFocus: boolean): void;
   /** The page as the provider last wrote it, driver included. */
   html(): string;
   /** The panel's tab title, as the provider last set it. */
@@ -2708,6 +2710,7 @@ export async function openReal(
     takeFocus: () => panel.reveal(panel.viewColumn, false),
     column: () => panel.viewColumn,
     visible: () => panel.visible,
+    reveal: (column, preserveFocus) => panel.reveal(column, preserveFocus),
     html: () => panel.webview.html,
     title: () => panel.title,
     onNextWrite: (cb) => {

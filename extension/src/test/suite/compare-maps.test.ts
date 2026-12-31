@@ -16,7 +16,18 @@ import * as vscode from "vscode";
 import { COMPARE_MODES, OWN_FIELDS } from "../../panel-commands";
 import { FieldglassEditorProvider } from "../../provider";
 import { loadNative } from "../../native";
-import { answerToRender, marked, classicNetcdf, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import {
+  answerToRender,
+  marked,
+  classicNetcdf,
+  isType,
+  type Msg,
+  openEditor,
+  openReal,
+  provider,
+  type RealPanel,
+  waitUntil,
+} from "./real-panel";
 
 const NI = 4;
 const NJ = 5;
@@ -101,13 +112,13 @@ suite("Compare With… another open map (#1070)", function () {
   });
 
   /** A map of a file holding `bytes`, as Open With opens it, with `t` drawn. */
-  async function map(name: string, bytes: Buffer): Promise<RealPanel> {
+  async function map(name: string, bytes: Buffer, column?: vscode.ViewColumn): Promise<RealPanel> {
     const file = path.join(dir, name);
     fs.writeFileSync(file, bytes);
     const p = await provider();
     const panel = await openReal(
       p,
-      () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), FieldglassEditorProvider.viewType),
+      () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), FieldglassEditorProvider.viewType, column),
       "editor",
     );
     open.push(panel);
@@ -518,5 +529,87 @@ suite("Compare With… another open map (#1070)", function () {
     await b.drive([{ id: "picker-projection", value: "equirectangular" }]);
     await b.waitSent((m) => isType("gridReady")(m) && m.options?.projection === "equirectangular", drawnB, "B drawn again");
     assert.strictEqual(b.column(), right, "B's page still beside A");
+  });
+
+  /** Where every tab is, by column, for a failure to show. */
+  const layout = () =>
+    JSON.stringify(vscode.window.tabGroups.all.map((g) => [g.viewColumn, g.tabs.map((t) => `${t.label}${t.isActive ? "*" : ""}`)]));
+
+  test("the tab left behind is found when the reveal renumbers its column (#2670)", async () => {
+    // Column 1, and 2 over 3: a group added beside 2 takes number 3, and
+    // the group B is in becomes 4.
+    // From one group: set over the two an earlier test left, the same
+    // layout comes out as three side by side.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, { groups: [{}, {}] }] });
+    try {
+      const shape = (await vscode.commands.executeCommand("vscode.getEditorLayout")) as { groups: Array<{ groups?: unknown[] }> };
+      assert.ok(shape.groups.length === 2 && shape.groups[1].groups?.length === 2, `1 | (2 over 3): ${JSON.stringify(shape)}`);
+      const b = await map("b13.nc", oneField(B), vscode.ViewColumn.Three);
+      const c = await map("c13.nc", oneField(B), vscode.ViewColumn.Three);
+      const a = await map("a13.nc", oneField(A), vscode.ViewColumn.Two);
+      // C in front of B, then the focus on A.
+      await focused(c);
+      await focused(a);
+      assert.deepStrictEqual([a.column(), b.column(), c.column(), b.visible()], [2, 3, 3, false], layout());
+      assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
+      await settled(b);
+      await pause(500);
+      assert.strictEqual(tabsOf(nameOf(b)).length, 1, `B's one tab: ${layout()}`);
+      assert.notStrictEqual(b.column(), a.column(), layout());
+      assert.deepStrictEqual([tabsOf(nameOf(a)).length, tabsOf(nameOf(c)).length], [1, 1], layout());
+      assert.ok(a.visible() && b.visible() && c.visible(), layout());
+      const drawnB = b.sent.length;
+      await b.drive([{ id: "picker-projection", value: "equirectangular" }]);
+      await b.waitSent((m) => isType("gridReady")(m) && m.options?.projection === "equirectangular", drawnB, "B drawn again");
+    } finally {
+      for (const p of open.splice(0)) p.dispose();
+      await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    }
+  });
+
+  test("a render panel moved beside closes no tab, not even one opened elsewhere just after (#2670)", async () => {
+    const a = await map("a14.nc", oneField(A));
+    const d = await map("d14.nc", oneField(B));
+    // B: a render panel of its own, opened from an editor of its file.
+    const file = path.join(dir, "b14.nc");
+    fs.writeFileSync(file, oneField(B));
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const t = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "t")!.index;
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const b = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: t }));
+    open.push(b);
+    try {
+      await b.waitSent(isType("gridReady"), 0, "B drawn");
+      // B behind A and D in A's column.
+      const left = a.column()!;
+      b.reveal(left, true);
+      await waitUntil(() => (b.column() === left ? true : undefined), `B in column ${left}: ${layout()}`);
+      await focused(a);
+      assert.ok(!b.visible() && tabsOf(nameOf(d)).length === 1, layout());
+      // The editor's own map is offered under the file's name too, before
+      // the panel it opened, which is the last.
+      const offered = (items: vscode.QuickPickItem[]) => [...items].reverse().find((i) => i.label === nameOf(d).replace("d14", "b14"));
+      const asked = await picking([offered, mode("sideBySide")], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith"));
+      assert.strictEqual(asked.result, true, JSON.stringify(asked.offered[0]?.map((i) => i.label)));
+      await waitUntil(() => (b.column() !== left ? true : undefined), `B moved beside: ${layout()}`);
+      // D opened in another column while a watch for B's tab would still run.
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(path.join(dir, nameOf(d))), FieldglassEditorProvider.viewType, b.column());
+      await waitUntil(() => (tabsOf(nameOf(d)).length === 2 ? true : undefined), `D in two columns: ${layout()}`);
+      await pause(1000);
+      assert.deepStrictEqual(tabsOf(nameOf(d)).sort(), [left, b.column()].sort(), `D's tab beside A kept: ${layout()}`);
+    } finally {
+      const uri = vscode.Uri.file(path.join(dir, nameOf(d))).toString();
+      for (const g of vscode.window.tabGroups.all) {
+        for (const tab of g.tabs) {
+          if (g.viewColumn !== a.column() && tab.input instanceof vscode.TabInputCustom && tab.input.uri.toString() === uri) {
+            await vscode.window.tabGroups.close(tab, true);
+          }
+        }
+      }
+      editor.close();
+    }
   });
 });

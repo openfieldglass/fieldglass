@@ -13,7 +13,7 @@ import {
   type PickerColormap,
 } from "./color-tables";
 import { counted } from "./counted";
-import { combinedInUnitsOfA, CompareViews, isCross, type CrossCompare, type CrossRider } from "./compare-views";
+import { combinedInUnitsOfA, CompareViews, isCross, type CrossCompare, type CrossRider, type EditorTab } from "./compare-views";
 import { PanelCommandRunner } from "./panel-commands";
 import { csvWarnBytes, defaultColormap } from "./settings";
 import { HandleLeases, HeldHandles } from "./handle-leases";
@@ -1010,6 +1010,7 @@ export class FieldglassEditorProvider
     document: FieldglassDocument,
     panel: vscode.WebviewPanel
   ): Promise<void> {
+    this._editorTabs.set(panel, { uri: document.uri, viewType: panel.viewType });
     this.trackPanel(document, panel);
     // Scripts must be enabled so the webview can request and paint a 2-D
     // render of a message's decoded grid. The CSP set in renderHtml is the
@@ -1043,6 +1044,10 @@ export class FieldglassEditorProvider
   /** The number each editor page was last written with. The page sends it
    *  back on every message (#1217), as a render panel's page does (#1202). */
   private readonly _editorPages = new WeakMap<vscode.WebviewPanel, number>();
+
+  /** The file and view type each editor's tab names, which Side by Side
+   *  closes the tab left behind by (#2670). */
+  private readonly _editorTabs = new WeakMap<vscode.WebviewPanel, EditorTab>();
 
   /** The editors showing a BUFR file's page (#1998). */
   public readonly bufrPages = new BufrPages();
@@ -4086,6 +4091,7 @@ export class FieldglassEditorProvider
         name: () => subject.mapName?.() ?? panel.title,
         handle: () => gate.handle,
         drawn: subject.drawn,
+        editor: () => this._editorTabs.get(panel),
       })
       : undefined;
     const listening = panel.webview.onDidReceiveMessage((m: unknown) => {
