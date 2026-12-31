@@ -141,6 +141,9 @@ const DRIVER = `
         byId(m.id).dispatchEvent(new Event('change', { bubbles: true }));
       }
       if (m.type === 'test:focus') document.querySelector(m.selector).focus();
+      // The status line above the list written as the page writes it once
+      // it knows more, such as for reports with no position (#2673).
+      if (m.type === 'test:status') byId('status').textContent = m.text;
       // Each Tab stop inside m.within focused in turn, as Tab focuses it, and
       // where the page, the stop, its box and the map are then (#2673).
       if (m.type === 'test:walk') {
@@ -580,25 +583,37 @@ suite("A BUFR file in the editor (#1998)", function () {
       // The editor's group a short strip at the top of the window.
       await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 1, groups: [{ size: 0.3 }, { size: 0.7 }] });
       await new Promise((r) => setTimeout(r, 1000));
-      const walk = (await page.act({ type: "test:walk", within: "#messages" })).walk!;
-      assert.ok(walk.length > 5, `the walk reached the list's stops: ${walk.length}`);
-      const first = walk[0];
-      for (const stop of walk) {
-        const at = `Tab to ${stop.what}`;
-        assert.strictEqual(stop.scrollY, first.scrollY, `${at} scrolled the page`);
-        assert.ok(Math.abs(stop.map.top - first.map.top) < 0.5, `${at} moved the map from ${first.map.top} to ${stop.map.top}`);
-        assert.ok(stop.within.top >= -0.5 && stop.within.bottom <= stop.viewport + 0.5,
-          `${at}: the list [${stop.within.top}, ${stop.within.bottom}] runs out of the window [0, ${stop.viewport}]`);
-        assert.ok(stop.box.top >= stop.within.top - 0.5 && stop.box.bottom <= stop.within.bottom + 0.5,
-          `${at}: [${stop.box.top}, ${stop.box.bottom}] is outside the list [${stop.within.top}, ${stop.within.bottom}]`);
-      }
-      assert.ok(Math.max(...walk.map((s) => s.scrolled)) > 0, "the list scrolled to reach its stops, so it is shorter than they are");
-      // And no shorter than it need be: down to the body's padding.
-      assert.ok(Math.abs(first.within.bottom - (first.viewport - first.pad)) <= 1.5,
-        `the list's bottom ${first.within.bottom} is not at the window's ${first.viewport} less the body's padding ${first.pad}`);
+      await assertListWalk(page, "the list");
+      // A status line written above the list later starts it lower.
+      await page.act({ type: "test:status", text: "These reports carry no position, so there is no map; their reports are listed. ".repeat(3) });
+      await new Promise((r) => setTimeout(r, 300));
+      await assertListWalk(page, "the list under a longer status line");
     } finally {
       await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
       await page.close();
     }
   });
 });
+
+/** Walk the message list's Tab stops and fail if the page scrolled, the map
+ *  moved, or a stop is outside the list's box on screen; and unless the
+ *  list is held to the window, no shorter, and scrolled to reach its stops. */
+async function assertListWalk(page: BufrPage, what: string): Promise<void> {
+  const walk = (await page.act({ type: "test:walk", within: "#messages" })).walk!;
+  assert.ok(walk.length > 5, `${what}: the walk reached the list's stops: ${walk.length}`);
+  const first = walk[0];
+  assert.strictEqual(first.scrollY, 0, `${what}: the page is at its top`);
+  for (const stop of walk) {
+    const at = `${what}: Tab to ${stop.what}`;
+    assert.strictEqual(stop.scrollY, first.scrollY, `${at} scrolled the page`);
+    assert.ok(Math.abs(stop.map.top - first.map.top) < 0.5, `${at} moved the map from ${first.map.top} to ${stop.map.top}`);
+    assert.ok(stop.within.top >= -0.5 && stop.within.bottom <= stop.viewport + 0.5,
+      `${at}: the list [${stop.within.top}, ${stop.within.bottom}] runs out of the window [0, ${stop.viewport}]`);
+    assert.ok(stop.box.top >= stop.within.top - 0.5 && stop.box.bottom <= stop.within.bottom + 0.5,
+      `${at}: [${stop.box.top}, ${stop.box.bottom}] is outside the list [${stop.within.top}, ${stop.within.bottom}]`);
+  }
+  assert.ok(Math.max(...walk.map((s) => s.scrolled)) > 0, `${what}: the list scrolled to reach its stops, so it is shorter than they are`);
+  // And no shorter than it need be: down to the body's padding.
+  assert.ok(Math.abs(first.within.bottom - (first.viewport - first.pad)) <= 1.5,
+    `${what}: the list's bottom ${first.within.bottom} is not at the window's ${first.viewport} less the body's padding ${first.pad}`);
+}

@@ -6637,14 +6637,11 @@ function setDrawerStart() {
 function fitDrawerStart() {
   setDrawerStart();
   window.addEventListener('resize', setDrawerStart);
-  if (typeof ResizeObserver === 'function') {
-    // Only what is above the drawer moves its start, and nothing moves
-    // with it: the start does not depend on the drawer's own height.
-    const watch = new ResizeObserver(setDrawerStart);
-    watch.observe(document.body);
-    const list = document.getElementById('inventory');
-    if (list) watch.observe(list);
-  }
+  // The list is all that is above the drawer. Watched alone, as setting
+  // the start resizes the drawer and what holds it, which a watch on
+  // those would hear again in the same frame as a ResizeObserver loop.
+  const list = document.getElementById('inventory');
+  if (list && typeof ResizeObserver === 'function') new ResizeObserver(setDrawerStart).observe(list);
 }
 
 function setupDrawer() {

@@ -616,13 +616,19 @@ window.addEventListener("message", (ev: MessageEvent) => {
 
 // Where the message list starts on the page, as --messages-start, which
 // its height is held under so it fits the window from there (#2673). Kept
-// as the window and the status line above it change.
+// as the window and the heading and status line above it change. Only
+// those are watched: setting the start resizes the list and what holds
+// it, which a watch on those would hear again in the same frame as a
+// ResizeObserver loop.
 function setMessagesStart(): void {
   const start = `${Math.ceil(nav.getBoundingClientRect().top + window.scrollY)}px`;
   if (nav.style.getPropertyValue("--messages-start") !== start) nav.style.setProperty("--messages-start", start);
 }
 window.addEventListener("resize", setMessagesStart);
-if (typeof ResizeObserver === "function") new ResizeObserver(setMessagesStart).observe(document.body);
+if (typeof ResizeObserver === "function") {
+  const above = new ResizeObserver(setMessagesStart);
+  for (const el of [document.querySelector("h1"), status]) if (el) above.observe(el);
+}
 
 buildList();
 buildPickers();
