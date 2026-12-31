@@ -4388,6 +4388,15 @@ by the Mercator formula.
   what a host reads by
   `a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session`
   (`crates/fieldglass/tests/out_of_type_attributes.rs`).
+- **#2699, a Zarr v2 `bool` array's fill value hides no stored value.** No
+  manual check: a Session draws no `bool` array, and no sample has a
+  `bool` coordinate. The values are pinned by
+  `a_v2_bool_fill_value_hides_no_stored_value` and
+  `a_bool_fill_value_is_read_as_zero_or_one`
+  (`crates/fieldglass-zarr/tests/fill_value_of_type.rs`), and what a host
+  reads by
+  `a_zarr_v2_bool_fill_value_hides_no_stored_value_through_a_session`
+  (`crates/fieldglass/tests/out_of_type_attributes.rs`).
 
 - **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
   manual check: the change is the words of a reason, and no sample is such a
