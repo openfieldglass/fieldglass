@@ -158,6 +158,33 @@ export function groupStepText(g: PageGroup, dim: number, pos: number, at: readon
   return cell ? { text: value.label + valid, missing: false } : { text: `${value.label} · missing`, missing: true };
 }
 
+/** {@link groupStepText}'s text and the shorter forms a slider may show
+ *  when its drawer is too narrow for the text beside its name (#2702; the
+ *  owner's decision on #2293 question 2: "long time labels may be
+ *  shortened to fit"), longest first, each once. Each UTC time drops its
+ *  year, then its " UTC" as well ({@link shorterTimeForms}); then the value
+ *  alone, so a forecast drops its valid time and keeps its lead, which the
+ *  run's slider dates. A missing cell keeps its "missing". The first form
+ *  is the whole text. */
+export function groupStepForms(g: PageGroup, dim: number, pos: number, at: readonly number[]): string[] {
+  const { text, missing } = groupStepText(g, dim, pos, at);
+  const forms = [text, ...shorterTimeForms(text)];
+  const d = g.dimensions.find((_, i) => i === dim);
+  const value = d?.values.find((_, i) => i === pos);
+  if (!missing && value) forms.push(value.label);
+  return forms.filter((f, i) => forms.indexOf(f) === i);
+}
+
+/** `text` with each UTC time in it, `2026-12-18 00:00 UTC` as
+ *  {@link validTimeText} and a run's label write it, shortened: without its
+ *  year, `12-18 00:00 UTC`, then without " UTC" as well, `12-18 00:00`
+ *  (#2702). Empty for a text with no such time. */
+export function shorterTimeForms(text: string): string[] {
+  const time = /\b\d{4}-(\d\d-\d\d \d\d:\d\d(?::\d\d)?) UTC\b/g;
+  if (text.search(time) < 0) return [];
+  return [text.replace(time, "$1 UTC"), text.replace(time, "$1")];
+}
+
 /** Which positions along `dim` a message fills, with the other sliders
  *  where `at` holds them: the slider marks the rest as missing (#2293). */
 export function groupPresence(g: PageGroup, dim: number, at: readonly number[]): boolean[] {

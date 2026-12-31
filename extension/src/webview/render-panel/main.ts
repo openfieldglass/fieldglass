@@ -23,6 +23,7 @@ import {
   groupDimensionName,
   groupPlaces,
   groupPresence,
+  groupStepForms,
   groupStepText,
   type PageGroup,
   axisDecimals,
@@ -6359,13 +6360,14 @@ function fillGroupSteppers() {
       slider.setAttribute('aria-valuetext', step.text);
       slider.setAttribute('aria-label', groupDimensionName(d.kind));
     }
-    const coord = document.querySelector<HTMLElement>('#group-dims [data-gcoord="' + i + '"]');
-    if (coord) {
-      setWrappable(coord, step.text);
-      coord.classList.toggle('missing', step.missing);
-    }
     const len = document.querySelector<HTMLElement>('#group-dims [data-glen="' + i + '"]');
     if (len) len.textContent = '(' + ((at[i] || 0) + 1) + ' of ' + d.values.length + ')';
+    const coord = document.querySelector<HTMLElement>('#group-dims [data-gcoord="' + i + '"]');
+    if (coord) {
+      coord.classList.toggle('missing', step.missing);
+      stepValueForms.set(coord, groupStepForms(g, i, at[i] || 0, at));
+      fitStepValue(coord);
+    }
     const marks = document.querySelector<HTMLElement>('#group-dims [data-gmarks="' + i + '"]');
     if (marks) {
       marks.innerHTML = groupPresence(g, i, at)
@@ -6373,8 +6375,61 @@ function fillGroupSteppers() {
         .join('');
     }
   });
+  markStepValuesFitted();
   const cell = cellAt(g, at);
   setGroupNote(cell ? '' : 'The file has no message here, so nothing new is drawn: the map still shows the last one.');
+}
+
+// A slider's first line holds its name, its value and its place (owner
+// decision on #2293 question 2, #2309). Where the drawer is too narrow for
+// a value in full, the value takes the longest of its shorter forms that
+// keeps that line whole, as drawn with the page's own fonts, and its
+// tooltip has it in full (#2702). With no form that fits, it is shown in
+// full and wraps at its spaces, as before.
+const stepValueForms = new WeakMap<HTMLElement, string[]>();
+
+function fitStepValue(coord: HTMLElement) {
+  const forms = stepValueForms.get(coord);
+  const label = coord.closest('label');
+  if (!forms || !label) return;
+  // Put away (the row or the drawer hidden), nothing is laid out and no
+  // form fits: it is shown in full, and fitted by the resize that lays it
+  // out.
+  const pick = forms.find((form) => {
+    setWrappable(coord, form);
+    return placeOnNameLine(label);
+  }) ?? forms[0];
+  if (coord.textContent !== pick) setWrappable(coord, pick);
+  if (pick === forms[0]) coord.removeAttribute('title');
+  else coord.title = forms[0];
+}
+
+// Whether the place, last on the first line, starts on the name's line:
+// then the value before it does too, on that line alone.
+function placeOnNameLine(label: Element): boolean {
+  const name = label.querySelector('.slice-name');
+  const place = label.querySelector('.slice-len');
+  if (!name || !place) return true;
+  return place.getBoundingClientRect().top < name.getBoundingClientRect().bottom;
+}
+
+// The width the sliders were last fitted at, which a resize compares with
+// its own, so a refit, which keeps the width, never triggers itself.
+function stepValuesWidth() {
+  const wrap = document.getElementById('group-dims');
+  return wrap ? String(Math.round(wrap.getBoundingClientRect().width)) : '';
+}
+
+function markStepValuesFitted() {
+  const wrap = document.getElementById('group-dims');
+  if (wrap) wrap.dataset.fitted = stepValuesWidth();
+}
+
+function refitStepValuesIfStale() {
+  const wrap = document.getElementById('group-dims');
+  if (!wrap || wrap.dataset.fitted === stepValuesWidth()) return;
+  wrap.querySelectorAll<HTMLElement>('.slice-coord').forEach(fitStepValue);
+  markStepValuesFitted();
 }
 
 function setGroupNote(text: string) {
@@ -7566,6 +7621,13 @@ function attachControls() {
     });
     observer.observe(vectorRow);
     observer.observe(vectorRow.parentNode as Element);
+  }
+  // A GRIB group's slider values are fitted to the width the drawer gives
+  // them (#2702), so they are fitted again when it changes, or when the
+  // sliders are laid out. Not in the callback, for the reason above.
+  const groupDims = document.getElementById('group-dims');
+  if (groupDims && typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => requestAnimationFrame(refitStepValuesIfStale)).observe(groupDims);
   }
   // The axis labels are fitted to the room they have (#1043), so a
   // narrower panel drops the ones that no longer fit and a wider one

@@ -10,8 +10,10 @@ import {
   groupDimensionName,
   groupPlaces,
   groupPresence,
+  groupStepForms,
   groupStepText,
   type PageGroup,
+  shorterTimeForms,
   validTimeText,
 } from "../../webview/render-panel/shared";
 import { readViewRecord } from "../../webview/render-panel/view-record";
@@ -59,6 +61,33 @@ suite("A GRIB group's sliders (#2293)", () => {
     assert.deepStrictEqual(groupPresence(g, 1, [1, 0]), [true, true, false]);
     assert.deepStrictEqual(groupPresence(g, 1, [0, 0]), [true, true, true]);
     assert.deepStrictEqual(groupPresence(g, 5, [0, 0]), [], "a dimension it does not have");
+  });
+
+  test("a slider's value shortens to fit: the year, then UTC, then a forecast's valid time; never a missing cell's mark (#2702)", () => {
+    const g = cube("t", 0);
+    assert.deepStrictEqual(groupStepForms(g, 0, 1, [0, 0]), [
+      "+6h · 2026-12-18 06:00 UTC",
+      "+6h · 12-18 06:00 UTC",
+      "+6h · 12-18 06:00",
+      "+6h",
+    ]);
+    assert.deepStrictEqual(groupStepForms(g, 1, 1, [0, 0]), ["850 hPa"], "a level has no shorter form");
+    assert.deepStrictEqual(groupStepForms(g, 0, 1, [0, 2]), ["+6h · missing"], "a missing cell says so in every form");
+    assert.deepStrictEqual(groupStepForms(g, 0, 5, [0, 0]), [""], "a position past the dimension says nothing");
+    const run: PageGroup = {
+      id: "r",
+      label: "r",
+      dimensions: [{ kind: "reference_time", values: [{ label: "2026-12-16 00:00 UTC", number: null, time: "2026-12-16T00:00:00Z" }] }],
+      fixed: [],
+      cells: [{ message: 0, at: [0], validTime: "2026-12-17T00:00:00Z" }],
+    };
+    assert.deepStrictEqual(groupStepForms(run, 0, 0, [0]), ["2026-12-16 00:00 UTC", "12-16 00:00 UTC", "12-16 00:00"], "a run, each form once");
+    // A run's label, as Rust words it, with its seconds where it has them.
+    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00:30 UTC"), ["12-16 00:00:30 UTC", "12-16 00:00:30"]);
+    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00 UTC · missing"), ["12-16 00:00 UTC · missing", "12-16 00:00 · missing"]);
+    assert.deepStrictEqual(shorterTimeForms("500 hPa"), []);
+    assert.deepStrictEqual(shorterTimeForms("2026-12-16"), [], "a date with no clock or UTC is left as it is");
+    assert.deepStrictEqual(shorterTimeForms("12026-12-16 00:00 UTC"), [], "nor part of a longer number");
   });
 
   test("dimensions are named for the slider, and a kind a later release adds as it is", () => {
