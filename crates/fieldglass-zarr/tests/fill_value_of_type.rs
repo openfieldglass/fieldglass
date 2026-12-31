@@ -1138,13 +1138,13 @@ fn a_v3_integer_fill_value_written_with_a_fraction_or_exponent_is_said() {
     assert_eq!(
         message(&store, "whole"),
         "the fill_value 100.0 in \"whole/zarr.json\" of the int16 \"whole\" is written with a \
-         fraction or an exponent part, where v3 writes a int16 fill as a number with no \
+         fraction or an exponent part, where v3 writes int16 fills as a number with no \
          fraction or exponent part; it is read as 100"
     );
     assert_eq!(
         message(&store, "zero"),
         "the fill_value 0 in \"zero/zarr.json\" of the bool \"zero\" is a number, where v3 \
-         writes a bool fill as false or true; it is read as false"
+         writes bool fills as false or true; it is read as false"
     );
 
     // v2 states no spelling: the same fills are values, and no finding.
@@ -1221,6 +1221,12 @@ fn an_integer_fill_value_the_parser_cannot_hold_is_compared_as_written() {
     ]);
     assert_eq!(raw(&v3, "min"), [None; 4]);
     assert_eq!(raw(&v3, "tiny"), [None; 4]);
+    // The metadata read from text alone compares it as written too.
+    let metadata = fieldglass_zarr::ArrayMetadata::from_v3(
+        &String::from_utf8(zarr_json("int16", "1e-400", "")).expect("text"),
+    )
+    .expect("reads");
+    assert_eq!(metadata.fill_value(), None);
     assert_eq!(
         found(&v3, FILL),
         [

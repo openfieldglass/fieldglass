@@ -9,17 +9,24 @@
 //! stored zero without a word, and `-9223372036854775809` reads as an `int64`
 //! though it is out of the type's range.
 //!
-//! So [`document`] reads the text as serde_json reads it, and then, for each
-//! array document whose `fill_value` is a double of that kind (zero, or a
-//! whole number of 2^53 or more), reads that member's text again, as
-//! serde_json's own raw value, and keeps it in place of the number where it
-//! is not that number. On an integer or `bool` type it keeps every double's
-//! text, so a finding names `1e2` as written rather than as `100.0`
-//! (#2701). [`written`] gives it back. Nothing else of a document
-//! changes, and a document holding no such fill is read once, as before.
+//! So [`document`] reads the text as serde_json reads it, and then reads
+//! again, as serde_json's own raw value, the `fill_value` text of each array
+//! document whose fill is a double on an integer or `bool` type, which is
+//! compared as written and named so in a finding (`1e2`, not `100.0`,
+//! #2701), or a zero on a float type where the text may hold a number too
+//! small for a double ([`tiny_number`]). It keeps the text in place of the
+//! number on an integer or `bool` type, and on a float type where the zero
+//! was written as a nonzero number. On a float type any other double is the
+//! number as the type reads it: the fill is rounded to the type's nearest
+//! value either way.
+//! [`written`] gives the text back. Nothing else of a document changes,
+//! and a document holding no such fill is read once, as before, and walked
+//! without allocating.
 //!
-//! The text is kept as an object of one member, [`WRITTEN`], which no
-//! writer produces. Only `metadata` reads a `fill_value`.
+//! The text is kept as an object of one member, [`WRITTEN`], whose name no
+//! writer produces; a document that writes such an object as its fill is
+//! read as the number its text is, or as no value when it is none. Only
+//! `metadata` reads a `fill_value`.
 //!
 //! **Why not serde_json's `arbitrary_precision`.** It keeps every number's
 //! text, but it changes `serde_json::Value` in every crate of a build that
@@ -52,8 +59,18 @@ const DEPTH: usize = 3;
 /// serde_json's, for bytes that are no JSON document.
 pub(crate) fn document(bytes: &[u8]) -> serde_json::Result<Value> {
     let mut doc: Value = serde_json::from_slice(bytes)?;
-    let mut paths = Vec::new();
-    doubtful(&doc, &mut Vec::new(), &mut paths);
+    // A zero is the number written unless the text holds a negative
+    // exponent (`1e-400`) or a long run of zeros (`0.000…01`), which nearly
+    // every document does not, so nearly every document is read once and
+    // walked without allocating. Scanned only for a document with a zero
+    // fill.
+    let scanned = std::cell::OnceCell::new();
+    let tiny = || *scanned.get_or_init(|| tiny_number(bytes));
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    let mut at = [""; DEPTH];
+    doubtful(&doc, &mut at, 0, &tiny, &mut |path| {
+        paths.push(path.iter().map(|name| (*name).to_string()).collect());
+    });
     if !paths.is_empty() {
         let paths: Vec<&[String]> = paths.iter().map(Vec::as_slice).collect();
         // The text was read once already, so it reads again.
@@ -64,6 +81,31 @@ pub(crate) fn document(bytes: &[u8]) -> serde_json::Result<Value> {
     Ok(doc)
 }
 
+/// Whether `bytes` may hold a number too small for a double that is not
+/// zero: a digit before a negative exponent, or a run of zeros as long as
+/// a double's smallest exponent, 10^-323 being the smallest power of ten it
+/// holds.
+fn tiny_number(bytes: &[u8]) -> bool {
+    let mut zeros = 0;
+    for (at, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_digit()
+            && matches!(bytes.get(at + 1), Some(b'e' | b'E'))
+            && bytes.get(at + 2) == Some(&b'-')
+        {
+            return true;
+        }
+        if b == b'0' {
+            zeros += 1;
+            if zeros >= 300 {
+                return true;
+            }
+        } else {
+            zeros = 0;
+        }
+    }
+    false
+}
+
 /// The text of a `fill_value` that [`document`] kept as written, `1e-400`.
 pub(crate) fn written(value: &Value) -> Option<&str> {
     match value {
@@ -72,34 +114,40 @@ pub(crate) fn written(value: &Value) -> Option<&str> {
     }
 }
 
-/// Every path, by object member names from `doc`, to an array document
-/// ([`array_like`]) whose `fill_value` is a double that may not be
-/// the number written: zero, or whole and 2^53 or more in magnitude, where
-/// a double holds no longer every integer, or whole on an integer or `bool`
-/// type ([`integer_typed`]), where it was written with a fraction or an
-/// exponent part.
-fn doubtful(doc: &Value, at: &mut Vec<String>, paths: &mut Vec<Vec<String>>) {
+/// Call `found` with every path, by object member names from `doc` and
+/// `depth` of them in `at`, to an array document ([`array_like`]) whose
+/// `fill_value` is a double that may not be the number written: any on an
+/// integer or `bool` type ([`integer_typed`]), and a zero when the text may
+/// hold a nonzero number too small for a double ([`tiny_number`]).
+fn doubtful<'a>(
+    doc: &'a Value,
+    at: &mut [&'a str; DEPTH],
+    depth: usize,
+    tiny: &dyn Fn() -> bool,
+    found: &mut impl FnMut(&[&'a str]),
+) {
     let Value::Object(members) = doc else {
         return;
     };
-    let doubtful_fill = members
-        .get("fill_value")
-        .filter(|fill| fill.is_f64())
-        .and_then(Value::as_f64)
-        .is_some_and(|v| {
-            v == 0.0 || (v.fract() == 0.0 && (v.abs() >= TWO_TO_53 || integer_typed(members)))
-        });
-    if doubtful_fill && array_like(members) {
-        paths.push(at.clone());
+    let doubtful_fill = || {
+        members
+            .get("fill_value")
+            .filter(|fill| fill.is_f64())
+            .and_then(Value::as_f64)
+            // A zero is the number written unless the text may hold a
+            // nonzero number too small for a double.
+            .is_some_and(|v| integer_typed(members) || (v == 0.0 && tiny()))
+    };
+    if array_like(members) && doubtful_fill() {
+        found(&at[..depth]);
     }
-    if at.len() >= DEPTH {
+    if depth >= DEPTH {
         return;
     }
     for (name, member) in members {
         if member.is_object() {
-            at.push(name.clone());
-            doubtful(member, at, paths);
-            at.pop();
+            at[depth] = name;
+            doubtful(member, at, depth + 1, tiny, found);
         }
     }
 }
@@ -114,8 +162,9 @@ fn array_like(members: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// Whether `members`, an array document's, state an integer or `bool` data
-/// type, where a fill's double is a whole number written with a fraction or
-/// an exponent part, which the finding about it names as written (#2701):
+/// type, where a fill's double was written with a fraction or an exponent
+/// part, or as an integer past 64 bits or `-0`, and is compared, and named
+/// in a finding, as written (#2701):
 /// a v2 `dtype` of kind `i`, `u` or `b` (`<i2`, `|b1`), or a v3 `data_type`
 /// such as `int16`, `uint8` or `bool`.
 fn integer_typed(members: &serde_json::Map<String, Value>) -> bool {
@@ -130,13 +179,10 @@ fn integer_typed(members: &serde_json::Map<String, Value>) -> bool {
     v2 || v3
 }
 
-/// 2^53: from here a double holds only some integers.
-const TWO_TO_53: f64 = 9_007_199_254_740_992.0;
-
 /// Read the object `text`, which `doc` was read from, for the `fill_value`
 /// text of each array document `paths` leads to, and keep it in `doc` where
-/// it is not the number serde_json read, or where the type is an integer or
-/// `bool` one, so a finding names it as written. Each object on the way is read
+/// the type is an integer or `bool` one, or where it is a nonzero number
+/// serde_json read as zero. Each object on the way is read
 /// once, for every path through it.
 fn keep(text: &str, doc: &mut Value, paths: &[&[String]]) {
     let Ok(members) = serde_json::from_str::<BTreeMap<String, &RawValue>>(text) else {
@@ -150,7 +196,7 @@ fn keep(text: &str, doc: &mut Value, paths: &[&[String]]) {
                 if let (Some(fill), Some(slot)) =
                     (members.get("fill_value"), doc.get_mut("fill_value"))
                     && let Some(double) = slot.as_f64()
-                    && (integer || differs(fill.get(), double))
+                    && (integer || (double == 0.0 && nonzero(fill.get())))
                 {
                     *slot = Value::Object(
                         [(WRITTEN.to_string(), Value::String(fill.get().to_string()))]
@@ -167,17 +213,6 @@ fn keep(text: &str, doc: &mut Value, paths: &[&[String]]) {
             keep(member.get(), slot, &rest);
         }
     }
-}
-
-/// Whether the number `text` is not `double`, the double serde_json read it
-/// as, in a way a fill read from the double would get wrong: a nonzero
-/// number read as zero, an integer literal read as a double (`-0`, or one
-/// past 64 bits), or a number 2^53 or more, which the double may round.
-fn differs(text: &str, double: f64) -> bool {
-    if double != 0.0 {
-        return true;
-    }
-    integer_literal(text) || nonzero(text)
 }
 
 /// Whether `text` is a JSON number with no fraction and no exponent part.
@@ -244,7 +279,7 @@ pub(crate) fn exact_integer(text: &str) -> Option<i128> {
     let too_large = Some(if sign < 0 { i128::MIN } else { i128::MAX });
     // 39 digits is past every 64-bit range, and 38 is within i128's.
     let length = i64::try_from(digits.len()).ok()?;
-    if length + scale > 38 {
+    if length.saturating_add(scale) > 38 {
         return too_large;
     }
     let mut value: i128 = digits.parse().ok()?;
@@ -264,33 +299,37 @@ mod tests {
 
     #[test]
     fn a_fill_its_double_is_not_is_kept_as_written() {
-        for text in [
-            "1e-400",
-            "-1e-400",
-            "-0",
-            "-9223372036854775809",
-            "9007199254740993.5",
-        ] {
+        let long = format!("0.{}1", "0".repeat(330));
+        for text in ["1e-400", "-1e-400", "0.5e-400", "10e-401", long.as_str()] {
             let doc = format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}}}"#);
             assert_eq!(written(&fill(&doc)), Some(text), "{text}");
         }
-        // The double is the number: no text kept.
+        // The double is the number as a float type reads it: no text kept.
         for text in [
             "0",
             "0.0",
             "-0.0",
+            "-0",
             "0e5",
+            "0e-5",
             "100.0",
             "1e2",
             "1e-46",
-            "9007199254740992",
+            "9007199254740993.5",
         ] {
             let doc = format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}}}"#);
             assert_eq!(written(&fill(&doc)), None, "{text}");
         }
         // On an integer or `bool` type, a double is kept as written, so a
         // finding names it so.
-        for (data_type, text) in [("int16", "1e2"), ("uint8", "0.0"), ("bool", "1.0")] {
+        for (data_type, text) in [
+            ("int16", "1e2"),
+            ("uint8", "0.0"),
+            ("bool", "1.0"),
+            ("int16", "-0"),
+            ("int64", "-9223372036854775809"),
+            ("int16", "0.5"),
+        ] {
             let doc =
                 format!(r#"{{"shape": [1], "data_type": "{data_type}", "fill_value": {text}}}"#);
             assert_eq!(written(&fill(&doc)), Some(text), "{text}");
@@ -339,6 +378,19 @@ mod tests {
     }
 
     #[test]
+    fn consolidated_documents_keep_the_fill_as_written() {
+        let root = br#"{"zarr_consolidated_format": 1, "metadata": {
+            ".zgroup": {"zarr_format": 2},
+            "a/.zarray": {"zarr_format": 2, "shape": [1], "chunks": [1], "dtype": "<f8",
+                "compressor": null, "fill_value": 1e-400, "filters": null, "order": "C"}}}"#;
+        let (documents, _, _) = crate::consolidated_documents(2, root).expect("read");
+        assert_eq!(
+            written(&documents["a/.zarray"]["fill_value"]),
+            Some("1e-400")
+        );
+    }
+
+    #[test]
     fn a_whole_number_is_read_exactly() {
         let cases: [(&str, Option<i128>); 12] = [
             ("100", Some(100)),
@@ -359,5 +411,10 @@ mod tests {
         }
         assert_eq!(exact_integer("1e-99999999999999999999"), None);
         assert_eq!(exact_integer("1e39"), Some(i128::MAX));
+        // An exponent at the end of an i64 adds without overflow.
+        assert_eq!(exact_integer("1e9223372036854775807"), Some(i128::MAX));
+        assert_eq!(exact_integer("-1e9223372036854775807"), Some(i128::MIN));
+        assert_eq!(exact_integer("1e-9223372036854775808"), None);
+        assert_eq!(exact_integer("1.5e-9223372036854775808"), None);
     }
 }

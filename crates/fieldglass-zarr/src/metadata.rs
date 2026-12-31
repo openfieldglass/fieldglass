@@ -889,10 +889,10 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
                     .or_else(|| n.as_u64().map(i128::from))
                     .map(|w| (w, false))
                     .or_else(|| {
-                        // A double here was written with a fraction or an
-                        // exponent, and is below 2^53, where a double holds
-                        // every integer: [`crate::json::document`] keeps
-                        // any other as written. `as` saturates, and a
+                        // A document [`crate::json::document`] read keeps
+                        // every double on an integer type as written, so a
+                        // double here is from a value parsed elsewhere, read
+                        // as its double was. `as` saturates, and a
                         // saturated value is outside every range below.
                         n.as_f64()
                             .filter(|v| v.is_finite() && v.fract() == 0.0)

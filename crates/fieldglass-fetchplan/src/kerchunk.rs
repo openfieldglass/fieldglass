@@ -430,7 +430,7 @@ impl KerchunkRefs {
 
     /// An inline entry read as JSON.
     fn json(&self, key: &str) -> Option<Value> {
-        read_document(self.inline(key)?).ok()
+        serde_json::from_slice(self.inline(key)?).ok()
     }
 
     /// What a walk reads as the store's nodes: see [`Walked`].

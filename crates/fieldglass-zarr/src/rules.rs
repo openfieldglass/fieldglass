@@ -321,7 +321,7 @@ pub(crate) fn fill_finding(
                 array,
                 format!(
                     "the fill_value{stated} in {doc} of {array} is {written}, where v3 writes \
-                     a {type_name} fill as {expected}; it is read as {used}",
+                     {type_name} fills as {expected}; it is read as {used}",
                     stated = stated.written,
                     doc = key.shown(),
                     array = named(type_name),
