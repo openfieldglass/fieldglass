@@ -2955,9 +2955,12 @@ api_type! {
         pub center: Option<f64>,
         /// What a present cell outside the range paints as.
         pub out_of_range: OutOfRange,
-        /// Present cells below [`used_min`](Self::used_min).
+        /// Present cells below [`used_min`](Self::used_min). None under a
+        /// zero-width range (`used_min == used_max`), where every present cell
+        /// paints the ramp's middle color (#2669).
         pub below: u64,
-        /// Present cells above [`used_max`](Self::used_max).
+        /// Present cells above [`used_max`](Self::used_max). None under a
+        /// zero-width range, as for [`below`](Self::below).
         pub above: u64,
         /// Cells with a finite value the mask says is present.
         pub present: u64,
@@ -2990,6 +2993,13 @@ api_type! {
         /// them, so a legend can say how many there are. A value with no place
         /// on the scale at all (zero or negative under log10) is not clamped:
         /// it paints like a missing cell and is in neither count.
+        ///
+        /// A zero-width range (`used_min == used_max`, a field with one value)
+        /// has no end to be past: every present cell paints the ramp's middle
+        /// color, where a color bar writes that value, and is in neither
+        /// count, even one a rounding error off it (#2669). This departs from
+        /// matplotlib, whose `Normalize` maps every value to 0, the low end,
+        /// when `vmin == vmax`.
         Clamp,
     }
 

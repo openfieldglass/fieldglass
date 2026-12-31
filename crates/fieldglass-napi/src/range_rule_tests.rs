@@ -107,6 +107,54 @@ fn an_inverted_or_zero_width_manual_range_is_refused() {
     assert!(r.rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
 }
 
+/// A constant field paints the middle of the ramp, where the color bar writes
+/// its one value, on every target and under either resampling (#2669). A
+/// bilinear warp puts some pixels a rounding error off the value, and they
+/// paint the middle too and are counted past neither end, so the bar draws no
+/// out-of-range triangle for a field with one value.
+#[test]
+fn a_constant_field_paints_the_middle_and_nothing_past_an_end() {
+    let h = gfs();
+    let (raw, placed) = h.resolved(0).expect("message 0");
+    let v = 273.149_993_896_484_4;
+    let constant: Vec<Option<f64>> = raw.iter().map(|c| c.map(|_| v)).collect();
+    let middle = fieldglass::Colormap::by_name("viridis")
+        .expect("viridis")
+        .lut(fieldglass::RampOrder::Forward)[128 * 3..128 * 3 + 3]
+        .to_vec();
+    for (projection, resampling) in [
+        ("source", "nearest"),
+        ("equirectangular", "nearest"),
+        ("equirectangular", "bilinear"),
+        ("mollweide", "bilinear"),
+    ] {
+        let o = RenderOptions {
+            resampling: resampling.to_string(),
+            colormap: Some("viridis".to_string()),
+            ..opts(projection)
+        };
+        let label = format!("{projection} / {resampling}");
+        let r = render_from_source(&placed.source(), &constant, &o).expect(&label);
+        assert_eq!(r.used(), (v, v), "{label}");
+        assert_eq!(
+            (r.range["below"].as_u64(), r.range["above"].as_u64()),
+            (Some(0), Some(0)),
+            "{label}"
+        );
+        let painted: Vec<_> = r
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] != 0)
+            .collect();
+        assert!(!painted.is_empty(), "{label}: paints");
+        for px in painted {
+            assert_eq!(&px[..3], middle.as_slice(), "{label}");
+        }
+    }
+}
+
 /// Rule 4: a non-finite manual end is refused on both scales, and log10
 /// needs a positive minimum, given or taken from the data.
 #[test]
