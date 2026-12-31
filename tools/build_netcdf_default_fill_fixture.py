@@ -58,7 +58,8 @@ cell 0: `ftiny` (1e-46, which is 0 once narrowed, holding 0 in cell 1),
 `fpoint` (1.1, which narrows to another number, holding that float32 1.1 in
 cell 1) and `fexact` (1.5, a float32, in cell 1). netCDF4-python uses no
 `_FillValue` it "cannot be safely cast" to the variable's type, and masks
-the default fill instead.
+the default fill instead. Fieldglass reads `fpoint`'s as the nearest
+float32, which it masks in cell 1 (#2700).
 
 Run from the repo root (built with netCDF4-python 1.7.4, netCDF-C 4.9.3,
 libhdf5 1.14.6, h5py 3.16.0), under a memory cap as every HDF5 fixture

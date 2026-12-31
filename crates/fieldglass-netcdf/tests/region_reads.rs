@@ -498,6 +498,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_multidim_coordinate_unnamed.nc"),
     ),
     (
+        "netcdf4_narrowed_sentinel.nc",
+        include_bytes!("fixtures/netcdf4_narrowed_sentinel.nc"),
+    ),
+    (
         "netcdf4_nug_byte.nc",
         include_bytes!("fixtures/netcdf4_nug_byte.nc"),
     ),
@@ -576,6 +580,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf_classic_dummy.nc",
         include_bytes!("fixtures/netcdf_classic_dummy.nc"),
+    ),
+    (
+        "netcdf_narrowed_sentinel_classic.nc",
+        include_bytes!("fixtures/netcdf_narrowed_sentinel_classic.nc"),
     ),
     (
         "netcdf_nug_byte_classic.nc",
