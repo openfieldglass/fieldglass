@@ -1873,9 +1873,9 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
 <div class="panel-grid">
 <main class="map-pane" id="map-pane">
   <header class="panel-header" id="panel-header">
-    <div class="breadcrumb" id="breadcrumb" role="group" aria-label="Where the field comes from"><span class="format-badge" id="format-badge"${badge ? "" : " hidden"}>${escapeHtml(badge)}</span> <span class="crumbs" id="crumbs">${keepSeparatorsHtml(crumbs)}</span></div>
-    <h1 id="title-line">${escapeHtml(titleLine)}</h1>
-    <details class="grid-note" id="grid-turned-note"${turnedNote ? "" : " hidden"}><summary id="grid-turned-line" aria-expanded="false" title="${escapeHtml(turnedNote)}">${escapeHtml(turnedNote)}</summary><p id="grid-turned-full" aria-hidden="true">${escapeHtml(turnedNote)}</p></details>
+    <div class="breadcrumb" id="breadcrumb" role="group" aria-label="Where the field comes from" aria-description=""><span class="format-badge" id="format-badge"${badge ? "" : " hidden"}>${escapeHtml(badge)}</span> <span class="crumbs" id="crumbs">${keepSeparatorsHtml(crumbs)}</span></div>
+    <h1 id="title-line" aria-description="">${escapeHtml(titleLine)}</h1>
+    <details class="grid-note" id="grid-turned-note"${turnedNote ? "" : " hidden"}><summary id="grid-turned-line" aria-expanded="false" aria-description="" title="${escapeHtml(turnedNote)}">${escapeHtml(turnedNote)}</summary><p id="grid-turned-full" aria-hidden="true">${escapeHtml(turnedNote)}</p></details>
     <div class="projection" id="projection-summary">${pickMessages ? "" : escapeHtml(projectionSummary)}</div>
     <details class="unavailable" id="unavailable"${unavailable.length === 0 ? " hidden" : ""}>${unavailableHtml(unavailable)}</details>
   </header>

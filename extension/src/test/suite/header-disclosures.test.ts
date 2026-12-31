@@ -14,6 +14,9 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
 
+import { loadNative } from "../../native";
+import { renderImagePanelHtml } from "../../render-panel";
+import { fakeWebview } from "./fake-webview";
 import { atWidth, below, HOSTS, openFile } from "./header-hosts";
 import { extensionPath, isType, type Msg, type PageState, provider, type RealPanel, waitUntil } from "./real-panel";
 
@@ -199,6 +202,69 @@ suite("The header's disclosures close with Escape or a press elsewhere (#2731)",
       });
     }
   }
+
+  // Escape closes what is open whatever has the focus, but takes the focus
+  // only from the page itself or from inside a disclosure.
+  for (const [host, open] of HOSTS) {
+    test(`Escape leaves the focus on a control outside the disclosures in ${host}`, async () => {
+      const opened = await open(await provider(), "file.grib2", DISCLOSURES[0].file());
+      const { panel } = opened;
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        await panel.drive([{ id: "grid-turned-note", open: true }, { id: "width-coastline", focus: true }]);
+        const state = await panel.drive([{ id: "width-coastline", key: "Escape" }]);
+        assert.strictEqual(DISCLOSURES[0].read(state).open, false, "Escape closes the note");
+        assert.match(state.focused ?? "", /^input#width-coastline/, "the focus stays in the field");
+      } finally {
+        await opened.close();
+      }
+    });
+
+    test(`Escape from the note's line, with both open, gives that line the focus in ${host}`, async () => {
+      const opened = await open(await provider(), "file.grib2", DISCLOSURES[0].file());
+      const { panel } = opened;
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        // A turned grid shows no "Not available" line, so it is shown here.
+        await panel.drive([
+          { id: "unavailable", unhide: true },
+          { selector: "#unavailable summary", focus: true },
+          { id: "unavailable", open: true },
+          { id: "grid-turned-line", focus: true },
+          { id: "grid-turned-note", open: true },
+        ]);
+        const both = await panel.drive([]);
+        assert.ok(both.unavailable?.open && both.turnedDisclosure?.open, "both are open");
+        const state = await panel.drive([{ id: "grid-turned-line", key: "Escape" }]);
+        assert.strictEqual(state.unavailable?.open, false, "Escape closes \"Not available\"");
+        assert.strictEqual(state.turnedDisclosure?.open, false, "and the note");
+        assert.ok(state.turnedDisclosure?.focused, `the focus goes back to the note's line, not ${state.focused}`);
+      } finally {
+        await opened.close();
+      }
+    });
+  }
+
+  // Each line's tooltip is its own text. Chromium 114 (VS Code 1.85) reads
+  // such a title as the line's description, after its name, and gives the
+  // breadcrumb, named by its label, its text as one: a screen reader read
+  // each twice. An empty aria-description stops it, and the tooltip stays.
+  // (Measured over CDP on both versions; the harness can't read the tree.)
+  test("the header's lines give no description that repeats them", () => {
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const meta = native.open(fixture("healpix_n4_ring_lo0.grib2")).message(0);
+    const html = renderImagePanelHtml(fakeWebview(), meta, "summary", [], []);
+    for (const [what, tag] of [
+      ["the breadcrumb", /<div class="breadcrumb" id="breadcrumb"[^>]*>/],
+      ["the heading", /<h1 id="title-line"[^>]*>/],
+      ["the note's line", /<summary id="grid-turned-line"[^>]*>/],
+    ] as const) {
+      const found = tag.exec(html);
+      assert.ok(found, `${what} is in the page`);
+      assert.match(found[0], / aria-description=""/, `${what} has no description`);
+    }
+  });
 
   test("the turned grid's note closes when the editor moves to another message", async () => {
     const bytes = Buffer.concat([

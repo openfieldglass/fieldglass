@@ -2141,6 +2141,9 @@ const DRIVER = `
             }));
             continue;
           }
+          // An element the page hid shown again (#2731), for a state the
+          // page reaches only on another file.
+          if ('unhide' in a) { el.hidden = false; continue; }
           // A narrower or wider panel, as a user drags its edge.
           if ('width' in a) { el.style.width = a.width; resized = true; continue; }
           // An element taken out of the layout and put back. Not
@@ -2290,6 +2293,8 @@ export interface RealPanel {
       /** Press and release the left button at its middle, firing the press,
        *  the release and the click. */
       press?: boolean;
+      /** Clear its `hidden` attribute. */
+      unhide?: boolean;
       /** Scroll the page until it is at the top of the window. */
       scroll?: boolean;
       /** Turn the mouse wheel this far over it, with Ctrl held if `ctrlKey`. */

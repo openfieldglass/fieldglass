@@ -6620,7 +6620,13 @@ function setupDrawer() {
   applyDrawer();
   // The header's lines are cut short where the panel is too narrow
   // for them; each one's whole text is its tooltip, kept as the page
-  // rewrites it.
+  // rewrites it. The markup gives the heading, the breadcrumb and the
+  // turned grid's note line an empty aria-description: Chromium 114
+  // (VS Code 1.85) reads a title equal to the text as its description,
+  // so a screen reader read the line twice, and gives the breadcrumb,
+  // named by its label, its text as a description (#2731). Chromium 150
+  // (VS Code 1.151) gives neither. The caption is a plain div, named by
+  // its title alone.
   const header = document.getElementById('panel-header');
   if (header) {
     const lines = Array.from(header.querySelectorAll<HTMLElement>(':scope > .breadcrumb, :scope > h1, :scope > .projection'));
@@ -6639,11 +6645,11 @@ function setupDrawer() {
 }
 
 // The header's two disclosures, "Not available" (#1036) and the turned
-// grid's note (#2672), open over the map. Escape closes them and gives
-// the line of the one closed the focus, and a press anywhere but on an
-// opened one closes it (#2731). A press on the map that closes one does
-// only that, as a menu's dismissing click does: the text may have hidden
-// the place pressed, so it neither probes nor starts a drag.
+// grid's note (#2672), open over the map. Escape closes them, and a press
+// anywhere but on an opened one closes it (#2731). A press on the map
+// that closes one does only that, as a menu's dismissing click does: the
+// text may have hidden the place pressed, so it neither probes nor
+// starts a drag.
 const HEADER_DISCLOSURES = ['unavailable', 'grid-turned-note'];
 
 function openDisclosures(): HTMLDetailsElement[] {
@@ -6670,10 +6676,13 @@ function setupHeaderDisclosures() {
     if (ev.key !== 'Escape' || ev.defaultPrevented) return;
     const open = openDisclosures();
     if (open.length === 0) return;
+    // The focus goes back to the line of the one it was in, or from the
+    // page itself to a line; a control elsewhere keeps it.
     const active = document.activeElement;
-    const back = open.find((d) => d.contains(active)) ?? open[0];
+    const within = open.find((d) => d.contains(active));
+    const back = within ?? (!active || active === document.body ? open[0] : null);
     for (const d of open) closeDisclosure(d);
-    back.querySelector('summary')?.focus();
+    back?.querySelector('summary')?.focus();
     ev.preventDefault();
   });
   // Capture, so the map's own press is not reached when this one only
