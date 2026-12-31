@@ -188,8 +188,7 @@ function stepText(kind: string, value: GroupValueOf, cell: PageGroup["cells"][nu
  *  each UTC time without its year, then without " UTC", then without both
  *  ({@link shorterTimeForms}); then the value alone, so a forecast drops its
  *  valid time and keeps its lead. A missing cell keeps its "missing". A way
- *  of shortening is offered
- *  only where it leaves every step of the dimension, with the other sliders
+ *  of shortening is offered only where it leaves every step of the dimension, with the other sliders
  *  where `at` holds them, reading differently: a run's year is dropped only
  *  where its runs stay apart without it, so a shortened value never reads as
  *  another step. */
