@@ -2910,6 +2910,11 @@ whose one message is refused for local tables Fieldglass doesn't have.
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
   holds every answer to a look at every cell over several group shapes, and
   times a fill of 480 runs by 40 forecasts.
+- **#2679, the ICON grid note keeps its addresses and file names in the
+  sentence.** Its layout is measured in a real webview by
+  `extension/src/test/suite/inline-code.test.ts`, in a dark and a high
+  contrast theme, with the addresses, long file names in a narrow page, and
+  the header dump that keeps its two lines.
 - **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
   editor opens no kerchunk reference as a store: only the library does,
   through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
