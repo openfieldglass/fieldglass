@@ -8,8 +8,9 @@
 //! fixture, so the three answer the same questions about the same field.
 
 use fieldglass::{
-    CombineOp, ContourOptions, DecodeOptions, Field, PaletteOptions, RangeEnd, RangeRefusal,
-    RangeRefusalReason, RangeSource, Session, WarpOptions,
+    ColormapChoice, CombineOp, ContourOptions, DecodeOptions, Field, PaletteOptions, RangeEnd,
+    RangeRefusal, RangeRefusalReason, RangeSource, Session, WarpOptions, shader_index, shader_mask,
+    shader_values,
 };
 
 const GFS: &[u8] = include_bytes!("../../fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2");
@@ -470,4 +471,84 @@ fn the_combined_display_call_equals_the_separate_calls() {
         .unwrap_err()
         .message();
     assert_eq!(a, b);
+}
+
+/// A field with one value everywhere has a zero-width range, and paints the
+/// middle of the ramp, where the color bar writes that value (#2669). It used
+/// to paint the lowest color, so `A − A` on a diverging map was navy where the
+/// bar showed 0 as white.
+///
+/// Over the real path: `Session::combine` makes the constant fields Compare
+/// makes (`A − A` is 0 everywhere, `A ÷ A` is 1), `Session::render` paints
+/// them, and the GPU host's half, `shader_values` and `shader_index` over
+/// `Session::palette`, picks the same entry.
+#[test]
+fn a_constant_field_paints_the_middle_of_the_ramp() {
+    let (session, field) = gfs();
+    let zeros = session
+        .combine(&field, &field, CombineOp::Difference)
+        .expect("aligned");
+    let ones = session
+        .combine(&field, &field, CombineOp::Ratio)
+        .expect("aligned");
+    assert_eq!(stats(&zeros), (0.0, 0.0));
+    assert_eq!(stats(&ones), (1.0, 1.0));
+
+    let named = |name: &str| range(None, None).with_colormap(ColormapChoice::Named(name.into()));
+    let mut centered = named("rdbu");
+    centered.center = Some(0.0);
+    let mut reversed = named("viridis");
+    reversed.reversed = true;
+    let cases = [
+        ("A − A, default", &zeros, range(None, None)),
+        ("A − A, rdbu", &zeros, named("rdbu")),
+        ("A − A, rdbu centered on 0", &zeros, centered),
+        ("A − A, viridis reversed", &zeros, reversed),
+        ("A ÷ A, viridis", &ones, named("viridis")),
+        ("A ÷ A, log10", &ones, log10(None, None)),
+    ];
+    for (label, constant, options) in cases {
+        let raster = session
+            .render(constant, &options, fieldglass::Orientation::NorthUp)
+            .expect(label);
+        let (v, _) = stats(constant);
+        assert_eq!(raster.range.used(), Some((v, v)), "{label}");
+        let palette = session.palette(constant, &options).expect(label);
+        // Entry 128 is `round(0.5 · 255)`, the ramp's middle.
+        let middle = &palette.lut[128 * 4..128 * 4 + 4];
+        assert_ne!(middle, &palette.lut[..4], "{label}: the ends must differ");
+        let painted = raster.rgba.as_chunks::<4>().0;
+        assert!(painted.iter().any(|px| px[3] == 255), "{label}: paints");
+        for px in painted.iter().filter(|px| px[3] != 0) {
+            assert_eq!(px.as_slice(), middle, "{label}: the bar's color for {v}");
+        }
+
+        // The shader's arithmetic over the same palette.
+        let span = (palette.t1 - palette.t0) as f32;
+        assert_eq!(span, 0.0, "{label}");
+        let d = shader_values(constant, &palette);
+        let mask = shader_mask(constant, &palette);
+        for (k, &d) in d.iter().enumerate().filter(|&(k, _)| mask[k] == 1) {
+            assert_eq!(shader_index(d, span), 128, "{label}: cell {k}");
+        }
+    }
+}
+
+/// A range a few ULPs wide is not zero-width: its ends paint the ramp's two
+/// ends, with no division that comes out infinite or `NaN`.
+#[test]
+fn a_range_a_few_ulps_wide_paints_its_ends() {
+    let (session, field) = gfs();
+    let lo = 290.0_f64;
+    let hi = f64::from_bits(lo.to_bits() + 3);
+    let palette = session
+        .palette(&field, &range(Some(lo), Some(hi)))
+        .expect("a palette");
+    assert_eq!(palette.index(lo), Some(0));
+    assert_eq!(palette.index(hi), Some(255));
+    assert_eq!(palette.index(f64::from_bits(lo.to_bits() + 1)), Some(85));
+    let span = (palette.t1 - palette.t0) as f32;
+    assert!(span > 0.0);
+    assert_eq!(shader_index((hi - palette.t0) as f32, span), 255);
+    assert_eq!(shader_index(0.0, span), 0);
 }

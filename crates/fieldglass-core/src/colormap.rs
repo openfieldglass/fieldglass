@@ -119,14 +119,15 @@ impl ScaleMode {
 /// `[min, max]` and the scaling mode, or `None` when `v` has no place on the
 /// ramp and must paint as missing.
 ///
-/// - `Linear`: `(v - min) / (max - min)`, clamped. A degenerate `min == max`
-///   (constant field) maps everything to `0.0`, matching the renderer's
-///   long-standing behavior.
+/// - `Linear`: `(v - min) / (max - min)`, clamped. A zero-width range,
+///   `min == max` (a constant field), places every finite value at `0.5`, the
+///   middle of the ramp, where a color bar writes its one value.
 /// - `Log10`: `(log10(v) - log10(min)) / (log10(max) - log10(min))`, clamped.
 ///   `v <= 0` returns `None` (no logarithm → missing). The caller must pass a
 ///   positive `min`; the `fieldglass` umbrella's color-range rule refuses
 ///   one that is not, for both hosts, so a non-positive `min` never reaches
-///   here in the render pipeline.
+///   here in the render pipeline. A zero-width range places every positive value at
+///   `0.5` here too.
 ///
 /// Always returns `None` for a non-finite `v`, in either mode.
 pub fn scale_position(v: f64, min: f64, max: f64, scale: ScaleMode) -> Option<f64> {
@@ -177,7 +178,36 @@ fn transformed(v: f64, scale: ScaleMode) -> Option<f64> {
 
 /// An already-[`transformed`] value's position in `[t0, t1]`, clamped: a value
 /// past either end takes that end's color.
+///
+/// A zero-width domain (`t0 == t1`, a constant field) puts every value at the
+/// middle, `0.5`, where a color bar writes a range of one value (#2669). That
+/// is lookup-table entry 128 of the palette's own table, half a step above the
+/// ramp's exact middle; on a reversed ramp it is entry 127 of the forward
+/// table, half a step below, and one entry from a bar's middle stop taken
+/// from the forward table and reversed. Every
+/// value, not only `t0` itself: a warp can interpolate a constant field a
+/// rounding error off it, and that must not paint either end. An inverted or
+/// `NaN` domain still places everything at `0.0`; the render pipeline refuses
+/// both before they get here.
 fn clamped_position(tv: f64, t0: f64, t1: f64) -> f64 {
+    if is_zero_width(t0, t1) {
+        0.5
+    } else {
+        spread_position(tv, t0, t1)
+    }
+}
+
+/// Whether `[t0, t1]` is a zero-width domain, which paints every value at the
+/// middle. A painter decides this once per grid, not per cell (#2669).
+fn is_zero_width(t0: f64, t1: f64) -> bool {
+    t1 - t0 == 0.0
+}
+
+/// [`clamped_position`] for a domain that is not zero-width: the per-cell
+/// arithmetic, with no zero-width test in it. An inverted or `NaN` domain has
+/// no positive span and places everything at `0.0`.
+#[inline]
+fn spread_position(tv: f64, t0: f64, t1: f64) -> f64 {
     let span = t1 - t0;
     let t = if span > 0.0 { (tv - t0) / span } else { 0.0 };
     t.clamp(0.0, 1.0)
@@ -208,10 +238,12 @@ pub struct PaintCounts {
     /// color. Under [`ScaleMode::Log10`] a non-positive value has no
     /// logarithm and paints as missing rather than clamped, so it is counted
     /// in neither this nor [`above`](Self::above), only in
-    /// [`present`](Self::present).
+    /// [`present`](Self::present). Nor is a cell under a zero-width domain,
+    /// where every cell paints the middle of the ramp (#2669).
     pub below: u64,
     /// Present cells above the palette's domain, which paint the high end's
-    /// color.
+    /// color. Not a cell under a zero-width domain, as for
+    /// [`below`](Self::below).
     pub above: u64,
 }
 
@@ -535,9 +567,13 @@ impl Palette {
     /// [`rgba`](Self::rgba) by another route: the value is transformed once and
     /// both the count and the color are read from that, so counting costs two
     /// comparisons per cell rather than a second logarithm.
-    fn counted_rgba(&self, v: f64, counts: &mut PaintCounts) -> [u8; 4] {
-        match self.tally(v, counts) {
-            Some(tv) => self.entry_rgba(entry(clamped_position(tv, self.t0, self.t1))),
+    ///
+    /// `ZERO_WIDTH` is [`is_zero_width`] over this palette's domain, decided
+    /// once by the caller so the per-cell loop carries no test for it.
+    fn counted_rgba<const ZERO_WIDTH: bool>(&self, v: f64, counts: &mut PaintCounts) -> [u8; 4] {
+        match self.tally::<ZERO_WIDTH>(v, counts) {
+            Some(_) if ZERO_WIDTH => self.entry_rgba(entry(0.5)),
+            Some(tv) => self.entry_rgba(entry(spread_position(tv, self.t0, self.t1))),
             None => self.masked_rgba,
         }
     }
@@ -545,8 +581,10 @@ impl Palette {
     /// Count one unmasked cell, and hand back its transformed value when it
     /// takes a color: the counting half of [`counted_rgba`](Self::counted_rgba),
     /// which [`count`](Self::count) runs alone.
+    ///
+    /// `ZERO_WIDTH` as for [`counted_rgba`](Self::counted_rgba).
     #[inline]
-    fn tally(&self, v: f64, counts: &mut PaintCounts) -> Option<f64> {
+    fn tally<const ZERO_WIDTH: bool>(&self, v: f64, counts: &mut PaintCounts) -> Option<f64> {
         if !v.is_finite() {
             return None;
         }
@@ -555,9 +593,15 @@ impl Palette {
         // as missing, not clamped, so it is not counted as below.
         let tv = transformed(v, self.scale)?;
         // Compared in the transformed domain rather than read off the clamped
-        // position, which rounds a value a hair past an end onto it.
-        counts.below += u64::from(tv < self.t0);
-        counts.above += u64::from(tv > self.t1);
+        // position, which rounds a value a hair past an end onto it. Under a
+        // zero-width domain every cell paints the middle, as
+        // `clamped_position` says, so none is past an end: a bilinear warp of
+        // a constant field puts some pixels a rounding error off it, and
+        // those must not show as out of range (#2669).
+        if !ZERO_WIDTH {
+            counts.below += u64::from(tv < self.t0);
+            counts.above += u64::from(tv > self.t1);
+        }
         Some(tv)
     }
 
@@ -571,12 +615,25 @@ impl Palette {
     /// The values are an iterator so a caller holding `f32`s widens them as it
     /// goes rather than copying the field to count it.
     pub fn count(&self, values: impl IntoIterator<Item = f64>, mask: Option<&[u8]>) -> PaintCounts {
+        if is_zero_width(self.t0, self.t1) {
+            self.count_with::<true>(values, mask)
+        } else {
+            self.count_with::<false>(values, mask)
+        }
+    }
+
+    /// [`count`](Self::count)'s loop, with the zero-width decision taken.
+    fn count_with<const ZERO_WIDTH: bool>(
+        &self,
+        values: impl IntoIterator<Item = f64>,
+        mask: Option<&[u8]>,
+    ) -> PaintCounts {
         let mut counts = PaintCounts::default();
         for (i, v) in values.into_iter().enumerate() {
             if mask.is_some_and(|m| m.get(i).copied().unwrap_or(0) == 0) {
                 continue;
             }
-            self.tally(v, &mut counts);
+            self.tally::<ZERO_WIDTH>(v, &mut counts);
         }
         counts
     }
@@ -636,8 +693,6 @@ impl Palette {
         if total == 0 {
             return (Vec::new(), counts);
         }
-        let w = width as usize;
-        let h = height as usize;
         // A cell `values` does not reach has no value: no data. Filling the
         // whole buffer with that color first leaves the loop below exactly
         // the one the renderer has always run, for a slice of any length.
@@ -646,7 +701,26 @@ impl Palette {
         } else {
             vec![0u8; total * 4]
         };
+        let grid = (total, width as usize, height as usize);
+        if is_zero_width(self.t0, self.t1) {
+            self.paint_into::<true>(values, mask, grid, rows, &mut out, &mut counts);
+        } else {
+            self.paint_into::<false>(values, mask, grid, rows, &mut out, &mut counts);
+        }
+        (out, counts)
+    }
 
+    /// [`paint_counted`](Self::paint_counted)'s loop over `total` cells of a
+    /// `w × h` grid, with the zero-width decision taken.
+    fn paint_into<const ZERO_WIDTH: bool>(
+        &self,
+        values: &[f64],
+        mask: Option<&[u8]>,
+        (total, w, h): (usize, usize, usize),
+        rows: RowOrder,
+        out: &mut [u8],
+        counts: &mut PaintCounts,
+    ) {
         for (i, &v) in values.iter().enumerate().take(total) {
             let row = i / w;
             let col = i - row * w;
@@ -661,11 +735,10 @@ impl Palette {
             let px = if masked {
                 self.masked_rgba
             } else {
-                self.counted_rgba(v, &mut counts)
+                self.counted_rgba::<ZERO_WIDTH>(v, counts)
             };
             out[o..o + 4].copy_from_slice(&px);
         }
-        (out, counts)
     }
 }
 
@@ -731,7 +804,7 @@ mod lut_bytes {
 /// [`RampOrder::Reversed`]).
 /// Each pixel is 4 bytes (`r, g, b, a`); masked or non-finite values render
 /// as fully transparent (alpha = 0). When `min == max` (a constant field)
-/// every present cell paints at LUT index 0.
+/// every present cell paints at LUT index 128, the middle of the ramp.
 ///
 /// `scale` selects linear or log10 value→color mapping (see
 /// [`scale_position`]); under [`ScaleMode::Log10`] a non-positive value has no
@@ -866,10 +939,16 @@ mod tests {
         assert_eq!((counts.below, counts.above), (1, 1));
         assert_eq!(&rgba[0..4], &log.masked_rgba);
 
-        // A constant field's zero-width domain has nothing outside it.
+        // A constant field's zero-width domain has nothing outside it, even a
+        // value a rounding error either side, which paints the middle too.
         let flat = Palette::build(viridis, RampOrder::Forward, 5.0, 5.0, ScaleMode::Linear);
-        let (_, counts) = flat.paint_counted(&[5.0, 5.0], None, 2, 1, RowOrder::AsGiven);
-        assert_eq!((counts.present, counts.below, counts.above), (2, 0, 0));
+        let off = [4.999_999_999_999_999, 5.0, 5.000_000_000_000_001];
+        let (rgba, counts) = flat.paint_counted(&off, None, 3, 1, RowOrder::AsGiven);
+        assert_eq!((counts.present, counts.below, counts.above), (3, 0, 0));
+        assert_eq!(flat.count(off.iter().copied(), None), counts);
+        for px in rgba.as_chunks::<4>().0 {
+            assert_eq!(px, &flat.entry_rgba(128));
+        }
     }
 
     #[test]
@@ -1360,7 +1439,8 @@ mod tests {
     #[test]
     fn scale_position_linear_matches_the_old_formula() {
         // Linear must be byte-for-byte the mapping the renderer always used:
-        // evenly spaced, clamped, constant field → 0.0, non-finite → None.
+        // evenly spaced, clamped, non-finite → None. A constant field moved
+        // from 0.0 to the middle in #2669; see below.
         assert_eq!(scale_position(0.0, 0.0, 10.0, ScaleMode::Linear), Some(0.0));
         assert_eq!(scale_position(5.0, 0.0, 10.0, ScaleMode::Linear), Some(0.5));
         assert_eq!(
@@ -1376,8 +1456,14 @@ mod tests {
             scale_position(99.0, 0.0, 10.0, ScaleMode::Linear),
             Some(1.0)
         );
-        // Degenerate range → low end, never a divide-by-zero.
-        assert_eq!(scale_position(7.0, 7.0, 7.0, ScaleMode::Linear), Some(0.0));
+        // A zero-width range → the middle, never a divide-by-zero (#2669),
+        // for a value on it or a rounding error either side of it.
+        assert_eq!(scale_position(7.0, 7.0, 7.0, ScaleMode::Linear), Some(0.5));
+        for v in [6.999_999_999_999_999, 7.000_000_000_000_001] {
+            assert_eq!(scale_position(v, 7.0, 7.0, ScaleMode::Linear), Some(0.5));
+        }
+        // An inverted range, which callers refuse, keeps the low end.
+        assert_eq!(scale_position(7.0, 8.0, 6.0, ScaleMode::Linear), Some(0.0));
         // Non-finite has no place on the ramp.
         assert_eq!(scale_position(f64::NAN, 0.0, 10.0, ScaleMode::Linear), None);
     }
@@ -1408,8 +1494,8 @@ mod tests {
         assert_eq!(scale_position(0.0, 1.0, 100.0, ScaleMode::Log10), None);
         assert_eq!(scale_position(-5.0, 1.0, 100.0, ScaleMode::Log10), None);
         assert_eq!(scale_position(f64::NAN, 1.0, 100.0, ScaleMode::Log10), None);
-        // Degenerate log range (min == max) → low end, no divide-by-zero.
-        assert_eq!(scale_position(4.0, 4.0, 4.0, ScaleMode::Log10), Some(0.0));
+        // Zero-width log range (min == max) → the middle, no divide-by-zero.
+        assert_eq!(scale_position(4.0, 4.0, 4.0, ScaleMode::Log10), Some(0.5));
     }
 
     #[test]
