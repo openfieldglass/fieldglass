@@ -444,9 +444,9 @@ off     [-1, 1, 2, 3]   _Unsigned "false", the same       [-1, 1, 2, 3]         
 xarray agrees on every `missing_value`. A known divergence: it refuses
 a `_FillValue` so stated, and Fieldglass reads it as it reads the
 `missing_value`; opened together, one such array makes xarray refuse the
-whole store. Past 32 bits the JSON number is no exact `f64`, so `long`'s
-is not repaired, as a netCDF reader does not repair it, and is reported
-under `cf.attribute.value-of-type`.
+whole store. Nothing past 32 bits is repaired, a cap kept as policy, as a
+netCDF reader keeps it (2^64 - 1 is no exact `f64` either), so `long`'s is
+reported under `cf.attribute.value-of-type`.
 
 ## Licensing
 

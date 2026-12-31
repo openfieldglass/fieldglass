@@ -2527,8 +2527,7 @@ impl UnsignedView {
     /// when it is stated as a value of the unsigned type past the signed
     /// range, such as 65535 on an `_Unsigned` `short` or 255 on a byte read
     /// as unsigned by its range: that range's two's complement, -1. `None`
-    /// for every other entry, and for a view of more than 32 bits, past
-    /// which such an entry is no exact `f64` (see
+    /// for every other entry, and for a view of more than 32 bits (see
     /// [`unsigned_sentinel_stored`]).
     fn stored_sentinel(self, value: f64) -> Option<f64> {
         (self.modulus != 0.0
@@ -2694,9 +2693,11 @@ pub fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> 
 /// 65535 on an `_Unsigned` `short` is the stored -1, and 255 on a `byte` is
 /// -1 (#2550, #2596, #2718). `None` when the entry needs no such reading:
 /// it is a value of the stored type, it is past the unsigned type, or it is
-/// not a whole number. `None` too for a type of more than 32 bits, past
-/// which such an entry is no exact `f64`, and for any type but a signed
-/// integer.
+/// not a whole number. `None` too for any type but a signed integer, and
+/// for one of more than 32 bits: a cap kept as policy, as a netCDF reader
+/// has kept it since #2550 and netCDF4-python uses no such entry. Most
+/// 64-bit ones are no exact `f64`, such as 2^64 - 1, though some, such as
+/// 2^63, are.
 ///
 /// Every [`CfUnpacking`] rule whose view is unsigned reads its sentinels so
 /// ([`CfUnpacking::unsigned_sentinels`]). The attribute is no value of its

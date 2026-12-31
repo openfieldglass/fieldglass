@@ -1121,9 +1121,11 @@ hf   [65535, 32769, 1, 2]  [-1, -32767, 1, 2]   [nan, 32769, 1, 2]      [_, 3276
 
 netCDF4-python does not use either sentinel ("cannot be safely cast"), the
 divergence the `fieldglass-netcdf` fixtures' NOTICE.md records. Fieldglass
-reads each as the stored value it stands for and reports the repair under
-`netcdf.attribute.unsigned-sentinel`, from the file and the reference
-alike, as xarray reads the reference.
+reads each as the stored value it stands for, as xarray reads the
+reference. From the file, both are repairs under
+`netcdf.attribute.unsigned-sentinel`. Through the reference only `mvu`'s
+is: kerchunk has already cast `hf`'s `_FillValue` to the `fill_value` -1,
+a value of the type, so there is nothing left to repair.
 
 kerchunk 0.2.10 cannot translate the classic `netcdf_unsigned_classic.nc`:
 `NetCDF3ToZarr` takes `mvu`'s `missing_value` as the array's `fill_value`,

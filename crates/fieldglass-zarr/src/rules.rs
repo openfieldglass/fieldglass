@@ -753,9 +753,11 @@ mod tests {
         );
     }
 
-    /// Ids are unique, lowercase and start with the format, unless the rule
-    /// is one of core's CF attribute rules, which an array's attributes
-    /// follow in any container (#2570, #2718); every rule cites a document,
+    /// Ids are unique, lowercase and start with the format, or with `cf.`
+    /// for core's CF rule (#2570). The one other is core's
+    /// `UNSIGNED_SENTINEL`, named for netCDF's `_Unsigned` convention, which
+    /// a Zarr array follows when it states it (#2718), so a core rule with
+    /// another stray prefix still fails here. Every rule cites a document,
     /// with an edition and an https link.
     #[test]
     fn every_rule_is_cited_and_named_once() {
@@ -770,9 +772,8 @@ mod tests {
                 limit
                     || rule.id().starts_with("zarr.")
                     || rule.id().starts_with("zip.")
-                    || fieldglass_core::array::CF_RULES
-                        .iter()
-                        .any(|cf| std::ptr::eq(*cf, *rule)),
+                    || rule.id().starts_with("cf.")
+                    || std::ptr::eq(*rule, &fieldglass_core::array::UNSIGNED_SENTINEL),
                 "{}",
                 rule.id()
             );

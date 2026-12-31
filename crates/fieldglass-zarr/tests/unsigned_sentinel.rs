@@ -15,8 +15,8 @@
 //! - `int`, an `_Unsigned` `int32` with a `_FillValue` of 4294967295;
 //! - `byte`, an `_Unsigned` `int8` with a `missing_value` of 255;
 //! - `long`, an `_Unsigned` `int64` with a `_FillValue` of 2^64 - 1, which
-//!   is not repaired, as a NetCDF reader does not repair it: past 32 bits
-//!   the JSON number is no exact `f64`;
+//!   is not repaired, as a NetCDF reader does not repair it: nothing past
+//!   32 bits is, a cap kept as policy (this one is no exact `f64` either);
 //! - `signed` and `off`, `int16`s with a `missing_value` of 65535 and no
 //!   `_Unsigned`, or `_Unsigned = "false"`: no repair, and 65535 is no
 //!   value of the type;
@@ -350,7 +350,13 @@ fn a_root_array_s_repair_is_at_no_variable() {
     );
     let found = repairs(&store);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0][0], "");
+    // At no variable, not at one named "".
+    let repair = store
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == RULE)
+        .expect("the repair");
+    assert!(repair.location().variable.is_none(), "{repair:?}");
     assert_eq!(
         found[0][4],
         "missing_value 65535 is stated as an unsigned value on the _Unsigned int16 array, \

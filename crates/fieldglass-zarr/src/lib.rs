@@ -84,6 +84,17 @@
 //! is its `_FillValue` when its attributes state none, as xarray reads it,
 //! and a v3 array's is never one.
 //!
+//! An `_Unsigned = "true"` `int16` or `int32` array whose `_FillValue` is
+//! stated as the unsigned value of a stored one, 65535 or 4294967295, has
+//! that stored value, -1, masked, and the repair is a
+//! `netcdf.attribute.unsigned-sentinel` finding (#2718), as a NetCDF reader
+//! reads it. xarray 2026.7.0 refuses such an array with `OverflowError`
+//! ("Python integer 65535 out of bounds for int16"). The NUG says "The
+//! `_FillValue` attribute should have the same data type as the variable it
+//! describes", so the entry is mis-stated, and is read as the bits it
+//! names. A `missing_value` so stated is masked by both. The cases are in
+//! `tests/unsigned_sentinel.rs`, and the oracle in `tests/fixtures/NOTICE.md`.
+//!
 //! # Decoding one chunk you already hold
 //!
 //! For the low-level path, `ChunkDecoder` reads an array's metadata document
