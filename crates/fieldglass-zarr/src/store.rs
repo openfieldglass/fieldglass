@@ -599,8 +599,9 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// own shape holds: all of it, unless the array is read at a longer
     /// shape than its own ([`presented`](Self::presented)). Then `region`
     /// is checked against that shape, as the chunk grid checks it against
-    /// the array's own, and cut to the array's own, which may leave it
-    /// empty.
+    /// the array's own (axis by axis, up to the first empty one), and cut
+    /// to the array's own, which may leave it empty. An empty axis stays
+    /// empty when cut, so the grid then plans nothing, as for any array.
     fn held<'r>(
         &self,
         array: &str,
@@ -618,6 +619,10 @@ impl<O: ObjectSource> ZarrStore<O> {
             }
             .into());
         }
+        // In axis order, and no further than the first empty axis, which
+        // makes the region empty: as the chunk grid checks a region against
+        // the array's own shape, so an array read longer answers as any
+        // other does.
         for (axis, (range, &extent)) in region.iter().zip(presented).enumerate() {
             if range.end > extent {
                 return Err(ArrayError::PointOutOfRange {
@@ -626,6 +631,9 @@ impl<O: ObjectSource> ZarrStore<O> {
                     extent,
                 }
                 .into());
+            }
+            if range.start >= range.end {
+                break;
             }
         }
         let own = stored.meta.grid().shape();

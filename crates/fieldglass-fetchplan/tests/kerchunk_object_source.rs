@@ -2540,3 +2540,35 @@ fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
     let refs = inline_refs(&[V3_ROOT, ("a/zarr.json", &tiny)]);
     assert_eq!(refs.array("a").expect("listed").fill_value(), None);
 }
+
+/// A region with an empty axis gives an array read at a longer shape than
+/// its own the answer any other array gives (#2694): the axes are checked in
+/// order and the first empty one makes the region empty, so an axis past
+/// the end after it is not refused. `grid` is read 3 x 6 over its own
+/// 3 x 4; `wide` is on its own axes.
+#[test]
+fn an_empty_axis_reads_the_same_on_an_array_read_longer() {
+    let text = include_str!("fixtures/zarr/clash_v2.kerchunk.json");
+    let objects: KerchunkObjects<Vec<u8>> =
+        KerchunkObjects::new(KerchunkRefs::parse(text).expect("the document parses"));
+    let store = ZarrStore::open(objects).expect("a reference document is a store");
+    for region in [[1..1, 0..99], [0..3, 2..2], [5..5, 0..99]] {
+        let read = |name: &str| {
+            store
+                .read_region(name, &region)
+                .map_err(|e| e.to_string())
+                .map(|values| values.len())
+        };
+        let keys = |name: &str| {
+            store
+                .chunk_keys(name, &region)
+                .map_err(|e| e.to_string())
+                .map(|keys| keys.len())
+        };
+        assert_eq!(read("grid"), read("wide"), "{region:?}");
+        assert_eq!(keys("grid"), keys("wide"), "{region:?}");
+    }
+    let region = [1..1, 0..99];
+    assert_eq!(store.read_region("grid", &region).unwrap(), []);
+    assert!(store.chunk_keys("grid", &region).unwrap().is_empty());
+}
