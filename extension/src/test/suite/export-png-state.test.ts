@@ -7,7 +7,6 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
-import { EXPORT_FOOTER_H, exportColumnHeight } from "../../render-panel";
 import { inThemesRead, waitForRead } from "./themed-panel";
 import {
   decodePng,
@@ -28,7 +27,9 @@ type Image = ReturnType<typeof decodePng>;
 
 /** Click Export PNG with the save dialog answered "cancel", and read back the
  *  PNG the page made. */
-async function exportedPng(panel: RealPanel): Promise<Image> {
+/** The exported PNG, with the row its map starts at, as the page says it
+ *  drew it: the color bar's column beside the map can be taller (#2675). */
+async function exportedPng(panel: RealPanel): Promise<Image & { top: number }> {
   const saved = vscode.window.showSaveDialog;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (vscode.window as any).showSaveDialog = () => Promise.resolve(undefined);
@@ -38,7 +39,9 @@ async function exportedPng(panel: RealPanel): Promise<Image> {
     await panel.drive([{ id: "export-png", click: true }]);
     const exported = await waitUntil(() => panel.received.slice(from).find(isType("exportPng")), "the exported PNG");
     await panel.waitSent(isType("exportPngDone"), sentFrom, "the PNG export's outcome");
-    return decodePng(Buffer.from(String(exported.dataUrl).replace(/^data:image\/png;base64,/, ""), "base64"));
+    const map = (await panel.drive([])).exportedMap;
+    assert.ok(map, "the page says where the map is");
+    return Object.assign(decodePng(Buffer.from(String(exported.dataUrl).replace(/^data:image\/png;base64,/, ""), "base64")), { top: map[1] });
   } finally {
     vscode.window.showSaveDialog = saved;
   }
@@ -59,7 +62,7 @@ function modeColor(img: Image, top: number, drawn: { width: number; height: numb
 }
 
 // The raster is drawn at its own size, 14 px in from the left, below the title
-// block (the PNG's height less both 14 px margins and the raster's height).
+// block, at the row the page records (`exportedPng`'s `top`).
 const MARGIN = 14;
 
 suite("Export PNG keeps what the screen shows, and refuses a stale picture", () => {
@@ -88,7 +91,7 @@ suite("Export PNG keeps what the screen shows, and refuses a stale picture", () 
       assert.strictEqual(only.height, off.height);
       // With only on the map area is one color (the editor's background) plus
       // the strokes; with it off it is the raster's colors.
-      const top = only.height - MARGIN - EXPORT_FOOTER_H - exportColumnHeight(drawn.height, true);
+      const top = only.top;
       assert.ok(top >= MARGIN, `the map sits below the title block (${top})`);
       const bg = modeColor(only, top, drawn);
       const same = (img: Image, x: number, y: number): boolean => {
@@ -314,7 +317,7 @@ suite("Export PNG draws on the editor's background (#1300)", () => {
           ]);
           await panel.waitSent(isType("contourReady"), from, "the contours");
           const png = await exportedPng(panel);
-          const top = png.height - MARGIN - EXPORT_FOOTER_H - exportColumnHeight(drawn.height, true);
+          const top = png.top;
           const bg = modeColor(png, top, drawn);
           let lighter = 0;
           let darker = 0;
@@ -362,13 +365,13 @@ suite("Export PNG draws on the editor's background (#1300)", () => {
         const from = panel.sent.length;
         // Mollweide leaves the corners of its rectangle off the disc.
         await panel.drive([{ id: "picker-projection", value: "mollweide" }]);
-        const drawn = await panel.waitSent(
+        await panel.waitSent(
           (m: Msg) => m.type === "gridReady" && m.options.projection === "mollweide",
           from,
           "the Mollweide map",
         );
         const png = await exportedPng(panel);
-        const top = png.height - MARGIN - EXPORT_FOOTER_H - exportColumnHeight(drawn.height, true);
+        const top = png.top;
         const i = (top * png.width + MARGIN) * 4;
         const corner = [png.rgba[i], png.rgba[i + 1], png.rgba[i + 2]];
         assert.ok(bright(corner) < 80, `the map's off-disc corner is the editor's dark background, got ${corner}`);
@@ -420,7 +423,7 @@ suite("Export PNG strokes reach their layer's color on a small raster (#1366)", 
           ]);
           await panel.waitSent(isType("contourReady"), from, "the contours");
           const png = await exportedPng(panel);
-          const top = png.height - MARGIN - EXPORT_FOOTER_H - exportColumnHeight(drawn.height, true);
+          const top = png.top;
           const bg = modeColor(png, top, drawn);
           // How far the nearest pixel of the map is from the color a stroke
           // at `alpha` makes over the background.
@@ -494,7 +497,7 @@ async function expectExported(
   what: string,
 ): Promise<void> {
   const png = await exportedPng(panel);
-  const top = png.height - MARGIN - EXPORT_FOOTER_H - exportColumnHeight(drawn.height, true);
+  const top = png.top;
   const bg = modeColor(png, top, drawn);
   assert.strictEqual(bright(bg) < 80, dark, `${what}: the PNG's map background is the editor's (${bg})`);
   let reach = 0;
