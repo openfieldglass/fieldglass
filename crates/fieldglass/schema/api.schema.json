@@ -338,13 +338,13 @@
       "description": "The color range a render used, and what it did with the cells outside\nit (#1155).\n\nEvery host chooses the range by one rule, `fieldglass::color_range`:\na manual end is used as given, and an end left out comes from the\nfield's present cells, taken over the whole decoded 2-D field before\nany warp. A window or a crop is a view of the field, not a new one, so\nit does not move the range.\n\nThe counts are taken in the pass that paints, over the painted\nraster's cells: `Session::render` counts the source grid's cells, and\nthe Node addon's render counts the pixels of the raster it warped to\n(the source grid's again for its source projection), and\n`Session::palette_range` counts the source grid's cells without\npainting them, for a host that colors on the GPU (#1156).\n\nA present cell is counted in [`below`](Self::below) or\n[`above`](Self::above) only when it took an end's color. Under a log10\nscale a zero or negative value has no logarithm, so it paints like a\nmissing cell and is counted in neither, though it is still\n[`present`](Self::present).",
       "properties": {
         "above": {
-          "description": "Present cells above [`used_max`](Self::used_max).",
+          "description": "Present cells above [`used_max`](Self::used_max). None under a\nzero-width range, as for [`below`](Self::below).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "below": {
-          "description": "Present cells below [`used_min`](Self::used_min).",
+          "description": "Present cells below [`used_min`](Self::used_min). None under a\nzero-width range (`used_min == used_max`), where every present cell\npaints the ramp's middle color (#2669).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -4103,7 +4103,7 @@
       "oneOf": [
         {
           "const": "clamp",
-          "description": "The color of the end it is past, as matplotlib and xarray do by\ndefault. [`ColorRange::below`] and [`ColorRange::above`] count\nthem, so a legend can say how many there are. A value with no place\non the scale at all (zero or negative under log10) is not clamped:\nit paints like a missing cell and is in neither count.",
+          "description": "The color of the end it is past, as matplotlib and xarray do by\ndefault. [`ColorRange::below`] and [`ColorRange::above`] count\nthem, so a legend can say how many there are. A value with no place\non the scale at all (zero or negative under log10) is not clamped:\nit paints like a missing cell and is in neither count.\n\nA zero-width range (`used_min == used_max`, a field with one value)\nhas no end to be past: every present cell paints the ramp's middle\ncolor, where a color bar writes that value, and is in neither\ncount, even one a rounding error off it (#2669). This departs from\nmatplotlib, whose `Normalize` maps every value to 0, the low end,\nwhen `vmin == vmax`.",
           "type": "string"
         }
       ]

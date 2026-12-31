@@ -67,10 +67,10 @@ vec4 fieldglassColor(vec2 uv) {
         return u_maskedRgba;
     }
     // Already log10'd where the palette says so, and already rebased by t0.
-    // A degenerate domain (t1 == t0, a constant field) puts everything on the
-    // low end, which is what the CPU painter does.
+    // A zero-width domain (t1 == t0, a constant field) puts everything at the
+    // middle, where a color bar writes its one value, as the CPU painter does.
     float d = texture(u_field, uv).r;
-    float t = u_span > 0.0 ? clamp(d / u_span, 0.0, 1.0) : 0.0;
+    float t = u_span > 0.0 ? clamp(d / u_span, 0.0, 1.0) : (u_span == 0.0 ? 0.5 : 0.0);
     float idx = floor(t * 255.0 + 0.5);
     return texture(u_lut, vec2((idx + 0.5) / 256.0, 0.5));
 }
@@ -129,6 +129,8 @@ pub fn shader_mask(field: &Field, palette: &Palette) -> Vec<u8> {
 pub fn shader_index(d: f32, span: f32) -> u8 {
     let t = if span > 0.0 {
         (d / span).clamp(0.0, 1.0)
+    } else if span == 0.0 {
+        0.5
     } else {
         0.0
     };
@@ -178,12 +180,23 @@ mod tests {
         );
     }
 
-    /// A degenerate domain (a constant field) puts everything on the low end,
-    /// matching `position_in`'s `span > 0.0` guard.
+    /// A zero-width domain (a constant field) puts everything at the middle,
+    /// entry 128, as `Palette::index` does (#2669); an inverted one, which the
+    /// render pipeline refuses, keeps the low end.
     #[test]
-    fn a_degenerate_domain_paints_the_low_end() {
-        assert_eq!(shader_index(0.0, 0.0), 0);
+    fn a_zero_width_domain_paints_the_middle() {
+        assert_eq!(shader_index(0.0, 0.0), 128);
+        assert_eq!(shader_index(1e-9, 0.0), 128);
+        assert_eq!(shader_index(-1e-9, 0.0), 128);
         assert_eq!(shader_index(5.0, -1.0), 0);
+        let flat = Palette::build(
+            &colormaps()[0],
+            crate::RampOrder::Forward,
+            7.0,
+            7.0,
+            ScaleMode::Linear,
+        );
+        assert_eq!(flat.index(7.0), Some(shader_index(0.0, 0.0)));
     }
 
     #[test]
