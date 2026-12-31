@@ -617,6 +617,17 @@ mod tests {
         )
         .expect("JSON");
         assert_eq!(written(&doc["fill_value"]), Some("2e-400"));
+        // So is an object on the way to one.
+        let doc = document(
+            br#"{"metadata": {"a/.zarray": {"shape": [1], "dtype": "<f8", "fill_value": 0}},
+                 "metadata": {"a/.zarray": {"shape": [1], "dtype": "<f8", "fill_value": 3e-400}}}"#,
+            Holds::Zmetadata,
+        )
+        .expect("JSON");
+        assert_eq!(
+            written(&doc["metadata"]["a/.zarray"]["fill_value"]),
+            Some("3e-400")
+        );
         // Values the scanner steps over: strings holding braces, quotes and
         // escapes, nested lists.
         let doc = document(
