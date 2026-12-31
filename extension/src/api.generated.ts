@@ -510,11 +510,14 @@ export interface ColorRange {
    */
   outOfRange: OutOfRange;
   /**
-   * Present cells below `used_min`.
+   * Present cells below `used_min`. None under a
+   * zero-width range (`used_min == used_max`), where every present cell
+   * paints the ramp's middle color (#2669).
    */
   below: number;
   /**
-   * Present cells above `used_max`.
+   * Present cells above `used_max`. None under a
+   * zero-width range, as for `below`.
    */
   above: number;
   /**
@@ -4228,6 +4231,13 @@ export type OutOfRange =
    * them, so a legend can say how many there are. A value with no place
    * on the scale at all (zero or negative under log10) is not clamped:
    * it paints like a missing cell and is in neither count.
+   *
+   * A zero-width range (`used_min == used_max`, a field with one value)
+   * has no end to be past: every present cell paints the ramp's middle
+   * color, where a color bar writes that value, and is in neither
+   * count, even one a rounding error off it (#2669). This departs from
+   * matplotlib, whose `Normalize` maps every value to 0, the low end,
+   * when `vmin == vmax`.
    */
   | "clamp";
 
