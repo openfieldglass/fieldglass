@@ -94,51 +94,60 @@ pub(crate) fn document(bytes: &[u8], holds: Holds) -> serde_json::Result<Value> 
     // Scanned only for a document with a zero fill.
     let scanned = std::cell::OnceCell::new();
     let tiny = || *scanned.get_or_init(|| tiny_number(bytes));
-    let mut paths: Vec<Vec<&str>> = Vec::new();
+    // Each doubtful fill's path, and whether its type is an integer or
+    // `bool`, read before anything changes.
+    let mut paths: Vec<(Vec<&str>, bool)> = Vec::new();
     let mut forged: Vec<Vec<&str>> = Vec::new();
-    for_each_array(&doc, holds, &mut |path, members| {
-        if members.get("fill_value").and_then(written).is_some() {
-            forged.push(path.to_vec());
-        } else if doubtful(members, &tiny) {
-            paths.push(path.to_vec());
+    // Most fills are no double, or are on a float type and not zero, so
+    // the fill is looked at before anything else of the document.
+    for_each_array(&doc, holds, &mut |path, members, fill| {
+        if fill.is_object() {
+            if written(fill).is_some() && array_like(members) {
+                forged.push(path.to_vec());
+            }
+        } else if let Some(v) = fill.as_f64() {
+            // A double that may not be the number written: any on an
+            // integer or `bool` type, and a zero when the text may hold a
+            // nonzero number too small for a double.
+            let integer = integer_typed(members);
+            if (integer || (v == 0.0 && tiny())) && array_like(members) {
+                paths.push((path.to_vec(), integer));
+            }
         }
     });
     if paths.is_empty() && forged.is_empty() {
         return Ok(doc);
     }
-    let owned = |paths: Vec<Vec<&str>>| -> Vec<Vec<String>> {
-        paths
-            .into_iter()
-            .map(|path| path.into_iter().map(str::to_string).collect())
-            .collect()
-    };
-    let (paths, forged) = (owned(paths), owned(forged));
+    // The fills to keep as written, found while `doc` is only read: on an
+    // integer or `bool` type every one, and on a float type, whose doubtful
+    // fill is a zero, one whose text is not.
+    let mut kept: Vec<(Vec<String>, &str)> = Vec::new();
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && !paths.is_empty()
+    {
+        let mut spans = vec![None; paths.len()];
+        let wanted: Vec<(usize, &[&str])> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, (path, _))| (i, path.as_slice()))
+            .collect();
+        locate(text, 0, &wanted, &mut spans);
+        for ((path, integer), span) in paths.iter().zip(spans) {
+            if let Some(span) = span
+                && (*integer || nonzero(&text[span.clone()]))
+            {
+                kept.push((owned(path), &text[span]));
+            }
+        }
+    }
+    let forged: Vec<Vec<String>> = forged.iter().map(|path| owned(path)).collect();
     for path in &forged {
         if let Some(Value::Object(members)) = at_path(&mut doc, path).get_mut("fill_value") {
             members.insert(FORGED.to_string(), Value::Null);
         }
     }
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return Ok(doc);
-    };
-    let mut spans = vec![None; paths.len()];
-    let wanted: Vec<(usize, &[String])> = paths
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (i, p.as_slice()))
-        .collect();
-    locate(text, 0, &wanted, &mut spans);
-    for (path, span) in paths.iter().zip(spans) {
-        let Some(span) = span else {
-            continue;
-        };
-        let fill = &text[span];
-        let slot = at_path(&mut doc, path);
-        let integer = slot.as_object().is_some_and(integer_typed);
-        if let Some(slot) = slot.get_mut("fill_value")
-            && let Some(double) = slot.as_f64()
-            && (integer || (double == 0.0 && nonzero(fill)))
-        {
+    for (path, fill) in kept {
+        if let Some(slot) = at_path(&mut doc, &path).get_mut("fill_value") {
             *slot = Value::Object(Map::from_iter([(
                 WRITTEN.to_string(),
                 Value::String(fill.to_string()),
@@ -148,23 +157,31 @@ pub(crate) fn document(bytes: &[u8], holds: Holds) -> serde_json::Result<Value> 
     Ok(doc)
 }
 
+/// `path`, owned.
+fn owned(path: &[&str]) -> Vec<String> {
+    path.iter().map(|name| (*name).to_string()).collect()
+}
+
 /// The value `path` leads to in `doc`, by object member names.
 fn at_path<'d>(doc: &'d mut Value, path: &[String]) -> &'d mut Value {
     path.iter().fold(doc, |slot, name| &mut slot[name.as_str()])
 }
 
-/// Call `met` with the path to, and the members of, each array document
-/// position `holds` names in `doc` that is an object ([`array_like`]).
+/// Call `met` with the path to, the members of, and the double or object
+/// `fill_value` of each array document position `holds` names in `doc`
+/// that is an object holding one. `met` asks whether it is an array
+/// document ([`array_like`]), last, as most fills need no more.
 fn for_each_array<'a>(
     doc: &'a Value,
     holds: Holds,
-    met: &mut impl FnMut(&[&'a str], &'a Map<String, Value>),
+    met: &mut impl FnMut(&[&'a str], &'a Map<String, Value>, &'a Value),
 ) {
     let mut at = |path: &[&'a str], value: &'a Value| {
         if let Value::Object(members) = value
-            && array_like(members)
+            && let Some(fill) = members.get("fill_value")
+            && (fill.is_f64() || fill.is_object())
         {
-            met(path, members);
+            met(path, members, fill);
         }
     };
     match holds {
@@ -193,22 +210,14 @@ fn for_each_array<'a>(
     }
 }
 
-/// Whether an array document's `fill_value`, in `members`, is a double that
-/// may not be the number written: any on an integer or `bool` type
-/// ([`integer_typed`]), and a zero when the text may hold a nonzero number
-/// too small for a double (`tiny()`, [`tiny_number`]).
-fn doubtful(members: &Map<String, Value>, tiny: &dyn Fn() -> bool) -> bool {
-    members
-        .get("fill_value")
-        .filter(|fill| fill.is_f64())
-        .and_then(Value::as_f64)
-        .is_some_and(|v| integer_typed(members) || (v == 0.0 && tiny()))
-}
-
 /// Whether `bytes` may hold a number too small for a double that is not
-/// zero: a digit before a negative exponent, or a run of 323 zeros, as
-/// `0.` and 323 zeros and a 1 is 10^-324, the largest power of ten a double
-/// reads as zero.
+/// zero. Such a number is below 10^-323, so it has a negative exponent of
+/// -100 or less, or, past `0.`, a run of at least 224 zeros: a nonzero
+/// number with `z` zeros after its point and an exponent of `-k` is at
+/// least 10^-(z+k+1), which a double holds unless `z + k` is 323 or more.
+/// An exponent written with leading zeros, `1e-005`, is looked for too.
+/// `1e-5` and `0.001` are neither, so an attribute such as a
+/// `scale_factor` of `1e-05` does not make every zero fill be looked for.
 fn tiny_number(bytes: &[u8]) -> bool {
     let mut zeros = 0;
     for (at, &b) in bytes.iter().enumerate() {
@@ -216,11 +225,17 @@ fn tiny_number(bytes: &[u8]) -> bool {
             && matches!(bytes.get(at + 1), Some(b'e' | b'E'))
             && bytes.get(at + 2) == Some(&b'-')
         {
-            return true;
+            let digits = bytes[at + 3..]
+                .iter()
+                .take_while(|d| d.is_ascii_digit())
+                .count();
+            if digits >= 3 {
+                return true;
+            }
         }
         if b == b'0' {
             zeros += 1;
-            if zeros >= 323 {
+            if zeros >= 224 {
                 return true;
             }
         } else {
@@ -272,34 +287,34 @@ fn integer_typed(members: &Map<String, Value>) -> bool {
 fn locate(
     text: &str,
     at: usize,
-    paths: &[(usize, &[String])],
+    paths: &[(usize, &[&str])],
     spans: &mut [Option<std::ops::Range<usize>>],
 ) {
     let names: std::collections::BTreeSet<&str> = paths
         .iter()
-        .filter_map(|(_, path)| path.first().map(String::as_str))
+        .filter_map(|(_, path)| path.first().copied())
         .collect();
     let fill_wanted = paths.iter().any(|(_, path)| path.is_empty());
     let mut fill = None;
-    let mut below: std::collections::BTreeMap<String, std::ops::Range<usize>> =
+    let mut below: std::collections::BTreeMap<&str, std::ops::Range<usize>> =
         std::collections::BTreeMap::new();
     let scanned = members(text, at, &mut |key, span| {
         if fill_wanted && key == "fill_value" {
             fill = Some(span.clone());
         }
-        if names.contains(key) {
-            below.insert(key.to_string(), span);
+        if let Some(name) = names.get(key) {
+            below.insert(name, span);
         }
     });
     if scanned.is_none() {
         return;
     }
-    let mut next: std::collections::BTreeMap<&str, Vec<(usize, &[String])>> =
+    let mut next: std::collections::BTreeMap<&str, Vec<(usize, &[&str])>> =
         std::collections::BTreeMap::new();
     for &(index, path) in paths {
         match path.split_first() {
             None => spans[index] = fill.clone(),
-            Some((first, rest)) => next.entry(first.as_str()).or_default().push((index, rest)),
+            Some((first, rest)) => next.entry(*first).or_default().push((index, rest)),
         }
     }
     for (name, paths) in next {
@@ -529,9 +544,14 @@ mod tests {
     #[test]
     fn a_fill_its_double_is_not_is_kept_as_written() {
         let long = format!("0.{}1", "0".repeat(330));
-        // 10^-324, the largest power of ten a double reads as zero.
+        // 10^-324, the largest power of ten a double reads as zero, written
+        // at each edge of what `tiny_number` looks for.
         let edge = format!("0.{}1", "0".repeat(323));
-        for text in ["1e-400", "-1e-400", "0.5e-400", "10e-401", &long, &edge] {
+        let run = format!("0.{}1e-99", "0".repeat(224));
+        let exponent = format!("0.{}1e-100", "0".repeat(223));
+        for text in [
+            "1e-400", "-1e-400", "0.5e-400", "10e-401", &long, &edge, &run, &exponent,
+        ] {
             let doc = format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}}}"#);
             assert_eq!(written(&fill(&doc)), Some(text), "{text}");
         }
@@ -549,6 +569,10 @@ mod tests {
             "9007199254740993.5",
         ] {
             let doc = format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}}}"#);
+            assert_eq!(written(&fill(&doc)), None, "{text}");
+            // Nor where the document holds a number too small elsewhere.
+            let doc =
+                format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}, "s": 1e-400}}"#);
             assert_eq!(written(&fill(&doc)), None, "{text}");
         }
         // On an integer or `bool` type, a double is kept as written, so a
