@@ -1190,13 +1190,14 @@ ${codiconStyles(webview)}
          the window and scrolling to its last control does not scroll the
          page, and a wheel at either end of it stops there rather than
          scroll the page and the map. Stuck, it is 1.5rem under the top
-         of the window; until the page scrolls it is where the page starts
-         it, which in the editor is under the file's list where the list
-         goes above the map. Held to the window's height from there, it
-         ran past the window's bottom, and Tab to a control in that part
-         scrolled the page and the map with it (#2673). So its height is
-         the room under where it starts: the page sets --drawer-start to
-         that, and without it the drawer starts at the body's padding. */
+         of the window; until the page has scrolled that far it is lower,
+         which in the editor is under the file's list where the list goes
+         above the map. Held to the window's height there, it ran past the
+         window's bottom, and Tab to a control in that part scrolled the
+         page and the map with it (#2673). So its height is the room under
+         its top as it is now: the page sets --drawer-start to that top in
+         the window, as the page scrolls, and without it the drawer is
+         taken to be stuck. */
       position: sticky;
       top: 1.5rem;
       /* Whole pixels wide, so the Bounds fields, which scroll a page at a

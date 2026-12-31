@@ -6620,23 +6620,28 @@ function applyDrawer() {
   }
 }
 
-// Where the drawer starts on the page before it scrolls, as
-// --drawer-start, which its height is held under so it fits the window
-// from there (#2673): the file's list above the map pushes it down. Kept
-// as what is above it changes: the window, the list opened or closed or
-// filled, or the list moving above the map or beside it.
+// Where the drawer's top is in the window, as --drawer-start, which its
+// height is held under so it fits the window from there (#2673). Stuck,
+// that is the drawer's sticky top; before the page has scrolled that far
+// it is lower, under the file's list where the list goes above the map.
+// Kept as the page scrolls and as the list above it changes: opened,
+// closed or filled, or moving above the map or beside it. A window resize
+// that moves it changes the list's size too.
+let drawerStuckTop: number | null = null;
 function setDrawerStart() {
   const drawer = document.getElementById('drawer');
   const grid = drawer?.parentElement;
   if (!drawer || !grid) return;
+  // Where it sticks: the CSS's top, which does not change.
+  if (drawerStuckTop === null) drawerStuckTop = Number.parseFloat(getComputedStyle(drawer).top) || 0;
   // The grid's top, not the drawer's: a stuck drawer is moved off it.
-  const start = Math.ceil(grid.getBoundingClientRect().top + window.scrollY) + 'px';
+  const start = Math.ceil(Math.max(drawerStuckTop, grid.getBoundingClientRect().top)) + 'px';
   if (drawer.style.getPropertyValue('--drawer-start') !== start) drawer.style.setProperty('--drawer-start', start);
 }
 
 function fitDrawerStart() {
   setDrawerStart();
-  window.addEventListener('resize', setDrawerStart);
+  window.addEventListener('scroll', setDrawerStart, { passive: true });
   // The list is all that is above the drawer. Watched alone, as setting
   // the start resizes the drawer and what holds it, which a watch on
   // those would hear again in the same frame as a ResizeObserver loop.

@@ -615,7 +615,10 @@ window.addEventListener("message", (ev: MessageEvent) => {
 });
 
 // Where the message list starts on the page, as --messages-start, which
-// its height is held under so it fits the window from there (#2673). Kept
+// its height is held under so it fits the window from there (#2673). The
+// list is not sticky: it moves with the page, so its place on the page,
+// which scrolling does not change, keeps its bottom inside the window
+// however far the page is scrolled. Kept
 // as the window and the heading and status line above it change. Only
 // those are watched: setting the start resizes the list and what holds
 // it, which a watch on those would hear again in the same frame as a

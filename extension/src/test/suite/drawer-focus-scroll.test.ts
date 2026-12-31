@@ -51,12 +51,13 @@ async function toTop(panel: RealPanel): Promise<void> {
   await panel.theme({ blur: true });
 }
 
-/** Walk every Tab stop in the drawer and fail if the page scrolled, the map
+/** Walk every Tab stop in the drawer, from the top of the page unless
+ *  `fromTop` is false, and fail if the page scrolled, the map
  *  moved, or a focused control is not inside the drawer's box on screen;
  *  and fail unless the drawer is beside the map, shorter than what it
  *  holds, and scrolled to reach some of it, so the walk is the case. */
-async function assertDrawerWalk(panel: RealPanel, what: string): Promise<ThemeState> {
-  await toTop(panel);
+async function assertDrawerWalk(panel: RealPanel, what: string, fromTop = true): Promise<ThemeState> {
+  if (fromTop) await toTop(panel);
   const before = await panel.drive([]);
   const drawer = before.layout.drawer;
   assert.ok(drawer && drawer.bodyShown, `${what}: the drawer is open`);
@@ -82,7 +83,7 @@ async function assertDrawerWalk(panel: RealPanel, what: string): Promise<ThemeSt
     const at = `${what}: Tab to ${stop.at}`;
     assert.ok(stop.landed, `${at} takes the focus`);
     assert.strictEqual(seen.scrollY, before.layout.scrollY, `${at} scrolled the page`);
-    assert.strictEqual(seen.rootScrollTop, 0, `${at} scrolled the root`);
+    assert.strictEqual(seen.rootScrollTop, before.layout.scrollY, `${at} scrolled the root`);
     assert.strictEqual(seen.bodyScrollTop, 0, `${at} scrolled the body`);
     const map = seen.watched.map!;
     assert.ok(Math.abs(map.top - before.image.top) < 0.5 && Math.abs(map.left - before.image.left) < 0.5,
@@ -149,6 +150,14 @@ suite("Tab through the drawer scrolls only the drawer (#2673)", function () {
     await panel.refit();
     await laidOut(panel);
     await assertDrawerWalk(panel, "a resize heard with the page scrolled");
+    // Scrolled down, the drawer stuck under the top of the window has the
+    // window's whole height again, and Tab in it still moves only the drawer.
+    await panel.drive([{ id: "status-strip", scroll: true }]);
+    await laidOut(panel);
+    const stuckDown = await panel.drive([]);
+    assert.ok(stuckDown.layout.drawer && stuckDown.layout.drawer.box.top > open.layout.drawer!.box.top - stuckDown.layout.scrollY + 0.5,
+      `the drawer is stuck: at ${stuckDown.layout.drawer?.box.top}`);
+    await assertDrawerWalk(panel, "the drawer stuck with the page scrolled", false);
   });
 
   test("in a render panel, and comparing two fields", async () => {
