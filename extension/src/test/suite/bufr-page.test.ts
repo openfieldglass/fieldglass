@@ -170,10 +170,13 @@ const DRIVER = `
           for (const sheet of Array.from(document.styleSheets)) {
             for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
               const rule = sheet.cssRules[i];
-              if (rule.selectorText && rule.selectorText.includes(':hover')) {
+              if (!rule.selectorText || !rule.selectorText.includes(':hover')) continue;
+              // A pseudo-element's rule (VS Code 1.85's scrollbar thumb)
+              // can't take a class after it, and is no button's.
+              try {
                 sheet.insertRule(rule.cssText.split(':hover').join('.test-hover'), i + 1);
                 added.push(sheet);
-              }
+              } catch (e) { /* not a rule an element can match */ }
             }
           }
         }
