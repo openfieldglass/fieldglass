@@ -2950,6 +2950,29 @@ month, one level)
 
 ---
 
+## 57. A small grid's PNG keeps the color bar's ticks and the colormap's name (#2675)
+
+`extension/src/test/suite/colorbar.test.ts` ("a small grid's PNG keeps its
+round values and its whole caption, at a height from the field alone
+(#2675)") exports `regular_latlon_surface.grib2` in the source view from a
+narrow and a wide panel and checks both PNGs have the ticks 311.1, 300.0,
+290.0, 280.0 and 270.5, the caption drawn whole, a band of label ink per
+tick, and the same 172 px column. What no test judges is whether the taller
+column reads well beside a 16 × 31 map.
+
+**`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**
+
+- [ ] **The PNG's bar has its round values and "K · Viridis", at one
+      height.** Open the field in the source view in a narrow panel and
+      Export PNG, then widen the panel and export again. Both bars beside
+      the small map write 311.1, 300.0, 290.0, 280.0 and 270.5, their
+      caption reads `K · Viridis` in full, and the two images are the same
+      height. The column is taller than the map, and the line under it
+      sits below the column, not over it. Failure looks like only the two
+      end values, a caption of `K`, or images of different heights.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -2972,6 +2995,12 @@ month, one level)
   long and missing past its 2 records. The store's unit tests in
   `crates/fieldglass-zarr/src/store.rs` hold a store that is not a
   reference to the #2459 lengths, which §50 checks in the editor.
+- **#2746, kerchunk's `phony_dim_N` and a short coordinate through a
+  reference.** The editor opens no kerchunk reference as a store, as for
+  #2694. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `no_dimension_scales.h5` and `short_time_coordinate.nc` directly and
+  through their references, and holds the two to the same dimensions, axes,
+  shapes and values.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

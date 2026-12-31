@@ -496,9 +496,13 @@ suite("Values closer than a reading's figures read apart (#1458, #1459, #1460)",
         const from = panel.received.length;
         await panel.drive([{ id: "export-png", click: true }]);
         await waitUntil(() => panel.received.slice(from).find(isType("exportPng")), "the exported PNG");
-        // A 2-row field's column holds its two ends; a tick between would
-        // come within a line of them (#1842).
-        assert.deepStrictEqual((await panel.drive([])).exportedColorbarLabels, labels, `the PNG's labels for ${values.join(", ")}`);
+        // The PNG writes the labels the bar on screen writes, a 2-row field's
+        // too (#2675), the ends among them as the probe reads them.
+        const page = await panel.drive([]);
+        assert.ok(page.colorbar, "the bar is on screen");
+        const shown = page.colorbar.record.ticks.map((t) => t.text);
+        assert.deepStrictEqual(page.exportedColorbarLabels, shown, `the PNG's labels for ${values.join(", ")}`);
+        assert.deepStrictEqual([shown[0], shown[shown.length - 1]], labels, "its ends");
 
         const asked = panel.sent.length;
         await panel.probe(0.5, 0.5);
