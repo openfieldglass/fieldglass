@@ -7627,7 +7627,10 @@ ${codiconStyles(webview)}
     tr:has(details[open]) > td { vertical-align: top; }
     .header-dump { margin-top: 1rem; }
     .dump-label { font-size: 0.8rem; color: var(--vscode-descriptionForeground); margin-bottom: 0.25rem; }
-    code { display: block; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.85rem; }
+    code { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.85rem; }
+    /* The header dump's hex and text each take their own lines; code quoted
+       in a sentence stays in it (#2679). */
+    .header-dump code { display: block; }
     .ascii { color: var(--vscode-descriptionForeground); margin-top: 0.2rem; }
     input.p1-input {
       width: 4.5rem;
