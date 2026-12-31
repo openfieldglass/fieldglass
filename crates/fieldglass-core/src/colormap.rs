@@ -180,7 +180,11 @@ fn transformed(v: f64, scale: ScaleMode) -> Option<f64> {
 /// past either end takes that end's color.
 ///
 /// A zero-width domain (`t0 == t1`, a constant field) puts every value at the
-/// middle, `0.5`, where a color bar writes a range of one value (#2669). Every
+/// middle, `0.5`, where a color bar writes a range of one value (#2669). That
+/// is lookup-table entry 128 of the palette's own table, half a step above the
+/// ramp's exact middle; on a reversed ramp it is entry 127 of the forward
+/// table, half a step below, and one entry from a bar's middle stop taken
+/// from the forward table and reversed. Every
 /// value, not only `t0` itself: a warp can interpolate a constant field a
 /// rounding error off it, and that must not paint either end. An inverted or
 /// `NaN` domain still places everything at `0.0`; the render pipeline refuses
@@ -226,7 +230,8 @@ pub struct PaintCounts {
     /// where every cell paints the middle of the ramp (#2669).
     pub below: u64,
     /// Present cells above the palette's domain, which paint the high end's
-    /// color.
+    /// color. Not a cell under a zero-width domain, as for
+    /// [`below`](Self::below).
     pub above: u64,
 }
 
