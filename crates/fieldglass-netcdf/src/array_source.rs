@@ -374,11 +374,20 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         let var = found
             .and_then(|at| self.view().vars.get(at))
             .ok_or_else(|| {
-                // The caller's name, not damage (#2697).
-                FieldglassError::invalid_request(format!(
-                    "this file holds no variable {array}",
-                    array = quoted(array)
-                ))
+                // A variable the view left out is refused for that; any other
+                // name is the caller's, not damage (#2697).
+                self.left_out()
+                    .into_iter()
+                    .find(|l| l.name == array)
+                    .map_or_else(
+                        || {
+                            FieldglassError::invalid_request(format!(
+                                "this file holds no variable {array}",
+                                array = quoted(array)
+                            ))
+                        },
+                        |left_out| left_out.refusal(),
+                    )
             })?;
         // An axis whose dimension is not listed has length 0, as everywhere
         // a shape is read off the group.

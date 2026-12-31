@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{
-    ArrayDescription, ArrayError, ArraySource, Dimension, ElementType, Group,
+    ArrayDescription, ArrayError, ArraySource, Dimension, ElementType, Group, LeftOut, LeftOutCause,
 };
 use fieldglass_core::bits::BitReader;
 use fieldglass_core::cf::{
@@ -76,6 +76,23 @@ impl ArraySource for Source {
             .map(|r| r.end.saturating_sub(r.start))
             .product::<u64>();
         Ok(vec![Some(0.0); count as usize])
+    }
+
+    /// `damaged` was unreadable, and `wide` of a type this build does not
+    /// read.
+    fn left_out(&self) -> Vec<LeftOut> {
+        vec![
+            LeftOut {
+                name: "damaged".into(),
+                reason: "parse error: its header is cut short".into(),
+                cause: LeftOutCause::UnreadableMetadata,
+            },
+            LeftOut {
+                name: "wide".into(),
+                reason: "unsupported: a 128-bit float".into(),
+                cause: LeftOutCause::Unsupported,
+            },
+        ]
     }
 }
 
@@ -214,4 +231,33 @@ fn expanding_no_complex_groups_is_the_callers() {
     };
     let err = expand_complex_groups(&mut BitReader::new(&[0; 8]), &layout, 1).unwrap_err();
     refused(&err, "0 groups");
+}
+
+/// An array the container left out is the file's, refused for its own
+/// reason, in the words `LeftOut::refusal` gives.
+#[test]
+fn an_array_the_container_left_out_is_refused_for_its_reason() {
+    let source = Source::new();
+    for (name, damaged) in [("damaged", true), ("wide", false)] {
+        for err in [
+            slice_placement(&source, name, 1, 2).unwrap_err(),
+            curvilinear_lookup(&source, name, 1, 2).unwrap_err(),
+            coordinate_plane(&source, name).unwrap_err(),
+        ] {
+            let text = err.to_string();
+            if damaged {
+                assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+                assert_eq!(
+                    text,
+                    "parse error: \"damaged\" was left out: its header is cut short"
+                );
+            } else {
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{err:?}"
+                );
+                assert_eq!(text, "unsupported: \"wide\" was left out: a 128-bit float");
+            }
+        }
+    }
 }

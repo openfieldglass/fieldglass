@@ -260,13 +260,24 @@ fn declined_space_view(gm_attrs: &[Attribute], x: &Axis, y: &Axis) -> GridGeomet
     }
 }
 
-/// An array the caller named and the source does not hold: the caller's
+/// An array the caller named and the source does not list. One the source
+/// left out is refused as [`LeftOut::refusal`](crate::array::LeftOut::refusal)
+/// says, for its damage or for a build limit; any other name is the caller's
 /// request, not damage (#2697).
-fn no_such_array(array: &str) -> FieldglassError {
-    FieldglassError::invalid_request(format!(
-        "this container holds no array {array}",
-        array = quoted(array)
-    ))
+fn no_such_array(source: &dyn ArraySource, array: &str) -> FieldglassError {
+    source
+        .left_out()
+        .into_iter()
+        .find(|l| l.name == array)
+        .map_or_else(
+            || {
+                FieldglassError::invalid_request(format!(
+                    "this container holds no array {array}",
+                    array = quoted(array)
+                ))
+            },
+            |left_out| left_out.refusal(),
+        )
 }
 
 /// Why `(y_dim, x_dim)` cannot be the two drawn axes of a slice of `array`, a
@@ -319,7 +330,9 @@ pub fn slice_axes_refusal(array: &str, rank: usize, y_dim: usize, x_dim: usize) 
 /// # Errors
 ///
 /// An array the source does not hold and two axes that are the same, each
-/// [`FieldglassError::InvalidRequest`]; an axis out of range,
+/// [`FieldglassError::InvalidRequest`] (an array the source left out is
+/// refused as [`LeftOut::refusal`](crate::array::LeftOut::refusal) says); an
+/// axis out of range,
 /// [`FieldglassError::OutOfRange`]; a coordinate that fails to read, and a
 /// masked or non-finite value where a position has to be — a 1-D axis, or a WRF corner — since shifting past it
 /// would move the grid (#1172). And a coordinate that says it is a latitude
@@ -482,7 +495,9 @@ fn place_in(
     x_dim: usize,
     absent: &dyn Fn(&str) -> bool,
 ) -> Result<SlicePlacement, FieldglassError> {
-    let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
+    let entry = catalog
+        .find(array)
+        .ok_or_else(|| no_such_array(source, array))?;
     // An axis past the rank is `OutOfRange`, and one axis twice the caller's
     // request (#2697), as `extract_plane` and `read_plane` refuse them; only
     // the second carries the shared wording, since the first states its
@@ -656,7 +671,9 @@ fn place_in(
 ///
 /// # Errors
 ///
-/// An array the source does not hold ([`FieldglassError::InvalidRequest`]),
+/// An array the source does not hold ([`FieldglassError::InvalidRequest`],
+/// or [`LeftOut::refusal`](crate::array::LeftOut::refusal) for one it left
+/// out),
 /// a coordinate that fails to read, and a
 /// latitude array that says it is one, by a `units` of `degrees_north` or a
 /// `standard_name` of `latitude`, with a cell more than 0.001° past a pole
@@ -704,7 +721,9 @@ fn pair_lookup(
     absent: &dyn Fn(&str) -> bool,
 ) -> Result<Option<GridGeometry>, FieldglassError> {
     let catalog = Catalog::new(source.group());
-    let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
+    let entry = catalog
+        .find(array)
+        .ok_or_else(|| no_such_array(source, array))?;
     Ok(
         match lookup(source, &catalog, entry, y_dim, x_dim, absent)? {
             Pair::Placed(geometry) => Some(geometry),
@@ -913,7 +932,9 @@ fn pair_degrees(
 ///
 /// # Errors
 ///
-/// An array the source does not hold ([`FieldglassError::InvalidRequest`]),
+/// An array the source does not hold ([`FieldglassError::InvalidRequest`],
+/// or [`LeftOut::refusal`](crate::array::LeftOut::refusal) for one it left
+/// out),
 /// and a failure reading it.
 pub fn coordinate_plane(
     source: &dyn ArraySource,
@@ -928,7 +949,9 @@ fn plane_of(
     catalog: &Catalog<'_>,
     array: &str,
 ) -> Result<Vec<f64>, FieldglassError> {
-    let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
+    let entry = catalog
+        .find(array)
+        .ok_or_else(|| no_such_array(source, array))?;
     // The rank first: reading the axis kind allocates, and the listing reads
     // every 1-D coordinate through here (#743).
     if entry.dims.len() == 2

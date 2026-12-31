@@ -601,9 +601,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// # Errors
     ///
-    /// What the view refuses; [`FieldglassError::OutOfRange`] past the last
-    /// variable, and a dataset the view left out for its type or for damage
-    /// with its own refusal, each as [`Self::variable_shape`] refuses it;
+    /// What the view refuses; a dataset the view left out, for its type, for
+    /// damage or for a limit of this reader, as
+    /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal) words
+    /// it ([`FieldglassError::Parse`] for damage,
+    /// [`FieldglassError::UnsupportedSection`] otherwise);
+    /// [`FieldglassError::OutOfRange`] past the last variable, as
+    /// [`Self::decode_variable_raw`] refuses it;
     /// [`FieldglassError::InvalidRequest`] for any other index the view has no
     /// variable for: a NetCDF-4 pure-dimension placeholder, which carries no
     /// attributes and so has no physical form, and which the raw method
@@ -614,10 +618,15 @@ impl<S: ByteSource> NetcdfReader<S> {
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let view = self.view()?;
         let Some(var) = view.var(var_index) else {
-            // An index past the last variable, or a dataset left out of the
-            // view for its type or for damage, is refused as the raw decode
-            // and `variable_shape` refuse it. What is left is a dataset that
-            // reads and is no variable: a pure-dimension placeholder.
+            // A dataset the view left out, for its type, for damage or for
+            // a limit of this reader, is refused for that (#2697): its shape
+            // may read when its attributes do not.
+            if let Some(refusal) = view.left_out_refusal(var_index) {
+                return Err(refusal);
+            }
+            // An index past the last variable is refused as the raw decode
+            // refuses it. What is left is a dataset that reads and is no
+            // variable: a pure-dimension placeholder.
             self.variable_shape(var_index)?;
             return Err(FieldglassError::invalid_request(format!(
                 "decode index {var_index} is a dataset with no variable, such as a NetCDF-4 \

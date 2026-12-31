@@ -450,6 +450,20 @@ impl<S> GeoTiffArrays<S> {
     }
 }
 
+/// A read of `array`, which `arrays` does not list: an image it left out is
+/// refused as [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal)
+/// says, and any other name is the caller's request (#2697).
+fn absent(arrays: &dyn ArraySource, array: &str) -> FieldglassError {
+    arrays
+        .left_out()
+        .into_iter()
+        .find(|l| l.name == array)
+        .map_or_else(
+            || GeoTiffArrays::<()>::no_such_array(array),
+            |left_out| left_out.refusal(),
+        )
+}
+
 /// The no-data attributes: `_FillValue`, the value an unwritten block reads
 /// as, and `missing_value`, the other value GDAL's mask hides when an integer
 /// band's no-data has a fraction (see [`Ifd::nodata`]). `CfUnpacking` masks
@@ -690,9 +704,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        let image = self
-            .image(array)
-            .ok_or_else(|| Self::no_such_array(array))?;
+        let image = self.image(array).ok_or_else(|| absent(self, array))?;
         let ifd = self
             .tiff
             .ifds()
@@ -749,9 +761,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        let image = self
-            .image(array)
-            .ok_or_else(|| Self::no_such_array(array))?;
+        let image = self.image(array).ok_or_else(|| absent(self, array))?;
         let mut values = self.read_region(array, region)?;
         // `read_region` checked the region: three ranges, inside the image.
         let (Some(bands), Some(rows), Some(columns)) =

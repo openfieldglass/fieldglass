@@ -20,6 +20,8 @@ const CLASSIC: &[u8] = include_bytes!("fixtures/ersst_v5_187001_cdf1.nc");
 const NC4: &[u8] = include_bytes!("fixtures/netcdf4_dimscale.nc");
 const PHONY: &[u8] = include_bytes!("fixtures/netcdf4_hdf5_dummy.nc");
 const LEFT_OUT: &[u8] = include_bytes!("fixtures/netcdf4_unsupported_type.nc");
+/// Index 0's shape reads, and its attribute storage is damaged (#2403).
+const DAMAGED_ATTRIBUTES: &[u8] = include_bytes!("fixtures/hdf5_btree_in_two_roles.h5");
 
 /// `err` is `InvalidRequest` saying `said`, and not a failure of the source.
 fn refused(err: &FieldglassError, said: &str) {
@@ -77,24 +79,50 @@ fn the_physical_form_of_a_dimension_with_no_variable_is_the_callers() {
     );
 }
 
-/// A dataset the view left out for its type is no request of the caller's:
-/// its physical decode is refused with the dataset's own refusal, as its raw
-/// decode is.
+/// A dataset the view left out, for its type or for damage, is no request of
+/// the caller's: its physical decode and its read by name are refused as its
+/// listing says, `Parse` for damage and `UnsupportedSection` for a type this
+/// build does not read, as its raw decode is.
 #[test]
-fn the_physical_form_of_a_dataset_left_out_is_its_own_refusal() {
-    let reader = NetcdfReader::from_bytes(LEFT_OUT.to_vec()).expect("parses");
-    let meta = reader.hdf5_metadata().expect("metadata");
-    assert!(!meta.unsupported.is_empty());
-    for left_out in &meta.unsupported {
-        let index = left_out.decode_index;
-        let raw = reader.decode_variable_raw(index).unwrap_err();
-        let physical = reader.decode_variable_physical(index).unwrap_err();
-        assert!(
-            !matches!(physical.kind(), FieldglassError::InvalidRequest { .. }),
-            "{}: {physical}",
-            left_out.name
-        );
-        assert_eq!(physical.to_string(), raw.to_string(), "{}", left_out.name);
+fn a_dataset_left_out_is_refused_for_its_own_reason() {
+    for (bytes, damaged) in [(LEFT_OUT, false), (DAMAGED_ATTRIBUTES, true)] {
+        let reader = NetcdfReader::from_bytes(bytes.to_vec()).expect("parses");
+        let view = reader.view().expect("view");
+        assert!(!view.unsupported.is_empty());
+        let arrays = NetcdfArrays::open(NetcdfReader::from_bytes(bytes.to_vec()).unwrap())
+            .expect("the view resolves");
+        let listed = arrays.left_out();
+        for left_out in &view.unsupported {
+            let index = left_out.decode_index;
+            let raw = reader.decode_variable_raw(index).unwrap_err();
+            let physical = reader.decode_variable_physical(index).unwrap_err();
+            let entry = listed
+                .iter()
+                .find(|l| l.reason == left_out.reason)
+                .expect("listed");
+            let read = arrays.read_region(&entry.name, &[0..1]).unwrap_err();
+            let plane = reader.coordinate_plane(&view, index).unwrap_err();
+            for err in [&physical, &read, &plane] {
+                if damaged {
+                    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err}");
+                } else {
+                    assert!(
+                        matches!(err.kind(), FieldglassError::UnsupportedSection(_)),
+                        "{err}"
+                    );
+                }
+                assert_eq!(
+                    std::mem::discriminant(err.kind()),
+                    std::mem::discriminant(raw.kind()),
+                    "{err} / {raw}"
+                );
+                assert!(err.to_string().contains("was left out"), "{err}");
+            }
+        }
+        if damaged {
+            // The repro: the shape reads, so only the listing tells.
+            assert!(reader.variable_shape(0).is_ok());
+        }
     }
 }
 

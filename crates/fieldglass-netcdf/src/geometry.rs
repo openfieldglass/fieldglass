@@ -402,6 +402,27 @@ impl DatasetView {
         self.vars.iter().find(|v| v.decode_index == decode_index)
     }
 
+    /// What a read of `decode_index` refuses with when the view left that
+    /// dataset out, for its type, for damage or for a limit of this reader:
+    /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal)'s
+    /// words (#2697). `None` for any other index.
+    pub(crate) fn left_out_refusal(
+        &self,
+        decode_index: usize,
+    ) -> Option<fieldglass_core::FieldglassError> {
+        self.unsupported
+            .iter()
+            .find(|u| u.decode_index == decode_index)
+            .map(|u| {
+                fieldglass_core::array::LeftOut {
+                    name: u.name.clone(),
+                    reason: u.reason.clone(),
+                    cause: u.cause.clone(),
+                }
+                .refusal()
+            })
+    }
+
     /// The variable of a given name.
     fn var_named(&self, name: &str) -> Option<&VarView> {
         self.vars.iter().find(|v| v.array.name == name)
