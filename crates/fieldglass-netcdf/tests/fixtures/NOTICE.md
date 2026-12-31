@@ -3752,11 +3752,17 @@ netCDF4-python:
   the type of its variable (Appendix A, type D) and the only `float` it can
   be is `f32::MAX`. So for -3.40282346638529e38, `-FLT_MAX` printed to 15
   significant digits, on a stored `-f32::MAX`, as a `_FillValue` or a
-  `missing_value`, and for a `valid_range` end. netCDF4-python and xarray
-  2026.12.0 mask nothing: xarray checks the stated value against the
-  type's range. #2700 kept such a sentinel as stated, matching xarray; the
-  spec comes first (`.claude/rules/conventions.md`). Only a sentinel that
-  rounds past the range, to an infinity, such as 1e40, is kept as stated.
+  `missing_value`. netCDF4-python and xarray 2026.12.0 mask nothing: xarray
+  checks the stated value against the type's range. #2700 kept such a
+  sentinel as stated, matching xarray; the spec comes first
+  (`.claude/rules/conventions.md`). Near the edge of the range, only a
+  sentinel that rounds past it, to an infinity, such as 1e40, is kept as
+  stated.
+
+  A `valid_range` end of -3.40282346638529e38 is read as `-f32::MAX` too,
+  so the range is used and masks the values outside it (`frange`'s 20),
+  where netCDF4-python leaves the range out ("valid_range not used since
+  it cannot be safely cast").
 
   `crates/fieldglass/tests/narrowed_sentinel.rs`
   (`a_classic_sentinel_that_rounds_to_the_largest_float_masks_it`,

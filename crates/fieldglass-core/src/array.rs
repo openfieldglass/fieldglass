@@ -4178,6 +4178,17 @@ mod tests {
         );
         assert_eq!(ranged.value(-max), Some(-max));
         assert_eq!(ranged.value(20.0), None);
+        // An infinite end is no overflow: it is a `float`, and the range is
+        // used.
+        let open = CfUnpacking::from_typed_attributes(
+            &float,
+            &[Attribute::numbers(
+                "valid_range",
+                vec![f64::NEG_INFINITY, 10.0],
+            )],
+        );
+        assert_eq!(open.value(-max), Some(-max));
+        assert_eq!(open.value(20.0), None);
         // One inside its range that is no float is read as the nearest
         // float, so the stored float 1.1 is inside a `double` `valid_max` of
         // 1.1, which it is past as an `f64`.
