@@ -1,6 +1,10 @@
-//! An array that gives a dimension of its group another length is listed on
-//! anonymous axes of its own lengths, with a note, as the NetCDF-4 reader
-//! lists a variable on a dimension scale of another length (#2459, #2412).
+//! An array that gives a dimension of its group a shorter length than the
+//! group gives it is read at the dimension's length, with a finding (#2694);
+//! one that gives it a longer length than its coordinate, or one dimension
+//! two lengths, is listed on anonymous axes of its own lengths, with a note,
+//! as the NetCDF-4 reader lists a variable on a dimension scale of another
+//! length (#2459, #2412). With no coordinate, a dimension is as long as its
+//! longest axis.
 //!
 //! The stores are written by `tools/build_zarr_dimension_clash_fixtures.py`:
 //! one layout in four shapes, v2 and v3, each walked and consolidated, and a
@@ -46,6 +50,7 @@ const ARRAYS: [(&str, &[&str], Option<&str>, i64); 12] = [
         Some(r#"its dimension "x" has 3 values but this axis has 5"#),
         10,
     ),
+    // `y` has no coordinate, and `wide` gives it 6: `grid` is read 6 long.
     ("grid", &["x", "y"], None, 100),
     // A dimension its writer named `phony_dim_0`, which no anonymous axis
     // takes.
@@ -56,53 +61,42 @@ const ARRAYS: [(&str, &[&str], Option<&str>, i64); 12] = [
         Some(r#"it names its dimension "z" for axes of 2 and 3 values"#),
         300,
     ),
-    // `x` fits, `y` does not: every axis is anonymous all the same.
-    (
-        "wide",
-        &["phony_dim_3", "phony_dim_4"],
-        Some(r#"its dimension "y" has 4 values but this axis has 6"#),
-        400,
-    ),
+    ("wide", &["x", "y"], None, 400),
     ("x", &["x"], None, 0),
-    // No coordinate in `g`: the first by path gives `t`.
+    // No coordinate in `g`: the longest axis gives `t`, `q`'s 4, and `p`
+    // is read 4 long, as is `u` on `s`.
     ("g/p", &["t"], None, 500),
-    (
-        "g/q",
-        &["phony_dim_1"],
-        Some(r#"its dimension "t" has 2 values but this axis has 4"#),
-        600,
-    ),
+    ("g/q", &["t"], None, 600),
     // Dimensions are the group's, so `g`'s `x` is not the root's.
     ("g/r", &["x"], None, 700),
     ("g/u", &["s"], None, 800),
-    (
-        "g/v",
-        &["phony_dim_2"],
-        Some(r#"its dimension "s" has 1 value but this axis has 2"#),
-        900,
-    ),
-    // No names, and after `g/q`: it keeps the `phony_dim_0` it had when a
-    // clashing array was left out, as the clashing arrays' anonymous axes
-    // are numbered after every other array's.
+    ("g/v", &["s"], None, 900),
+    // No names: the clashing arrays' anonymous axes are numbered after
+    // every other array's.
     ("g/w", &["phony_dim_0"], None, 1000),
+];
+
+/// The arrays read at a longer shape than their own: each, its own shape
+/// and the dimension its short axis is on.
+const SHORT: [(&str, &[u64], &str); 3] = [
+    ("grid", &[3, 4], "y"),
+    ("g/p", &[2], "t"),
+    ("g/u", &[1], "s"),
 ];
 
 /// Each group's dimensions, in the order they are listed.
 /// The clashing arrays' anonymous axes come last.
-const DIMENSIONS: [(&str, u64); 13] = [
+const DIMENSIONS: [(&str, u64); 10] = [
     ("x", 3),
-    ("y", 4),
+    ("y", 6),
     ("phony_dim_0", 7),
     ("phony_dim_1", 5),
     ("phony_dim_2", 2),
     ("phony_dim_3", 3),
-    ("phony_dim_4", 6),
-    ("g/t", 2),
+    ("g/t", 4),
     ("g/x", 9),
-    ("g/s", 1),
+    ("g/s", 2),
     ("g/phony_dim_0", 8),
-    ("g/phony_dim_1", 4),
-    ("g/phony_dim_2", 2),
 ];
 
 fn open(bytes: &[u8]) -> ZarrStore<ZipObjects<Vec<u8>>> {
@@ -117,11 +111,26 @@ fn check(name: &str, store: &dyn ArraySource, edition: u8) {
         "{name}: {:?}",
         store.left_out()
     );
-    assert!(
-        store.findings().is_empty(),
-        "{name}: {:?}",
-        store.findings()
-    );
+    // One finding for each short axis, at its array, and no other.
+    let findings: Vec<(String, String, String)> = store
+        .findings()
+        .iter()
+        .map(|f| {
+            assert_eq!(f.rule().id(), "zarr.dimension.length", "{name}: {f:?}");
+            assert_eq!(f.action(), fieldglass_core::ReaderAction::Repaired);
+            (
+                f.location().variable.clone().unwrap_or_default(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    // In path order, as the arrays are named.
+    let want: Vec<(String, String, String)> = [("g/p", 2, 4), ("g/u", 1, 2), ("grid", 4, 6)]
+        .iter()
+        .map(|(array, own, used)| (array.to_string(), own.to_string(), used.to_string()))
+        .collect();
+    assert_eq!(findings, want, "{name}: findings");
     let listed: Vec<String> = store
         .group()
         .arrays_qualified()
@@ -172,20 +181,64 @@ fn every_store_lists_each_clashing_array_on_its_own_axes() {
     }
 }
 
-/// A clashing array reads its own values, whole.
+/// The lengths `path` is listed with, from its group's dimensions.
+fn listed(store: &dyn ArraySource, path: &str) -> Vec<u64> {
+    let group = path.rsplit_once('/').map_or("", |(g, _)| g);
+    let dimensions = store.group().dimensions_qualified();
+    store
+        .array(path)
+        .expect("listed")
+        .dimensions
+        .iter()
+        .map(|name| {
+            let qualified = if group.is_empty() {
+                name.clone()
+            } else {
+                format!("{group}/{name}")
+            };
+            dimensions
+                .iter()
+                .find(|(q, _)| *q == qualified)
+                .map(|(_, d)| d.length)
+                .expect("a dimension of its group")
+        })
+        .collect()
+}
+
+/// A clashing array reads its own values, whole, and so does a short one,
+/// over its own shape, which its chunk grid keeps; past it, a short one
+/// reads as a chunk never written, the fill value 0. Only the arrays in
+/// [`SHORT`] are listed longer than their own shape.
 #[test]
 fn a_clashing_array_reads_its_own_values() {
     for (name, bytes, _) in STORES {
         let store = open(bytes);
         for (path, _, _, base) in ARRAYS {
-            let shape = store
+            let own = store
                 .array(path)
                 .and_then(|a| a.chunk_grid.as_ref())
                 .expect("listed and chunked")
                 .shape()
                 .to_vec();
-            let count: u64 = shape.iter().product();
-            let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
+            let listed = listed(&store, path);
+            let short = SHORT.iter().find(|(short, ..)| *short == path);
+            assert_eq!(
+                short.map(|(_, own, _)| own.to_vec()),
+                (own != listed).then(|| own.clone()),
+                "{name}/{path}"
+            );
+            if let Some((_, _, dimension)) = short {
+                let axis = store
+                    .array(path)
+                    .unwrap()
+                    .dimensions
+                    .iter()
+                    .position(|d| d == dimension);
+                let axis = axis.expect("on its dimension");
+                assert!(listed[axis] > own[axis], "{name}/{path}");
+            }
+            let count: u64 = own.iter().product();
+            let region: Vec<_> = own.iter().map(|n| 0..*n).collect();
             let values = store
                 .read_region(path, &region)
                 .unwrap_or_else(|e| panic!("{name}/{path}: {e}"));
@@ -193,6 +246,22 @@ fn a_clashing_array_reads_its_own_values() {
                 .map(|i| Some((base + i64::try_from(i).unwrap()) as f64))
                 .collect();
             assert_eq!(values, want, "{name}/{path}");
+            // The cells past its own shape, axis by axis.
+            for (axis, (&own_len, &listed_len)) in own.iter().zip(&listed).enumerate() {
+                if own_len == listed_len {
+                    continue;
+                }
+                let mut past: Vec<_> = listed.iter().map(|n| 0..*n).collect();
+                past[axis] = own_len..listed_len;
+                let values = store
+                    .read_region(path, &past)
+                    .unwrap_or_else(|e| panic!("{name}/{path}: {e}"));
+                assert!(!values.is_empty());
+                assert!(
+                    values.iter().all(|v| *v == Some(0.0)),
+                    "{name}/{path}: {values:?}"
+                );
+            }
         }
     }
 }

@@ -162,7 +162,19 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
                 continue;
             }
             let store = directory(&path);
-            assert_eq!(found(&store), [], "{path:?}");
+            // `v2_problems` is zarr-python's, with two arrays that give `x`
+            // 3 and 5 values on purpose: the shorter is read 5 long, which
+            // is a convention's repair, not the specification's (#2694).
+            let want: Vec<(String, String, String)> = if path.ends_with("v2_problems") {
+                vec![(
+                    "zarr.dimension.length".to_string(),
+                    "repaired".to_string(),
+                    ".zmetadata".to_string(),
+                )]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(found(&store), want, "{path:?}");
             checked += 1;
         }
     }
@@ -175,8 +187,11 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         // The hand-built archives that break the specification on purpose:
         // the repairs, and a consolidated store with damaged entries (#2511).
         // And one whose byte bounds of 255 are no byte, each a finding, which
-        // `crates/fieldglass/tests/reads_as.rs` holds (#2632).
+        // `crates/fieldglass/tests/reads_as.rs` holds (#2632). And the
+        // dimension-length archives, whose short arrays are each a finding,
+        // which `tests/dimension_clash.rs` holds (#2694).
         if name.starts_with("repairs_")
+            || name.starts_with("clash_")
             || name == "left_out_consolidated_v3"
             || name == "reads_as_v2"
         {

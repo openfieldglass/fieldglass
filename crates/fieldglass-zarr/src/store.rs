@@ -72,10 +72,20 @@
 //!
 //! A dimension is shared by name across its group, so every array on it must
 //! give it one length. A one-dimensional array named after its one dimension,
-//! a coordinate, gives it its length. With none, the first array to name it
-//! does, by path compared byte by byte, of those whose names all fit, as an
-//! array whose names do not gives no dimension a length. An array that gives a dimension
-//! another length, or one dimension two lengths, is listed all the same, on
+//! a coordinate, gives it its length. With none, the longest axis on it does,
+//! of the arrays whose names all fit, as an array whose names do not gives no
+//! dimension a length (#2694). An array with an axis shorter than its
+//! dimension is read at the dimension's length, and past its own shape as a
+//! chunk the store never wrote, its fill value or missing, with a
+//! `zarr.dimension.length` finding. That is how netCDF-C reads a NetCDF-4
+//! variable written to fewer records than its unlimited dimension, which a
+//! kerchunk reference states at its own length. Its
+//! [`chunk_grid`](fieldglass_core::array::ArrayDescription::chunk_grid) is
+//! still its own, the chunks it stores, and [`ZarrStore::chunk_keys`] and
+//! the other plans take a region of the longer shape and name only those
+//! chunks. An array with an axis longer than its
+//! dimension's coordinate, or that gives one dimension two lengths, is
+//! listed all the same, on
 //! anonymous `phony_dim_N` axes of its own lengths, all of them, and
 //! [`ArraySource::attributes_not_read`] says why: `attribute
 //! "_ARRAY_DIMENSIONS" not read: its dimension "x" has 3 values but this axis
@@ -259,6 +269,10 @@ type Grib = Option<std::sync::Arc<dyn crate::GribDecode>>;
 #[cfg(not(feature = "codecs"))]
 type Grib = Option<std::convert::Infallible>;
 
+/// A region as an array's own shape holds it ([`ZarrStore::held`]): the
+/// caller's, or a copy cut to the array's own shape.
+type HeldRegion<'r> = std::borrow::Cow<'r, [Range<u64>]>;
+
 /// The decoder a read borrows from the store.
 #[cfg(feature = "codecs")]
 type GribRef<'a> = Option<&'a dyn crate::GribDecode>;
@@ -285,6 +299,11 @@ struct Notes {
     /// What the walk repaired or read past, each with its rule (#2338),
     /// which [`ArraySource::findings`] returns.
     found: Found,
+    /// The shape an array is read at when it is not its own: each axis as
+    /// long as its dimension, which another array of its group gives a
+    /// longer length (#2694). Past its own shape it reads as a chunk the
+    /// store never wrote.
+    presented: BTreeMap<String, Box<[u64]>>,
 }
 
 #[cfg(feature = "codecs")]
@@ -553,10 +572,61 @@ impl<O: ObjectSource> ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<(Vec<u64>, String)>, FieldglassError> {
-        let stored = self.stored(array)?;
-        let covering = stored.meta.grid().chunks_covering(region)?;
+        let (stored, region) = self.held(array, region)?;
+        let covering = stored.meta.grid().chunks_covering(&region)?;
         let keys = keys_of(stored, &covering)?;
         Ok(covering.into_iter().zip(keys).collect())
+    }
+
+    /// The shape `array` is read at, when it is not its own (#2694).
+    fn presented(&self, array: &str) -> Option<&[u64]> {
+        self.notes
+            .as_ref()?
+            .presented
+            .get(array)
+            .map(|shape| &**shape)
+    }
+
+    /// The array a read or a plan asks for, and the part of `region` its
+    /// own shape holds: all of it, unless the array is read at a longer
+    /// shape than its own ([`presented`](Self::presented)). Then `region`
+    /// is checked against that shape, as the chunk grid checks it against
+    /// the array's own, and cut to the array's own, which may leave it
+    /// empty.
+    fn held<'r>(
+        &self,
+        array: &str,
+        region: &'r [Range<u64>],
+    ) -> Result<(&StoredArray, HeldRegion<'r>), FieldglassError> {
+        use fieldglass_core::array::ArrayError;
+        let stored = self.stored(array)?;
+        let Some(presented) = self.presented(array) else {
+            return Ok((stored, std::borrow::Cow::Borrowed(region)));
+        };
+        if region.len() != presented.len() {
+            return Err(ArrayError::WrongRank {
+                expected: presented.len(),
+                found: region.len(),
+            }
+            .into());
+        }
+        for (axis, (range, &extent)) in region.iter().zip(presented).enumerate() {
+            if range.end > extent {
+                return Err(ArrayError::PointOutOfRange {
+                    axis,
+                    index: range.end,
+                    extent,
+                }
+                .into());
+            }
+        }
+        let own = stored.meta.grid().shape();
+        let held = region
+            .iter()
+            .zip(own)
+            .map(|(r, &n)| r.start.min(n)..r.end.min(n))
+            .collect();
+        Ok((stored, std::borrow::Cow::Owned(held)))
     }
 
     /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
@@ -913,8 +983,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// still readable, and these are what is missing from its description.
     ///
     /// Or why its axes are unnamed: its `_ARRAY_DIMENSIONS`, or in v3 its
-    /// `dimension_names`, gives a dimension of its group another length, or
-    /// one dimension two lengths, as the module doc describes (#2459). With
+    /// `dimension_names`, gives a dimension of its group a longer length
+    /// than its coordinate, or one dimension two lengths, as the module doc
+    /// describes (#2459, #2694). With
     /// both, the first comes first, then `; ` and the second.
     fn attributes_not_read(&self, array: &str) -> Option<String> {
         self.notes
@@ -960,7 +1031,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        read(&self.objects, self.stored(array)?, region, self.grib())
+        let (stored, held) = self.held(array, region)?;
+        if self.presented(array).is_none() {
+            return read(&self.objects, stored, region, self.grib());
+        }
+        read_presented(&self.objects, stored, region, &held, self.grib())
     }
 }
 
@@ -2639,44 +2714,133 @@ fn phony_of<'p>(
     phony.get_mut(home).expect("made above")
 }
 
-/// The first axis, in axis order, whose stated dimension the group, a
-/// coordinate of it, or an earlier axis of the array gives another length,
-/// as the note's clause; `None` when every stated name fits.
+/// The lengths of the dimensions no coordinate gives one, by the path of
+/// their group and then their name.
+type Longest = BTreeMap<String, BTreeMap<String, u64>>;
+
+/// The length of each dimension that no coordinate gives one: its longest
+/// axis among the arrays whose names fit (#2694).
+///
+/// A NetCDF-4 variable on an unlimited dimension is an HDF5 dataset as
+/// long as the records written to it, and netCDF-C gives the dimension the
+/// length of the longest of them. kerchunk writes each dataset's own extent
+/// as its `shape`, so its reference to a variable written to fewer records
+/// than another on the dimension states a shorter axis. An array whose
+/// names do not fit gives no dimension a length: one that names a
+/// dimension for two axes of other lengths, and one with an axis longer
+/// than its dimension's coordinate. Only a dimension without a coordinate
+/// is entered, so a store whose dimensions all have one allocates nothing
+/// here.
+fn longest_axes(described: &[Described]) -> Longest {
+    let mut longest = Longest::new();
+    for d in described {
+        let home = parent(&d.path);
+        let shape = d.meta.grid().shape();
+        if repeated_with_another_length(&d.stated, shape) {
+            continue;
+        }
+        let coordinate = |name: &str| coordinate_length(described, home, name);
+        let past_a_coordinate = d.stated.iter().zip(shape).any(|(name, &length)| {
+            name.as_deref()
+                .and_then(coordinate)
+                .is_some_and(|given| length > given)
+        });
+        if past_a_coordinate {
+            continue;
+        }
+        for (name, &length) in d.stated.iter().zip(shape) {
+            let Some(name) = name.as_deref() else {
+                continue;
+            };
+            if coordinate(name).is_some() {
+                continue;
+            }
+            if !longest.contains_key(home) {
+                longest.insert(home.to_string(), BTreeMap::new());
+            }
+            let dims = longest.get_mut(home).expect("made above");
+            match dims.get_mut(name) {
+                Some(held) => *held = (*held).max(length),
+                None => {
+                    dims.insert(name.to_string(), length);
+                }
+            }
+        }
+    }
+    longest
+}
+
+/// Whether an axis of the array states the name an earlier axis states, for
+/// another length. The earlier axes are searched, as an array has few.
+fn repeated_with_another_length(stated: &[Option<String>], shape: &[u64]) -> bool {
+    stated
+        .iter()
+        .zip(shape)
+        .enumerate()
+        .any(|(axis, (name, &length))| {
+            name.as_deref()
+                .and_then(|name| first_length(&stated[..axis], shape, name))
+                .is_some_and(|first| first != length)
+        })
+}
+
+/// The length of the first of `earlier`, the stated names of an array's
+/// first axes, that is `name`.
+fn first_length(earlier: &[Option<String>], shape: &[u64], name: &str) -> Option<u64> {
+    earlier
+        .iter()
+        .zip(shape)
+        .find(|(n, _)| n.as_deref() == Some(name))
+        .map(|(_, l)| *l)
+}
+
+/// The length the group at `home` gives its dimension `name`, if anything
+/// does: an array of it named earlier, a coordinate among `later`, or the
+/// longest axis on it ([`longest_axes`]).
+fn given_length(
+    name: &str,
+    dimensions: &[Dimension],
+    home: &str,
+    later: &[Described],
+    longest: &Longest,
+) -> Option<u64> {
+    dimensions
+        .iter()
+        .find(|d| d.name == name)
+        .map(|d| d.length)
+        .or_else(|| coordinate_length(later, home, name))
+        .or_else(|| longest.get(home)?.get(name).copied())
+}
+
+/// The first axis, in axis order, that is longer than the length its group
+/// gives its stated dimension ([`given_length`]), or whose stated name an
+/// earlier axis of the array gives another length, as the note's clause;
+/// `None` when every stated name fits. An axis shorter than its dimension
+/// fits: it is read at the dimension's length ([`presented_shape`]).
 ///
 /// `dimensions` are the group's so far; `later` the arrays still to be
 /// named, in path order, among which a coordinate not yet named is found
-/// by its path. Allocates nothing for an array whose names fit: the earlier
-/// axes are searched, as an array has few.
+/// by its path. Allocates nothing for an array whose names fit.
 fn clash_of(
     stated: &[Option<String>],
     shape: &[u64],
     dimensions: &[Dimension],
     home: &str,
     later: &[Described],
+    longest: &Longest,
 ) -> Option<String> {
     for (axis, (name, &length)) in stated.iter().zip(shape).enumerate() {
         let Some(name) = name.as_deref() else {
             continue;
         };
-        let given = dimensions
-            .iter()
-            .find(|d| d.name == name)
-            .map(|d| d.length)
-            .or_else(|| coordinate_length(later, home, name));
-        if let Some(given) = given {
-            if given != length {
-                return Some(fieldglass_core::array::axis_length_clause(
-                    name, given, length,
-                ));
-            }
-            continue;
+        if let Some(given) = given_length(name, dimensions, home, later, longest)
+            && given < length
+        {
+            return Some(fieldglass_core::array::axis_length_clause(
+                name, given, length,
+            ));
         }
-        let first = stated[..axis]
-            .iter()
-            .zip(shape)
-            .find(|(n, _)| n.as_deref() == Some(name))
-            .map(|(_, l)| *l);
-        if let Some(first) = first
+        if let Some(first) = first_length(&stated[..axis], shape, name)
             && first != length
         {
             return Some(format!(
@@ -2686,6 +2850,39 @@ fn clash_of(
         }
     }
     None
+}
+
+/// The shape an array whose names fit is read at, when it is not its own:
+/// each named axis as long as its dimension, where that is longer (#2694).
+/// `None`, allocating nothing, when every axis is as long as its
+/// dimension.
+fn presented_shape(
+    stated: &[Option<String>],
+    shape: &[u64],
+    dimensions: &[Dimension],
+    home: &str,
+    later: &[Described],
+    longest: &Longest,
+) -> Option<Vec<u64>> {
+    let given = |name: &Option<String>, length: u64| {
+        name.as_deref()
+            .and_then(|name| given_length(name, dimensions, home, later, longest))
+            .map_or(length, |given| given.max(length))
+    };
+    if stated
+        .iter()
+        .zip(shape)
+        .all(|(name, &length)| given(name, length) == length)
+    {
+        return None;
+    }
+    Some(
+        stated
+            .iter()
+            .zip(shape)
+            .map(|(name, &length)| given(name, length))
+            .collect(),
+    )
 }
 
 /// The length the coordinate `name` of the group at `home` gives its
@@ -3047,14 +3244,18 @@ fn build(
     // dimension is shared by name across its group, so every array on it
     // must give it one length (#2459). A one-dimensional array named after
     // its one dimension, a coordinate, gives it its length; with none, the
-    // first array to name it does. An array that gives a dimension another
-    // length, or one dimension two lengths, keeps its own lengths on
+    // longest axis on it does (#2694). An axis shorter than its dimension
+    // is read at the dimension's length, as netCDF-C reads a NetCDF-4
+    // variable written to fewer records than its unlimited dimension. An
+    // array with an axis longer than its dimension, or that gives one
+    // dimension two lengths, keeps its own lengths on
     // anonymous axes, every one of them, with a note: one name being wrong
     // says the list is, as when it is transposed. NetCDF-4 does the same
     // with a dimension scale of another length (#2412). Its axes are named
     // after every other array of its group has its own, so they keep the
     // `phony_dim_N` they would have without it, as NetCDF-4 numbers such a
     // variable last.
+    let longest = longest_axes(&described);
     let mut deferred: Vec<(String, usize)> = Vec::new();
     let mut rest = described.into_iter();
     while let Some(d) = rest.next() {
@@ -3072,10 +3273,31 @@ fn build(
         let shape = meta.grid().shape();
         let home = parent(&path);
         let parts = groups.get_mut(home).expect("ensured above");
-        let clash = clash_of(&stated, shape, &parts.dimensions, home, rest.as_slice());
+        let later = rest.as_slice();
+        let clash = clash_of(&stated, shape, &parts.dimensions, home, later, &longest);
         if clash.is_none() {
+            let presented =
+                presented_shape(&stated, shape, &parts.dimensions, home, later, &longest);
             description.dimensions = named(stated, shape, || phony_of(&mut phony, home));
-            push_dimensions(&mut parts.dimensions, &description.dimensions, shape);
+            let lengths = presented.as_deref().unwrap_or(shape);
+            push_dimensions(&mut parts.dimensions, &description.dimensions, lengths);
+            if let Some(presented) = presented {
+                let key = shape_document(&prefix, edition, consolidated, &path);
+                for ((name, &own), &given) in
+                    description.dimensions.iter().zip(shape).zip(&presented)
+                {
+                    if given != own {
+                        notes.found.push(crate::rules::short_axis_finding(
+                            &key, &path, name, own, given,
+                        ));
+                    }
+                }
+                // Its `chunk_grid` stays its own, the chunks it stores, as
+                // zarr-python reads them.
+                notes
+                    .presented
+                    .insert(path.clone(), presented.into_boxed_slice());
+            }
         } else {
             deferred.push((path.clone(), parts.arrays.len()));
         }
@@ -3115,9 +3337,24 @@ fn build(
         parts.arrays[index].dimensions = axes;
     }
 
-    let notes = (notes.global.is_some() || !notes.unread.is_empty() || !notes.found.is_empty())
-        .then(|| Box::new(notes));
+    let notes = (notes.global.is_some()
+        || !notes.unread.is_empty()
+        || !notes.found.is_empty()
+        || !notes.presented.is_empty())
+    .then(|| Box::new(notes));
     (assemble(groups), arrays, problems, notes)
+}
+
+/// The document that states the shape of the array at `path`, whose
+/// chunks sit under `prefix`, as a finding names it: its own `.zarray` or
+/// `zarr.json`, or its entry in the consolidated metadata it was read from.
+fn shape_document(prefix: &str, edition: u8, consolidated: bool, path: &str) -> DocKey {
+    let file = if edition == 3 { V3_ROOT } else { ".zarray" };
+    match (consolidated, edition) {
+        (false, _) => DocKey::Stored(format!("{prefix}{file}")),
+        (true, 3) => DocKey::Entry(path.to_string()),
+        (true, _) => DocKey::Zmetadata(format!("{prefix}{file}")),
+    }
 }
 
 /// The tree, out of the flat map of parts, which holds the root and every
@@ -3622,6 +3859,49 @@ fn read<O: ObjectSource>(
     Ok(out)
 }
 
+/// A read of `region` of an array read at a longer shape than its own
+/// (#2694): `held`, the part of it the array's own shape holds, read as
+/// any region is, and the rest as a chunk the store never wrote reads, the
+/// array's fill value or missing. A NetCDF-4 variable written to fewer
+/// records than its unlimited dimension reads so through a kerchunk
+/// reference, as netCDF-C reads the records past its dataset as its fill.
+/// What the array's last chunk holds past its own shape is not read.
+#[cfg(feature = "codecs")]
+fn read_presented<O: ObjectSource>(
+    objects: &O,
+    array: &StoredArray,
+    region: &[Range<u64>],
+    held: &[Range<u64>],
+    grib: GribRef<'_>,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let lens: Vec<u64> = region
+        .iter()
+        .map(|r| r.end.saturating_sub(r.start))
+        .collect();
+    let mut out = vec![unwritten_value(&array.meta); element_count(&lens)?];
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let block = read(objects, array, held, grib)?;
+    if !block.is_empty() {
+        let shape: Vec<u64> = held.iter().map(|r| r.end - r.start).collect();
+        let origin: Vec<u64> = held.iter().map(|r| r.start).collect();
+        fieldglass_core::array::copy_block(&block, &shape, &origin, region, &mut out);
+    }
+    Ok(out)
+}
+
+#[cfg(not(feature = "codecs"))]
+fn read_presented<O: ObjectSource>(
+    _objects: &O,
+    _array: &StoredArray,
+    _region: &[Range<u64>],
+    _held: &[Range<u64>],
+    _grib: GribRef<'_>,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    Err(no_codecs())
+}
+
 /// One shard, as the full block of values it covers: each inner chunk it
 /// holds in its place, and the fill value where it holds none.
 ///
@@ -3815,11 +4095,12 @@ mod tests {
         .expect("opens")
     }
 
-    /// A clash in a group is with the array of that group that gave the
-    /// dimension its length first, not one in another group that gives it
-    /// another length (#2389), and leaves the array on anonymous axes of its
-    /// own with a note (#2459). Its note follows a note about attributes
-    /// that are not an object, and then counts the loss.
+    /// A clash in a group is with the array of that group that gives the
+    /// dimension its length, its coordinate `g/x`, not one in another group
+    /// that gives it another length (#2389), and leaves an array longer than
+    /// it on anonymous axes of its own with a note (#2459). Its note follows
+    /// a note about attributes that are not an object, and then counts the
+    /// loss.
     #[test]
     fn a_clash_in_a_group_is_with_the_array_that_gave_the_length() {
         let array = |len: u64, dim: &str, attributes: &str| {
@@ -3841,6 +4122,7 @@ mod tests {
             ("g/c/zarr.json", &array(4, "x", "{}")),
             ("g/d/zarr.json", &array(5, "x", "{}")),
             ("g/e/zarr.json", &array(6, "x", "[]")),
+            ("g/x/zarr.json", &array(4, "x", "{}")),
         ]);
         assert!(store.left_out().is_empty(), "{:?}", store.left_out());
         let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
@@ -3907,7 +4189,8 @@ mod tests {
     /// A clashing array that sorts before an unnamed one does not take the
     /// unnamed one's `phony_dim_N`: its anonymous axes are numbered after
     /// every other array's, as NetCDF-4 numbers such a variable last, so
-    /// `c` is `phony_dim_0` as when `b` was left out (#2459).
+    /// `c` is `phony_dim_0` as when `b` was left out (#2459). `b` is longer
+    /// than the coordinate `x`.
     #[test]
     fn a_clashing_array_is_numbered_after_the_unnamed_ones() {
         let array = |shape: &str, names: &str| {
@@ -3938,12 +4221,247 @@ mod tests {
                 ),
                 ("b/zarr.json", &b),
                 ("c/zarr.json", &array("[7]", "")),
+                (
+                    "x/zarr.json",
+                    &array("[3]", r#", "dimension_names": ["x"]"#),
+                ),
             ]);
             let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
             assert_eq!(dims("a"), ["x"]);
             assert_eq!(dims("c"), ["phony_dim_0"]);
             assert_eq!(dims("b"), b_axes);
         }
+    }
+
+    /// One v2 array of [`short_axis_store`]: its name, shape, chunk shape,
+    /// dimension names, `fill_value` and the values of its first chunk.
+    type ShortAxisArray<'a> = (
+        &'a str,
+        &'a [u64],
+        &'a [u64],
+        &'a [&'a str],
+        &'a str,
+        &'a [i16],
+    );
+
+    /// A v2 array of `shape`, one chunk of `chunk`, on `names`, with
+    /// `fill`, and its chunk of `values` when it has any.
+    fn short_axis_store(
+        arrays: &[ShortAxisArray<'_>],
+    ) -> ZarrStore<fieldglass_core::bytes::MemoryObjects> {
+        let mut docs = vec![(".zgroup".to_string(), br#"{"zarr_format": 2}"#.to_vec())];
+        for (name, shape, chunk, names, fill, values) in arrays {
+            docs.push((
+                format!("{name}/.zarray"),
+                format!(
+                    r#"{{"zarr_format": 2, "shape": {shape:?}, "chunks": {chunk:?},
+                    "dtype": "<i2", "fill_value": {fill}, "order": "C",
+                    "compressor": null, "filters": null}}"#
+                )
+                .into_bytes(),
+            ));
+            docs.push((
+                format!("{name}/.zattrs"),
+                serde_json::json!({ "_ARRAY_DIMENSIONS": names })
+                    .to_string()
+                    .into_bytes(),
+            ));
+            if !values.is_empty() {
+                let key = vec!["0"; shape.len()].join(".");
+                docs.push((
+                    format!("{name}/{key}"),
+                    values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                ));
+            }
+        }
+        ZarrStore::open(fieldglass_core::bytes::MemoryObjects::from_iter(docs)).expect("opens")
+    }
+
+    /// An array shorter on a dimension than another array of its group
+    /// gives it, with no coordinate, is read at the longest length, past its
+    /// own shape as a chunk never written, whichever sorts first, with a
+    /// finding (#2694). A NetCDF-4 variable written to fewer records than
+    /// its unlimited dimension reaches a kerchunk reference so. What its
+    /// chunk holds past its own shape is not read.
+    #[test]
+    // A region over a one-dimensional array is a slice of one range.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_shorter_axis_is_read_at_its_dimensions_length() {
+        for (short, long) in [("a", "b"), ("b", "a")] {
+            let store = short_axis_store(&[
+                (short, &[2], &[4], &["t"], "null", &[1, 2, 99, 99]),
+                (long, &[4], &[4], &["t"], "null", &[5, 6, 7, 8]),
+            ]);
+            let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+            assert_eq!(dims(short), ["t"], "{short}");
+            assert_eq!(dims(long), ["t"], "{short}");
+            assert_eq!(store.group().dimensions.len(), 1);
+            assert_eq!(store.group().dimensions[0].length, 4);
+            assert_eq!(store.attributes_not_read(short), None);
+            assert_eq!(store.attributes_not_read(long), None);
+            // The grid is the array's own.
+            assert_eq!(
+                store
+                    .array(short)
+                    .unwrap()
+                    .chunk_grid
+                    .as_ref()
+                    .unwrap()
+                    .shape(),
+                [2]
+            );
+            assert_eq!(
+                store.read_region(short, &[0..4]).unwrap(),
+                [Some(1.0), Some(2.0), None, None]
+            );
+            assert_eq!(
+                store.read_region(short, &[1..3]).unwrap(),
+                [Some(2.0), None]
+            );
+            assert_eq!(store.read_region(short, &[2..4]).unwrap(), [None, None]);
+            assert_eq!(store.read_region(short, &[2..2]).unwrap(), []);
+            assert_eq!(
+                store.read_region(long, &[0..4]).unwrap(),
+                [Some(5.0), Some(6.0), Some(7.0), Some(8.0)]
+            );
+            assert!(matches!(
+                store.read_region(short, &[0..5]),
+                Err(FieldglassError::Array(
+                    fieldglass_core::array::ArrayError::PointOutOfRange {
+                        axis: 0,
+                        index: 5,
+                        extent: 4
+                    }
+                ))
+            ));
+            assert!(matches!(
+                store.read_region(short, &[0..1, 0..1]),
+                Err(FieldglassError::Array(
+                    fieldglass_core::array::ArrayError::WrongRank {
+                        expected: 1,
+                        found: 2
+                    }
+                ))
+            ));
+            let keys = |region: &[Range<u64>]| -> Vec<String> {
+                store
+                    .chunk_keys(short, region)
+                    .unwrap()
+                    .into_iter()
+                    .map(|(_, key)| key)
+                    .collect()
+            };
+            assert_eq!(keys(&[0..4]), [format!("{short}/0")]);
+            assert!(keys(&[2..4]).is_empty());
+            assert!(store.chunk_keys(short, &[0..5]).is_err());
+            assert!(store.unfetched_keys_for(short, &[0..4]).unwrap().is_empty());
+            assert!(store.unfetched_keys_for(short, &[0..5]).is_err());
+
+            let findings = store.findings();
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            let f = &findings[0];
+            assert_eq!(f.rule(), &crate::rules::DIMENSION_LENGTH);
+            assert_eq!(f.action(), ReaderAction::Repaired);
+            assert_eq!(f.object(), Some(format!("{short}/.zarray").as_str()));
+            assert_eq!(f.location().variable.as_deref(), Some(short));
+            assert_eq!(f.found(), Some("2"));
+            assert_eq!(f.used(), Some("4"));
+            assert_eq!(
+                f.message(),
+                format!(
+                    "the axis of \"{short}\" on its dimension \"t\" has 2 values in \
+                     \"{short}/.zarray\", where its group gives \"t\" 4; it is read 4 long, \
+                     and past its own values as a chunk the store never wrote"
+                )
+            );
+        }
+    }
+
+    /// Past its own shape an array reads as a chunk never written: its fill
+    /// value, when it states one.
+    #[test]
+    fn a_shorter_axis_reads_its_fill_past_its_shape() {
+        let store = short_axis_store(&[
+            ("a", &[2, 2], &[2, 2], &["t", "y"], "-9", &[1, 2, 3, 4]),
+            ("b", &[3, 2], &[3, 2], &["t", "y"], "0", &[]),
+        ]);
+        assert_eq!(
+            store.read_region("a", &[0..3, 0..2]).unwrap(),
+            [
+                Some(1.0),
+                Some(2.0),
+                Some(3.0),
+                Some(4.0),
+                Some(-9.0),
+                Some(-9.0)
+            ]
+        );
+        assert_eq!(
+            store.read_region("a", &[1..3, 1..2]).unwrap(),
+            [Some(4.0), Some(-9.0)]
+        );
+    }
+
+    /// A coordinate gives its dimension its length: an array shorter than
+    /// it is read at that length, and one longer is on anonymous axes, with
+    /// a note (#2459, #2694).
+    #[test]
+    // A region over a one-dimensional array is a slice of one range.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_shorter_axis_than_its_coordinate_is_read_at_the_coordinates_length() {
+        let store = short_axis_store(&[
+            ("a", &[2], &[2], &["t"], "null", &[1, 2]),
+            ("b", &[5], &[5], &["t"], "null", &[]),
+            ("t", &[4], &[4], &["t"], "null", &[]),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("a"), ["t"]);
+        assert_eq!(dims("t"), ["t"]);
+        assert_eq!(dims("b"), ["phony_dim_0"]);
+        let length = |name: &str| {
+            store
+                .group()
+                .dimensions
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| d.length)
+        };
+        assert_eq!(length("t"), Some(4));
+        assert_eq!(length("phony_dim_0"), Some(5));
+        assert_eq!(
+            store.attributes_not_read("b").as_deref(),
+            Some(
+                r#"attribute "_ARRAY_DIMENSIONS" not read: its dimension "t" has 4 values but this axis has 5, so its axes are unnamed."#
+            )
+        );
+        assert_eq!(store.read_region("a", &[0..4]).unwrap().len(), 4);
+        assert_eq!(store.findings().len(), 1);
+    }
+
+    /// An array whose names do not fit gives no dimension its length: one
+    /// that names a dimension for two axes of other lengths, and one with
+    /// an axis longer than a coordinate. Each is on anonymous axes, and `t`
+    /// keeps the length `a` gives it.
+    #[test]
+    fn an_array_whose_names_do_not_fit_gives_no_length() {
+        let store = short_axis_store(&[
+            ("a", &[2], &[2], &["t"], "null", &[]),
+            ("b", &[3, 9], &[3, 9], &["t", "t"], "null", &[]),
+            ("c", &[6, 9], &[6, 9], &["x", "t"], "null", &[]),
+            ("x", &[3], &[3], &["x"], "null", &[]),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("a"), ["t"]);
+        assert!(dims("b").iter().all(|d| d.starts_with("phony_dim_")));
+        assert!(dims("c").iter().all(|d| d.starts_with("phony_dim_")));
+        let t = store
+            .group()
+            .dimensions
+            .iter()
+            .find(|d| d.name == "t")
+            .unwrap();
+        assert_eq!(t.length, 2);
+        assert!(store.findings().is_empty(), "{:?}", store.findings());
     }
 
     /// A v2 slash repair is a finding of what was read as what, and a key

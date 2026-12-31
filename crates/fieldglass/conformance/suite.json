@@ -75813,6 +75813,22 @@
           "title": "A Zarr v2 .zmetadata states zarr_consolidated_format 1, the one version zarr-python defines"
         },
         {
+          "id": "zarr.dimension.length",
+          "references": [
+            {
+              "edition": "NetCDF Users Guide",
+              "label": "NetCDF Users Guide, Variables: the length of the unlimited dimension is the number of records",
+              "url": "https://docs.unidata.ucar.edu/nug/current/netcdf_data_set_components.html"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Array metadata, dimension_names: no restriction on one name across arrays, which applications may place",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#dimension-names"
+            }
+          ],
+          "title": "Every array of a group that names a dimension gives it one length, as a netCDF dimension has one; the length of an unlimited one is its number of records"
+        },
+        {
           "id": "zarr.key.path",
           "references": [
             {

@@ -67,6 +67,17 @@
 //! `float`, such as 0.1, is no difference: both read it as the nearest
 //! `float` (#2620, #2700).
 //!
+//! Nor is a NetCDF-4 variable written to fewer records than its unlimited
+//! dimension (#2694). kerchunk 0.2.10 gives it the length of its own HDF5
+//! dataset and writes no length for the dimension, so the reference states
+//! a shorter axis than another variable's on the same dimension. Here the
+//! dimension takes the longest of them, as netCDF-C gives it, and the
+//! shorter variable reads its records past its own as missing, as the file
+//! does, with a `zarr.dimension.length` finding that the file read does not
+//! list. xarray 2026.7.0 refuses such a reference, for conflicting sizes of
+//! the dimension, and zarr-python reads the shorter array at its own
+//! length.
+//!
 //! # Where a read differs from xarray
 //!
 //! A Zarr v2 `bool` array's `fill_value` is not read as its `_FillValue`

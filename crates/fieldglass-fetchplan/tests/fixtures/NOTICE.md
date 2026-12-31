@@ -269,8 +269,9 @@ A version 1 reference document of `fieldglass-zarr`'s `clash_v2` store
 standard library: each metadata document inline as text and each chunk inline
 as `base64:`, so it names no URL. Its arrays give a dimension of their group
 another length; `tests/kerchunk_object_source.rs` checks that a store over the
-document lists them on anonymous axes with the note, as the directory store
-does. It sits here, not beside the store, because a published crate's tests
+document lists one longer than its coordinate on anonymous axes with the note,
+and one shorter than its dimension at the dimension's length (#2694), as the
+directory store does. It sits here, not beside the store, because a published crate's tests
 read only the crate's own files (#926).
 
 ### `kerchunk_gen.json`

@@ -134,46 +134,74 @@ fn a_message_open_names_a_zip_archive() {
     assert!(err.to_string().contains("ZIP archive"), "{err}");
 }
 
-/// An array that gives a dimension of its group another length is offered
-/// on anonymous axes of its own lengths, with the note beside it, and draws
-/// its own values (#2459). `clash_v2` is written by
-/// `tools/build_zarr_dimension_clash_fixtures.py`: `wide`, 3 x 6, names
-/// `x` and `y`, where `y` has 4 values.
+/// An array shorter than its dimension is offered on it, at the dimension's
+/// length, and draws its own values with the cells past them missing, with
+/// a finding (#2694). `clash_v2` is written by
+/// `tools/build_zarr_dimension_clash_fixtures.py`: `grid`, 3 x 4, names `x`
+/// and `y`, which `wide`, 3 x 6, gives 6. The arrays longer than their
+/// coordinate, on anonymous axes with a note (#2459), are one-dimensional,
+/// so no variable: `tests/dimension_clash.rs` in `fieldglass-zarr` holds
+/// them.
 #[test]
-fn an_array_on_a_dimension_of_another_length_is_offered_on_its_own_axes() {
+fn an_array_shorter_than_its_dimension_is_offered_at_its_length() {
     let session = Session::open(archive("clash_v2")).expect("the store opens");
     assert!(session.left_out().is_empty(), "{:?}", session.left_out());
     let variables = session.variables();
-    let wide = variables
-        .iter()
-        .find(|v| v.name == "wide")
-        .expect("offered");
-    let dims: Vec<(&str, u64)> = wide
-        .dims
-        .iter()
-        .map(|d| (d.name.as_str(), d.length))
-        .collect();
-    assert_eq!(dims, [("phony_dim_3", 3), ("phony_dim_4", 6)]);
-    assert_eq!(
-        wide.attributes_not_read.as_deref(),
-        Some(
-            "attribute \"_ARRAY_DIMENSIONS\" not read: its dimension \"y\" has 4 values but \
-             this axis has 6, so its axes are unnamed."
-        )
+    let find = |name: &str| {
+        variables
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("{name} is offered"))
+    };
+    let dims = |name: &str| -> Vec<(String, u64)> {
+        find(name)
+            .dims
+            .iter()
+            .map(|d| (d.name.clone(), d.length))
+            .collect()
+    };
+    let on_x_y = [("x".to_string(), 3), ("y".to_string(), 6)];
+    assert_eq!(dims("wide"), on_x_y);
+    assert_eq!(dims("grid"), on_x_y);
+    assert_eq!(find("wide").attributes_not_read, None);
+    assert_eq!(find("grid").attributes_not_read, None);
+    assert!(
+        session
+            .findings()
+            .iter()
+            .any(|f| f.rule() == "zarr.dimension.length"
+                && f.location().variable.as_deref() == Some("grid")),
+        "{:?}",
+        session.findings()
     );
-    let grid = variables
-        .iter()
-        .find(|v| v.name == "grid")
-        .expect("offered");
-    assert_eq!(grid.attributes_not_read, None);
-    let zeros = Selection::from_indices(&wide.dims, &[0, 1], &[0, 0]).expect("one index per axis");
-    let field = session
-        .decode_slice(wide.index, 0, 1, &zeros, &DecodeOptions::default())
-        .expect("draws");
-    assert_eq!((field.ni, field.nj), (6, 3));
+
+    let draw = |name: &str| {
+        let v = find(name);
+        let zeros = Selection::from_indices(&v.dims, &[0, 1], &[0, 0]).expect("one index per axis");
+        session
+            .decode_slice(v.index, 0, 1, &zeros, &DecodeOptions::default())
+            .unwrap_or_else(|e| panic!("{name} draws: {e}"))
+    };
+    let wide = draw("wide");
+    assert_eq!((wide.ni, wide.nj), (6, 3));
     let want: Vec<f32> = (400..418).map(|v| v as f32).collect();
     assert_eq!(
-        format!("{:?}", field.values),
+        format!("{:?}", wide.values),
         format!("{:?}", fieldglass::Values::F32(want))
     );
+    let grid = draw("grid");
+    assert_eq!((grid.ni, grid.nj), (6, 3));
+    let values = match &grid.values {
+        fieldglass::Values::F32(v) => v.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut stored = 100.0_f32;
+    for (cell, (value, present)) in values.iter().zip(&grid.mask).enumerate() {
+        if cell % 6 < 4 {
+            assert_eq!((*value, *present), (stored, 1), "cell {cell}");
+            stored += 1.0;
+        } else {
+            assert_eq!(*present, 0, "cell {cell} is past grid's own 4 columns");
+        }
+    }
 }

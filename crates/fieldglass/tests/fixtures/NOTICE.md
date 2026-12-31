@@ -1043,6 +1043,42 @@ In the NetCDF-4 file `ur`'s dataset is two records long while its dimension
 `t` is four, and kerchunk gives `ur` the shape of the dataset, `[2]`, beside
 `w` of shape `[4]` on the same dimension.
 
+### The short `ur` on the unlimited `t` (#2694)
+
+`tests/kerchunk_netcdf_unlimited.rs` reads the NetCDF-4 reference for this.
+Measured 2026-12-31 under a 4 GiB memory cap with kerchunk 0.2.10, zarr 3.3.0,
+h5py 3.16.0, xarray 2026.7.0 and netCDF4-python 1.7.4 (netCDF-C 4.9.3), the
+pre-commit venv's (`_` is missing):
+
+```
+reader                                      t   ur                       w
+netCDF4-python 1.7.4, the file              4   [65535, 1, 32769, 32769]  [1, 2, 3, 4]
+netCDF4-python 1.7.6, the file (#2612)      4   [65535, 1, _, _]         [1, 2, 3, 4]
+xarray 2026.7.0, the file                   4   [65535, 1, 32769, 32769]  [1, 2, 3, 4]
+kerchunk SingleHdf5ToZarr                   -   .zarray shape [2]        .zarray shape [4]
+zarr-python through the reference           -   [-1, 1] (ur[0:4] too)    [1, 2, 3, 4]
+xarray 2026.7.0 through the reference       refuses: conflicting sizes for dimension 't':
+                                            length 4 on 'w' and length 2 on {'x': 'ub', 't': 'ur'}
+Fieldglass, the file                        4   [65535, 1, _, _]         [1, 2, 3, 4]
+Fieldglass, the reference                   4   [65535, 1, _, _]         [1, 2, 3, 4]
+```
+
+h5py gives `ur` shape `(2,)` and `w` `(4,)`, both with maxshape `(None,)`,
+chunks `(2048,)` and fill value -32767. The HDF5 dimension scale `t` is an
+empty dataset (shape `(0,)`), and
+kerchunk writes no node for it, so the reference states no length for `t`.
+netCDF-C gives the dimension the length of its longest variable, and reads
+a record past a variable's dataset as its fill value, which 1.7.6 masks
+(the NetCDF Users Guide: "the length of the unlimited dimension is the
+number of records"). Fieldglass follows netCDF-C: `t` is as long as the
+longest array on it, and `ur` reads records 2 and 3 as a chunk never
+written, missing here since its `fill_value` is `null`, which agrees with
+the file read. The chunk the reference points at is 2048 records long and
+holds -32767 past the two written; those bytes are not read. zarr-python
+and xarray are not followed: one reads `ur` two records long, and the other
+reads nothing. The reference read lists one `zarr.dimension.length` finding
+for `ur`, which the file read does not.
+
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `kerchunk_netcdf/default_fill_classic.nc` | 96 | `da4e55a4ac2898d56da302abc5fb769c82e096124bcaefa772bff9ced3dd0fab` |

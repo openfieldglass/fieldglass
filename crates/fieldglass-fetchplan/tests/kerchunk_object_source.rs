@@ -2300,10 +2300,11 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
     }
 }
 
-/// A reference document goes through the store's own walk, so an array that
-/// gives a dimension of its group another length is listed on anonymous axes
-/// of its own lengths with the note, and reads its own values, as in a
-/// directory (#2459). The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
+/// A reference document goes through the store's own walk, so an array
+/// longer than its dimension's coordinate is listed on anonymous axes of its
+/// own lengths with the note, one shorter than its dimension on it at the
+/// dimension's length, and each reads its own values, as in a directory
+/// (#2459, #2694). The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
 /// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
 /// object is fetched.
@@ -2329,27 +2330,17 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
             10,
         ),
         ("x", vec!["x"], None, 0),
-        (
-            "wide",
-            vec!["phony_dim_3", "phony_dim_4"],
-            Some(note(
-                r#"its dimension "y" has 4 values but this axis has 6"#,
-            )),
-            400,
-        ),
-        (
-            "g/q",
-            vec!["phony_dim_1"],
-            Some(note(
-                r#"its dimension "t" has 2 values but this axis has 4"#,
-            )),
-            600,
-        ),
+        ("wide", vec!["x", "y"], None, 400),
+        ("g/q", vec!["t"], None, 600),
+        ("grid", vec!["x", "y"], None, 100),
+        ("g/p", vec!["t"], None, 500),
     ];
     for (name, axes, want, base) in cases {
         let array = store.array(name).expect("listed");
         assert_eq!(array.dimensions, axes, "{name}");
         assert_eq!(store.attributes_not_read(name), want, "{name}");
+        // Its own shape, which a short one's chunk grid keeps: `grid` is
+        // 3 x 4 there, listed 3 x 6, and `g/p` 2, listed 4.
         let shape = array.chunk_grid.as_ref().expect("chunked").shape().to_vec();
         let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
         let count: u64 = shape.iter().product();
