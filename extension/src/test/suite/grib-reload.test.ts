@@ -223,7 +223,7 @@ suite("A GRIB render panel whose file changed", function () {
       from = panel.sent.length;
       panel.rebuild();
       assert.ok(
-        panel.html().includes(`<h1 id="title-line">${NO_MESSAGE_HEADING}</h1>`),
+        panel.html().includes(`<h1 id="title-line" aria-description="">${NO_MESSAGE_HEADING}</h1>`),
         "the page is written with no message's heading",
       );
       assert.ok(!panel.html().includes(opened.titleLine), "and not the old one");
