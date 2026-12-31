@@ -4538,6 +4538,14 @@ pixels a rounding error off the value.
   reads -3.40282346638529e38 as `-FLT_MAX` in both NetCDF fixtures,
   patched, and `crates/fieldglass/tests/out_of_type_attributes.rs` in a
   classic file and a Zarr v2 store, each through a `Session`.
+- **#2718, an `_Unsigned` fill or missing value stated past the signed
+  range in a Zarr store or a kerchunk reference.** No manual check: no
+  sample has one, and the editor does not show findings.
+  `crates/fieldglass-zarr/tests/unsigned_sentinel.rs` reads the values,
+  findings and placement of v2 and v3 stores, and
+  `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
+  kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
+  file, read `mvu` as the file does.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and
