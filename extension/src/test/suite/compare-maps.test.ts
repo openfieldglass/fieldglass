@@ -496,12 +496,18 @@ suite("Compare With… another open map (#1070)", function () {
     // The quick pick had the focus. The page taking it back (#2295) gives
     // it to the Compare header, not to the dimmed Operation it left: take
     // it away to the Panel and let the page take it again.
-    await vscode.commands.executeCommand("workbench.action.focusPanel");
-    await pollAsync(async () => ((await a.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
-    let state = await pollAsync(async () => {
-      const s = await a.drive([{ id: "body", focus: true }]);
-      return s.docHasFocus ? s : undefined;
-    }, "the page to have the focus");
+    let state: Awaited<ReturnType<RealPanel["drive"]>>;
+    try {
+      await vscode.commands.executeCommand("workbench.action.focusPanel");
+      await pollAsync(async () => ((await a.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
+      state = await pollAsync(async () => {
+        const s = await a.drive([{ id: "body", focus: true }]);
+        return s.docHasFocus ? s : undefined;
+      }, "the page to have the focus");
+    } finally {
+      // The Panel left open would shrink every editor after this test.
+      await vscode.commands.executeCommand("workbench.action.closePanel");
+    }
     let controls = await a.controls();
     assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus left the dimmed Operation for the Compare header");
     assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B is dimmed");
