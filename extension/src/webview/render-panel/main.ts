@@ -7253,8 +7253,14 @@ function restoreState() {
   // Field B the user picked comes back as it was. One the page chose
   // (`picked` false), or a view that names none, starts on the field
   // nearest A again (#2686), below for a slice panel once A is restored. A
-  // view saved before #2686 says nothing of a pick, and its Field B is kept.
-  fieldBChosen = compare.picked !== false && (SLICE ? Array.isArray(compare.indicesB) : compare.fieldB !== undefined);
+  // view saved before #2686 says nothing of a pick: its Field B is kept,
+  // unless it is Field A itself, where the page used to start it, which
+  // counts as the page's choice.
+  const savedBeforePick = compare.picked === undefined;
+  const savedA = s.selection && s.selection.kind === 'message' ? String(s.selection.index) : String(DATA.messageIndex);
+  fieldBChosen = compare.picked !== false && (SLICE
+    ? Array.isArray(compare.indicesB)
+    : compare.fieldB !== undefined && !(savedBeforePick && compare.fieldB === savedA));
   if (!SLICE && !fieldBChosen) {
     const asked = restoringSelection();
     followMessageB(asked && asked.kind === 'message' ? asked.index : DATA.messageIndex);
@@ -7381,6 +7387,10 @@ function restoreState() {
       xDim: at.xDim,
       sliceIndices: clampTo(v.dims, at.sliceIndices),
     };
+    // A view saved before #2686 with Field B on A's own slice: the page's
+    // choice, not the user's.
+    if (savedBeforePick && fieldBChosen && compareIndices.length === at.sliceIndices.length &&
+        compareIndices.every((x: number, i: number) => x === at.sliceIndices[i])) fieldBChosen = false;
     // Field B's indices are positions on the same dimensions.
     compareIndices = fieldBChosen ? clampTo(v.dims, compareIndices) : nearestCompareIndices();
     adopted = true;

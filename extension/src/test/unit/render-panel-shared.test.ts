@@ -7,6 +7,8 @@
 
 import * as assert from "assert";
 
+import type { MessageFingerprint } from "../../api.generated";
+
 import {
   BUTTON_ACTIONS,
   axisCoordinateLabel,
@@ -34,6 +36,7 @@ import {
   nearestMessageB,
   nearestSliceB,
   nextFrame,
+  parameterKey,
   niceTicks,
   projectionOptionsHtml,
   releasedChoice,
@@ -488,5 +491,70 @@ suite("Where Compare's Field B starts (#2686)", () => {
     assert.strictEqual(nearestMessageB([m(4, 0, 0), m(5, 0, 0)], 9), 4);
     assert.strictEqual(nearestMessageB([m(0, 0, 0)], 0), null);
     assert.strictEqual(nearestMessageB([], 0), null);
+  });
+});
+
+suite("Which GRIB messages are one parameter, for Compare's Field B (#2686)", () => {
+  type Grib2 = Extract<MessageFingerprint, { edition: "grib2" }>;
+  /** 2 m temperature at +0 h, as template 4.0 writes it. */
+  const base: Grib2 = {
+    edition: "grib2",
+    discipline: 0,
+    productTemplate: 0,
+    productOctets: null,
+    ensembleType: null,
+    ensembleMember: null,
+    derivedForecast: null,
+    localCentre: null,
+    parameterCategory: 0,
+    parameterNumber: 0,
+    firstSurface: { surfaceType: 103, scaleFactor: 0, scaledValue: 2 },
+    secondSurface: { surfaceType: 255, scaleFactor: null, scaledValue: null },
+    referenceTime: "2024-01-01T00:00:00Z",
+    forecastTimeUnit: 1,
+    forecastTime: 0,
+    rangeEnd: null,
+    statistics: [],
+    gridTemplate: 0,
+    dimensions: [16, 31],
+    dataPoints: 496,
+  };
+  const key = (change: Partial<Grib2>) => parameterKey({ fingerprint: { ...base, ...change } as MessageFingerprint });
+  const step = (process: number, length: number) => ({ process, lengthUnit: 1, length, increment: 0 });
+
+  test("another time, level, run or member is the same parameter", () => {
+    const own = key({});
+    assert.strictEqual(key({ forecastTime: 6 }), own);
+    assert.strictEqual(key({ firstSurface: { surfaceType: 100, scaleFactor: 0, scaledValue: 50000 } }), own);
+    assert.strictEqual(key({ referenceTime: "2024-01-02T00:00:00Z" }), own);
+    assert.strictEqual(key({ productTemplate: 1, ensembleType: 3, ensembleMember: 7 }), own);
+    assert.strictEqual(key({ dimensions: [8, 8], dataPoints: 64 }), own, "the grid is asked apart");
+  });
+
+  test("an ensemble's mean and spread are parameters of their own", () => {
+    assert.notStrictEqual(key({ productTemplate: 2, derivedForecast: 4 }), key({ productTemplate: 2, derivedForecast: 0 }));
+    assert.notStrictEqual(key({ productTemplate: 2, derivedForecast: 0 }), key({}));
+  });
+
+  test("a maximum over time is not the field at an instant; an accumulation of another length is", () => {
+    assert.notStrictEqual(key({ productTemplate: 8, statistics: [step(2, 6)] }), key({}));
+    assert.notStrictEqual(key({ productTemplate: 8, statistics: [step(2, 6)] }), key({ productTemplate: 8, statistics: [step(3, 6)] }));
+    assert.strictEqual(key({ productTemplate: 8, statistics: [step(1, 6)] }), key({ productTemplate: 8, statistics: [step(1, 12)] }));
+  });
+
+  test("a probability or a percentile is a parameter of its own", () => {
+    assert.notStrictEqual(key({ productTemplate: 5, productOctets: "000001000000000000000000b4" }), key({}));
+    assert.notStrictEqual(key({ productTemplate: 6, productOctets: "5a" }), key({ productTemplate: 6, productOctets: "0a" }));
+  });
+
+  test("GRIB1: the table, the parameter and the center that defines it", () => {
+    const g1 = (change: Record<string, unknown>) => parameterKey({ fingerprint: {
+      edition: "grib1", tableVersion: 2, parameter: 11, localCentre: null, levelType: 105, levelOctets: [0, 2],
+      referenceTime: "2024-01-01T00:00:00Z", timeUnit: 1, p1: 0, p2: 0, timeRange: 0, extensionOctets: null,
+      gridType: 0, gridNumber: null, dimensions: [16, 31], ...change,
+    } as unknown as MessageFingerprint });
+    assert.strictEqual(g1({ p1: 6, levelOctets: [0, 10] }), g1({}));
+    assert.notStrictEqual(g1({ parameter: 13 }), g1({}));
+    assert.notStrictEqual(g1({ tableVersion: 128, localCentre: 98 }), g1({ tableVersion: 128, localCentre: 7 }));
   });
 });

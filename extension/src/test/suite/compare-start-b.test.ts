@@ -29,6 +29,7 @@ import {
   type PageState,
   provider,
   type RealPanel,
+  waitUntil,
 } from "./real-panel";
 
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -256,6 +257,27 @@ suite("Compare's Field B starts on the nearest other field (#2686)", function ()
       fs.rmSync(named.dir, { recursive: true, force: true });
     }
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    // One saved before #2686 with Field B on A itself, where the page used to
+    // start it: the page's choice, so it starts on the nearest and follows A.
+    // The state the page saves, with its selection, as it was before #2686.
+    const first = await editorOn("four.grib2", FOUR());
+    const state: Msg = JSON.parse(JSON.stringify(await first.panel.saved()));
+    fs.rmSync(first.dir, { recursive: true, force: true });
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    assert.strictEqual(state.selection?.index, 0, "the saved state names message 0");
+    delete state.compare.picked;
+    state.compare.op = "a_minus_b";
+    state.compare.fieldB = "0";
+    delete state.compare.keyB;
+    const own = await editorOn("four.grib2", FOUR(), state);
+    try {
+      assert.strictEqual((await own.panel.drive([])).compareFieldB, "2", "B = A starts on the nearest");
+      const moved = await drawMessage(own.panel, 2);
+      assert.strictEqual(moved.compare.messageIndexB, 0, "and follows A");
+    } finally {
+      fs.rmSync(own.dir, { recursive: true, force: true });
+    }
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     const none = await editorOn("four.grib2", FOUR(), { version: 1, compare: { op: "a_minus_b" } });
     try {
       const state = await none.panel.drive([]);
@@ -264,6 +286,33 @@ suite("Compare's Field B starts on the nearest other field (#2686)", function ()
       assert.deepStrictEqual(first?.compare, { op: "a_minus_b", messageIndexB: 2 }, "and the first render compares with it");
     } finally {
       fs.rmSync(none.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("GRIB: an ensemble spread, a maximum or another statistic is not A's parameter", async () => {
+    // palette_defaults.grib2: #0 wind direction at +0 h; #1 and #2 2 m
+    // temperature; #3 the spread of the 0-6 h average direction (4.12, derived
+    // 4); #4 its standard deviation (4.8, process 6); #5 the mean of the
+    // average (derived 0); #6 its change (process 8); #7 a probability (4.9).
+    const file = path.join(extensionPath(), "..", "crates", "fieldglass", "tests", "fixtures", "palette_defaults.grib2");
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    try {
+      for (const [a, b, why] of [
+        [0, "1", "no other direction at an instant: the next message on the grid"],
+        [3, "4", "the spread and the mean are two parameters"],
+        [4, "5", "a standard deviation and a change are two parameters"],
+      ] as const) {
+        const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: a }));
+        try {
+          await panel.waitSent(drawnOrRefused, 0, `message ${a} drawn`);
+          assert.strictEqual((await panel.drive([])).compareFieldB, b, `A = message ${a}: ${why}`);
+        } finally {
+          panel.dispose();
+        }
+      }
+    } finally {
+      editor.close();
     }
   });
 
@@ -327,6 +376,66 @@ suite("Compare's Field B starts on the nearest other field (#2686)", function ()
       assert.deepStrictEqual([drawn.usedMin, drawn.usedMax], [-1, 1], "time 0 minus time 1, not lev 0 minus lev 1");
     } finally {
       close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("NetCDF: an axis swap that draws the stepped axis moves Field B to another", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2686-"));
+    const { panel, close } = await openSlice(levTime(dir), "t");
+    try {
+      await setOp(panel, "a_minus_b");
+      // Time becomes the Y axis, lat a held one: Field B steps lev.
+      const received = panel.received.length;
+      const sent = panel.sent.length;
+      await panel.drive([{ id: "slice-y", value: 1 }]);
+      const asked: Msg = await waitUntil(
+        () => panel.received.slice(received).filter(isType("rerenderRequest")).pop(),
+        "the render the swap asks for",
+      );
+      const drawn = await panel.waitSent(isType("gridReady"), sent, "the render after the swap");
+      assert.deepStrictEqual(asked.slice && [asked.slice.yDim, asked.slice.xDim], [1, 3], "time on Y");
+      assert.deepStrictEqual(asked.compare.sliceIndicesB, [1, 0, 0, 0], "Field B one level on");
+      assert.ok(!allZero(drawn), `A − B is not zero everywhere: ${drawn.usedMin}..${drawn.usedMax}`);
+    } finally {
+      close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("NetCDF: a view saved before #2686 keeps a Field B of its own and starts one on A's slice afresh", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2686-"));
+    try {
+      const file = levTime(dir);
+      const { panel, close } = await openSlice(file, "t");
+      let saved: Msg;
+      try {
+        await step(panel, "#slice-dims", 1, 1);
+        saved = JSON.parse(JSON.stringify(await panel.saved()));
+      } finally {
+        close();
+      }
+      delete saved.compare.picked;
+      saved.compare.op = "a_minus_b";
+      // Field B on A's own slice, where the page used to start it.
+      saved.compare.indicesB = [0, 1, 0, 0];
+      let again = await openSlice(file, "t", saved);
+      try {
+        assert.deepStrictEqual(fieldB(await again.panel.drive([])), { 0: 0, 1: 2 }, "B = A starts on the nearest");
+      } finally {
+        again.close();
+      }
+      // Field B elsewhere: the user's, kept.
+      saved.compare.indicesB = [1, 0, 0, 0];
+      again = await openSlice(file, "t", saved);
+      try {
+        assert.deepStrictEqual(fieldB(await again.panel.drive([])), { 0: 1, 1: 0 }, "B ≠ A is kept");
+        const moved = await step(again.panel, "#slice-dims", 1, 2);
+        assert.deepStrictEqual(moved.compare.sliceIndicesB, [1, 0, 0, 0], "and does not follow A");
+      } finally {
+        again.close();
+      }
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

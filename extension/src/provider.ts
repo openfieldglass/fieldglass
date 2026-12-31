@@ -142,6 +142,7 @@ import {
   type SlicePanelData,
   type SliceSpec,
   type UnavailableGroup,
+  parameterKey,
 } from "./render-panel";
 import {
   isPanelRequest,
@@ -5085,22 +5086,6 @@ export function restoredVariable(variables: readonly VariableInfo[], spec: Slice
  *  keys in one order. */
 export function messageKey(m: Pick<MessageListing, "fingerprint">): string {
   return JSON.stringify(m.fingerprint);
-}
-
-/** A GRIB message's parameter as one string (#2686): the fields of its
- *  identity (`MessageInfo.fingerprint`) that name what is measured, and not
- *  where, when, or which member. Two messages with the same key are one
- *  parameter at another level, time or member. For GRIB2 that is the
- *  discipline, category and number, the center that defines a local one, and
- *  the template octets the identity holds whole (a probability's threshold,
- *  or every octet of a template the reader does not parse, which can hold the
- *  time too, so such a message matches only one written alike). For GRIB1 the
- *  table version, the parameter and the center that defines it. */
-export function parameterKey(m: Pick<MessageListing, "fingerprint">): string {
-  const fp = m.fingerprint;
-  return fp.edition === "grib2"
-    ? JSON.stringify([fp.edition, fp.discipline, fp.parameterCategory, fp.parameterNumber, fp.localCentre, fp.productOctets])
-    : JSON.stringify([fp.edition, fp.tableVersion, fp.parameter, fp.localCentre]);
 }
 
 /** A GRIB message's grid as one string (#2686): equal for two messages

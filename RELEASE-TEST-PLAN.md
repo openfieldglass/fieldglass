@@ -2871,8 +2871,12 @@ pixels a rounding error off the value.
 the real editor and panel: the GRIB order (A's parameter on A's grid, then
 A's grid, then any other message), the NetCDF step (the time axis first, the
 previous step on the last), Field B following A until it is picked, a pick
-kept through a step of A and a hide and show, a new variable, a saved view
-with and without a Field B, and a variable with one step on every held axis.
+kept through a step of A and a hide and show, an axis swap, a new variable,
+the panel's own saved state with and without a Field B (and one saved before
+#2686, whose Field B on A itself starts afresh), and a variable with one step
+on every held axis. Whether Field B was picked is kept only in the panel's own
+state, which a reload or a hide and show restores; a view file from Save View,
+Copy View or an exported PNG keeps the Field B it names, picked or not.
 What no test judges is whether the first difference looks like a useful
 guess.
 
@@ -2886,7 +2890,8 @@ guess.
 - [ ] **Field B follows A until you pick it.** Move A's `time` to step 100:
       Field B reads step 101. Move A to step 366: Field B reads step 365.
       Now move Field B to step 10, then A to step 50: Field B stays on step
-      10. Pick another variable and come back to `air`: Field B is one step
+      10. Run *Developer: Reload Webviews*: Field B is still on step 10.
+      Pick another variable and come back to `air`: Field B is one step
       after A again. Failure looks like a picked Field B that jumps with A,
       or one left on A's step.
 
@@ -2896,7 +2901,9 @@ guess.
       and set Compare to A − B: Field B reads `#1 · TMP · 2 · +6h`, and the
       map is not one color. On `B: samples/0.6.0/six_fields.grib2`, draw
       message 1 (TMP 2 m): Field B starts on message 2, the next TMP at 2 m,
-      not message 0 (PRES).
+      not message 0 (PRES). On `F: crates/fieldglass/tests/fixtures/palette_defaults.grib2`,
+      draw message 3 (the spread of the average direction): Field B starts on
+      message 4, not message 5, the mean.
 
 **`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`** (`sst`, one
 month, one level)
