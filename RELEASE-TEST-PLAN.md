@@ -317,8 +317,9 @@ small, and it is *not* a substitute for the per-feature sections below it.
       Resampling, Zonal average`, starts closed, and opens (click, or Tab to
       it and press Enter) to `Resampling: this grid places each cell by
       its own coordinates, so the map always shows the nearest cell.` and
-      `Zonal average: this grid's rows aren't circles of latitude.` Nothing
-      is grayed out.
+      `Zonal average: this grid's rows aren't circles of latitude.` Escape
+      closes it with the focus on its line, and so does a click elsewhere
+      (#2731). Nothing is grayed out.
 - [ ] **Resampling shows only when the projection warps** (#1091). On
       `gfs.grib2` with Projection on Source projection there is no
       Resampling picker. Choose Equirectangular: it appears. Set it to
@@ -1286,10 +1287,13 @@ to south and eastward along each ring.
       dragged narrow too (#2672): the line is cut short, with the whole note
       as its tooltip; a click opens the note over the map, and so do Tab to
       the line and Enter or Space; the same closes it, and the map does not
-      move. `crates/fieldglass/tests/synthesized_grids.rs` and
-      `extension/src/test/suite/healpix-turned.test.ts` hold the text and
-      the layout; what they don't see is a real key press and how it reads
-      on the page.
+      move. Escape closes it too, with the focus on the line, and so does a
+      click elsewhere (#2731); a click on the map that closes it reads no
+      value. Picking another message in the editor shows its note closed.
+      `crates/fieldglass/tests/synthesized_grids.rs`,
+      `extension/src/test/suite/healpix-turned.test.ts` and
+      `header-disclosures.test.ts` hold the text and the layout; what they
+      don't see is a real key press and how it reads on the page.
 - [ ] **A HEALPix message Fieldglass won't place says why in its row
       (#2119).** Open `healpix_n4_ring_refused.grib2`, three messages. Each
       row has no Render button, and in its place a line gives the reason:
@@ -2100,6 +2104,16 @@ it saved as `ersst-copy.nc` in the same folder, and
       beside: the copy still shows its map. Failure looks like a second tab
       for the copy in the first column, or the column beside going blank
       after a click there.
+- [ ] **A file open twice (#2723, #2732).** Open B and then A in one
+      column, and B's file again in a second column with another file in
+      front of it. Click A, run Compare With…, pick the first B and Side by
+      Side. B's editor in the second column comes forward. Change the
+      projection on A: that editor follows. Then, within five seconds, open
+      B's file in a third column: no editor of B closes. Failure looks like
+      the B on screen not following A, or an editor of B closing.
+      Then the same with B's file open once, behind another file in the
+      column beside A: after Side by Side, open B's file in a third column
+      within five seconds, and B beside A stays open.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
@@ -2851,7 +2865,43 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
-## 56. A small grid's PNG keeps the color bar's ticks and the colormap's name (#2675)
+---
+
+## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
+
+`extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
+in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
+with coastlines around it, that the heading of `srals3_eumetsat.bufr` and of
+a truncated file says no message can be read, and that a listing that fails
+keeps its reason at the top. `crates/fieldglass-bufr/tests/decode.rs`
+(`a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means`)
+checks 0 31 031's meaning for 0 and 1. `crates/fieldglass/src/render/points.rs`
+holds the 10° least extent for one station or stations at one place, and
+the window inside Web Mercator's band.
+What no test judges is whether the one-station map gives the station enough
+context.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/dwd_temp.bufr`**, a DWD sounding
+from one station, Idar-Oberstein; **`F: crates/fieldglass/tests/fixtures/srals3_eumetsat.bufr`**,
+whose one message is refused for local tables Fieldglass doesn't have.
+
+- [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
+      *0 08 042 Extended vertical sounding significance* row whose value is
+      0. Its meaning reads *(no flag set)*, since this table gives a clear
+      flag no meaning. A row with flags set lists their names. Failure looks
+      like *(not in the table)* on a 0.
+- [ ] **One station has a map around it.** On the same page, the map draws
+      the one station with the North Sea coast and the borders of Germany,
+      France and their neighbors around it, about 10° across. Failure looks
+      like a lone dot on an empty map.
+- [ ] **The heading agrees with the table.** Open `srals3_eumetsat.bufr`. The
+      line under the file name reads *No message in this file can be read, so
+      there is no map.*, and the report says *No message in this file can be
+      read.* Failure looks like a heading that says the reports are listed.
+
+---
+
+## 57. A small grid's PNG keeps the color bar's ticks and the colormap's name (#2675)
 
 `extension/src/test/suite/colorbar.test.ts` ("a small grid's PNG keeps its
 round values and its whole caption, at a height from the field alone
@@ -2878,6 +2928,16 @@ column reads well beside a 16 × 31 map.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2737, a GRIB group's cells are indexed by position.** The sliders show
+  what they showed; only the time a drag step takes changed, and only on a
+  group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
+  holds every answer to a look at every cell over several group shapes, and
+  times a fill of 480 runs by 40 forecasts.
+- **#2679, the ICON grid note keeps its addresses and file names in the
+  sentence.** Its layout is measured in a real webview by
+  `extension/src/test/suite/inline-code.test.ts`, in a dark and a high
+  contrast theme, with the addresses, long file names in a narrow page, and
+  the header dump that keeps its two lines.
 - **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
   editor opens no kerchunk reference as a store: only the library does,
   through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
@@ -2896,6 +2956,15 @@ column reads well beside a 16 × 31 map.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2703, a window narrower than one column is held to the rows the grid
+  has in it.** It takes a typed Bounds box far narrower than a grid column;
+  the wheel zoom keeps the box's shape and never reaches one. The sizes are
+  pinned through `render::project` on both box targets and through
+  `Session::warp` in `crates/fieldglass/tests/narrow_window_height.rs` (a
+  box 60° tall and 0.001° wide on a global 0.25° grid is 1 × 720 on the map
+  and 1 × 240 from a warp, where both were 1 × 60,083), with a window taller
+  than the grid keeping every column, HRRR zoomed out on Web Mercator
+  included, in the same file and in `web_mercator_aspect.rs`.
 - **#2615, a decode reads only the attributes its mask uses.** Nothing the
   editor shows on a sample changes: every variable a committed NetCDF
   fixture lists decodes to the same values, and the change is in what is
@@ -4525,6 +4594,14 @@ column reads well beside a 16 × 31 map.
   reads -3.40282346638529e38 as `-FLT_MAX` in both NetCDF fixtures,
   patched, and `crates/fieldglass/tests/out_of_type_attributes.rs` in a
   classic file and a Zarr v2 store, each through a `Session`.
+- **#2718, an `_Unsigned` fill or missing value stated past the signed
+  range in a Zarr store or a kerchunk reference.** No manual check: no
+  sample has one, and the editor does not show findings.
+  `crates/fieldglass-zarr/tests/unsigned_sentinel.rs` reads the values,
+  findings and placement of v2 and v3 stores, and
+  `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
+  kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
+  file, read `mvu` as the file does.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and

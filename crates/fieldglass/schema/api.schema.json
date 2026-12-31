@@ -5425,7 +5425,7 @@
               "type": "string"
             },
             "meanings": {
-              "description": "What a code figure or a flag table's bits mean: the code\ntable's entry for the figure, or the flag table's entry for\neach flag set. `null` when the element isn't a code or flag\ntable, when its value is missing, and when its table isn't\nbundled: the WMO publishes some elsewhere, and a local\nelement's tables are its center's own. An empty list for a\nvalue the table doesn't list.",
+              "description": "What a code figure or a flag table's bits mean: the code\ntable's entry for the figure, or the flag table's entry for\neach flag set. A flag table's 0 sets no flag, and gives the\nentries whose text says what a clear flag means, as 0 31 031's\n\"0 = Data present, 1 = Data not present\" does. `null` when the\nelement isn't a code or flag table, when its value is missing,\nand when its table isn't bundled: the WMO publishes some\nelsewhere, and a local element's tables are its center's own.\nAn empty list for a value the table doesn't list, and for a\nflag table's 0 that no entry gives a meaning.",
               "items": {
                 "type": "string"
               },

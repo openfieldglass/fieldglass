@@ -586,6 +586,39 @@ impl<O: ObjectSource> ZarrStore<O> {
         Ok(covering.into_iter().zip(keys).collect())
     }
 
+    /// The [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
+    /// findings of the arrays' stated attributes, which
+    /// [`ArraySource::findings`] lists before the
+    /// [`out_of_type_findings`](Self::out_of_type_findings) (#2718): each
+    /// `_FillValue` or `missing_value` entry of an `_Unsigned` array that
+    /// core's rule reads as the stored value it stands for. Built from the
+    /// listing, so it reads nothing.
+    fn unsigned_sentinel_findings(&self) -> Vec<fieldglass_core::Finding> {
+        use fieldglass_core::array::CfUnpacking;
+        let mut each = Vec::new();
+        for (name, stored) in &self.arrays {
+            let Some(array) = ArraySource::array(self, name) else {
+                continue;
+            };
+            let type_name = stored.meta.dtype().v3_name();
+            // A presented `fill_value` is never one: it is presented only
+            // when it is a value of the data type (#2619).
+            for entry in CfUnpacking::unsigned_sentinels(&array.element_type, &array.attributes) {
+                each.push((name.as_str(), type_name, entry));
+            }
+        }
+        fieldglass_core::listed(
+            &each,
+            |_| {
+                (
+                    &fieldglass_core::array::UNSIGNED_SENTINEL,
+                    ReaderAction::Repaired,
+                )
+            },
+            |(name, type_name, entry)| entry.finding(name, type_name),
+        )
+    }
+
     /// The shape `array` is read at, when it is not its own (#2694).
     fn presented(&self, array: &str) -> Option<&[u64]> {
         self.notes
@@ -969,6 +1002,16 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///
+    /// After those, one
+    /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
+    /// repair for each `_FillValue` or `missing_value` entry, on an array
+    /// of up to 32 bits that states `_Unsigned = "true"`, that is stated as
+    /// the unsigned value of a stored one, such as 65535 on an `int16`, and
+    /// is read as that stored value, -1, as
+    /// [`CfUnpacking::unsigned_sentinels`](fieldglass_core::array::CfUnpacking::unsigned_sentinels)
+    /// lists them (#2718), as a NetCDF reader reports it. Located and
+    /// capped as the next.
+    ///
     /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
     /// finding for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
@@ -989,6 +1032,7 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
         if let Some(notes) = &self.notes {
             out.extend(notes.found.findings());
         }
+        out.extend(self.unsigned_sentinel_findings());
         out.extend(self.out_of_type_findings());
         out
     }

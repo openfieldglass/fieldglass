@@ -154,62 +154,6 @@ impl VarView {
     }
 }
 
-/// How a variable of `nc_type` with `attributes` is read as unsigned, if it
-/// is: by `_Unsigned = "true"` (#2550), or as a `byte` whose valid range is
-/// one of unsigned bytes (#2596), as
-/// [`CfUnpacking::from_nug_attributes`] reads it.
-pub(crate) fn unsigned_read(
-    nc_type: NcType,
-    attributes: &[Attribute],
-) -> Option<crate::classic::UnsignedRead> {
-    let flag = attribute(attributes, "_Unsigned").map(|value| match value {
-        AttributeValue::Text(text) => text.as_str(),
-        _ => "",
-    });
-    crate::classic::UnsignedRead::of(nc_type, flag, |name| {
-        attribute(attributes, name).map_or(&[][..], AttributeValue::numbers)
-    })
-}
-
-/// The attributes of a variable of `nc_type` read as unsigned
-/// ([`unsigned_read`]) with each `_FillValue` and `missing_value` entry the
-/// decode repairs ([`crate::classic::repaired_sentinel`], such as 65535 on
-/// an `_Unsigned` `short`, or 255 on a byte read as unsigned by its range,
-/// read as -1) in its repaired form, so the CF rule masks what the decode
-/// masks (#2550, #2596). `None` when there is none to repair, which
-/// allocates nothing.
-pub(crate) fn repaired_sentinels(
-    nc_type: NcType,
-    attributes: &[Attribute],
-) -> Option<Vec<Attribute>> {
-    let width = unsigned_read(nc_type, attributes)?.width();
-    let sentinel = |a: &Attribute| a.name == "_FillValue" || a.name == "missing_value";
-    let repairs = |a: &Attribute| {
-        a.value
-            .numbers()
-            .iter()
-            .any(|&v| crate::classic::repaired_sentinel(width, v).is_some())
-    };
-    if !attributes.iter().any(|a| sentinel(a) && repairs(a)) {
-        return None;
-    }
-    Some(
-        attributes
-            .iter()
-            .map(|a| match &a.value {
-                AttributeValue::Numbers(values) if sentinel(a) => Attribute::numbers(
-                    a.name.clone(),
-                    values
-                        .iter()
-                        .map(|&v| crate::classic::repaired_sentinel(width, v).unwrap_or(v))
-                        .collect(),
-                ),
-                _ => a.clone(),
-            })
-            .collect(),
-    )
-}
-
 /// The CF rule this crate applies to a variable's decoded values: core's
 /// [`CfUnpacking::from_nug_attributes`] over its attributes, which reads a
 /// `byte` whose valid range is one of unsigned bytes as unsigned (#2570),
@@ -221,12 +165,12 @@ pub(crate) fn repaired_sentinels(
 /// would mask a sentinel's neighbors, which netCDF4-python reads as data.
 /// `valid_range`, `valid_min`, `valid_max`, `scale_factor` and `add_offset`
 /// apply as they do to any variable, and so does `_Unsigned`, which the rule
-/// reads from the element type and attributes (#2550).
+/// reads from the element type and attributes (#2550). The rule reads a
+/// `_FillValue` or `missing_value` stated as the unsigned value of a stored
+/// one, such as 65535 on an `_Unsigned` `short`, as that stored value, as
+/// the decode does (#2596, #2718).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     let nc_type = NcType::from_element_type(&array.element_type);
-    if let Some(repaired) = nc_type.and_then(|t| repaired_sentinels(t, &array.attributes)) {
-        return CfUnpacking::from_nug_attributes(&array.element_type, &repaired);
-    }
     if !nc_type.is_some_and(is_wide_integer) {
         return CfUnpacking::from_nug_attributes(&array.element_type, &array.attributes);
     }
