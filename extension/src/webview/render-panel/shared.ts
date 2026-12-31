@@ -117,10 +117,28 @@ export function groupPlaces(groups: readonly PageGroup[]): Map<number, GroupPlac
   return out;
 }
 
+/** Each group's cells by position, built at the first look into it. The
+ *  page reads its groups once and never changes them, so an index holds for
+ *  as long as its group does. */
+const CELL_INDEXES = new WeakMap<PageGroup, Map<string, PageGroup["cells"][number]>>();
+
+/** `g`'s cells by their positions joined, the first of two at one position. */
+function cellIndex(g: PageGroup): Map<string, PageGroup["cells"][number]> {
+  let index = CELL_INDEXES.get(g);
+  if (!index) {
+    index = new Map();
+    for (const c of g.cells) {
+      const key = c.at.join(",");
+      if (!index.has(key)) index.set(key, c);
+    }
+    CELL_INDEXES.set(g, index);
+  }
+  return index;
+}
+
 /** The cell of `g` at `at`, or `undefined` for one no message fills. */
 export function cellAt(g: PageGroup, at: readonly number[]): PageGroup["cells"][number] | undefined {
-  const want = at.join(",");
-  return g.cells.find((c) => c.at.length === at.length && c.at.join(",") === want);
+  return cellIndex(g).get(at.join(","));
 }
 
 /** A dimension's name on its slider (#2293). A kind a later release adds is
@@ -153,25 +171,31 @@ export function groupStepText(g: PageGroup, dim: number, pos: number, at: readon
   const d = g.dimensions.find((_, i) => i === dim);
   const value = d?.values.find((_, i) => i === pos);
   if (!d || !value) return { text: "", missing: true };
-  const cell = cellAt(g, moved(at, dim, pos));
-  const valid = d.kind === "forecast" && cell?.validTime ? ` · ${validTimeText(cell.validTime)}` : "";
+  return stepText(d.kind, value, cellAt(g, moved(at, dim, pos)));
+}
+
+/** {@link groupStepText} of a dimension's `value`, with `cell` the cell
+ *  there. */
+function stepText(kind: string, value: GroupValueOf, cell: PageGroup["cells"][number] | undefined): { text: string; missing: boolean } {
+  const valid = kind === "forecast" && cell?.validTime ? ` · ${validTimeText(cell.validTime)}` : "";
   return cell ? { text: value.label + valid, missing: false } : { text: `${value.label} · missing`, missing: true };
 }
 
 /** {@link groupStepText}'s text and the shorter forms a slider may show
  *  when its drawer is too narrow for the text beside its name (#2702; the
  *  owner's decision on #2293 question 2: "long time labels may be
- *  shortened to fit"), longest first, each once. Each UTC time without its
- *  year, then without " UTC", then without both ({@link shorterTimeForms});
- *  then the value alone, so a forecast drops its valid time and keeps its
- *  lead. A missing cell keeps its "missing". A way of shortening is offered
+ *  shortened to fit"), each once, in the order to try them: the whole text;
+ *  each UTC time without its year, then without " UTC", then without both
+ *  ({@link shorterTimeForms}); then the value alone, so a forecast drops its
+ *  valid time and keeps its lead. A missing cell keeps its "missing". A way
+ *  of shortening is offered
  *  only where it leaves every step of the dimension, with the other sliders
  *  where `at` holds them, reading differently: a run's year is dropped only
  *  where its runs stay apart without it, so a shortened value never reads as
- *  another step. The first form is the whole text. */
+ *  another step. */
 export function groupStepForms(g: PageGroup, dim: number, pos: number, at: readonly number[]): string[] {
   const d = g.dimensions.find((_, i) => i === dim);
-  const steps = (d?.values ?? []).map((v, p) => ({ ...groupStepText(g, dim, p, at), label: v.label }));
+  const steps = d ? d.values.map((v, p) => ({ ...stepText(d.kind, v, cellAt(g, moved(at, dim, p))), label: v.label })) : [];
   const own = steps.find((_, p) => p === pos);
   if (!own) return [groupStepText(g, dim, pos, at).text];
   const forms = [own.text];
@@ -186,8 +210,10 @@ export function groupStepForms(g: PageGroup, dim: number, pos: number, at: reado
  *  `2026-12-18 00:00 UTC`, its seconds where it has them. */
 const UTC_TIME = /\b(\d{4})-(\d\d-\d\d \d\d:\d\d(?::\d\d)?) UTC\b/g;
 
-/** The ways {@link groupStepForms} shortens a step, longest first. Each
- *  leaves a step it does not apply to as it is. */
+/** The ways {@link groupStepForms} shortens a step, in the order to try
+ *  them, which is not always by length: `12-18 06:00 UTC` comes before the
+ *  longer `2026-12-18 06:00`. Each leaves a step it does not apply to as it
+ *  is. */
 const SHORTENINGS: ReadonlyArray<(step: { text: string; missing: boolean; label: string }) => string> = [
   (s) => s.text.replace(UTC_TIME, "$2 UTC"),
   (s) => s.text.replace(UTC_TIME, "$1-$2"),
