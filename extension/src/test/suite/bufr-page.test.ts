@@ -417,6 +417,41 @@ suite("A BUFR file in the editor (#1998)", function () {
     }
   });
 
+  test("a file whose listing fails says why, and the heading keeps it (#2677)", async () => {
+    // The addon opens nothing: the page is written with the listing's error.
+    const p = await provider();
+    const real = p.loadReader;
+    p.loadReader = () => {
+      const native = real();
+      if (!native) return native;
+      return new Proxy(native, {
+        get(target, name, receiver) {
+          if (name === "open") {
+            return () => {
+              throw new Error("the stand-in refuses this file");
+            };
+          }
+          return Reflect.get(target, name, receiver);
+        },
+      });
+    };
+    let page: BufrPage;
+    try {
+      page = await openBufr("refused.bufr", fixture("dwd_temp.bufr"));
+    } finally {
+      p.loadReader = real;
+    }
+    try {
+      const s = await page.read();
+      assert.match(s.status, /^This file can't be read: .*the stand-in refuses this file/, s.status);
+      assert.strictEqual(s.mapHidden, true);
+      assert.deepStrictEqual(s.messages, []);
+      assert.deepStrictEqual(s.errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   test("EUMETSAT altimetry under local tables: the heading agrees that no report can be read (#2677)", async () => {
     const file = path.join(extensionPath(), "..", "crates", "fieldglass", "tests", "fixtures", "srals3_eumetsat.bufr");
     const page = await openBufr("srals3_eumetsat.bufr", fs.readFileSync(file));

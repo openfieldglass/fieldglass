@@ -53,6 +53,8 @@ suite("BUFR page logic, without Electron (#1998)", () => {
     // every flag clear, not a figure the table leaves out.
     assert.strictEqual(meaningText([], "Flag table", zero), "(no flag set)");
     assert.strictEqual(meaningText([], "FLAG TABLE", zero), "(no flag set)");
+    // A table that says what a clear flag means is shown for 0 (0 31 031).
+    assert.strictEqual(meaningText(["0 = Data present, 1 = Data not present"], "Flag table", zero), "0 = Data present, 1 = Data not present");
     // Bits set that the table doesn't name are still not in the table.
     assert.strictEqual(meaningText([], "Flag table", { kind: "number", number: 4 }), "(not in the table)");
     // A code figure 0 the table doesn't list is not in it.

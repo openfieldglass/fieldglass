@@ -127,8 +127,10 @@ function isFlag(unit: string | null): boolean {
  *  tables, a local element's center's own) says so rather than leave the
  *  cell empty, and a figure its table doesn't list says that. A flag
  *  table's 0 is every flag clear (WMO-No. 306, a flag table's bit N set
- *  means its entry N holds), so it says no flag is set (#2677); a missing
- *  value, all bits set, has no meanings and so no text. */
+ *  means its entry N holds): it shows the entries the reader gives for a
+ *  clear flag, as 0 31 031's "0 = Data present", and says no flag is set
+ *  when the table gives 0 no meaning (#2677). A missing value, all bits
+ *  set, has no meanings and so no text. */
 export function meaningText(meanings: string[] | null, unit: string | null, value: ReportValue): string {
   if (meanings != null) {
     if (meanings.length > 0) return meanings.join("; ");

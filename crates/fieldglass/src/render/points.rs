@@ -37,10 +37,16 @@ const MARGIN_SHARE: f64 = 0.1;
 /// still get a map around them.
 const MARGIN_MIN_DEG: f64 = 1.0;
 
-/// The least extent of the window each way, in degrees: one station, or
-/// stations at one place, are drawn with the coastlines and borders around
-/// them rather than in a window of nothing but the margin (#2677).
+/// The least extent of the window, in degrees, in a direction the stations
+/// all but share ([`ONE_PLACE_DEG`]): one station, or stations at one place,
+/// are drawn with the coastlines and borders around them rather than in a
+/// window of nothing but the margin (#2677).
 const MIN_SPAN_DEG: f64 = 10.0;
+
+/// Stations spread less than this, in degrees, in a direction are at one
+/// place in it, and the window takes [`MIN_SPAN_DEG`] that way. A group
+/// spread wider, a city network of 1° among them, keeps its own margin.
+const ONE_PLACE_DEG: f64 = 1.0;
 
 /// The backdrop's shorter side is at least this share of its longer one.
 const MIN_ASPECT: f64 = 0.5;
@@ -124,9 +130,10 @@ const MERCATOR_FRAME_LAT: f64 = 85.0;
 /// The backdrop grid the points at `lat` and `lon` are drawn over: a regular
 /// lat/lon grid around every point that has a position, with a margin of a
 /// tenth of their extent (at least 1°) on each side, widened if needed so it
-/// is no flatter than 2 to 1 either way and at least 10° across each way
-/// ([`MIN_SPAN_DEG`]), so one station or stations at one place get a map
-/// with their surroundings in it. It is the whole globe when there is
+/// is no flatter than 2 to 1 either way, and to 10° ([`MIN_SPAN_DEG`]) in a
+/// direction the stations spread less than 1° ([`ONE_PLACE_DEG`]), so one
+/// station or stations at one place get a map with their surroundings in
+/// it. It is the whole globe when there is
 /// no such point, or when that window spans 180° of longitude or more, so
 /// points spread over about 150° already get the globe. Its longer side has
 /// 720 cells.
@@ -138,7 +145,11 @@ const MERCATOR_FRAME_LAT: f64 = 85.0;
 /// side of 180° get one map rather than one around the world.
 ///
 /// Latitudes are framed as if clamped to ±`lat_limit` ([`lat_limit`]), so on
-/// Web Mercator the window stops at ±85° plus its margin.
+/// Web Mercator the window stops at ±85° plus its margin. Widening the window
+/// stops there too, at the poles or at ±`lat_limit` if that is less, and
+/// reaches the other way instead: a station at 84° N on Web Mercator gets a
+/// window from 75° to 85°, inside the band the target draws, not one to 89°
+/// that leaves it in the top quarter.
 fn backdrop_params(lat: &[f64], lon: &[f64], lat_limit: f64) -> LatLonParams {
     let Some(st) = Stations::of(lat, lon) else {
         return global();
@@ -157,22 +168,36 @@ fn backdrop_params(lat: &[f64], lon: &[f64], lat_limit: f64) -> LatLonParams {
     let mut south = (lats.0 - lat_margin).max(-90.0);
     // No flatter than 2 to 1 either way: two stations on one parallel would
     // otherwise draw as a strip a few pixels tall. And no narrower than
-    // `MIN_SPAN_DEG` either way, so one station has its coastlines around it
-    // (#2677); a station near a pole reaches further from the pole.
-    let lat_short = (lon_span * MIN_ASPECT).max(MIN_SPAN_DEG) - (north - south);
+    // `MIN_SPAN_DEG` in a direction the stations share, so one station has
+    // its coastlines around it (#2677).
+    let floor = |spread: f64| {
+        if spread < ONE_PLACE_DEG {
+            MIN_SPAN_DEG
+        } else {
+            0.0
+        }
+    };
+    // Widening stops at the band the target draws, or at the margin where
+    // that already reaches past it, and reaches the other way instead.
+    let (top, bottom) = if lat_limit < 90.0 {
+        (lat_limit.max(north), (-lat_limit).min(south))
+    } else {
+        (90.0, -90.0)
+    };
+    let lat_short = (lon_span * MIN_ASPECT).max(floor(lats.1 - lats.0)) - (north - south);
     if lat_short > 0.0 {
         north += lat_short / 2.0;
         south -= lat_short / 2.0;
-        if north > 90.0 {
-            south -= north - 90.0;
-            north = 90.0;
+        if north > top {
+            south = (south - (north - top)).max(-90.0);
+            north = top;
         }
-        if south < -90.0 {
-            north = (north + (-90.0 - south)).min(90.0);
-            south = -90.0;
+        if south < bottom {
+            north = (north + (bottom - south)).min(90.0);
+            south = bottom;
         }
     }
-    let lon_short = ((north - south) * MIN_ASPECT).max(MIN_SPAN_DEG) - lon_span;
+    let lon_short = ((north - south) * MIN_ASPECT).max(floor(east_span)) - lon_span;
     if lon_short > 0.0 {
         west_edge -= lon_short / 2.0;
         lon_span += lon_short;
@@ -493,15 +518,14 @@ mod tests {
     #[test]
     fn the_backdrop_is_around_the_stations() {
         let p = params(&[47.5, 54.5, 51.0], &[6.0, 14.5, 10.0]);
-        // Latitude 7° plus 1° either side, widened to the least 10°;
-        // longitude 8.5° plus 1° either side.
-        assert!((p.lat_first - 56.0).abs() < 1e-9, "{p:?}");
+        // Latitude 7° plus 1° either side; longitude 8.5° plus 1° either side.
+        assert!((p.lat_first - 55.5).abs() < 1e-9, "{p:?}");
         assert!((p.lon_first - 5.0).abs() < 1e-9, "{p:?}");
         assert_eq!(p.ni, BACKDROP_CELLS, "the longer side, longitude");
         assert!(p.nj < p.ni);
         assert!((p.lon_last - 15.5).abs() < 1e-6, "{p:?}");
         assert!(
-            p.lat_last <= 46.0 + 1e-9 && p.lat_last > 46.0 - 0.02,
+            p.lat_last <= 46.5 + 1e-9 && p.lat_last > 46.5 - 0.02,
             "{p:?}"
         );
         let south = params(&[-89.5, -80.0], &[0.0, 10.0]);
@@ -647,6 +671,69 @@ mod tests {
             "{:?}",
             map.bounds()
         );
+    }
+
+    /// A group spread under 1° each way is at one place and gets the 10°
+    /// window; one spread 2° keeps its own margin of 1°, so a city network
+    /// isn't drawn small in the middle of a regional map (#2677).
+    #[test]
+    fn only_a_group_at_one_place_gets_the_least_extent() {
+        let span = |p: &LatLonParams| {
+            (
+                p.lat_first - p.lat_last,
+                fieldglass_core::projection::eastward_lon_span(p.lon_first, p.lon_last),
+            )
+        };
+        let close = params(&[48.0, 48.5], &[11.0, 11.5]);
+        let (tall, wide) = span(&close);
+        assert!(
+            (MIN_SPAN_DEG - 1e-9..MIN_SPAN_DEG + 0.1).contains(&tall)
+                && (MIN_SPAN_DEG - 1e-9..MIN_SPAN_DEG + 0.1).contains(&wide),
+            "0.5° is one place: {tall} by {wide}"
+        );
+        let city = params(&[48.0, 50.0], &[11.0, 13.0]);
+        assert!((city.lat_first - 51.0).abs() < 1e-9, "{city:?}");
+        assert!((city.lon_first - 10.0).abs() < 1e-9, "{city:?}");
+        assert!((city.lon_last - 14.0).abs() < 1e-6, "{city:?}");
+        assert!(
+            city.lat_last <= 47.0 + 1e-9 && city.lat_last > 47.0 - 0.02,
+            "2° keeps the margin of 1°: {city:?}"
+        );
+    }
+
+    /// On Web Mercator, which draws to ±85.05°, a station at 84° N gets a
+    /// window that stops at 85° and reaches south instead, so it is not left
+    /// at the top of a window running on to 89° (#2677).
+    #[test]
+    fn a_station_by_the_mercator_band_edge_has_its_window_inside_the_band() {
+        let p = backdrop_params(&[84.0], &[20.0], MERCATOR_FRAME_LAT);
+        assert!((p.lat_first - MERCATOR_FRAME_LAT).abs() < 1e-9, "{p:?}");
+        assert!(
+            (p.lat_last - (MERCATOR_FRAME_LAT - MIN_SPAN_DEG)).abs() < 0.02,
+            "{p:?}"
+        );
+        let map = points_map(
+            &[84.0],
+            &[20.0],
+            &[Some(1.0)],
+            &options(Projection::WebMercator),
+        )
+        .unwrap();
+        let at = map.pixels()[0].expect("placed");
+        assert!(at[1] > 0.0 && at[1] < f64::from(map.height()), "{at:?}");
+        // And at 84° S, the window stops at 85° S and reaches north.
+        let south = backdrop_params(&[-84.0], &[20.0], MERCATOR_FRAME_LAT);
+        assert!(
+            (south.lat_first - (MIN_SPAN_DEG - MERCATOR_FRAME_LAT)).abs() < 1e-9,
+            "{south:?}"
+        );
+        assert!(
+            (south.lat_last + MERCATOR_FRAME_LAT).abs() < 0.02,
+            "{south:?}"
+        );
+        // The plain map, which draws to the pole, still reaches to 89°.
+        let plain = params(&[84.0], &[20.0]);
+        assert!((plain.lat_first - 89.0).abs() < 1e-9, "{plain:?}");
     }
 
     /// Stations along one parallel get a map, not a strip.

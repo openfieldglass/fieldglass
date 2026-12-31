@@ -290,12 +290,14 @@ export type ReportEntry =
     /**
      * What a code figure or a flag table's bits mean: the code
      * table's entry for the figure, or the flag table's entry for
-     * each flag set. `null` when the element isn't a code or flag
-     * table, when its value is missing, and when its table isn't
-     * bundled: the WMO publishes some elsewhere, and a local
-     * element's tables are its center's own. An empty list for a
-     * value the table doesn't list, and for a flag table's 0, which
-     * sets no flag.
+     * each flag set. A flag table's 0 sets no flag, and gives the
+     * entries whose text says what a clear flag means, as 0 31 031's
+     * "0 = Data present, 1 = Data not present" does. `null` when the
+     * element isn't a code or flag table, when its value is missing,
+     * and when its table isn't bundled: the WMO publishes some
+     * elsewhere, and a local element's tables are its center's own.
+     * An empty list for a value the table doesn't list, and for a
+     * flag table's 0 that no entry gives a meaning.
      */
     meanings: string[] | null;
   }

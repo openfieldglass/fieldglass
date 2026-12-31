@@ -430,7 +430,8 @@ function buildPickers() {
   for (const c of [elementPick, projectionPick, colormapPick, ...Object.values(layerBoxes)]) {
     c.addEventListener("change", () => askDraw());
   }
-  if (!DATA.pointable) {
+  // A listing that failed keeps its own heading, which `buildList` wrote.
+  if (!DATA.pointable && !DATA.listError) {
     mapSection.hidden = true;
     status.textContent = noMapText(DATA.messages);
   }

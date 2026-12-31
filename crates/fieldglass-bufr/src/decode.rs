@@ -138,10 +138,13 @@ impl ElementEntry {
 
     /// The code or flag table entries for the value: the entry for a code
     /// figure, or the entry for each flag set, bit 1 being the most
-    /// significant of the element's width. Empty for an element that isn't a
-    /// code or flag table, a missing value, a value its table doesn't list, a
-    /// flag table's 0 (no flag set),
-    /// an element whose table the WMO publishes elsewhere (see
+    /// significant of the element's width. A flag table's 0 sets no flag, so
+    /// it gives the entries whose text says what a clear flag means, as
+    /// 0 31 031's "0 = Data present, 1 = Data not present" does, and none
+    /// when no entry says. Empty for an element that isn't a code or flag
+    /// table, a missing value, a value its table doesn't list, a flag
+    /// table's 0 that no entry gives a meaning, an element whose table the
+    /// WMO publishes elsewhere (see
     /// [`tables::code_table`]), and a local element, whose code tables
     /// aren't bundled.
     #[cfg(feature = "code-tables")]
@@ -160,8 +163,21 @@ impl ElementEntry {
             return Vec::new();
         }
         let figure = *number as u32;
+        let within = |first: u8, last: u8| {
+            (first..=last).all(|bit| bit >= 1 && u32::from(bit) <= self.width)
+        };
         match element.kind() {
             ValueKind::CodeTable => table.for_code(figure).collect(),
+            ValueKind::FlagTable if figure == 0 => table
+                .entries()
+                .iter()
+                .filter(|entry| match entry.figure() {
+                    Figure::Bits { first, last } => {
+                        within(first, last) && says_what_clear_means(entry.name())
+                    }
+                    _ => false,
+                })
+                .collect(),
             ValueKind::FlagTable => table
                 .entries()
                 .iter()
@@ -178,6 +194,19 @@ impl ElementEntry {
             _ => Vec::new(),
         }
     }
+}
+
+/// Whether a flag table entry's text says what its flag means when clear:
+/// it gives the figure 0, as `0 = Data present` or `(0 = On, 1 = Off)` do.
+/// A `0` that ends a longer number (`10 = `, `1.0 =`) is not one.
+#[cfg(feature = "code-tables")]
+fn says_what_clear_means(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(i, &b)| {
+        b == b'0'
+            && (i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.'))
+            && text[i + 1..].trim_start().starts_with('=')
+    })
 }
 
 /// An element's value.
@@ -882,4 +911,32 @@ fn too_wide_reference(descriptor: Descriptor, width: u32) -> Refusal {
         counted(width, "bit")
     ))
     .naming(descriptor)
+}
+
+#[cfg(all(test, feature = "code-tables"))]
+mod tests {
+    use super::says_what_clear_means;
+
+    /// The flag table texts that give a clear flag's meaning are found, and a
+    /// `0` that ends another number is not taken for one.
+    #[test]
+    fn a_text_that_gives_the_figure_0_is_found() {
+        for text in [
+            "0 = Data present, 1 = Data not present",
+            "C band status (0 = On, 1 = Off)",
+            "one per data block containing: 0 = valid measurement, 1=invalid",
+            "0=clear",
+        ] {
+            assert!(says_what_clear_means(text), "{text}");
+        }
+        for text in [
+            "Mean sea-surface (MSS) interpolation flag",
+            "10 = ten",
+            "1.0 = one",
+            "Reserved for 0 values",
+            "",
+        ] {
+            assert!(!says_what_clear_means(text), "{text}");
+        }
+    }
 }

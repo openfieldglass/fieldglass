@@ -2857,10 +2857,13 @@ pixels a rounding error off the value.
 
 `extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
 in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
-with coastlines around it, and that the heading of `srals3_eumetsat.bufr` and
-of a truncated file says no message can be read.
-`crates/fieldglass/src/render/points.rs`
-(`one_station_or_one_place_gets_a_map_around_it`) holds the 10° least extent.
+with coastlines around it, that the heading of `srals3_eumetsat.bufr` and of
+a truncated file says no message can be read, and that a listing that fails
+keeps its reason at the top. `crates/fieldglass-bufr/tests/decode.rs`
+(`a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means`)
+checks 0 31 031's meaning for 0 and 1. `crates/fieldglass/src/render/points.rs`
+holds the 10° least extent for one station or stations at one place, and
+the window inside Web Mercator's band.
 What no test judges is whether the one-station map gives the station enough
 context.
 
@@ -2870,8 +2873,9 @@ whose one message is refused for local tables Fieldglass doesn't have.
 
 - [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
       *0 08 042 Extended vertical sounding significance* row whose value is
-      0. Its meaning reads *(no flag set)*. A row with flags set lists their
-      names. Failure looks like *(not in the table)* on a 0.
+      0. Its meaning reads *(no flag set)*, since this table gives a clear
+      flag no meaning. A row with flags set lists their names. Failure looks
+      like *(not in the table)* on a 0.
 - [ ] **One station has a map around it.** On the same page, the map draws
       the one station with the North Sea coast and the borders of Germany,
       France and their neighbors around it, about 10° across. Failure looks
