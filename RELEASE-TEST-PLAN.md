@@ -2901,16 +2901,18 @@ whose one message is refused for local tables Fieldglass doesn't have.
 
 ---
 
-## 57. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
+## 60. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
 
 `extension/src/test/suite/bufr-page.test.ts` checks that in High Contrast
 and High Contrast Light the subset shown has a border in the theme's contrast
-color, doubled inside, and that another subset has neither, and that after
+color, doubled inside, that another subset has neither, that the dashed
+line under the pointer is drawn clear of that mark, and that after
 Ctrl+1 the subset that had the focus has it back with its ring.
 `extension/src/test/suite/keyboard.test.ts` does the same for the drawn row
 of the map page's list and for the file page's table box. A test can't click,
 and the ring that went missing followed a real click, so for the list it holds
-that the page asks for the ring as it gives the focus back. What no test sees
+that the page asks for the ring as it gives the focus back; `commands.test.ts`
+holds the same for the focus Compare With… moves. What no test sees
 is the real click and the real Ctrl+1 key.
 
 **`F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`** and
@@ -2918,10 +2920,11 @@ is the real click and the real Ctrl+1 key.
 
 - [ ] **The subset shown, in High Contrast.** Pick *Default High Contrast*
       and open `synop_compressed.bufr`. *Subset 0* has an orange border twice
-      as thick as the others' blue one. Press *Subset 5*: the mark moves to
-      it. Do the same in *Default High Contrast Light*, where the mark is
-      blue on a filled button. Failure looks like a subset shown that looks
-      like the rest.
+      as thick as the others' blue one. Hover it: a dashed line shows just
+      outside it. Press *Subset 5*: the mark moves to it. Do the same in
+      *Default High Contrast Light*, where the mark is blue on a filled
+      button. Failure looks like a subset shown that looks like the rest, or
+      no dashed line on it under the pointer.
 - [ ] **Ctrl+1 on the map page.** Open `ensemble_member_ecmwf.grib1` and
       click a row of the list with the mouse to draw it. Click in the
       Explorer, then press Ctrl+1. The row has the focus ring. Failure looks
