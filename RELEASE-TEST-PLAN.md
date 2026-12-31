@@ -2369,7 +2369,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475, #2497)
+## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475, #2497, #2702)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2413,6 +2413,15 @@ and TMP at 2 m in one message.
       slider across the line under it, the three about 120 px tall in all.
       Failure looks like a slider squeezed beside its name or a gap of
       empty lines between them.
+- [ ] **A narrow drawer shortens the time, not the line (#2702).** With
+      the RH group drawn, narrow the editor until the controls drawer sits
+      beside the map at its narrowest, about 18rem. The Forecast reads
+      whole, or shortened such as `+24h · 12-17 00:00` with the full time
+      in its tooltip, and `(n of 4)` is on the same line. Widen the editor
+      and the whole time comes back. Failure looks like the value or `(n of 4)`
+      on a line of its own under `Forecast`. `grib-groups.test.ts` holds
+      the same at 700, 1000 and 1600 px with the suite's fonts; this check
+      is for the fonts on your machine.
 - [ ] **hPa everywhere.** Step Level to its last value. The slider, the
       line above the map and the Details read `0.04 hPa`. Failure looks like
       `4 Isobaric surface (Pa)` or any `Pa` without the `h`.
