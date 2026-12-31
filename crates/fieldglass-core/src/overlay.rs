@@ -49,11 +49,16 @@
 //! Pieces that never reach the picture, or have fewer than two points left,
 //! are dropped.
 //!
-//! A piece that leaves the visible part stops at its last point inside, and
-//! the canvas clips whatever lies past the picture. The source view is the
-//! exception: the picture is its whole visible part, so a piece that leaves
-//! is carried to the picture's edge, found by halving the leaving segment
-//! ([`ForwardMap::runs_reach_domain_edge`]).
+//! Where a piece leaves the visible part depends on what bounds it. The world
+//! maps place the whole globe, so nothing leaves them. On the latitude and
+//! longitude windows a point past the picture is still placed, and the canvas
+//! clips whatever lies past the picture. On the source view and the disc maps
+//! nothing clips the edge of the visible part, so a piece that leaves is
+//! carried to that edge, found by halving the leaving segment along its great
+//! circle ([`ForwardMap::runs_reach_domain_edge`]): the source view's picture
+//! edge, the orthographic horizon, the polar disc's equator. Two points that
+//! are antipodal have no one great circle between them, and a piece leaving
+//! between them stops at its last point inside.
 //!
 //! Every target draws a point in the middle of the pixel that paints its
 //! value, half a pixel on from the coordinate the map gives it
@@ -231,6 +236,17 @@ impl ProjectedPolylines {
 ///
 /// `latlon` is flat `[lat, lon, lat, lon, …]`; `ring_lengths[k]` is the
 /// vertex count of ring `k`. See the module docs for the run-splitting rules.
+///
+/// Every segment is drawn as a straight line between its two ends in pixels,
+/// including the piece a disc target adds from a run's last vertex to the rim
+/// (see the module docs). Nothing follows the curve the segment makes on the
+/// map, so a long segment comes out as a chord. On an orthographic globe
+/// centered on 0°N 0°E, the segment from `(60, 89.9999)` to `(-60, 90.0001)`
+/// runs along the horizon and leaves the disc on the equator, and it is drawn
+/// as one straight piece from its first end to that point, across the disc
+/// rather than round its rim. A caller drawing
+/// long lines should give them vertices close enough together for the map
+/// they are drawn on.
 pub fn project_polylines<P: ForwardMap + ?Sized>(
     prepared: &P,
     width: u32,
@@ -832,8 +848,17 @@ mod tests {
         // leaving the disc (`None` pixel), never on distance.
         let out = project_polylines(&prep, 101, 101, RowOrder::AsGiven, &latlon, &[5]);
         // The off-disc vertex splits the ring; the back side is dropped.
-        // Front run #1 = 2 verts (lon -10, 0); front run #2 = 2 verts (lon 10, 20).
-        assert_eq!(out.seg_lengths, vec![2, 2]);
+        // Front run #1 = 2 verts (lon -10, 0): lon 0 and lon 180 are
+        // antipodal, so no one great circle joins them and the run is not
+        // carried to the rim. Front run #2 = 3 verts: the segment from lon
+        // 180 to lon 10 runs the short way, through 90°E, so the run starts
+        // on the rim there (#2671), then lon 10 and 20.
+        assert_eq!(out.seg_lengths, vec![2, 3]);
+        let rim = &out.xy[4..6];
+        assert!(
+            (rim[0] - 100.5).abs() < 1e-6 && (rim[1] - 50.5).abs() < 1e-6,
+            "{rim:?}"
+        );
     }
 
     #[test]
@@ -986,13 +1011,13 @@ mod tests {
     }
 
     #[test]
-    fn a_warped_target_still_breaks_a_run_at_its_last_vertex() {
+    fn a_box_or_world_target_breaks_a_run_at_its_last_vertex_and_a_disc_at_its_rim() {
         // Every warped target draws a point in the middle of the pixel it
         // samples at that point's whole coordinate (#1470), as the source
-        // view draws one in the middle of its cell (#1464). But a run that
-        // leaves the domain still stops where its last placed vertex is: only
-        // the source view's domain is its picture. The orthographic globe's
-        // back is off it.
+        // view draws one in the middle of its cell (#1464). A box or world
+        // target places every point, so the canvas clips its runs. A disc
+        // target's runs are carried to the rim, which nothing else clips
+        // (#2671).
         fn defaults(map: &dyn ForwardMap) -> (f64, bool) {
             (map.pixel_offset(), map.runs_reach_domain_edge())
         }
@@ -1030,7 +1055,8 @@ mod tests {
             ),
         ];
         for (name, answer) in warped {
-            assert_eq!(answer, (PIXEL_CENTER_OFFSET, false), "{name}");
+            let disc = matches!(name, "orthographic" | "polar_stereographic");
+            assert_eq!(answer, (PIXEL_CENTER_OFFSET, disc), "{name}");
         }
         let globe = Orthographic::new(101, 101, 0.0, 0.0).prepare();
         let out = project_polylines(
@@ -1041,7 +1067,68 @@ mod tests {
             &[0.0, 0.0, 0.0, 60.0, 0.0, 120.0],
             &[3],
         );
-        assert_eq!(out.seg_lengths, vec![2], "{:?}", out.xy);
+        // Along the equator from the globe's center to 120°E: the run ends
+        // where the equator meets the horizon, at 90°E, the disc's right rim,
+        // drawn half a pixel on. It used to stop at 60°E, about 6 pixels in.
+        assert_eq!(out.seg_lengths, vec![3], "{:?}", out.xy);
+        let rim = &out.xy[4..6];
+        assert!(
+            (rim[0] - 100.5).abs() < 1e-6 && (rim[1] - 50.5).abs() < 1e-6,
+            "the run ends on the rim, not at {rim:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_crossing_a_disc_rim_is_drawn_to_the_rim_on_both_sides() {
+        // A disc target has no seam, and nothing clips its rim, so a line
+        // that leaves the disc is carried to the rim and one that comes back
+        // starts on it (#2671). Each end is where the great circle between
+        // the vertices either side crosses the rim: on the polar disc the
+        // equator, on the globe the horizon. Every vertex is on the disc.
+        let n = 101u32;
+        let (center, radius) = (f64::from(n) / 2.0, f64::from(n - 1) / 2.0);
+        let polar =
+            crate::warp::PolarStereographic::new(n, n, crate::Hemisphere::North, 0.0).prepare();
+        // Down the 0° meridian (toward the bottom edge) past the equator, and
+        // back up the 90°E meridian.
+        let line = [30.0, 0.0, -30.0, 0.0, -30.0, 90.0, 30.0, 90.0];
+        let out = project_polylines(&polar, n, n, RowOrder::AsGiven, &line, &[4]);
+        assert_eq!(out.seg_lengths, vec![2, 2], "{:?}", out.xy);
+        let v = out.xy.as_chunks::<2>().0;
+        // The equator at 0° is the bottom of the rim; at 90°E, its right.
+        for (got, want) in [
+            (v[1], [center, center + radius]),
+            (v[2], [center + radius, center]),
+        ] {
+            assert!(
+                (got[0] - want[0]).abs() < 1e-6 && (got[1] - want[1]).abs() < 1e-6,
+                "a run ends at {got:?}, the rim is at {want:?}"
+            );
+        }
+
+        // On the globe the crossing need not be on a vertex's own meridian
+        // or parallel: every end that is not an input vertex is on the rim.
+        let globe = Orthographic::new(n, n, 40.0, 45.0).prepare();
+        let line = [
+            10.0, 60.0, -20.0, 140.0, -40.0, 170.0, 0.0, 200.0, 50.0, 100.0,
+        ];
+        let out = project_polylines(&globe, n, n, RowOrder::AsGiven, &line, &[5]);
+        assert_eq!(out.seg_lengths, vec![2, 2], "{:?}", out.xy);
+        let v = out.xy.as_chunks::<2>().0;
+        for p in v {
+            let d = (p[0] - center).hypot(p[1] - center);
+            assert!(
+                d <= radius + 1e-6,
+                "{p:?} is {d} from the center, off the disc"
+            );
+        }
+        for p in [v[1], v[2]] {
+            let d = (p[0] - center).hypot(p[1] - center);
+            assert!(
+                (d - radius).abs() < 1e-6,
+                "{p:?} is {d} from the center, not on the rim"
+            );
+        }
     }
 
     #[test]

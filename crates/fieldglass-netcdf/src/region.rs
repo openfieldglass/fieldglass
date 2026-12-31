@@ -7,13 +7,12 @@
 //! runs; a chunked HDF5 dataset is read by chunk instead, and needs only the
 //! check.
 
-use fieldglass_core::error::counted;
 use std::ops::Range;
 
 use fieldglass_core::FieldglassError;
 #[cfg(test)]
 use fieldglass_core::MAX_FIELD_POINTS;
-use fieldglass_core::array::field_element_count;
+use fieldglass_core::array::{ArrayError, field_element_count};
 
 /// The element count of `region` over an array of `shape`, after checking the
 /// region against it: one range per axis, each inside its axis.
@@ -26,21 +25,35 @@ use fieldglass_core::array::field_element_count;
 ///
 /// A region with an empty range on any axis has no elements and is not an
 /// error.
+///
+/// The region is the caller's, so each refusal is the kind a GeoTIFF or
+/// Zarr region read gives it (#2697): the wrong number of ranges is
+/// [`ArrayError::WrongRank`], a range that ends past its axis
+/// [`ArrayError::PointOutOfRange`], naming its end, and one that starts
+/// after it ends [`FieldglassError::InvalidRequest`].
 pub(crate) fn element_count(
     shape: &[u64],
     region: &[Range<u64>],
 ) -> Result<usize, FieldglassError> {
     if region.len() != shape.len() {
-        return Err(FieldglassError::Parse(format!(
-            "the variable has {}, and the region states {}",
-            counted(shape.len(), "dimension"),
-            region.len()
-        )));
+        return Err(ArrayError::WrongRank {
+            expected: shape.len(),
+            found: region.len(),
+        }
+        .into());
     }
     for (axis, (range, &extent)) in region.iter().zip(shape).enumerate() {
-        if range.start > range.end || range.end > extent {
-            return Err(FieldglassError::Parse(format!(
-                "region {}..{} is outside dimension {axis} of the variable (length {extent})",
+        if range.end > extent {
+            return Err(ArrayError::PointOutOfRange {
+                axis,
+                index: range.end,
+                extent,
+            }
+            .into());
+        }
+        if range.start > range.end {
+            return Err(FieldglassError::invalid_request(format!(
+                "region {}..{} of dimension {axis} runs backward",
                 range.start, range.end
             )));
         }

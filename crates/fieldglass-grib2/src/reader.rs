@@ -969,7 +969,8 @@ impl<S: ByteSource> Grib2Reader<S> {
     ///
     /// # Errors
     ///
-    /// An index out of range, or a failure of the source.
+    /// [`FieldglassError::OutOfRange`] past the last entry, or a failure of
+    /// the source.
     pub fn geometry_fingerprint(
         &self,
         index: usize,
@@ -977,7 +978,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         let msg = self
             .messages
             .get(index)
-            .ok_or_else(|| FieldglassError::Parse(format!("no message at index {index}")))?;
+            .ok_or_else(|| FieldglassError::out_of_range(index, self.messages.len()))?;
         let gds = &msg.gds;
         let section = self.prefetch_then_read(&[ByteRange::new(
             gds.section_offset,
