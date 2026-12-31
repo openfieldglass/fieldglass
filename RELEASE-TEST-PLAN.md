@@ -2094,6 +2094,12 @@ it saved as `ersst-copy.nc` in the same folder, and
       other follows each time, to the same window. Click a point on either map:
       both readouts show the same grid cell. Failure looks like the two windows
       drifting apart, or one map redrawing over and over.
+- [ ] **No tab left behind (#2670).** With the two maps side by side, look at
+      the first map's column: it has no tab for the copy, which is only in the
+      column beside. Click each tab in the first column, then the copy's tab
+      beside: the copy still shows its map. Failure looks like a second tab
+      for the copy in the first column, or the column beside going blank
+      after a click there.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
