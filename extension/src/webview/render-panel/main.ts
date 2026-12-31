@@ -430,10 +430,12 @@ if (DATA.seed && !api.getState()) {
   const record = seed.version === VIEW_SPEC_VERSION
     ? withoutUndefined(recordOfView(seed as ViewSpec, DATA.slice ? DATA.slice.variables : undefined))
     : DATA.seed;
-  // A view file keeps the Field B it names, as a pick (#2686): it says
-  // nothing of whether one was picked, and the view is what was drawn.
+  // A view file says nothing of whether Field B was picked (#2686). With
+  // Compare on, Field B is part of the picture the view saved, so it is
+  // kept, A itself included. With Compare off, the Field B it names is the
+  // page's guess, which follows A.
   const compare = seed.version === VIEW_SPEC_VERSION ? (record as ViewRecord).compare : undefined;
-  if (compare && (compare.fieldB !== undefined || compare.indicesB !== undefined)) compare.picked = true;
+  if (compare) compare.picked = !!compare.op;
   api.setState(record);
 } else if (!api.getState()) {
   // Any other page with no view of its own starts from the user's

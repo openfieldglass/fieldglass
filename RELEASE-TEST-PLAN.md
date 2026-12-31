@@ -2865,7 +2865,41 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
-## 56. Compare's Field B starts on another field (#2686)
+---
+
+## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
+
+`extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
+in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
+with coastlines around it, that the heading of `srals3_eumetsat.bufr` and of
+a truncated file says no message can be read, and that a listing that fails
+keeps its reason at the top. `crates/fieldglass-bufr/tests/decode.rs`
+(`a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means`)
+checks 0 31 031's meaning for 0 and 1. `crates/fieldglass/src/render/points.rs`
+holds the 10° least extent for one station or stations at one place, and
+the window inside Web Mercator's band.
+What no test judges is whether the one-station map gives the station enough
+context.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/dwd_temp.bufr`**, a DWD sounding
+from one station, Idar-Oberstein; **`F: crates/fieldglass/tests/fixtures/srals3_eumetsat.bufr`**,
+whose one message is refused for local tables Fieldglass doesn't have.
+
+- [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
+      *0 08 042 Extended vertical sounding significance* row whose value is
+      0. Its meaning reads *(no flag set)*, since this table gives a clear
+      flag no meaning. A row with flags set lists their names. Failure looks
+      like *(not in the table)* on a 0.
+- [ ] **One station has a map around it.** On the same page, the map draws
+      the one station with the North Sea coast and the borders of Germany,
+      France and their neighbors around it, about 10° across. Failure looks
+      like a lone dot on an empty map.
+- [ ] **The heading agrees with the table.** Open `srals3_eumetsat.bufr`. The
+      line under the file name reads *No message in this file can be read, so
+      there is no map.*, and the report says *No message in this file can be
+      read.* Failure looks like a heading that says the reports are listed.
+
+## 59. Compare's Field B starts on another field (#2686)
 
 `extension/src/test/suite/compare-start-b.test.ts` drives each rule through
 the real editor and panel: the GRIB order (A's parameter on A's grid, then
@@ -2912,40 +2946,6 @@ month, one level)
       Field B's steppers read step 1 of 1, and the ocean is one color, the
       bar's middle (#2669), since there is no other field of `sst` to
       compare with. Failure looks like an error, or steppers that can move.
-
----
-
-## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
-
-`extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
-in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
-with coastlines around it, that the heading of `srals3_eumetsat.bufr` and of
-a truncated file says no message can be read, and that a listing that fails
-keeps its reason at the top. `crates/fieldglass-bufr/tests/decode.rs`
-(`a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means`)
-checks 0 31 031's meaning for 0 and 1. `crates/fieldglass/src/render/points.rs`
-holds the 10° least extent for one station or stations at one place, and
-the window inside Web Mercator's band.
-What no test judges is whether the one-station map gives the station enough
-context.
-
-**`F: crates/fieldglass-bufr/tests/fixtures/dwd_temp.bufr`**, a DWD sounding
-from one station, Idar-Oberstein; **`F: crates/fieldglass/tests/fixtures/srals3_eumetsat.bufr`**,
-whose one message is refused for local tables Fieldglass doesn't have.
-
-- [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
-      *0 08 042 Extended vertical sounding significance* row whose value is
-      0. Its meaning reads *(no flag set)*, since this table gives a clear
-      flag no meaning. A row with flags set lists their names. Failure looks
-      like *(not in the table)* on a 0.
-- [ ] **One station has a map around it.** On the same page, the map draws
-      the one station with the North Sea coast and the borders of Germany,
-      France and their neighbors around it, about 10° across. Failure looks
-      like a lone dot on an empty map.
-- [ ] **The heading agrees with the table.** Open `srals3_eumetsat.bufr`. The
-      line under the file name reads *No message in this file can be read, so
-      there is no map.*, and the report says *No message in this file can be
-      read.* Failure looks like a heading that says the reports are listed.
 
 ---
 

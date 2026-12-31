@@ -167,6 +167,26 @@ function levTime(dir: string): string {
   return file;
 }
 
+/** The view Copy View as JSON puts on the clipboard (#1528), as text. */
+async function copiedView(panel: RealPanel): Promise<string> {
+  await vscode.env.clipboard.writeText("");
+  const from = panel.sent.length;
+  await panel.drive([{ id: "copy-view", click: true }]);
+  const done = await panel.waitSent(isType("viewDone"), from, "the view copied");
+  assert.deepStrictEqual(done.outcome, { status: "copied" });
+  return vscode.env.clipboard.readText();
+}
+
+/** Open the view file `text`, written as `name` in `dir`, as Open View does. */
+async function openView(dir: string, name: string, text: string): Promise<RealPanel> {
+  const target = path.join(dir, name);
+  fs.writeFileSync(target, text);
+  const p = await provider();
+  const panel = await openReal(p, () => p.openViewFile(vscode.Uri.file(target)), "panel");
+  await panel.waitSent(isType("gridReady"), 0, "the view's map");
+  return panel;
+}
+
 suite("Compare's Field B starts on the nearest other field (#2686)", function () {
   this.timeout(180_000);
 
@@ -434,6 +454,61 @@ suite("Compare's Field B starts on the nearest other field (#2686)", function ()
         assert.deepStrictEqual(moved.compare.sliceIndicesB, [1, 0, 0, 0], "and does not follow A");
       } finally {
         again.close();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a view file saved with Compare off lets Field B follow A; one with Compare on keeps it", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2686-"));
+    try {
+      // NetCDF, Compare off: the Field B the view names (time 2) is the
+      // page's guess. Stepping A onto it moves it on.
+      const file = levTime(dir);
+      const { panel, close } = await openSlice(file, "t");
+      let text: string;
+      try {
+        text = await copiedView(panel);
+      } finally {
+        close();
+      }
+      let back = await openView(dir, "off.fgview.json", text);
+      try {
+        assert.deepStrictEqual(fieldB(await back.drive([])), { 0: 0, 1: 1 }, "Field B starts a step after A");
+        await step(back, "#slice-dims", 1, 1);
+        const { compare, drawn } = await setOp(back, "a_minus_b");
+        assert.deepStrictEqual(compare.sliceIndicesB, [0, 2, 0, 0], "Field B followed A");
+        assert.ok(!allZero(drawn), `A − B is not zero everywhere: ${drawn.usedMin}..${drawn.usedMax}`);
+      } finally {
+        back.dispose();
+      }
+
+      // GRIB, Compare on with Field B on A itself, as the user picked: kept.
+      const grib = path.join(dir, "four.grib2");
+      fs.writeFileSync(grib, FOUR());
+      const p = await provider();
+      const editor = await openEditor(p, grib);
+      const own = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
+      try {
+        await own.waitSent(isType("gridReady"), 0, "message 0 drawn");
+        await setOp(own, "a_minus_b");
+        const from = own.sent.length;
+        await own.drive([{ id: "compare-field-b", value: 0 }]);
+        await own.waitSent(isType("gridReady"), from, "the render with Field B on A");
+        text = await copiedView(own);
+      } finally {
+        own.dispose();
+        editor.close();
+      }
+      back = await openView(dir, "on.fgview.json", text);
+      try {
+        const state = await back.drive([]);
+        assert.strictEqual(state.compareFieldB, "0", "the view's Field B, A itself, is kept");
+        const ready = back.received.find(isType("ready"));
+        assert.deepStrictEqual(ready?.compare, { op: "a_minus_b", messageIndexB: 0 }, "and drawn");
+      } finally {
+        back.dispose();
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
