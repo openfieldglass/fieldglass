@@ -993,6 +993,69 @@ fn a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session() {
     );
 }
 
+/// A v2 `float64` `fill_value` too small for a double, 1e-400, which the
+/// JSON parser reads as 0, masks every stored zero through a `Session`, as
+/// xarray 2026.12.0 does, and the `Session` lists why, naming the number as
+/// written (#2693).
+#[cfg(feature = "zarr")]
+#[test]
+fn a_zarr_fill_value_too_small_for_a_double_is_said_through_a_session() {
+    use fieldglass::{DecodeOptions, Selection, Values};
+    let zarray = br#"{"zarr_format":2,"shape":[2,2],"chunks":[1,2],"dtype":"<f8",
+        "compressor":null,"fill_value":1e-400,"filters":null,"order":"C"}"#
+        .to_vec();
+    let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let session = Session::open_store(fieldglass::MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("d/.zarray".to_string(), zarray),
+        (
+            "d/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["y","x"]}"#.to_vec(),
+        ),
+        ("d/0.0".to_string(), f64s(&[0.0, 2.0])),
+    ]))
+    .expect("opens");
+    let field = session
+        .decode_slice(0, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("decodes");
+    let values = match field.values {
+        Values::F32(v) => v.into_iter().map(f64::from).collect::<Vec<_>>(),
+        Values::F64(v) => v,
+        other => panic!("{other:?}"),
+    };
+    let plane: Vec<_> = values
+        .into_iter()
+        .zip(field.mask)
+        .map(|(v, present)| (present == 1).then_some(v))
+        .collect();
+    assert_eq!(plane, [None, Some(2.0), None, None]);
+    let wire: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "zarr.metadata.fill-value")
+        .map(|f| {
+            (
+                f.action(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        wire,
+        [(
+            ReaderAction::Repaired,
+            "1e-400".to_string(),
+            "0".to_string(),
+            "the fill_value 1e-400 in \"d/.zarray\" of the float64 \"d\" rounds to 0 in its \
+             data type, so it is read as 0, and as the array's _FillValue it masks every \
+             stored zero in a physical read"
+                .to_string(),
+        )]
+    );
+}
+
 /// A v2 `bool` array's `fill_value` hides none of its stored values
 /// through a Session (#2699). A Session draws no `bool` array, so the read
 /// is of `level`, a `bool` coordinate whose fill is `false`, as the axis of

@@ -2512,4 +2512,40 @@ fn both_readers_find_a_fill_value_of_no_value_of_its_type() {
         quoted[0].1.starts_with(r#"the fill_value "100" in"#),
         "{quoted:?}"
     );
+    // A fill too small for a double, 1e-400, read as 0 and said as written,
+    // from a node's own document and from a `.zmetadata` alike (#2693); and
+    // a v3 integer fill written with an exponent, said as written (#2701).
+    let underflow = V2_ARRAY
+        .replace(r#""dtype":"<f4""#, r#""dtype":"<f8""#)
+        .replace(r#""fill_value":null"#, r#""fill_value":1e-400"#);
+    let starts = "the fill_value 1e-400 in";
+    let own = fill(&[V2_ROOT, ("a/.zarray", &underflow)]);
+    assert_eq!(own.len(), 1);
+    assert!(own[0].1.starts_with(starts), "{own:?}");
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"a/.zarray":{underflow}}}}}"#
+    );
+    let consolidated = fill(&[(".zmetadata", &zmetadata)]);
+    assert_eq!(consolidated.len(), 1);
+    assert!(consolidated[0].1.starts_with(starts), "{consolidated:?}");
+    let refs = inline_refs(&[V2_ROOT, ("a/.zarray", &underflow)]);
+    assert_eq!(refs.array("a").expect("listed").fill_value(), Some(0.0));
+    let exponent = v3_bad.replace(r#""fill_value":40000"#, r#""fill_value":1e2"#);
+    let respelled = fill(&[V3_ROOT, ("a/zarr.json", &exponent)]);
+    assert_eq!(respelled.len(), 1);
+    assert!(
+        respelled[0].1.starts_with("the fill_value 1e2 in")
+            && respelled[0].1.ends_with("it is read as 100"),
+        "{respelled:?}"
+    );
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"a":{exponent}}}}}}}"#
+    );
+    let entry = fill(&[("zarr.json", &root)]);
+    assert_eq!(entry.len(), 1);
+    assert!(entry[0].1.starts_with("the fill_value 1e2 in"), "{entry:?}");
+    // On an integer type, 1e-400 is a fraction, no value of it.
+    let tiny = v3_bad.replace(r#""fill_value":40000"#, r#""fill_value":1e-400"#);
+    let refs = inline_refs(&[V3_ROOT, ("a/zarr.json", &tiny)]);
+    assert_eq!(refs.array("a").expect("listed").fill_value(), None);
 }

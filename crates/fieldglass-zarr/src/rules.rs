@@ -199,16 +199,25 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 ///
 /// Repaired when a v2 array's `fill_value` is its `_FillValue` and is a
 /// number that is not zero but rounds to zero on a `float32`, such as
-/// 1e-46 (#2663): it is read as that zero, as zarr-python 3.3.0 reads it,
+/// 1e-46 (#2663), or on any float type, such as 1e-400, which no double
+/// holds (#2693): it is read as that zero, as zarr-python 3.3.0 reads it,
 /// so a physical read masks every stored zero, as xarray 2026.12.0 does.
 /// Elsewhere it is not listed: a v3 float fill "will be rounded to the
 /// nearest representable value", so 0 is its value as 0.1's is the nearest
 /// `float32`, and as no `_FillValue` it hides nothing.
+///
+/// Repaired, too, when a v3 integer fill is written with a fraction or an
+/// exponent part, such as `100.0` or `1e2`, or a v3 `bool` fill as a
+/// number, such as 0 or `1.0` (#2701): v3 permits only "a JSON number with
+/// no fraction or exponent part" and "a JSON boolean" there. It is read as
+/// the value it is, as zarr-python 3.3.0 reads it. v2 states no spelling for
+/// either, so a v2 one is no finding.
 pub(crate) static FILL_VALUE: Rule = Rule::new(
     "zarr.metadata.fill-value",
     "An array's fill_value is a value of its data type, spelled as the type allows: for an \
-     integer type, a whole number in its range, and for a float's bit pattern, the type's \
-     width. A v2 fill_value read as its _FillValue is no number that rounds to zero",
+     integer type, a whole number in its range, in v3 with no fraction or exponent part; for a \
+     v3 bool, false or true; and for a float's bit pattern, the type's width. A v2 fill_value \
+     read as its _FillValue is no number that rounds to zero",
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
@@ -289,6 +298,38 @@ pub(crate) fn fill_finding(
             .with_found(stated.found.clone())
             .with_expected(format!("a value of {type_name}"))
             .with_used(zero)
+        }
+        FillProblem::Respelled {
+            stated,
+            type_name,
+            value,
+        } => {
+            let (written, expected, used) = if *type_name == "bool" {
+                let used = if *value == 0.0 { "false" } else { "true" };
+                ("a number", "false or true", used.to_string())
+            } else {
+                (
+                    "written with a fraction or an exponent part",
+                    "a number with no fraction or exponent part",
+                    shown_number(*value),
+                )
+            };
+            finding_in(
+                &FILL_VALUE,
+                ReaderAction::Repaired,
+                key.object(),
+                array,
+                format!(
+                    "the fill_value{stated} in {doc} of {array} is {written}, where v3 writes \
+                     {type_name} fills as {expected}; it is read as {used}",
+                    stated = stated.written,
+                    doc = key.shown(),
+                    array = named(type_name),
+                ),
+            )
+            .with_found(stated.found.clone())
+            .with_expected(expected)
+            .with_used(used)
         }
     }
 }

@@ -1276,12 +1276,14 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .grid-note { color: var(--vscode-descriptionForeground); font-size: 0.85rem; font-style: italic; }
     .projection { color: var(--vscode-descriptionForeground); font-size: 0.8rem; }
     /* The controls this grid can't use (#1036), right under the caption it
-       qualifies: collapsed to one line, opened for the reasons, which open
-       over the map rather than push it down. */
-    .panel-header > .unavailable { color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin-bottom: 0; position: relative; overflow: visible; }
-    .unavailable summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
-    .unavailable summary:focus-visible { ${FOCUS_RING_CSS} }
-    .unavailable ul {
+       qualifies, and the note of a turned grid (#2672): each collapsed to one
+       line, opened for its whole text, which opens over the map rather than
+       push it down. */
+    .panel-header > .unavailable { color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin-bottom: 0; }
+    .panel-header > .unavailable, .panel-header > .grid-note { position: relative; overflow: visible; }
+    .unavailable summary, .grid-note summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+    .unavailable summary:focus-visible, .grid-note summary:focus-visible { ${FOCUS_RING_CSS} }
+    .unavailable ul, #grid-turned-full {
       position: absolute;
       z-index: 3;
       left: 0;
@@ -1294,6 +1296,7 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
       border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
     }
+    #grid-turned-full { box-sizing: border-box; padding-left: 0.6rem; overflow-wrap: anywhere; }
     .picker-note { display: block; color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin-top: 0.25rem; }
     /* A color range Rust refused (#1155): the field it names, and why. */
     input[aria-invalid="true"] { outline: 1px solid var(--vscode-inputValidation-errorBorder); outline-offset: -1px; }
@@ -1870,7 +1873,7 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
   <header class="panel-header" id="panel-header">
     <div class="breadcrumb" id="breadcrumb" role="group" aria-label="Where the field comes from"><span class="format-badge" id="format-badge"${badge ? "" : " hidden"}>${escapeHtml(badge)}</span> <span class="crumbs" id="crumbs">${keepSeparatorsHtml(crumbs)}</span></div>
     <h1 id="title-line">${escapeHtml(titleLine)}</h1>
-    <div class="grid-note" id="grid-turned-note" role="note"${turnedNote ? "" : " hidden"}>${escapeHtml(turnedNote)}</div>
+    <details class="grid-note" id="grid-turned-note"${turnedNote ? "" : " hidden"}><summary id="grid-turned-line" aria-expanded="false" title="${escapeHtml(turnedNote)}">${escapeHtml(turnedNote)}</summary><p id="grid-turned-full" role="note">${escapeHtml(turnedNote)}</p></details>
     <div class="projection" id="projection-summary">${pickMessages ? "" : escapeHtml(projectionSummary)}</div>
     <details class="unavailable" id="unavailable"${unavailable.length === 0 ? " hidden" : ""}>${unavailableHtml(unavailable)}</details>
   </header>

@@ -125,6 +125,21 @@ export function reasonFor(state: PageState, label: string): string | null {
 }
 
 /** What the driver reports of the page. */
+export interface TurnedDisclosure {
+  /** Whether the whole note is open, and what the line says of it. */
+  open: boolean;
+  expanded: string | null;
+  /** The line's element and place in the Tab order, and whether it has focus. */
+  tag: string;
+  tabIndex: number;
+  focused: boolean;
+  title: string;
+  /** The whole note, `null` while it is closed: its text, its box, whether
+   *  the text overflows that box, and whether something else is drawn over
+   *  or in place of its last line (`null` when that is off the window). */
+  full: { text: string; box: Box; overflows: boolean; covered: boolean | null } | null;
+}
+
 export interface PageState {
   /** The Resampling picker's value, hidden or not; `null` if the panel has none. */
   resampling: string | null;
@@ -197,6 +212,9 @@ export interface PageState {
   /** The note under it of a HEALPix grid drawn turned (#2103), `null` while
    *  it is hidden. */
   turnedNote: string | null;
+  /** That note's line and the whole note it opens (#2672), `null` while the
+   *  note is hidden. */
+  turnedDisclosure: TurnedDisclosure | null;
   /** The projection caption under the image's heading. */
   caption: string;
   /** Whether a slice panel's Y and X axis pickers and its index steppers each
@@ -1355,8 +1373,36 @@ const DRIVER = `
         breadcrumb: byId('crumbs') ? plain(byId('crumbs').textContent) : '',
         badge: byId('format-badge') && !byId('format-badge').hidden ? byId('format-badge').textContent : null,
         turnedNote: byId('grid-turned-note') && !byId('grid-turned-note').hidden
-          ? byId('grid-turned-note').textContent
+          ? byId('grid-turned-line').textContent
           : null,
+        turnedDisclosure: (() => {
+          const note = byId('grid-turned-note');
+          if (!note || note.hidden) return null;
+          const line = byId('grid-turned-line');
+          const full = byId('grid-turned-full');
+          // A closed disclosure's body keeps its boxes on a newer Chromium.
+          const shown = note.open && full.getClientRects().length > 0 && getComputedStyle(full).visibility === 'visible';
+          let whole = null;
+          if (shown) {
+            const r = full.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.bottom - 8);
+            whole = {
+              text: full.textContent,
+              box: boxOf(full),
+              overflows: full.scrollWidth > full.clientWidth + 1 || full.scrollHeight > full.clientHeight + 1,
+              covered: hit ? !full.contains(hit) : null,
+            };
+          }
+          return {
+            open: note.open === true,
+            expanded: line.getAttribute('aria-expanded'),
+            tag: line.tagName.toLowerCase(),
+            tabIndex: line.tabIndex,
+            focused: document.activeElement === line,
+            title: line.title,
+            full: whole,
+          };
+        })(),
         caption: byId('projection-summary').textContent,
         drawnControlsShown: Object.fromEntries(Object.entries({
           frame: document.querySelector('.render-area'),
