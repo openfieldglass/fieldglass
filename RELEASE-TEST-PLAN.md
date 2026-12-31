@@ -2806,6 +2806,16 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2688, `Session::warp` sizes its raster to the window.** The editor
+  never calls it: the Node addon has no warp, and the extension draws
+  through `render`. The npm package's `Handle.warp` is replayed by the
+  conformance suite in CI (`node crates/fieldglass-wasm/tests/node/conformance.mjs`),
+  whose warp cases with a window and on rotated or projected grids hold the
+  new sizes. The rule is pinned through `Session::warp` in
+  `crates/fieldglass/tests/sized_output_raster.rs`
+  (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
+  global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
+  1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
 - **#2615, a decode reads only the attributes its mask uses.** Nothing the
   editor shows on a sample changes: every variable a committed NetCDF
   fixture lists decodes to the same values, and the change is in what is
