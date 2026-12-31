@@ -317,9 +317,9 @@ pub struct WarpOptions {
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Output raster columns. `None` takes the width of the raster
-    /// [`Session::warp`] derives: the source grid's `ni` for a lat/lon or
-    /// Gaussian grid with no [`bounds`](Self::bounds), and otherwise the
-    /// columns the window covers, in its shape (#2688). A lookup grid keeps
+    /// [`Session::warp`] derives: the source grid's `ni` with no
+    /// [`bounds`](Self::bounds), and otherwise the columns the window covers,
+    /// in its shape (#2688). A lookup grid keeps
     /// its `ni`, except one with a single row or column, such as an ICON
     /// field placed by its CLAT and CLON: there `None` takes the width of a
     /// raster of about one pixel a cell, in the window's proportions (#2083).
@@ -6145,12 +6145,14 @@ impl Session {
     ///   them, scaled as `ni × nj` is to the grid's own window. A 1° square on
     ///   a global 0.25° grid is 4 × 4, where it used to be 1440 × 721. The
     ///   grid's own window named as a window is its `ni × nj`.
-    /// - Any other array grid, rotated or projected, whose `ni × nj` is not its
-    ///   shape in degrees, takes the window's shape in degrees with a window
-    ///   or without, as the render path draws it (#2683): about its `ni × nj`
-    ///   cells over its own window, and the share of those columns a window
-    ///   covers. HRRR's 1799 × 1059 is 2105 × 905 over its own window and
-    ///   1697 × 748 over 24°N to 50°N by 125°W to 66°W.
+    /// - Any other array grid, rotated or projected, with no window is its
+    ///   `ni × nj` too. Its `ni × nj` is not its shape in degrees, so over a
+    ///   window it takes the window's shape in degrees, as the render path
+    ///   draws it (#2683): about its `ni × nj` cells over its own window, and
+    ///   the share of those columns a window covers. HRRR's 1799 × 1059 is
+    ///   1799 × 1059 with no window, 2105 × 905 with its own window named, and
+    ///   1697 × 748 over 24°N to 50°N by 125°W to 66°W. Its own window named
+    ///   as a window is therefore not the raster it has with none.
     /// - A lookup grid with two rows and columns or more keeps its `ni × nj`.
     ///
     /// A default other than the field's own `ni × nj` is held to
@@ -7120,10 +7122,10 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // returns values, not pixels, and upsampling values a caller did not ask
     // for would cost linear memory the browser host never gets back. So an
     // array grid's default is the render rule with the floor off: a lat/lon
-    // or Gaussian grid's `ni × nj` over its own extent and the columns a
-    // named window covers, in that window's shape; any other array grid in
-    // the window's shape, at its `ni × nj` cells over its own window
-    // (`render::warp_default_dims`). A raster other than the field's own
+    // or Gaussian grid's columns a named window covers, in that window's
+    // shape; any other array grid in the window's shape, at its `ni × nj`
+    // cells over its own window. With no window every grid keeps its
+    // `ni × nj` (`render::warp_default_dims`). A raster other than the field's own
     // `ni × nj` is held to the budget a raster the engine derives is held to
     // there.
     // That default reads the field's stated shape, so it must be the shape of

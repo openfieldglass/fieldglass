@@ -7402,9 +7402,9 @@ export interface WarpOptions {
   resampling?: Resampling | null;
   /**
    * Output raster columns. `None` takes the width of the raster
-   * `Session::warp` derives: the source grid's `ni` for a lat/lon or
-   * Gaussian grid with no `bounds`, and otherwise the
-   * columns the window covers, in its shape (#2688). A lookup grid keeps
+   * `Session::warp` derives: the source grid's `ni` with no
+   * `bounds`, and otherwise the columns the window covers,
+   * in its shape (#2688). A lookup grid keeps
    * its `ni`, except one with a single row or column, such as an ICON
    * field placed by its CLAT and CLON: there `None` takes the width of a
    * raster of about one pixel a cell, in the window's proportions (#2083).

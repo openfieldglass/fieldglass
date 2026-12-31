@@ -155,9 +155,7 @@ fn the_automatic_dtype_is_lossless() {
 }
 
 /// A warp with no window asked for covers the source's own extent and produces
-/// a raster of about as many cells, with something in it: a geographic grid's
-/// own `ni × nj`, and a projected grid's cells in its window's shape in degrees
-/// (#2688).
+/// a raster the same size, with something in it.
 #[cfg(feature = "grib1")]
 #[test]
 fn a_warp_covers_the_sources_own_extent() {
@@ -173,20 +171,7 @@ fn a_warp_covers_the_sources_own_extent() {
         let out = session
             .warp(&field, &options)
             .unwrap_or_else(|e| panic!("{label}: {e}"));
-        if matches!(field.georef.kind.as_str(), "latlon" | "gaussian") {
-            assert_eq!((out.width, out.height), (field.ni, field.nj), "{label}");
-        } else {
-            let pixels = f64::from(out.width) * f64::from(out.height);
-            let cells = f64::from(field.ni) * f64::from(field.nj);
-            assert!(
-                (pixels / cells - 1.0).abs() < 0.01,
-                "{label}: {} × {} for {} × {} cells",
-                out.width,
-                out.height,
-                field.ni,
-                field.nj
-            );
-        }
+        assert_eq!((out.width, out.height), (field.ni, field.nj), "{label}");
         assert_eq!(out.values.len(), out.mask.len(), "{label}");
         let present = out.mask.iter().filter(|&&m| m == 1).count();
         let valid = field.stats.valid_count as usize;

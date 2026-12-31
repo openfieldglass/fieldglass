@@ -7798,7 +7798,7 @@
         },
         "width": {
           "default": null,
-          "description": "Output raster columns. `None` takes the width of the raster\n[`Session::warp`] derives: the source grid's `ni` for a lat/lon or\nGaussian grid with no [`bounds`](Self::bounds), and otherwise the\ncolumns the window covers, in its shape (#2688). A lookup grid keeps\nits `ni`, except one with a single row or column, such as an ICON\nfield placed by its CLAT and CLON: there `None` takes the width of a\nraster of about one pixel a cell, in the window's proportions (#2083).\nName `ni` and `nj` to keep the source grid's shape over any window.",
+          "description": "Output raster columns. `None` takes the width of the raster\n[`Session::warp`] derives: the source grid's `ni` with no\n[`bounds`](Self::bounds), and otherwise the columns the window covers,\nin its shape (#2688). A lookup grid keeps\nits `ni`, except one with a single row or column, such as an ICON\nfield placed by its CLAT and CLON: there `None` takes the width of a\nraster of about one pixel a cell, in the window's proportions (#2083).\nName `ni` and `nj` to keep the source grid's shape over any window.",
           "format": "uint32",
           "minimum": 0,
           "type": [

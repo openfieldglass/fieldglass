@@ -1707,12 +1707,15 @@ pub(crate) fn equirect_array_dims(
 /// `window` when no size is named, `bounded` saying whether `window` is the
 /// caller's rather than the grid's own.
 ///
-/// An array grid takes [`equirect_array_dims`] with the display floor off
-/// (#2688), held to [`MAX_DERIVED_RASTER_PIXELS`] unless it is the grid's
-/// own `ni × nj`, the raster the field already holds a value for each cell
-/// of. A list of cells ([`lists_cells`]) takes [`list_raster_dims`] over the
-/// window, held to the same budget (#2083), and any other lookup grid its
-/// `ni × nj`.
+/// With no window named, every grid but a list of cells keeps its own
+/// `ni × nj`. Under a window an array grid takes [`equirect_array_dims`]
+/// with the display floor off (#2688), held to [`MAX_DERIVED_RASTER_PIXELS`]
+/// unless it is the grid's own `ni × nj`, the raster the field already holds
+/// a value for each cell of. So a rotated or projected grid's own window
+/// named as a window is drawn in that window's shape, as render draws it,
+/// and not at the `ni × nj` it has with no window. A list of cells
+/// ([`lists_cells`]) takes [`list_raster_dims`] over the window, held to the
+/// same budget (#2083), and any other lookup grid its `ni × nj`.
 #[cfg(feature = "render")]
 pub(crate) fn warp_default_dims(
     geometry: &GridGeometry,
@@ -1727,10 +1730,13 @@ pub(crate) fn warp_default_dims(
             degree_aspect(window),
         ));
     }
-    if matches!(geometry, GridGeometry::Lookup(_)) {
+    // With no window every grid keeps its `ni × nj`, a rotated or projected
+    // one included, where render reshapes it (#2683): the default changed
+    // only under a window (#2688).
+    if !bounded || matches!(geometry, GridGeometry::Lookup(_)) {
         return (ni, nj);
     }
-    let dims = equirect_array_dims(geometry, ni, nj, window, bounded, DisplayFloor::Off);
+    let dims = equirect_array_dims(geometry, ni, nj, window, true, DisplayFloor::Off);
     if dims == (ni, nj) {
         dims
     } else {

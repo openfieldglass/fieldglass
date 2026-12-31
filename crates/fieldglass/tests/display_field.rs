@@ -198,35 +198,34 @@ fn a_coarse_field_renders_and_warps_where_the_full_field_does() {
         "warped mean {coarse_mean} against {full_mean}"
     );
 
-    // With no window or size, the warp is sized from the coarse grid, as
-    // `warp` sizes a Lambert grid (#2688): about its cells, in its own
-    // window's shape in degrees, where its `ni × nj` is not that shape.
+    // With no window or size, the warp is the coarse grid's own shape.
     let own = session
         .warp_display(&coarse, &WarpOptions::new(fieldglass::Resampling::Bilinear))
         .expect("warps onto its own extent");
-    let pixels = f64::from(own.width) * f64::from(own.height);
+    assert_eq!((own.width, own.height), (coarse.ni, coarse.nj));
+    // Its own window named is sized from the coarse grid, as `warp` sizes a
+    // Lambert grid under a window (#2688): about its cells, in the window's
+    // shape in degrees, where its `ni × nj` is not that shape.
+    let mut named = WarpOptions::new(fieldglass::Resampling::Bilinear);
+    named.bounds = Some(own.bounds);
+    let again = session.warp_display(&coarse, &named).expect("warps");
+    let pixels = f64::from(again.width) * f64::from(again.height);
     let cells = f64::from(coarse.ni) * f64::from(coarse.nj);
     assert!(
         (pixels / cells - 1.0).abs() < 0.01,
         "{} × {} for {} × {} cells",
-        own.width,
-        own.height,
+        again.width,
+        again.height,
         coarse.ni,
         coarse.nj
     );
     let [lat_min, lat_max, lon_min, lon_max] = own.bounds;
     let degrees = (lon_max - lon_min) / (lat_max - lat_min);
-    let drawn = f64::from(own.width) / f64::from(own.height);
+    let drawn = f64::from(again.width) / f64::from(again.height);
     assert!(
         (drawn / degrees - 1.0).abs() < 0.01,
         "{drawn} against {degrees}"
     );
-    // Its own window named as a window is the same raster.
-    let mut named = WarpOptions::new(fieldglass::Resampling::Bilinear);
-    named.bounds = Some(own.bounds);
-    let again = session.warp_display(&coarse, &named).expect("warps");
-    assert_eq!((again.width, again.height), (own.width, own.height));
-    assert_eq!(again.values, own.values);
 }
 
 /// A display field on a lat/lon grid warps over a window, with no size

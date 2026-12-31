@@ -339,10 +339,10 @@ These notes shape the two hosts:
 - Sizing. `warp` outputs the caller's `width` × `height` when it names one,
   which is what a map view needs (#465). Otherwise it sizes the raster as the
   Equirectangular render target does, without the 720-pixel display floor
-  (#2688): a lat/lon or Gaussian grid is its `ni × nj` over its own extent and
-  the columns a window covers, in the window's shape; a rotated or projected
-  grid takes the window's shape in degrees at about its `ni × nj` cells over
-  its own extent. A lookup grid with a
+  (#2688): with no window it is the source `ni × nj`; over a window a lat/lon
+  or Gaussian grid takes the columns the window covers, in the window's shape,
+  and a rotated or projected grid the window's shape in degrees at about its
+  `ni × nj` cells over its own extent. A lookup grid with a
   single row or column is a list of cells, so its default
   is about one pixel a cell in the window's proportions, and `render` refuses
   it (#2083). The render options carry

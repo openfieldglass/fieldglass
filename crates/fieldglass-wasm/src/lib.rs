@@ -1256,13 +1256,13 @@ impl Handle {
     /// which is what a map view asks for (#465). Send `width` and `height`
     /// together or not at all; one alone throws `invalid_option`, as does a
     /// zero. With neither, the output is sized to the window, as `Session::warp`
-    /// sizes it (#2688): a lat/lon or Gaussian grid with no `bounds` is its
-    /// `ni × nj`, and over a window it is the grid columns the window covers,
-    /// in the window's shape, so a 1° square on a global 0.25° grid is 4 × 4,
-    /// not 1440 × 721. A rotated or projected grid takes the window's shape
-    /// in degrees with `bounds` or without, at about its `ni × nj` cells over
-    /// its own extent. To keep the old size over a window, send `width: ni`
-    /// and `height: nj`. A lookup grid keeps its `ni × nj`, except one with a
+    /// sizes it (#2688): with no `bounds` it is the source `ni × nj`, and
+    /// over a window it is the grid columns the window covers, in the
+    /// window's shape, so a 1° square on a global 0.25° grid is 4 × 4, not
+    /// 1440 × 721. A rotated or projected grid over a window takes the
+    /// window's shape in degrees, at about its `ni × nj` cells over its own
+    /// extent, so its own extent sent as `bounds` is not its `ni × nj`. To
+    /// keep the old size over a window, send `width: ni` and `height: nj`. A lookup grid keeps its `ni × nj`, except one with a
     /// single row or column, a list of cells such as an ICON field placed by
     /// its CLAT and CLON: that one is about one pixel a cell in the window's
     /// proportions, 941 × 576 for ICON-D2 over its own extent (#2083). A grid

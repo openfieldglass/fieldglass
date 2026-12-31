@@ -474,19 +474,24 @@ fn a_warp_over_a_window_is_the_render_rule_without_its_floor() {
 }
 
 /// A rotated or projected grid's `ni × nj` is not its shape in degrees, so
-/// its warp takes the window's shape with or without a window, as the render
-/// path draws it on Equirectangular (#2683), with the grid's `ni × nj` cells
-/// over its own window and no display floor (#2688). HRRR is past the floor,
-/// so its warp is the render's raster: 2105 × 905 over its own window and
-/// 1697 × 748 over CONUS, where master returned 1799 × 1059 for both.
+/// under a window its warp takes the window's shape, as the render path draws
+/// it on Equirectangular (#2683), with the grid's `ni × nj` cells over its own
+/// window and no display floor (#2688). HRRR is past the floor, so its warp
+/// is the render's raster: 2105 × 905 with its own window named and
+/// 1697 × 748 over CONUS, where master returned 1799 × 1059 for both. With
+/// no window it keeps its `ni × nj`, as before, so its own window named is
+/// not the raster it has with none.
 #[test]
 fn a_projected_grid_warps_in_its_windows_shape() {
     let hrrr = subject(HRRR);
     let own = warp_of(HRRR, &hrrr.field, None);
-    assert_eq!((own.width, own.height), (2105, 905));
+    assert_eq!(
+        (own.width, own.height),
+        (1799, 1059),
+        "no window: unchanged"
+    );
     let named = warp_of(HRRR, &hrrr.field, Some(own.bounds));
     assert_eq!((named.width, named.height), (2105, 905));
-    assert_eq!(named.values, own.values);
     let (lat_min, lat_max, lon_min, lon_max) = CONUS;
     let conus_warp = warp_of(
         HRRR,
@@ -499,11 +504,13 @@ fn a_projected_grid_warps_in_its_windows_shape() {
     assert_eq!((map.width, map.height), (1697, 748), "the render's raster");
 
     // A grid under the floor takes no floor: `eta_lambert_msg0`'s 93 × 65
-    // cells over its own window, where the render draws 874 × 415.
+    // cells over its own window named, where the render draws 874 × 415.
     const ETA: &str = "../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2";
     let eta = subject(ETA);
-    let small = warp_of(ETA, &eta.field, None);
     let (ni, nj) = (eta.field.ni, eta.field.nj);
+    let unnamed = warp_of(ETA, &eta.field, None);
+    assert_eq!((unnamed.width, unnamed.height), (ni, nj));
+    let small = warp_of(ETA, &eta.field, Some(unnamed.bounds));
     let pixels = f64::from(small.width) * f64::from(small.height);
     let cells = f64::from(ni) * f64::from(nj);
     assert!(
