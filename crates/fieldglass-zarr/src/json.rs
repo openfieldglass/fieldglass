@@ -219,19 +219,26 @@ fn for_each_array<'a>(
 /// `1e-5` and `0.001` are neither, so an attribute such as a
 /// `scale_factor` of `1e-05` does not make every zero fill be looked for.
 ///
-/// Both are looked for a stride at a time rather than byte by byte, as this
+/// Both are looked for without reading every byte one at a time, as this
 /// runs on every document with a zero float fill, which is most of them: a
-/// run of [`ZERO_RUN`] zeros holds a byte at a multiple of [`ZERO_RUN`], and
-/// an exponent (a digit, `e`, `-`, three digits) holds a digit or the `-` at
-/// a multiple of four, as only its `e` is neither.
+/// run of [`ZERO_RUN`] zeros holds a zero at a multiple of [`ZERO_RUN`], and
+/// an exponent's `-` is looked for 16 bytes at a time, in a loop the
+/// compiler can turn into vector compares; only a block holding a `-` is
+/// read closely.
 fn tiny_number(bytes: &[u8]) -> bool {
     let zero_run = (0..bytes.len())
         .step_by(ZERO_RUN)
         .any(|at| bytes[at] == b'0' && zeros_around(bytes, at) >= ZERO_RUN);
     zero_run
-        || (0..bytes.len()).step_by(4).any(|at| {
-            matches!(bytes[at], b'0'..=b'9' | b'-')
-                && (at.saturating_sub(5)..=at).any(|start| exponent_at(bytes, start))
+        || bytes.chunks(16).enumerate().any(|(block, chunk)| {
+            chunk.iter().fold(false, |any, &b| any | (b == b'-'))
+                && chunk.iter().enumerate().any(|(i, &b)| {
+                    // The `-` is an exponent's third byte.
+                    b == b'-'
+                        && (block * 16 + i)
+                            .checked_sub(2)
+                            .is_some_and(|s| exponent_at(bytes, s))
+                })
         })
 }
 
@@ -709,6 +716,7 @@ mod tests {
             ("1e-99", false),
             ("1e+100", false),
             ("e-100", false),
+            ("1x-100", false),
             (run.as_str(), true),
             (short.as_str(), false),
         ] {
