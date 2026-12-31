@@ -233,7 +233,7 @@ export class CompareViews {
     this.partners.set(other.panel, panel);
     // Beside the map asking, unless it is on screen beside it already.
     if (!other.panel.visible || other.panel.viewColumn === panel.viewColumn) {
-      other.panel.reveal(vscode.ViewColumn.Beside, true);
+      revealBeside(other.panel, other.panel.viewColumn);
     } else {
       other.panel.reveal(other.panel.viewColumn, true);
     }
@@ -472,6 +472,57 @@ function sentence(text: string): string {
   const t = text.trim();
   const capital = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+/** How long {@link revealBeside} watches for the tab it opens. */
+const BESIDE_MS = 5_000;
+
+/** Show `moved`, now in `column`, in the column beside the active one,
+ *  keeping the focus where it is.
+ *
+ *  `reveal` moves a webview panel, but an editor's panel (a custom editor)
+ *  is opened in the other column as a second tab of the same editor, and
+ *  its tab in `column` stays. The two tabs share one webview: a click on the
+ *  one left behind takes the page there, and the tab beside stays blank
+ *  (#2670). So the tab left behind is closed once the new one opens. A
+ *  panel that is moved opens no editor's tab, and nothing is closed. */
+function revealBeside(moved: vscode.WebviewPanel, column: vscode.ViewColumn | undefined): void {
+  // Looked up by column each time: VS Code 1.85 makes the tabs and groups
+  // anew as they change, and refuses to close a tab from before a change
+  // ("Invalid tab not found").
+  const tabsIn = (c: vscode.ViewColumn | undefined) => vscode.window.tabGroups.all.find((g) => g.viewColumn === c)?.tabs ?? [];
+  // The editors behind the one in front, any of which may be the one moved.
+  const behind = new Set(tabsIn(column).filter((t) => !t.isActive).map(editorKey).filter((k) => k !== undefined));
+  if (column === undefined || behind.size === 0) {
+    moved.reveal(vscode.ViewColumn.Beside, true);
+    return;
+  }
+  const done = (): void => {
+    clearTimeout(timer);
+    watching.dispose();
+  };
+  const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
+    for (const opened of e.opened) {
+      const key = editorKey(opened);
+      if (opened.group.viewColumn === column || key === undefined || !behind.has(key)) continue;
+      done();
+      const left = tabsIn(column).find((t) => editorKey(t) === key);
+      if (left) {
+        vscode.window.tabGroups.close(left, true).then(undefined, (err: unknown) => {
+          console.error("[Fieldglass] the tab left behind by Side by Side could not be closed:", err);
+        });
+      }
+      return;
+    }
+  });
+  const timer = setTimeout(done, BESIDE_MS);
+  moved.reveal(vscode.ViewColumn.Beside, true);
+}
+
+/** What tells an editor's tab from another's: its editor and file. A tab
+ *  that is not an editor's has none. */
+function editorKey(tab: vscode.Tab): string | undefined {
+  return tab.input instanceof vscode.TabInputCustom ? `${tab.input.viewType}\n${tab.input.uri.toString()}` : undefined;
 }
 
 function post(panel: vscode.WebviewPanel, m: CompareMessage): void {

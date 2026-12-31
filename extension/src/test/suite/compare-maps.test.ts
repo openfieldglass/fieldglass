@@ -465,4 +465,58 @@ suite("Compare With… another open map (#1070)", function () {
     k = after.gridJ * NI + after.gridI;
     assert.strictEqual(after.value, A(k) - U(k), "the new picture: A − u");
   });
+
+  /** The columns holding a tab of the map of `name`. */
+  const tabsOf = (name: string) => {
+    const uri = vscode.Uri.file(path.join(dir, name)).toString();
+    return vscode.window.tabGroups.all.flatMap((g) =>
+      g.tabs.filter((t) => t.input instanceof vscode.TabInputCustom && t.input.uri.toString() === uri).map(() => g.viewColumn),
+    );
+  };
+  /** Put the focus on the editor group in `column`, as a click in it does. */
+  const focusGroup = async (column: vscode.ViewColumn) => {
+    const which = ["First", "Second", "Third", "Fourth"][column - 1];
+    assert.ok(which, `column ${column}`);
+    await vscode.commands.executeCommand(`workbench.action.focus${which}EditorGroup`);
+  };
+
+  test("a map moved beside another leaves no tab of its own behind, so a click there can't blank it (#2670)", async () => {
+    const a = await map("a11.nc", oneField(A));
+    const b = await map("b11.nc", oneField(B));
+    await focused(a);
+    const left = a.column();
+    assert.ok(left !== undefined && b.column() === left, "both maps start in one column");
+    assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
+    await settled(b);
+    const right = b.column();
+    assert.ok(right !== undefined && right !== left, `B beside A: A in ${left}, B in ${right}`);
+    assert.strictEqual(a.column(), left, "A stays where it was");
+
+    // A click on each tab of A's column in turn, as a user going back to
+    // that column does, and then on B's column again.
+    await focusGroup(left);
+    const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === left)!;
+    for (let i = 0; i < Math.min(group.tabs.length, 9); i++) {
+      await vscode.commands.executeCommand(`workbench.action.openEditorAtIndex${i + 1}`);
+      await pause(300);
+    }
+    await focusGroup(right);
+    await pause(300);
+
+    // B is still on screen in its own column, and its tab is only there:
+    // VS Code shows one webview per editor, so a second tab of B's would
+    // take B's page away from the one beside A.
+    assert.deepStrictEqual(tabsOf(nameOf(b)), [right], "B's one tab, beside A");
+    assert.deepStrictEqual(tabsOf(nameOf(a)), [left], "A's one tab");
+    assert.strictEqual(b.column(), right, "B's page beside A");
+    assert.ok(b.visible(), "B on screen");
+    assert.ok(a.visible(), "A on screen");
+
+    // And B still draws, there, what it is asked to.
+    await settled(b);
+    const drawnB = b.sent.length;
+    await b.drive([{ id: "picker-projection", value: "equirectangular" }]);
+    await b.waitSent((m) => isType("gridReady")(m) && m.options?.projection === "equirectangular", drawnB, "B drawn again");
+    assert.strictEqual(b.column(), right, "B's page still beside A");
+  });
 });
