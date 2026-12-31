@@ -325,14 +325,10 @@ small, and it is *not* a substitute for the per-feature sections below it.
       Bilinear, switch to Source projection and back: it is still Bilinear and
       the map is the same as before. Do the same on a NetCDF slice
       (`B: samples/0.6.0/ncep_air_daily_2024.nc`, `air`).
-      Nothing else in the toolbar leaves a blank gap or stays visible when it
-      should be gone. The one exception is the empty row under Bounds while
-      it is on Auto: that space is reserved on purpose, so the map does not
-      move under the pointer when a wheel or drag switches Bounds to Manual
-      (#1228). Field B's place in the Compare row while Compare is off is
-      kept empty too, one control row at most, as the Bounds row's is
-      (#1429, #1715): a slice's Field B steppers that take several lines
-      when shown keep one line while hidden.
+      Nothing else in the drawer leaves a blank gap or stays visible when it
+      should be gone. A setting whose switch is off (the Bounds fields on
+      Auto, Field B with Compare off) stays where it is, dimmed, rather than
+      going (#2685); only what the field can never use is hidden.
 - [ ] **No Resampling on a grid of cell centers** (#1225). On
       `S: samples/mirs_swath.nc` (`TPW`), choose Equirectangular, then
       Mollweide: there is still no Resampling picker, the line still lists
@@ -394,26 +390,24 @@ small, and it is *not* a substitute for the per-feature sections below it.
       of T383: wavenumbers above T359 are not included`. Failure looks like
       a single value on the Compare map, or a CSV with no `#` line.
       `crates/fieldglass/conformance/probe_combined.json` holds the values.
-- [ ] **Field B shows only while Compare is on** (#1715). On the GRIB
-      difference map above, set Operation to `(off)`: the Field B picker
-      is hidden, leaving its room empty, and nothing else in the toolbar
-      or the map below it moves. Set A − B again: Field B is back, still on
-      message 1, and the map is the difference again. Do the same on
-      `B: samples/0.6.0/ncep_air_daily_2024.nc` (`air`) with Field B's
-      `time` stepper moved to step 5: with Compare off its steppers are
-      hidden, leaving their room empty, and with it on they read step 5
-      again. Narrow the editor until Field B's steppers take two lines or
-      more with Compare on, then set Operation to `(off)`: the room left
-      is one line, not several (#1429); turning Compare on again grows it
-      back to every stepper. On the GRIB map, untick Arrows: the V
-      component and `every … cells` are hidden, leaving their room empty,
-      while the arrows' color and weight stay; tick it and they are back
-      with the V component chosen before. Fail: a Field B picker or
-      stepper with Compare off, a V component with Arrows off, several
-      blank lines where Field B was, the map or the toolbar's rows
-      jumping as Compare is toggled in a wide panel or Arrows in any, or
-      Field B back on another message or step.
-      `compare-field-b.test.ts` drives all of this through the panel.
+- [ ] **Field B is dimmed in place while Compare is off** (#1715, #2685).
+      On the GRIB difference map above, set Operation to `(off)`: Field B
+      stays where it is, dimmed, still on message 1, and Tab passes over
+      it. Nothing in the drawer moves, nor the map. Set A − B: Field B is
+      usable again with the same choice, and the map is the difference
+      again. Do the same on `B: samples/0.6.0/ncep_air_daily_2024.nc`
+      (`air`) with Field B's `time` stepper moved to step 5: with Compare
+      off the steppers stay, dimmed, still on step 5, and with it on they
+      are usable on step 5. Do it again in an editor narrow enough that the
+      drawer is under the map, and with the drawer (narrow: the page)
+      scrolled to its end. On the GRIB map, untick Arrows: the U and V
+      components and `every … cells` stay in place, dimmed, keeping the
+      components chosen, while the arrows' color and weight stay usable;
+      tick it and they are usable again with the same choices. Fail: a
+      Field B picker or stepper that goes or moves, anything below it
+      moving, the map moving, or Field B back on another message or step.
+      `compare-field-b.test.ts` and `drawer-switches.test.ts` drive all of
+      this through the panel.
 - [ ] **Zoom and drag-pan.** On `S: samples/gfs.grib2` with Projection on
       Equirectangular, scroll over the map to zoom in around the pointer, then
       drag it east across the date line. The image follows the drag at once
@@ -485,10 +479,10 @@ small, and it is *not* a substitute for the per-feature sections below it.
       color bar is back and the key is gone, on screen and in the next PNG.
       Untick Contours with **only** still ticked: the field is back
       on screen and in the next PNG (#1270, #1265). The **only** box and the
-      contour interval field go while Contours is off, and leave their room
-      empty, so the toolbar does not move when Contours is ticked again
-      (#1260). Failure looks like a blank map with Contours off, or an
-      interval field still showing.
+      contour interval field stay in place, dimmed and keeping their values,
+      while Contours is off, so nothing in the drawer moves when Contours is
+      ticked again (#1260, #2685). Failure looks like a blank map with
+      Contours off, or an interval field that looks usable.
 - [ ] On a file with two grids (`B: samples/0.6.0/two_grids.grib2`: a
       Lambert message, then a lat/lon one), render message 0 and set Compare
       to A − B with Field B on message 1. The status line says "Error: …", and **Export PNG** says "Export
@@ -691,11 +685,27 @@ about 1400 px wide.
       `Difference (A − B)` in Compare, and pick another colormap. After each,
       the map's top edge is where it was. Failure looks like the map jumping
       down by a line (20 to 50 px) as a row or plot appears.
-- [ ] **A hidden field leaves no gap.** In Overlays, tick and untick
-      Graticule: its spacing field appears beside it and goes again, and the
-      rows under it close up. Do the same with Arrows (the V component and
-      arrow spacing) and with Compare (Field B). Failure looks like an empty
-      band left in the drawer where the field was.
+- [ ] **priority: No switch moves the drawer** (#2685, #2674). In
+      Overlays, set the graticule spacing to 15, then untick Graticule: the
+      spacing stays where it is, dimmed, still 15, and Tab passes over it.
+      Nothing in the drawer moves, nor the map. Tick it: the spacing is
+      usable again, still 15. Do the same with Contours (the interval and
+      **only**), Arrows (the U and V components and `every … cells`), Color
+      Range Auto/Manual (Auto shows the automatic minimum and maximum,
+      dimmed, and they can still be selected and copied) and Bounds
+      Auto/Manual. With Arrows unticked, the row ends in a dimmed `key —`
+      where the arrow key goes, not an empty band. Do it in a wide editor
+      and in one narrow enough that the drawer is under the map, with the
+      drawer (narrow: the page) scrolled to its top and to its end. Changes
+      started outside the drawer may move it: a Compare With… difference
+      starting or ending from another map (its note adds or removes a line
+      in Compare), a new file or a new variable. Fail: a setting that goes
+      or moves, anything below a switch moving, the map moving, an empty
+      band under the Vectors row, or a value not kept.
+- [ ] **First impression of the dimmed Field B** (#2685). Open a map you
+      have not compared on, with Compare off. Does the dimmed Field B read as
+      broken, or as clutter? Write down the answer either way: it decides
+      whether Compare keeps this design.
 - [ ] **Sections close one by one and are remembered.** Close Overlays and
       Compare by clicking their names. Change the colormap, which makes Color
       the section last used. Click another editor tab and come back, then

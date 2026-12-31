@@ -739,17 +739,18 @@ suite("Zoom and pan through the panel (#1147)", function () {
         assert.deepStrictEqual(end.rect.map(Math.round), start.rect.map(Math.round), "the image's box did not move");
         samePlace(start, end, [before, lastDrawn(panel)], "the place under the pointer");
 
-        // Contours turned off: nothing more is coming for the line, so its
-        // room goes. The status lines sit under the map (#1054), so the
-        // room goes from the strip there and the map stays where it is.
+        // Contours turned off: the page is narrow enough that the drawer
+        // sits under the map, below the status lines, so the line keeps its
+        // room, and the switch moves nothing (#2685). The map stays where
+        // it is.
         const kept = (await panel.drive([])).layout.statusStrip;
         await panel.drive([{ id: "overlay-contours", checked: false }]);
         const off = await placeAt(panel, first.point, "contours off");
         const gone = (await panel.drive([])).layout.statusStrip;
         assert.ok(kept, "the status strip is on screen with contours on");
         const height = (b: Box | null) => (b ? b.bottom - b.top : 0);
-        assert.ok(height(gone) < height(kept), `the line's room goes with the contours: ${height(kept)} → ${height(gone)} px`);
-        assert.deepStrictEqual(off.rect.map(Math.round), start.rect.map(Math.round), "the map does not move when it goes");
+        assert.strictEqual(height(gone), height(kept), "the line keeps its room with the contours off");
+        assert.deepStrictEqual(off.rect.map(Math.round), start.rect.map(Math.round), "the map does not move");
       } finally {
         await held.release();
       }

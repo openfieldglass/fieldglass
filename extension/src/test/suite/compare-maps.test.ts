@@ -16,7 +16,7 @@ import * as vscode from "vscode";
 import { COMPARE_MODES, OWN_FIELDS } from "../../panel-commands";
 import { FieldglassEditorProvider } from "../../provider";
 import { loadNative } from "../../native";
-import { answerToRender, marked, classicNetcdf, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import { answerToRender, marked, classicNetcdf, extensionPath, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const NI = 4;
 const NJ = 5;
@@ -40,6 +40,27 @@ function oneField(values: (k: number) => number, nj = NJ, units = "K", u?: (k: n
       ...(u ? [{ name: "u", dims: ["lat", "lon"], attrs: { units }, values: cells(u) }] : []),
     ],
   );
+}
+
+/** `oneField`'s grid with a `time` axis of two steps in front, so Field B
+ *  has a stepper to hold. */
+function steppedField(values: (k: number) => number): Buffer {
+  return classicNetcdf(
+    [["time", 2], ["lat", NJ], ["lon", NI]],
+    [
+      { name: "time", dims: ["time"], attrs: { units: "hours since 2024-01-01 00:00:00" }, values: [0, 6] },
+      { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: Array.from({ length: NJ }, (_, k) => 10 + 10 * k) },
+      { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: Array.from({ length: NI }, (_, k) => 10 * k) },
+      { name: "t", dims: ["time", "lat", "lon"], attrs: { units: "K" }, values: Array.from({ length: 2 * NJ * NI }, (_, k) => values(k)) },
+    ],
+  );
+}
+
+/** A GRIB2 file of two messages on one grid, so its Compare row has a
+ *  Field B picker. */
+function twoMessages(): Buffer {
+  const gfs = fs.readFileSync(path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures", "gfs_c255_latlon.grib2"));
+  return Buffer.concat([gfs, gfs]);
 }
 
 const DRAWN = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -81,6 +102,34 @@ async function recordingInfo<T>(body: () => Thenable<T>): Promise<{ result: T; i
 
 const byLabel = (label: string) => (items: vscode.QuickPickItem[]) => items.find((i) => i.label === label);
 const mode = (m: "sideBySide" | "difference") => byLabel(COMPARE_MODES.find((x) => x.mode === m)!.label);
+
+/** `panel`'s page once VS Code takes the focus away to the Panel and the
+ *  page takes it back itself, which gives it to the element it was last
+ *  given (#2295). The Panel is closed again, as left open it would shrink
+ *  every editor after the test. */
+async function refocused(panel: RealPanel): Promise<Awaited<ReturnType<RealPanel["drive"]>>> {
+  try {
+    await vscode.commands.executeCommand("workbench.action.focusPanel");
+    await pollAsync(async () => ((await panel.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
+    return await pollAsync(async () => {
+      const s = await panel.drive([{ id: "body", focus: true }]);
+      return s.docHasFocus ? s : undefined;
+    }, "the page to have the focus");
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.closePanel");
+  }
+}
+
+/** `get`'s first defined answer, asked every 20 ms for up to 15 s. */
+async function pollAsync<T>(get: () => Promise<T | undefined>, what: string, ms = 15_000): Promise<T> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const got = await get();
+    if (got !== undefined) return got;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
 
 suite("Compare With… another open map (#1070)", function () {
   this.timeout(120_000);
@@ -465,4 +514,106 @@ suite("Compare With… another open map (#1070)", function () {
     k = after.gridJ * NI + after.gridI;
     assert.strictEqual(after.value, A(k) - U(k), "the new picture: A − u");
   });
+
+  // While a difference with another map is drawn, the page's own Compare is
+  // dimmed, saying why: its request is the host's then (#2685). Begun with the
+  // Operation focused, the focus moves to the Compare header, as the
+  // Operation is dimmed too; ended, the controls are usable again with their
+  // values, and the focus stays where it is.
+  test("a difference dims the page's own Compare, and its end makes it usable again (#2685)", async () => {
+    const a = await map("a11.nc", oneField(A));
+    const b = await map("b11.nc", oneField(B));
+    await focused(a);
+    let from = a.sent.length;
+    await a.drive([{ id: "compare-op", value: "a_minus_b" }]);
+    await a.waitSent(isType("gridReady"), from, "A's own difference");
+    assert.strictEqual((await a.drive([{ id: "compare-op", focus: true }])).focused, "select#compare-op");
+    from = a.sent.length;
+    assert.strictEqual((await compare(a, b, "difference")).result, true);
+    await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+    // The quick pick had the focus. The page taking it back (#2295) gives
+    // it to the Compare header, not to the dimmed Operation it left: take
+    // it away to the Panel and let the page take it again.
+    let state = await refocused(a);
+    let controls = await a.controls();
+    assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus left the dimmed Operation for the Compare header");
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B is dimmed");
+    assert.ok(state.text.includes("Compare With\u2026 sets the difference now"), "the note says why");
+    assert.strictEqual(controls["compare-op"], "a_minus_b", "the Operation keeps its value");
+
+    // B closed ends it.
+    const ended = a.sent.length;
+    b.dispose();
+    await a.waitSent(isType("compareEnded"), ended, "the difference ended");
+    await a.waitSent((m) => isType("gridReady")(m) && !(m.compare && m.compare.view), ended, "A's own difference again");
+    // Closing B moves VS Code's focus, so the page is given it back as
+    // above: enabling the controls did not move it off the header.
+    state = await refocused(a);
+    controls = await a.controls();
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, false, "Field B is usable, an operation being picked");
+    assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"), "the note is gone");
+    assert.strictEqual(controls["compare-op"], "a_minus_b", "the Operation kept its value");
+    assert.strictEqual(state.focused, "summary#section-compare-summary", "enabling moves no focus");
+  });
+
+  // "This map's own fields" in Compare With… goes to the page's Compare: while
+  // a difference with another map is drawn there, that ends it, so the
+  // Operation it focuses is usable (#2685).
+  test("picking this map's own fields ends a difference with another map (#2685)", async () => {
+    const a = await map("a12.nc", oneField(A));
+    const b = await map("b12.nc", oneField(B));
+    let from = a.sent.length;
+    assert.strictEqual((await compare(a, b, "difference")).result, true);
+    await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+    await focused(a);
+    from = a.sent.length;
+    await picking([byLabel(OWN_FIELDS)], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith"));
+    await a.waitSent((m) => isType("gridReady")(m) && !(m.compare && m.compare.view), from, "A's own field again");
+    const state = await a.drive([]);
+    assert.strictEqual(state.focused, "select#compare-op", "the Operation has the focus");
+    assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"));
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B dimmed: no operation picked");
+  });
+
+  // Field B itself focused when a difference with another map begins: its
+  // switch, Operation, is dimmed in the same pass, so the focus goes to the
+  // Compare header, not to Operation, where it would be dropped (#2685).
+  for (const [kind, focus] of [
+    ["GRIB Field B picker", { id: "compare-field-b", focus: true }],
+    ["NetCDF Field B stepper", { selector: '#compare-dims input.slice-number[data-dim="0"]', focus: true }],
+  ] as const) {
+    test(`the focus on the ${kind} goes to the Compare header when Compare With… dims it (#2685)`, async () => {
+      const grib = kind.startsWith("GRIB");
+      const openMap = async (name: string, bytes: Buffer) => {
+        if (!grib) return map(name, bytes);
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, bytes);
+        const p = await provider();
+        const panel = await openReal(p, () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), FieldglassEditorProvider.viewType), "editor");
+        open.push(panel);
+        names.set(panel, name);
+        // Drawn on its first message, or on its list: then draw the first.
+        const first = await panel.waitSent(DRAWN, 0, `${name} answered`);
+        if (first.type !== "gridReady") {
+          const from = panel.sent.length;
+          await panel.drive([{ selector: "button.inv-draw", click: true }]);
+          await panel.waitSent(isType("gridReady"), from, `${name} drawn`);
+        }
+        return panel;
+      };
+      const a = await openMap(grib ? "ga.grib2" : "sa.nc", grib ? twoMessages() : steppedField(A));
+      const b = await openMap(grib ? "gb.grib2" : "sb.nc", grib ? twoMessages() : steppedField(B));
+      await focused(a);
+      let from = a.sent.length;
+      await a.drive([{ id: "compare-op", value: "a_minus_b" }]);
+      await a.waitSent(isType("gridReady"), from, "A's own difference");
+      const held = await a.drive([focus]);
+      assert.ok(held.focused && /compare-field-b|slice-number/.test(held.focused), `Field B has the focus: ${held.focused}`);
+      from = a.sent.length;
+      assert.strictEqual((await compare(a, b, "difference")).result, true);
+      await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+      const state = await refocused(a);
+      assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus is on the Compare header, not dropped");
+    });
+  }
 });

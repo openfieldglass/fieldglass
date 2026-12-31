@@ -146,8 +146,12 @@ export interface PageState {
   /** Whether the Vectors row's frame picker is on screen (#2199). */
   vectorFrameShown: boolean | null;
   /** The note beside the colormap picker on why the map has its colors
-   *  (#1972), `null` while it is hidden. */
+   *  (#1972), `null` while it says nothing (hidden, or keeping its room,
+   *  #2685). */
   paletteNote: string | null;
+  /** Whether the colormap note is on screen with no text, keeping the room a
+   *  difference's note takes (#2685). */
+  paletteRoomKept: boolean;
   /** The Vectors row's drawn height and the height of one control in it
    *  (#1309), `null` for a panel with no Vectors row on screen. */
   vectorRow: { height: number; control: number } | null;
@@ -215,6 +219,22 @@ export interface PageState {
   /** Whether each field the panel shows or hides as its toggle changes
    *  (#1260) is on screen, `visible` or `hidden`, by element id. */
   fieldVisibility: Record<"graticule-spacing-label" | "contour-interval-label" | "contours-only-label" | "bounds-manual-fields", string | null>;
+  /** Each dependent group of the drawer (#2685), by id, `null` where the
+   *  page has none: whether it is on screen, whether it is dimmed (a
+   *  disabled fieldset, or a wrapper marked `aria-disabled`), and how many
+   *  of the controls in it the Tab key reaches. */
+  dependents: Record<DependentGroup, DependentState | null>;
+  /** Where the drawer and its switches sit (#2685). */
+  geometry: DrawerGeometry;
+  /** The text of each dimmed setting on screen against what is behind it
+   *  (#2685): its color and background composited to opaque 8-bit RGB, and
+   *  the WCAG contrast ratio between them. */
+  dimmedContrast: Array<{ what: string; color: number[]; background: number[]; ratio: number }>;
+  /** The Vectors row's key line (#2674, #2685), `null` for a panel with no
+   *  Vectors row: the live key's words, whether the wordless placeholder is
+   *  shown, its text and whether a screen reader is kept from it, and the
+   *  empty band under the row's lowest item, in px. */
+  vectorKeyLine: { live: string; placeholderShown: boolean; placeholder: string; placeholderAriaHidden: boolean; band: number } | null;
   vectorStatus: string;
   /** The text of the option each of the U and V pickers shows, `null` for
    *  one with none picked: the names the Vectors note quotes (#2389). */
@@ -242,8 +262,9 @@ export interface PageState {
     describedBy: string | null;
     reasonNode: string | null;
   } | null;
-  /** Every disabled input, button and select on the page (#1058), with what
-   *  says why. */
+  /** Every input, button and select on the page disabled of its own (#1058),
+   *  with what says why; not one disabled only by the dimmed group around it
+   *  (#2685). */
   disabledControls: DisabledControl[];
   /** The keyboard focus's id, '' when it has none. */
   focusedId: string;
@@ -304,7 +325,7 @@ export interface PageState {
    *  piece of text plus its own padding and border. `steppers` counts a slice
    *  panel's Field B steppers, and `cut` those not wholly inside its box.
    *  `null` when the panel has no Compare row. */
-  compareFieldBControl: { visibility: string; controls: string[]; box: Box; rowHeight: number; steppers: number; cut: number } | null;
+  compareFieldBControl: { visibility: string; dimmed: boolean; controls: string[]; box: Box; rowHeight: number; steppers: number; cut: number } | null;
   /** Whether the Vectors row's V component and arrow spacing (#1715) are on
    *  screen, `visible` or `hidden`, by element id, `null` where the panel
    *  has none. */
@@ -697,6 +718,45 @@ export interface DrawerSectionState {
   box: Box;
 }
 
+/** The dependent groups of the drawer (#2685). */
+export const DEPENDENT_GROUPS = [
+  "graticule-dep",
+  "contour-dep",
+  "vector-dep",
+  "compare-field-b-group",
+  "compare-dims",
+  "range-manual-fields",
+  "bounds-manual-fields",
+] as const;
+export type DependentGroup = (typeof DEPENDENT_GROUPS)[number];
+
+/** One dependent group as the page shows it (#2685). */
+export interface DependentState {
+  shown: boolean;
+  dimmed: boolean;
+  /** The controls in it that the Tab key reaches. */
+  tabbable: number;
+  /** Its accessible name's source: `aria-labelledby`'s text, else its
+   *  legend's, else `aria-label`. */
+  name: string;
+  role: string | null;
+  /** What in it has a hover title of its own, by id (tag when it has
+   *  none): none while dimmed (#2685). A reason the page states for a
+   *  control (#1058) is not counted. */
+  titles: string[];
+}
+
+/** What the on/off invariant reads (#2685): the drawer's and the page's
+ *  scroll extent and position, and the top of each switch and each section
+ *  header, `null` for one not on screen. */
+export interface DrawerGeometry {
+  drawerScrollHeight: number;
+  drawerScrollTop: number;
+  pageScrollHeight: number;
+  pageScrollY: number;
+  tops: Record<string, number | null>;
+}
+
 /** The map-first layout (#1054). */
 export interface PanelLayout {
   /** The controls drawer, `null` on a page without one. */
@@ -1000,6 +1060,47 @@ const DRIVER = `
     function seen(el) {
       return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' ? 'visible' : 'hidden';
     }
+    // The drawer's dependent groups and where its switches sit (#2685).
+    const DEPENDENTS = ${JSON.stringify(DEPENDENT_GROUPS)};
+    const TRIGGERS = {
+      graticule: '#overlay-graticule',
+      contours: '#overlay-contours',
+      arrows: '#overlay-vectors',
+      compare: '#compare-op',
+      range: 'input[name="range-mode"][value="manual"]',
+      bounds: 'input[name="bounds-mode"][value="manual"]',
+    };
+    function dependentState(el) {
+      if (!el) return null;
+      const tabbable = Array.from(el.querySelectorAll('input, select, button, textarea'))
+        .filter((c) => !c.matches(':disabled') && c.tabIndex >= 0 && c.getClientRects().length > 0 && !c.closest('legend')).length;
+      const named = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)
+        .map((id) => (byId(id) ? byId(id).textContent.trim() : '')).join(' ');
+      const legend = el.querySelector(':scope > legend');
+      return {
+        shown: el.getClientRects().length > 0,
+        dimmed: (el.tagName === 'FIELDSET' && el.disabled) || el.getAttribute('aria-disabled') === 'true',
+        tabbable: tabbable,
+        name: plain(named || (legend ? legend.textContent.trim() : '') || el.getAttribute('aria-label') || ''),
+        role: el.getAttribute('role'),
+        titles: Array.from(el.querySelectorAll('[title]')).filter((t) => !t.closest('.dep-trigger') && !t.hasAttribute('data-own-title')).map((t) => t.id || t.tagName.toLowerCase()),
+      };
+    }
+    function drawerGeometry() {
+      const drawer = byId('drawer');
+      const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null);
+      const tops = {};
+      for (const key of Object.keys(TRIGGERS)) tops[key] = top(document.querySelector(TRIGGERS[key]));
+      document.querySelectorAll('.drawer-section').forEach((s) => { tops['section-' + s.dataset.section] = top(s.querySelector('summary')); });
+      const page = document.scrollingElement || document.documentElement;
+      return {
+        drawerScrollHeight: drawer ? drawer.scrollHeight : 0,
+        drawerScrollTop: drawer ? drawer.scrollTop : 0,
+        pageScrollHeight: page.scrollHeight,
+        pageScrollY: window.scrollY,
+        tops: tops,
+      };
+    }
     // The map-first layout (#1054): the drawer, its sections, what the page
     // saved of them, and where the pieces around the map sit. A page from
     // before the drawer reports \`drawer: null\`.
@@ -1255,10 +1356,12 @@ const DRIVER = `
         compareFieldB: fieldB ? fieldB.value : null,
         compareShown: byId('compare-fieldset') ? byId('compare-fieldset').getClientRects().length > 0 : null,
         compareFieldBControl: (() => {
-          const el = fieldB ? fieldB.closest('label') : byId('compare-dims');
+          // Field B's group (#2685), or the label it was before.
+          const el = fieldB ? fieldB.closest('fieldset.dep') || fieldB.closest('label') : byId('compare-dims');
           if (!el) return null;
           return {
             visibility: seen(el),
+            dimmed: el.disabled === true,
             controls: Array.from(el.querySelectorAll('select, input')).map(seen),
             box: boxOf(el),
             rowHeight: (() => {
@@ -1323,7 +1426,9 @@ const DRIVER = `
         vectorSearchNote: vectors ? byId('vector-search-note').textContent : null,
         vectorSearchNoteShown: vectors ? seen(byId('vector-search-note')) === 'visible' : null,
         vectorFrameShown: vectors && byId('vector-frame-label') ? seen(byId('vector-frame-label')) === 'visible' : null,
-        paletteNote: byId('palette-note') && !byId('palette-note').hidden ? byId('palette-note').textContent : null,
+        // Shown with no text, it only keeps its room (#2685): no note.
+        paletteNote: byId('palette-note') && !byId('palette-note').hidden && byId('palette-note').textContent ? byId('palette-note').textContent : null,
+        paletteRoomKept: !!byId('palette-note') && byId('palette-note').getClientRects().length > 0 && !byId('palette-note').textContent,
         pageErrors: pageErrors.slice(),
         vectorRow: vectors && byId('vector-fieldset').getClientRects().length > 0
           ? {
@@ -1387,6 +1492,76 @@ const DRIVER = `
         fieldVisibility: Object.fromEntries(
           ['graticule-spacing-label', 'contour-interval-label', 'contours-only-label', 'bounds-manual-fields']
             .map((id) => [id, byId(id) ? seen(byId(id)) : null])),
+        dependents: Object.fromEntries(DEPENDENTS.map((id) => [id, dependentState(byId(id))])),
+        geometry: drawerGeometry(),
+        dimmedContrast: (() => {
+          // A CSS color as 8-bit RGBA, read back from a 1x1 canvas.
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const rgba = (css) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+            ctx.fillStyle = css;
+            ctx.fillRect(0, 0, 1, 1);
+            const d = ctx.getImageData(0, 0, 1, 1).data;
+            return [d[0], d[1], d[2], d[3] / 255];
+          };
+          const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+          // What is behind el: each ancestor's background, composited from
+          // the page's own down.
+          const behind = (el) => {
+            const layers = [];
+            for (let n = el; n && n.nodeType === 1; n = n.parentElement) layers.push(rgba(getComputedStyle(n).backgroundColor));
+            let base = rgba(getComputedStyle(document.documentElement).backgroundColor);
+            base = base[3] > 0 ? base.slice(0, 3) : [255, 255, 255];
+            for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+            return base;
+          };
+          const lum = (c) => {
+            const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+          const out = [];
+          const picks = [
+            ['graticule spacing label', '#graticule-dep:disabled label'],
+            ['graticule spacing value', '#graticule-dep:disabled input'],
+            ['contour interval label', '#contour-dep:disabled label'],
+            ['arrow component', '#vector-dep:disabled select'],
+            ['Field B legend', 'fieldset.dep:disabled > legend:not(.dep-trigger)'],
+            ['Field B picker', '#compare-field-b-group:disabled select'],
+            ['Field B step box', '#compare-dims:disabled input[type="number"]'],
+            ['Field B step text', '#compare-dims:disabled .slice-len'],
+            ['range Auto value', '#range-manual-fields[aria-disabled="true"] input'],
+            ['bounds Auto value', '#bounds-manual-fields[aria-disabled="true"] input'],
+            ['arrow key placeholder', '#vector-key-placeholder:not([hidden])'],
+          ];
+          for (const [what, sel] of picks) {
+            const el = document.querySelector(sel);
+            if (!el || el.getClientRects().length === 0) continue;
+            const bg = behind(el);
+            const fg = over(rgba(getComputedStyle(el).color), bg);
+            out.push({ what: what, color: fg.map(Math.round), background: bg.map(Math.round), ratio: Math.round(ratio(fg, bg) * 100) / 100 });
+          }
+          return out;
+        })(),
+        vectorKeyLine: (() => {
+          const row = byId('vector-fieldset');
+          const live = byId('vector-scale');
+          const ph = byId('vector-key-placeholder');
+          if (!row || !live) return null;
+          const r = row.getBoundingClientRect();
+          const cs = getComputedStyle(row);
+          const lowest = Array.from(row.children)
+            .filter((c) => c.tagName !== 'LEGEND' && c.getClientRects().length > 0 && getComputedStyle(c).position !== 'absolute')
+            .reduce((b, c) => Math.max(b, c.getBoundingClientRect().bottom), r.top);
+          return {
+            live: live.textContent,
+            placeholderShown: !!ph && ph.getClientRects().length > 0,
+            placeholder: ph ? plain(ph.textContent) : '',
+            placeholderAriaHidden: !!ph && ph.getAttribute('aria-hidden') === 'true',
+            band: Math.round(r.bottom - (parseFloat(cs.paddingBottom) || 0) - (parseFloat(cs.borderBottomWidth) || 0) - lowest),
+          };
+        })(),
         vectorStatus: byId('vector-status').textContent,
         vectorPicked: ['vector-field-u', 'vector-field-v'].map((id) => {
           const sel = byId(id);
@@ -1410,7 +1585,10 @@ const DRIVER = `
             reasonNode: byId('scale-log-reason') ? byId('scale-log-reason').textContent : null,
           }
           : null,
-        disabledControls: Array.from(document.querySelectorAll('input:disabled, button:disabled, select:disabled')).map((el) => {
+        // Each control disabled of its own. One disabled only by the dimmed
+        // group around it (#2685) has no reason of its own: the switch just
+        // before the group says why.
+        disabledControls: Array.from(document.querySelectorAll('input:disabled, button:disabled, select:disabled')).filter((el) => el.disabled).map((el) => {
           const label = el.closest('label');
           const box = el.closest('[id]:not(input):not(button):not(select)');
           const ids = (el.getAttribute('aria-describedby') || '').split(/\\s+/).filter((s) => s);
@@ -2075,6 +2253,13 @@ const DRIVER = `
           if ('click' in a) { el.click(); continue; }
           // The page scrolled until the element is at the top of the window.
           if ('scroll' in a) { el.scrollIntoView({ block: 'start' }); continue; }
+          // A scroll container scrolled to its end, or back to its start
+          // (#2685): the element itself, or the page for \`body\`.
+          if ('scrollTo' in a) {
+            const box = a.id === 'body' ? (document.scrollingElement || document.documentElement) : el;
+            box.scrollTop = a.scrollTo === 'end' ? box.scrollHeight : 0;
+            continue;
+          }
           // A wheel turned over the element, at its middle. Whether the page
           // canceled it, so the browser would not also scroll the page, is
           // reported as wheelPrevented.
@@ -2234,6 +2419,9 @@ export interface RealPanel {
       click?: boolean;
       /** Scroll the page until it is at the top of the window. */
       scroll?: boolean;
+      /** Scroll this scroll container (the page, for `body`) to its end or
+       *  its start. */
+      scrollTo?: "end" | "start";
       /** Turn the mouse wheel this far over it, with Ctrl held if `ctrlKey`. */
       wheelY?: number;
       ctrlKey?: boolean;

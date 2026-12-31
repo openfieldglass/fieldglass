@@ -26,7 +26,7 @@ const GFS = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "test
 
 /** The options of the page's `<select id>`, as `index → text`. */
 function options(html: string, id: string): Map<number, string> {
-  const start = html.indexOf(`<select id="${id}">`);
+  const start = html.indexOf(`<select id="${id}"`);
   assert.ok(start >= 0, `the page has #${id}`);
   const body = html.slice(start, html.indexOf("</select>", start));
   const out = new Map<number, string>();

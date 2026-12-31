@@ -180,7 +180,9 @@ suite("The toolbar in a narrow panel (#1429)", function () {
         await panel.drive([{ selector: `input[name="range-mode"][value="${mode}"]`, checked: true }, bounds(mode)]);
         for (const px of WIDTHS) {
           const state = await panel.drive([pageWidth(px)]);
-          assert.strictEqual(!!state.toolbar.boundsFields, mode === "manual", `${px} px ${mode}: the Manual fields show on Manual only`);
+          // Shown on Auto too, dimmed, with the automatic bounds (#2685).
+          assert.ok(state.toolbar.boundsFields, `${px} px ${mode}: the Manual fields are shown`);
+          assert.strictEqual(state.dependents["bounds-manual-fields"]?.dimmed, mode === "auto", `${px} px ${mode}: dimmed on Auto only`);
           assertInsideToolbar(state, px, `${px} px, ${mode}`);
           if (mode === "manual") await assertBoundsReachable(panel, px);
         }
@@ -351,13 +353,16 @@ suite("The toolbar in a narrow panel (#1429)", function () {
     }
   });
 
-  test("the Bounds row's Manual fields take one control row at 300, 450 and 900 px, and none on Auto", async () => {
+  test("the Bounds row's Manual fields take one control row at 300, 450 and 900 px, the same on Auto", async () => {
     await onWindMap(async (panel) => {
       for (const px of WIDTHS) {
         await panel.drive([bounds("auto")]);
         const auto = (await panel.drive([pageWidth(px)])).toolbar;
         assert.ok(auto.controlHeight > 0, `${px} px auto: the Bounds row is laid out`);
-        assert.strictEqual(auto.boundsFields, null, `${px} px auto: the Manual fields are hidden`);
+        // Dimmed in place on Auto (#2685), in the same one row.
+        assert.ok(auto.boundsFields, `${px} px auto: the Manual fields are shown`);
+        const autoTall = auto.boundsFields.bottom - auto.boundsFields.top;
+        assert.ok(autoTall <= Math.max(auto.controlHeight, auto.manualHeight) + 1, `${px} px auto: the Manual fields take ${autoTall} px`);
         for (const mode of ["manual"]) {
           await panel.drive([bounds(mode)]);
           const bar = (await panel.drive([pageWidth(px)])).toolbar;

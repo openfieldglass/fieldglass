@@ -10,7 +10,8 @@
 //
 // The rules are checked on the function itself; the last test checks that
 // the page has every control the function names and hides none of them
-// another way.
+// another way. A setting that only matters while its switch is on is
+// dimmed in place, not hidden (#2685).
 
 import * as assert from "assert";
 import * as fs from "fs";
@@ -19,6 +20,7 @@ import * as path from "path";
 
 import { loadNative } from "../../native";
 import {
+  COMPARE_WITH_REASON,
   type ControlFacts,
   controlStates,
   FOCUS_FALLBACK_IDS,
@@ -71,58 +73,90 @@ function delta(a: ControlFacts, b: ControlFacts): { hides: string[]; shows: stri
   };
 }
 
-/** The fields that show only while their toggle is on, on the baseline. */
+/** What the baseline hides: what the file or the projection does not offer
+ *  now. No switch is among them (#2685). */
 const TOGGLED = [
-  "bounds-manual-fields",
-  "compare-dims",
-  "compare-field-b-label",
-  "contour-interval-label",
-  "contours-only-label",
-  "graticule-spacing-label",
+  "compare-with-note",
   "message-pick-row",
   "preset-ortho",
   "preset-polar",
   "preset-world",
-  "range-manual-fields",
-  "vector-field-u-label",
-  "vector-field-v-label",
   "vector-frame-label",
+];
+
+/** The ids `controlStates` disables for `f`, sorted. */
+function dimmed(f: ControlFacts): string[] {
+  const states = controlStates(f);
+  return Object.keys(states).filter((id) => states[id].disabled).sort();
+}
+
+/** What the baseline dims in place: each switch's own settings, while the
+ *  switch is off (#2685). */
+const DIMMED = [
+  "bounds-manual-fields",
+  "compare-dims",
+  "compare-field-b-group",
+  "contour-dep",
+  "graticule-dep",
+  "range-manual-fields",
+  "vector-dep",
   "vector-note",
   "vector-search-note",
-  "vector-spacing-label",
 ];
 
 suite("controlStates: one function decides which controls show (#1054)", () => {
-  test("the baseline shows every control but those waiting on a toggle", () => {
+  test("the baseline shows every control but what the file does not offer, and dims each switch's settings (#2685)", () => {
     assert.deepStrictEqual(hidden(facts()), [...TOGGLED, "cross-section-note"].sort());
+    assert.deepStrictEqual(dimmed(facts()), DIMMED, "each switch's own settings, dimmed in place");
     const states = controlStates(facts());
-    assert.deepStrictEqual(
-      Object.keys(states).filter((id) => states[id].disabled),
-      [],
-      "nothing is disabled",
-    );
+    assert.deepStrictEqual(DIMMED.filter((id) => states[id].reason !== null), [], "a switch just before them says why");
   });
 
-  test("each toggle shows its own fields and nothing else", () => {
+  test("each switch makes its own settings usable and shows or hides nothing (#2685)", () => {
     const cases: Array<[Partial<ControlFacts>, string[]]> = [
       [{ rangeManual: true }, ["range-manual-fields"]],
       [{ boundsManual: true }, ["bounds-manual-fields"]],
-      [{ graticule: true }, ["graticule-spacing-label"]],
-      [{ contours: true }, ["contour-interval-label", "contours-only-label"]],
-      [{ arrows: true }, ["vector-field-u-label", "vector-field-v-label", "vector-note", "vector-search-note", "vector-spacing-label"]],
-      [{ compare: true }, ["compare-dims", "compare-field-b-label"]],
-      [{ messagesOffered: true }, ["message-pick-row"]],
+      [{ graticule: true }, ["graticule-dep"]],
+      [{ contours: true }, ["contour-dep"]],
+      [{ arrows: true }, ["vector-dep", "vector-note", "vector-search-note"]],
+      [{ compare: true }, ["compare-dims", "compare-field-b-group"]],
     ];
-    for (const [over, shows] of cases) {
-      assert.deepStrictEqual(delta(facts(), facts(over)), { hides: [], shows }, JSON.stringify(over));
+    for (const [over, usable] of cases) {
+      assert.deepStrictEqual(delta(facts(), facts(over)), { hides: [], shows: [] }, `${JSON.stringify(over)}: nothing shows or hides`);
+      assert.deepStrictEqual(DIMMED.filter((id) => !dimmed(facts(over)).includes(id)), usable, JSON.stringify(over));
+    }
+    assert.deepStrictEqual(delta(facts(), facts({ messagesOffered: true })), { hides: [], shows: ["message-pick-row"] }, "a file state, not a switch");
+  });
+
+  test("the frame picker shows while the file does not plainly state the frame, Arrows on or off (#2199, #2685)", () => {
+    for (const arrows of [false, true]) {
+      assert.deepStrictEqual(delta(facts({ arrows }), facts({ arrows, frameUnsettled: true })), { hides: [], shows: ["vector-frame-label"] }, `arrows ${arrows}`);
     }
   });
 
-  test("the frame picker shows with arrows whose frame the file does not plainly state (#2199)", () => {
-    const arrows = facts({ arrows: true });
-    assert.deepStrictEqual(delta(arrows, facts({ arrows: true, frameUnsettled: true })), { hides: [], shows: ["vector-frame-label"] });
-    // Without arrows on screen there is nothing to pick a frame for.
-    assert.deepStrictEqual(delta(facts(), facts({ frameUnsettled: true })), { hides: [], shows: [] });
+  test("a Compare With… difference dims the page's own Compare, saying why (#1070, #2685)", () => {
+    for (const compare of [false, true]) {
+      const states = controlStates(facts({ compare, crossCompare: true }));
+      assert.deepStrictEqual(states["compare-op"], { hidden: false, disabled: true, reason: COMPARE_WITH_REASON }, `compare ${compare}`);
+      assert.strictEqual(states["compare-field-b-group"].disabled, true, `GRIB Field B, compare ${compare}`);
+      assert.strictEqual(states["compare-dims"].disabled, true, `NetCDF Field B, compare ${compare}`);
+      assert.strictEqual(states["compare-with-note"].hidden, false, "the note says why");
+    }
+    const own = controlStates(facts({ compare: true }));
+    assert.deepStrictEqual(own["compare-op"], { hidden: false, disabled: false, reason: null });
+    assert.strictEqual(own["compare-with-note"].hidden, true);
+  });
+
+  test("each status line under the map goes with its feature's row (#2685)", () => {
+    const lines = (f: ControlFacts) => ["contour-status", "vector-status", "overlay-status"].filter((id) => controlStates(f)[id].hidden);
+    assert.deepStrictEqual(lines(facts()), [], "all three held for a field that offers them");
+    assert.deepStrictEqual(lines(facts({ unavailable: ["contours"] })), ["contour-status"]);
+    assert.deepStrictEqual(lines(facts({ unavailable: ["arrows"] })), ["vector-status"]);
+    assert.deepStrictEqual(lines(facts({ noVComponent: true })), ["vector-status"]);
+    assert.deepStrictEqual(lines(facts({ noVectorRow: true })), ["vector-status"], "a page with no Vectors row");
+    assert.deepStrictEqual(lines(facts({ unavailable: ["overlay"] })), ["contour-status", "overlay-status"]);
+    assert.deepStrictEqual(lines(facts({ crossSection: true })), ["contour-status", "overlay-status"]);
+    assert.deepStrictEqual(lines(facts({ nothingDrawn: true })), ["contour-status", "overlay-status"]);
   });
 
   test("the projection picks its own preset, and Bounds and Resampling follow it", () => {
@@ -138,16 +172,17 @@ suite("controlStates: one function decides which controls show (#1054)", () => {
   });
 
   test("a control the field's answers rule out is hidden, and only that one", () => {
-    const cases: Array<[string, string]> = [
-      ["projection", "projection-control"],
-      ["resampling", "resampling-control"],
-      ["overlay", "overlay-fieldset"],
-      ["contours", "contour-layer"],
-      ["arrows", "vector-fieldset"],
-      ["zonal", "zonal-control"],
+    // With the status line under the map that belongs to it (#2685).
+    const cases: Array<[string, string[]]> = [
+      ["projection", ["projection-control"]],
+      ["resampling", ["resampling-control"]],
+      ["overlay", ["contour-status", "overlay-fieldset", "overlay-status"]],
+      ["contours", ["contour-layer", "contour-status"]],
+      ["arrows", ["vector-fieldset", "vector-status"]],
+      ["zonal", ["zonal-control"]],
     ];
-    for (const [key, id] of cases) {
-      assert.deepStrictEqual(delta(facts(), facts({ unavailable: [key] })), { hides: [id], shows: [] }, key);
+    for (const [key, ids] of cases) {
+      assert.deepStrictEqual(delta(facts(), facts({ unavailable: [key] })), { hides: ids, shows: [] }, key);
     }
     // The long CSV layout is left out of the CSV prompt, not hidden here.
     assert.deepStrictEqual(delta(facts(), facts({ unavailable: ["longCsv"] })), { hides: [], shows: [] });
@@ -155,16 +190,16 @@ suite("controlStates: one function decides which controls show (#1054)", () => {
 
   test("a cross-section puts away the projection, Resampling and the overlays, and says so", () => {
     assert.deepStrictEqual(delta(facts(), facts({ crossSection: true })), {
-      hides: ["overlay-fieldset", "projection-control", "resampling-control"],
+      hides: ["contour-status", "overlay-fieldset", "overlay-status", "projection-control", "resampling-control"],
       shows: ["cross-section-note"],
     });
   });
 
   test("with no field named, Compare and the arrows go too; with nothing drawn, every row that acts on a field", () => {
-    const fieldRows = ["bounds-fieldset", "colormap-fieldset", "overlay-fieldset", "range-fieldset", "view-row"];
+    const fieldRows = ["bounds-fieldset", "colormap-fieldset", "contour-status", "overlay-fieldset", "overlay-status", "range-fieldset", "view-row"];
     assert.deepStrictEqual(delta(facts(), facts({ nothingDrawn: true })), { hides: fieldRows, shows: [] }, "a field with no cells keeps Compare");
     assert.deepStrictEqual(delta(facts(), facts({ nothingDrawn: true, noFieldNamed: true })), {
-      hides: [...fieldRows, "compare-fieldset", "vector-fieldset"].sort(),
+      hides: [...fieldRows, "compare-fieldset", "vector-fieldset", "vector-status"].sort(),
       shows: [],
     });
   });

@@ -407,12 +407,18 @@ export interface ControlFacts {
   /** The GRIB message drawn has no other message on its grid to be its V
    *  component (#1856), which an editor moving between messages meets (#1055). */
   noVComponent?: boolean;
+  /** The page has no Vectors row: the file has no message to pair with
+   *  (#1856), so the arrows' status line is not held for it (#2685). */
+  noVectorRow?: boolean;
   /** The arrows on screen are of a pair whose file does not plainly state
    *  which way u and v run, on a grid where that changes the arrows, or the
    *  user has picked a frame for them (#2199): the row offers the choice. */
   frameUnsettled?: boolean;
   /** Compare has an operation picked. */
   compare: boolean;
+  /** A Compare With… difference with another map is drawn (#1070), which
+   *  the local Compare controls do not change while it is (#2685). */
+  crossCompare?: boolean;
   /** The variable drawn has an axis to plot a line along (#1037). */
   lineAxes: boolean;
   /** The Animate picker lists an axis to step through. */
@@ -488,6 +494,74 @@ export function focusFallback(
  *  drawer's own button, which is always there. */
 export const FOCUS_FALLBACK_IDS = ["slice-variable", "message-pick", "export-png", "compare-op", "drawer-toggle"] as const;
 
+/** Why the local Compare controls are dimmed while a Compare With…
+ *  difference is drawn (#2685): the page's own request ignores them then
+ *  (#1070). */
+export const COMPARE_WITH_REASON = "Compare With\u2026 sets the difference now";
+
+/** The one name of Field B's group, in both states and both formats
+ *  (#2685): a caption that came and went would change the group's height. */
+export const FIELD_B_LEGEND = "Field B (used by the operation)";
+
+/** The drawer's dimmed groups and the controls dimmed alone (#2685), each
+ *  with where the focus goes when it is dimmed while holding it: its
+ *  trigger, or, when the trigger is itself dimmed (Compare With…), the
+ *  section's header. Tried in order, as {@link focusFallback} does. */
+export const DIMMED_FOCUS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["range-manual-fields", ["range-mode-auto"]],
+  ["bounds-manual-fields", ["bounds-mode-auto"]],
+  ["graticule-dep", ["overlay-graticule"]],
+  ["contour-dep", ["overlay-contours"]],
+  ["vector-dep", ["overlay-vectors"]],
+  ["compare-field-b-group", ["compare-op", "section-compare-summary"]],
+  ["compare-dims", ["compare-op", "section-compare-summary"]],
+  ["compare-op", ["section-compare-summary"]],
+]);
+
+/** One control as the page has it before {@link controlStates}' answer is
+ *  put on it: whether it is hidden, whether it is dimmed, and whether it
+ *  holds the keyboard focus or contains what does. */
+export interface ControlOnPage {
+  hidden: boolean;
+  dimmed: boolean;
+  holdsFocus: boolean;
+}
+
+/** What putting `states` on the page does to the focus (#1426, #2685):
+ *  `focusTo` is the control the focus moves to, because the group or
+ *  control holding it is dimmed now (its trigger, from
+ *  {@link DIMMED_FOCUS}, the first one `usable` on the page and not
+ *  dimmed or hidden by `states` itself), and `focusLost` says a
+ *  control holding it was hidden, which the caller hands on as before.
+ *  Enabling a group never moves the focus. */
+export function focusAfterStates(
+  states: Record<string, ControlState>,
+  onPage: (id: string) => ControlOnPage | null,
+  usable: (id: string) => { shown: boolean; disabled: boolean } | null,
+): { focusTo: string | null; focusLost: boolean } {
+  let focusTo: string | null = null;
+  let focusLost = false;
+  // A trigger is judged as it will be once `states` is on the page, not as
+  // it is now: Compare With… dims Operation in the same pass as Field B, and
+  // the focus moved to it would be dropped on the page.
+  const next = new Map(Object.entries(states));
+  const usableNext = (id: string) => {
+    const now = usable(id);
+    const s = next.get(id);
+    return now && { shown: now.shown && !(s?.hidden ?? false), disabled: now.disabled || (s?.disabled ?? false) };
+  };
+  for (const [id, s] of next) {
+    const el = onPage(id);
+    if (!el || !el.holdsFocus) continue;
+    const triggers = DIMMED_FOCUS.get(id);
+    if (s.hidden && !el.hidden) focusLost = true;
+    else if (!s.hidden && s.disabled && !el.dimmed && triggers && focusTo === null) {
+      focusTo = focusFallback(triggers, usableNext);
+    }
+  }
+  return { focusTo, focusLost };
+}
+
 /** Why Cancel is disabled once pressed, while the busy line is still up
  *  (#1058). */
 export const CANCELING_REASON = "Canceling: waiting for the drawing to stop";
@@ -496,6 +570,11 @@ export const CANCELING_REASON = "Canceling: waiting for the drawing to stop";
  *  attribute, the page's one way to hide a control), `disabled` leaves it on
  *  screen but not usable, and `reason` says why while that is so (#1058): the
  *  page makes it the control's tooltip and its accessible description.
+ *  How a control is disabled follows its markup (#2685): a control or a
+ *  `<fieldset>` natively; a wrapper with `role="group"` (Range's and
+ *  Bounds' Manual fields) by making its fields read-only, out of the Tab
+ *  order and `aria-disabled`, so the automatic values can still be copied;
+ *  anything else (a note) by keeping its room and showing nothing.
  *  `reason` is `null` while the control is usable, and for one disabled only
  *  while it is hidden (Play, whose row goes with it); its own tooltip, if
  *  any, is then left as it is or put back. */
@@ -510,11 +589,12 @@ export interface ControlState {
  *  shown, hidden or disabled, so two rules can't trip each other. An id the
  *  page does not have (Animate in a GRIB panel) is skipped there.
  *
- *  A control is hidden when the field can never use it (#1036), when nothing
- *  is drawn for it to act on (#1426), or while the toggle it belongs to is
- *  off (the graticule spacing with Graticule). Hidden, a control keeps its
- *  value. One that is only unavailable for now stays on screen, disabled,
- *  with its reason (Log₁₀, #1058). */
+ *  A control is hidden when the field can never use it (#1036), or when
+ *  nothing is drawn for it to act on (#1426). Hidden, a control keeps its
+ *  value. One that is only unavailable for now stays on screen, disabled:
+ *  with its reason (Log₁₀, #1058), or dimmed in place while the switch just
+ *  before it is off (the graticule spacing with Graticule, #2685), so no
+ *  switch changes the drawer's height. */
 export function controlStates(f: ControlFacts): Record<string, ControlState> {
   const out: Array<[string, ControlState]> = [];
   const put = (id: string, hidden: boolean, disabled = false, reason: string | null = null) => {
@@ -560,7 +640,9 @@ export function controlStates(f: ControlFacts): Record<string, ControlState> {
   // Color.
   field("colormap-fieldset", false);
   field("range-fieldset", false);
-  put("range-manual-fields", !f.rangeManual);
+  // Range's and Bounds' Manual fields show the automatic values while
+  // Auto, dimmed and read-only, so they can be copied (#2685).
+  put("range-manual-fields", false, !f.rangeManual);
   put("scale-log", false, !f.logFloor, f.logFloor ? null : logScaleReason(f.logFloorFrom, f.wholeNumbers));
 
   // Projection. Resampling acts only on a warp: Source paints the array as
@@ -573,26 +655,41 @@ export function controlStates(f: ControlFacts): Record<string, ControlState> {
   put("preset-polar", f.projection !== "polar_stereographic");
   put("preset-world", !isWorldProjection(f.projection));
   field("bounds-fieldset", !warpsLatLon(f.projection));
-  put("bounds-manual-fields", !f.boundsManual);
+  put("bounds-manual-fields", false, !f.boundsManual);
 
-  // Overlays: each field that belongs to a toggle shows while it is on.
+  // Overlays: each layer's own settings are dimmed in place while its box
+  // is unticked, and keep their values (#2685).
+  const overlayOut = f.nothingDrawn || ruledOut("overlay");
   field("overlay-fieldset", ruledOut("overlay"));
-  put("graticule-spacing-label", !f.graticule);
+  put("graticule-dep", false, !f.graticule);
   put("contour-layer", ruledOut("contours"));
-  put("contour-interval-label", !f.contours);
-  put("contours-only-label", !f.contours);
-  put("vector-fieldset", ruledOut("arrows") || f.noVComponent === true);
-  put("vector-field-u-label", !f.arrows);
-  put("vector-field-v-label", !f.arrows);
-  put("vector-spacing-label", !f.arrows);
-  put("vector-frame-label", !f.arrows || f.frameUnsettled !== true);
-  put("vector-note", !f.arrows);
-  put("vector-search-note", !f.arrows);
+  put("contour-dep", false, !f.contours);
+  const arrowsOut = ruledOut("arrows") || f.noVComponent === true;
+  put("vector-fieldset", arrowsOut);
+  put("vector-dep", false, !f.arrows);
+  // Hidden only while the file settles the frame (#2199): a file state, not
+  // the switch.
+  put("vector-frame-label", f.frameUnsettled !== true);
+  // Not controls: while Arrows is off they keep their room and show nothing.
+  put("vector-note", false, !f.arrows);
+  put("vector-search-note", false, !f.arrows);
 
-  // Compare: Field B only while an operation is picked (#1715).
+  // Compare: Field B is dimmed while no operation is picked, and the whole
+  // local group while a Compare With… difference is drawn, which the page's
+  // request takes over (#1070, #2685). The note says why.
+  const cross = f.crossCompare === true;
   put("compare-fieldset", ruledOut("compare"));
-  put("compare-field-b-label", !f.compare);
-  put("compare-dims", !f.compare);
+  put("compare-op", false, cross, cross ? COMPARE_WITH_REASON : null);
+  put("compare-field-b-group", false, !f.compare || cross);
+  put("compare-dims", false, !f.compare || cross);
+  put("compare-with-note", !cross);
+
+  // The status lines under the map, which in the narrow layout hold a line
+  // each while their feature is available (#2685), so a toggle never moves
+  // the sheet under them. Hidden with the feature's row.
+  put("contour-status", overlayOut || ruledOut("contours"));
+  put("vector-status", arrowsOut || f.noVectorRow === true);
+  put("overlay-status", overlayOut);
   return Object.fromEntries(out);
 }
 

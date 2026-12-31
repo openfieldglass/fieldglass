@@ -27,6 +27,44 @@ const height = (b: { top: number; bottom: number }) => b.bottom - b.top;
 
 export type Opened = { panel: RealPanel; close: () => void };
 
+/** A u/v pair of GFS winds (the fixture as parameters 2-2 and 2-3) drawn on
+ *  Equirectangular in a real panel, every drawer section open: the Vectors,
+ *  Compare (GRIB Field B) and Bounds rows on screen (#2685). */
+export async function openWindMap(): Promise<Opened> {
+  const fixture = fs.readFileSync(path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures", "gfs_c255_latlon.grib2"));
+  const as = (category: number, number: number) => {
+    const msg = Buffer.from(fixture);
+    let at = 16;
+    while (msg[at + 4] !== 4) at += msg.readUInt32BE(at);
+    msg[at + 9] = category;
+    msg[at + 10] = number;
+    return msg;
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-wind-"));
+  const file = path.join(dir, "wind.grib2");
+  fs.writeFileSync(file, Buffer.concat([as(2, 2), as(2, 3)]));
+  const p = await provider();
+  const editor = await openEditor(p, file);
+  const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
+  const close = () => {
+    panel.dispose();
+    editor.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    await panel.waitSent(isType("gridReady"), 0, "the first render");
+    const from = panel.sent.length;
+    await panel.drive([{ id: "picker-projection", value: "equirectangular" }]);
+    await panel.waitSent(isType("gridReady"), from, "the render on equirectangular");
+    const ids = (await panel.drive([])).layout.drawer?.sections.map((s) => s.id) ?? [];
+    await panel.drive(ids.map((id) => ({ id: `section-${id}`, open: true })));
+  } catch (e) {
+    close();
+    throw e;
+  }
+  return { panel, close };
+}
+
 /** A classic NetCDF file of `air(time, lat, lon)` over five steps, opened in
  *  a real slice panel, once its Animate row is on screen. */
 export async function openAnimated(): Promise<Opened> {

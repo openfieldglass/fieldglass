@@ -230,7 +230,9 @@ export const THEME_PROBE_SCRIPT = `
         const all = Array.from(document.querySelectorAll(
           'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]'));
         const stop = (el) => {
-          if (el.disabled || el.tabIndex < 0 || el.closest('[inert]') || !shown(el)) return false;
+          // :disabled, not .disabled: a control in a disabled fieldset is
+          // passed over too (#2685).
+          if (el.matches(':disabled') || el.tabIndex < 0 || el.closest('[inert]') || !shown(el)) return false;
           if (el.tagName === 'INPUT' && el.type === 'hidden') return false;
           // A summary is a stop only as its details' own.
           if (el.tagName === 'SUMMARY' && (!el.parentElement || el.parentElement.tagName !== 'DETAILS'
@@ -242,7 +244,7 @@ export const THEME_PROBE_SCRIPT = `
           }
           return true;
         };
-        const stop0 = (el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && shown(el);
+        const stop0 = (el) => !el.matches(':disabled') && el.tabIndex >= 0 && !el.closest('[inert]') && shown(el);
         const stops = all.filter(stop);
         // Positive tabindex first, in its order; then the rest in the page's.
         const order = stops.map((el, k) => [el, k]).sort((x, y) => {
