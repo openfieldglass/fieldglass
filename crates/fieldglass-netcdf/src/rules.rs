@@ -18,8 +18,9 @@
 //!
 //! And one for each `_FillValue`, `missing_value`, `valid_min`, `valid_max`
 //! or `valid_range` entry that is no value of the variable's stored type,
-//! which is not used (#2570). That rule is core's, since it is CF's, and a
-//! Zarr store's findings cite it too.
+//! which is not used (#2570), or on a `float` is read as the nearest
+//! `float` (#2700). That rule is core's, since it is CF's, and a Zarr
+//! store's findings cite it too.
 
 use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, attribute};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
@@ -199,6 +200,8 @@ pub(crate) struct OutOfType {
     /// The default fill the decode masks in the entry's place: for the
     /// first `_FillValue` entry, which is the one the decode reads, of a
     /// type with an assumed fill ([`crate::classic::Masked::of_variable`]).
+    /// The finding of an entry read as the nearest `float` names that
+    /// instead (#2700).
     /// An `_Unsigned` variable's is its stored type's, as stored (#2612).
     in_place: Option<String>,
 }

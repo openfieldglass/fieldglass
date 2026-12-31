@@ -4415,6 +4415,13 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   what a host reads by
   `zarr_float32_sentinels_and_fill_values_through_a_session`
   (`crates/fieldglass/tests/out_of_type_attributes.rs`).
+- **#2700, a `double` fill or missing value on a NetCDF `float` read as the
+  nearest `float`.** No manual check: no sample has one, as netCDF-C will
+  not write such a `_FillValue`, and the editor does not show findings.
+  `crates/fieldglass/tests/narrowed_sentinel.rs` reads the values and
+  findings of `netcdf_narrowed_sentinel_classic.nc` and
+  `netcdf4_narrowed_sentinel.nc` through a `Session`, and checks a kerchunk
+  reference to each reads the same cells as missing.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and
