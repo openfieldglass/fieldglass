@@ -2404,10 +2404,10 @@ and TMP at 2 m in one message.
       empty lines between them.
 - [ ] **A narrow drawer shortens the time, not the line (#2702).** With
       the RH group drawn, narrow the editor until the controls drawer sits
-      beside the map at its narrowest, about 18rem. The Forecast reads like
-      `+24h · 12-17 00:00`, with `(n of 4)` on the same line, and hovering
-      the value shows `+24h · 2026-12-17 00:00 UTC`. Widen the editor and
-      the whole time comes back. Failure looks like the value or `(n of 4)`
+      beside the map at its narrowest, about 18rem. The Forecast reads
+      whole, or shortened such as `+24h · 12-17 00:00` with the full time
+      in its tooltip, and `(n of 4)` is on the same line. Widen the editor
+      and the whole time comes back. Failure looks like the value or `(n of 4)`
       on a line of its own under `Forecast`. `grib-groups.test.ts` holds
       the same at 700, 1000 and 1600 px with the suite's fonts; this check
       is for the fonts on your machine.

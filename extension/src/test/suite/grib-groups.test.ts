@@ -497,6 +497,46 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     }
   });
 
+  test("runs over several years keep their year at the drawer's narrowest, so no two read alike (#2702)", async () => {
+    // TMP at 2 m (message 4) run monthly for ten years: one group whose
+    // Run slider has 120 values, the same day and hour in every year.
+    const tmp = gribMessages(fs.readFileSync(GFS))[4];
+    const runs: Buffer[] = [];
+    for (let year = 2017; year < 2027; year++) {
+      for (let month = 1; month <= 12; month++) {
+        const msg = Buffer.from(tmp);
+        const s1 = section(msg, 1);
+        msg.writeUInt16BE(year, s1 + 12);
+        msg[s1 + 14] = month;
+        runs.push(msg);
+      }
+    }
+    const bytes = Buffer.concat(runs);
+    const g = loadNative()!.open(bytes).messageGroups()[0];
+    const run = g.dimensions.findIndex((d) => d.kind === "reference_time");
+    assert.strictEqual(g.dimensions[run]?.values.length, 120, "one group with 120 runs");
+    const opened = await openFile(await provider(), "runs.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first map");
+      await panel.drive([pageWidth(700)]);
+      for (const pos of [0, 12, 99, 111, 119]) {
+        const before = panel.sent.length;
+        if (pos > 0) {
+          await slide(panel, run, pos);
+          await panel.waitSent(drawnOrRefused, before, `run ${pos} drawn`);
+        }
+        const state = await panel.drive([]);
+        assertSliderLines(state, `run ${pos + 1} of 120`);
+        const s = state.groupSteppers!.sliders[run];
+        const year = g.dimensions[run].values[pos].label.slice(0, 4);
+        assert.ok(s.text.startsWith(`${year}-`), `run ${pos + 1} of 120 reads "${s.text}", with its year ${year}`);
+      }
+    } finally {
+      await opened.close();
+    }
+  });
+
   test("a step the group has no message for is shown as missing, and draws nothing new", async () => {
     const p = await provider();
     const groups = loadNative()!.open(fs.readFileSync(GFS)).messageGroups();

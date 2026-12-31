@@ -6417,7 +6417,9 @@ function placeOnNameLine(label: Element): boolean {
 // its own, so a refit, which keeps the width, never triggers itself.
 function stepValuesWidth() {
   const wrap = document.getElementById('group-dims');
-  return wrap ? String(Math.round(wrap.getBoundingClientRect().width)) : '';
+  // Unrounded: a drawer between its 18rem and 26rem can be a fraction of
+  // a pixel wide where round() is not supported (VS Code 1.85, #2125).
+  return wrap ? String(wrap.getBoundingClientRect().width) : '';
 }
 
 function markStepValuesFitted() {

@@ -63,28 +63,53 @@ suite("A GRIB group's sliders (#2293)", () => {
     assert.deepStrictEqual(groupPresence(g, 5, [0, 0]), [], "a dimension it does not have");
   });
 
-  test("a slider's value shortens to fit: the year, then UTC, then a forecast's valid time; never a missing cell's mark (#2702)", () => {
+  test("a slider's value shortens to fit: the year, UTC, then a forecast's valid time; never a missing cell's mark (#2702)", () => {
     const g = cube("t", 0);
     assert.deepStrictEqual(groupStepForms(g, 0, 1, [0, 0]), [
       "+6h · 2026-12-18 06:00 UTC",
       "+6h · 12-18 06:00 UTC",
+      "+6h · 2026-12-18 06:00",
       "+6h · 12-18 06:00",
       "+6h",
     ]);
     assert.deepStrictEqual(groupStepForms(g, 1, 1, [0, 0]), ["850 hPa"], "a level has no shorter form");
     assert.deepStrictEqual(groupStepForms(g, 0, 1, [0, 2]), ["+6h · missing"], "a missing cell says so in every form");
     assert.deepStrictEqual(groupStepForms(g, 0, 5, [0, 0]), [""], "a position past the dimension says nothing");
-    const run: PageGroup = {
+    // A run's label, as Rust words it.
+    const runs = (...labels: string[]): PageGroup => ({
       id: "r",
       label: "r",
-      dimensions: [{ kind: "reference_time", values: [{ label: "2026-12-16 00:00 UTC", number: null, time: "2026-12-16T00:00:00Z" }] }],
+      dimensions: [{ kind: "reference_time", values: labels.map((label) => ({ label, number: null, time: null })) }],
       fixed: [],
-      cells: [{ message: 0, at: [0], validTime: "2026-12-17T00:00:00Z" }],
+      cells: labels.map((_, i) => ({ message: i, at: [i], validTime: null })),
+    });
+    assert.deepStrictEqual(
+      groupStepForms(runs("2026-12-16 00:00 UTC"), 0, 0, [0]),
+      ["2026-12-16 00:00 UTC", "12-16 00:00 UTC", "2026-12-16 00:00", "12-16 00:00"],
+      "a run, each form once",
+    );
+    assert.deepStrictEqual(
+      groupStepForms(runs("2026-12-16 00:00 UTC", "2026-12-17 00:00 UTC"), 0, 1, [1]),
+      ["2026-12-17 00:00 UTC", "12-17 00:00 UTC", "2026-12-17 00:00", "12-17 00:00"],
+      "runs in one year keep apart without it",
+    );
+    // A year apart, the same day: without the year, either would read as
+    // the other, so the year stays and only " UTC" may go.
+    const yearApart = runs("2025-12-16 00:00 UTC", "2026-12-16 00:00 UTC");
+    assert.deepStrictEqual(groupStepForms(yearApart, 0, 0, [0]), ["2025-12-16 00:00 UTC", "2025-12-16 00:00"]);
+    assert.deepStrictEqual(groupStepForms(yearApart, 0, 1, [1]), ["2026-12-16 00:00 UTC", "2026-12-16 00:00"]);
+    // Two forecasts the file words alike keep their valid times.
+    const alike: PageGroup = {
+      id: "a",
+      label: "a",
+      dimensions: [{ kind: "forecast", values: [{ label: "18–24h average", number: 24, time: null }, { label: "18–24h average", number: 30, time: null }] }],
+      fixed: [],
+      cells: [{ message: 0, at: [0], validTime: "2026-12-18T00:00:00Z" }, { message: 1, at: [1], validTime: "2026-12-18T06:00:00Z" }],
     };
-    assert.deepStrictEqual(groupStepForms(run, 0, 0, [0]), ["2026-12-16 00:00 UTC", "12-16 00:00 UTC", "12-16 00:00"], "a run, each form once");
-    // A run's label, as Rust words it, with its seconds where it has them.
-    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00:30 UTC"), ["12-16 00:00:30 UTC", "12-16 00:00:30"]);
-    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00 UTC · missing"), ["12-16 00:00 UTC · missing", "12-16 00:00 · missing"]);
+    assert.ok(!groupStepForms(alike, 0, 0, [0]).includes("18–24h average"), "a lead that reads as another's keeps its valid time");
+    // Seconds where it has them.
+    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00:30 UTC"), ["12-16 00:00:30 UTC", "2026-12-16 00:00:30", "12-16 00:00:30"]);
+    assert.deepStrictEqual(shorterTimeForms("2026-12-16 00:00 UTC · missing"), ["12-16 00:00 UTC · missing", "2026-12-16 00:00 · missing", "12-16 00:00 · missing"]);
     assert.deepStrictEqual(shorterTimeForms("500 hPa"), []);
     assert.deepStrictEqual(shorterTimeForms("2026-12-16"), [], "a date with no clock or UTC is left as it is");
     assert.deepStrictEqual(shorterTimeForms("12026-12-16 00:00 UTC"), [], "nor part of a longer number");

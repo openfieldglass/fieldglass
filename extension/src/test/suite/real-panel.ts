@@ -619,10 +619,6 @@ export interface StepperState {
   /** The number box's and the coordinate's boxes (#2702). */
   numberBox: Box;
   coordinateBox: Box;
-  /** The coordinate's whole text when the stepper shows it shortened to
-   *  fit its name's line, from its tooltip; `null` when it is shown whole
-   *  (#2702). */
-  fullCoordinate: string | null;
   /** The slider's box: on a line of its own under the name (#2309). */
   sliderBox: Box;
   /** The furthest left and right any part of it is drawn: its slider, number
@@ -1569,7 +1565,7 @@ const DRIVER = `
         label: (byId('group-label') || {}).textContent || '',
         note: (byId('group-note') || {}).textContent || '',
         box: boxOf(byId('group-dims')),
-        fitted: byId('group-dims').dataset.fitted === String(Math.round(byId('group-dims').getBoundingClientRect().width)),
+        fitted: byId('group-dims').dataset.fitted === String(byId('group-dims').getBoundingClientRect().width),
         sliders: Array.from(row.querySelectorAll('#group-dims .group-index')).map((l) => {
           const input = l.querySelector('input[type="range"]');
           const coord = l.querySelector('.slice-coord');
@@ -1781,7 +1777,6 @@ const DRIVER = `
           lenBox: boxOf(el.querySelector('.slice-len')),
           numberBox: boxOf(number),
           coordinateBox: boxOf(coord),
-          fullCoordinate: coord && coord.hasAttribute('title') ? coord.getAttribute('title') : null,
           sliderBox: boxOf(el.querySelector('input[type="range"]')),
           reach: Array.from(el.querySelectorAll('*')).filter((p) => p.getClientRects().length > 0).reduce(
             (r, p) => { const b = p.getBoundingClientRect(); return { left: Math.min(r.left, b.left), right: Math.max(r.right, b.right, b.left + p.scrollWidth) }; },
@@ -1891,7 +1886,7 @@ const DRIVER = `
       // fitted at.
       const steps = byId('group-dims');
       const stepsOk = !steps || steps.getClientRects().length === 0 || steps.children.length === 0 ||
-        steps.dataset.fitted === String(Math.round(steps.getBoundingClientRect().width));
+        steps.dataset.fitted === String(steps.getBoundingClientRect().width);
       return railsOk && plotOk && boundsOk && stepsOk;
     }
     // Run done once fitted() holds, checked every 16 ms (not by frames, which

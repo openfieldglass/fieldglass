@@ -161,28 +161,46 @@ export function groupStepText(g: PageGroup, dim: number, pos: number, at: readon
 /** {@link groupStepText}'s text and the shorter forms a slider may show
  *  when its drawer is too narrow for the text beside its name (#2702; the
  *  owner's decision on #2293 question 2: "long time labels may be
- *  shortened to fit"), longest first, each once. Each UTC time drops its
- *  year, then its " UTC" as well ({@link shorterTimeForms}); then the value
- *  alone, so a forecast drops its valid time and keeps its lead, which the
- *  run's slider dates. A missing cell keeps its "missing". The first form
- *  is the whole text. */
+ *  shortened to fit"), longest first, each once. Each UTC time without its
+ *  year, then without " UTC", then without both ({@link shorterTimeForms});
+ *  then the value alone, so a forecast drops its valid time and keeps its
+ *  lead. A missing cell keeps its "missing". A way of shortening is offered
+ *  only where it leaves every step of the dimension, with the other sliders
+ *  where `at` holds them, reading differently: a run's year is dropped only
+ *  where its runs stay apart without it, so a shortened value never reads as
+ *  another step. The first form is the whole text. */
 export function groupStepForms(g: PageGroup, dim: number, pos: number, at: readonly number[]): string[] {
-  const { text, missing } = groupStepText(g, dim, pos, at);
-  const forms = [text, ...shorterTimeForms(text)];
   const d = g.dimensions.find((_, i) => i === dim);
-  const value = d?.values.find((_, i) => i === pos);
-  if (!missing && value) forms.push(value.label);
+  const steps = (d?.values ?? []).map((v, p) => ({ ...groupStepText(g, dim, p, at), label: v.label }));
+  const own = steps.find((_, p) => p === pos);
+  if (!own) return [groupStepText(g, dim, pos, at).text];
+  const forms = [own.text];
+  for (const shorten of SHORTENINGS) {
+    const all = steps.map(shorten);
+    if (new Set(all).size === all.length) forms.push(shorten(own));
+  }
   return forms.filter((f, i) => forms.indexOf(f) === i);
 }
 
-/** `text` with each UTC time in it, `2026-12-18 00:00 UTC` as
- *  {@link validTimeText} and a run's label write it, shortened: without its
- *  year, `12-18 00:00 UTC`, then without " UTC" as well, `12-18 00:00`
- *  (#2702). Empty for a text with no such time. */
+/** A UTC time as {@link validTimeText} and a run's label write it,
+ *  `2026-12-18 00:00 UTC`, its seconds where it has them. */
+const UTC_TIME = /\b(\d{4})-(\d\d-\d\d \d\d:\d\d(?::\d\d)?) UTC\b/g;
+
+/** The ways {@link groupStepForms} shortens a step, longest first. Each
+ *  leaves a step it does not apply to as it is. */
+const SHORTENINGS: ReadonlyArray<(step: { text: string; missing: boolean; label: string }) => string> = [
+  (s) => s.text.replace(UTC_TIME, "$2 UTC"),
+  (s) => s.text.replace(UTC_TIME, "$1-$2"),
+  (s) => s.text.replace(UTC_TIME, "$2"),
+  (s) => (s.missing ? s.text : s.label),
+];
+
+/** `text` with each UTC time in it shortened (#2702): without its year,
+ *  `12-18 00:00 UTC`; without " UTC", `2026-12-18 00:00`; and without
+ *  both, `12-18 00:00`. Empty for a text with no such time. */
 export function shorterTimeForms(text: string): string[] {
-  const time = /\b\d{4}-(\d\d-\d\d \d\d:\d\d(?::\d\d)?) UTC\b/g;
-  if (text.search(time) < 0) return [];
-  return [text.replace(time, "$1 UTC"), text.replace(time, "$1")];
+  if (text.search(UTC_TIME) < 0) return [];
+  return SHORTENINGS.slice(0, 3).map((shorten) => shorten({ text, missing: true, label: text }));
 }
 
 /** Which positions along `dim` a message fills, with the other sliders
