@@ -246,11 +246,14 @@ suite("An exported bar's least height (#2675)", () => {
       [[270.5, 311.1], [210.4, 309.7], [-1.8, 31.4], [-1.8, 33.2], [0, 1], [1700000000, 1700000001]].map(([min, max]) =>
         colorbarExportHeight(spec({ scale: { min, max, log10: false, center: null } }), 11, measure)),
     );
-    assert.deepStrictEqual([...heights], [150], "150 px of ramp at 11 px");
-    // Triangles and the swatch's row add to it.
+    assert.deepStrictEqual([...heights], [172], "150 px of ramp and an 11 px triangle's room at each end, at 11 px");
+    // A step whose cells run past a fixed range, with a triangle at either
+    // end or both, is as tall as one inside it; the swatch's row adds to it.
     const s = { min: 0, max: 1, log10: false, center: null };
-    assert.strictEqual(colorbarExportHeight(bare(s, { above: true, below: true }), 11, measure), 150 + 2 * 11);
-    assert.strictEqual(colorbarExportHeight(bare(s, { noData: true }), 11, measure), 150 + 13 + 6);
+    for (const over of [{ above: true }, { below: true }, { above: true, below: true }]) {
+      assert.strictEqual(colorbarExportHeight(bare(s, over), 11, measure), colorbarExportHeight(bare(s), 11, measure), JSON.stringify(over));
+    }
+    assert.strictEqual(colorbarExportHeight(bare(s, { noData: true }), 11, measure), 172 + 13 + 6);
   });
 
   test("a bar that tall keeps every value it is sized for, on any range", () => {
@@ -274,12 +277,48 @@ suite("An exported bar's least height (#2675)", () => {
     assert.ok(tight, "some range needs every pixel of it");
   });
 
+  test("a center a hair under the tick gap from a round value is not sized for", () => {
+    // A center at 0.6 + 0.1 (0.7000000000000001) puts 0.6 and 0.8 a rounding
+    // error either side of 0.1 from it. The layout can't fit a pair closer
+    // than 0.1 at the ramp's 15 px, so the one under 0.1 is left out; with a
+    // tolerance on the gap both were sized for and the layout dropped 0.8.
+    const scale = { min: 0, max: 1, log10: false, center: 0.6 + 0.1 };
+    const want = colorbarExportTicks(scale);
+    assert.ok(!(want.includes(0.6) && want.includes(0.8)), `${want}`);
+    const ats = colorbarTicks(scale).filter((t) => !t.end && want.includes(t.value)).map((t) => t.at);
+    for (const a of ats) for (const b of ats) assert.ok(a === b || Math.abs(a - b) >= COLORBAR_EXPORT_TICK_GAP, `${a} and ${b}`);
+    for (const over of [{}, { above: true, below: true }]) {
+      const sp = bare(scale, over);
+      assert.deepStrictEqual(at(sp, colorbarExportHeight(sp, 11, measure), want).ticks, want, JSON.stringify(over));
+    }
+    // Every center a tick gap, give or take a rounding error, from a round
+    // value, on ranges of several sizes: all that is sized for is kept.
+    let cases = 0;
+    for (const [min, max] of [[0, 1], [0, 10], [-5, 5], [0, 100], [270.5, 311.1], [-38.6, 57.7], [0.001, 0.009]]) {
+      const span = max - min;
+      for (const t of colorbarTicks({ min, max, log10: false, center: null }).filter((x) => !x.end)) {
+        for (const c of [t.value + 0.1 * span, t.value - 0.1 * span, t.value + span / 10, t.value - span / 10]) {
+          if (!(c > min && c < max)) continue;
+          const sc = { min, max, log10: false, center: c };
+          const ticks = colorbarExportTicks(sc);
+          for (const over of [{}, { above: true, below: true }, { noData: true }]) {
+            const sp = bare(sc, over);
+            assert.deepStrictEqual(at(sp, colorbarExportHeight(sp, 11, measure), ticks).ticks, ticks, `${JSON.stringify(sc)} ${JSON.stringify(over)}`);
+            cases++;
+          }
+        }
+      }
+    }
+    assert.ok(cases > 100, `${cases} cases`);
+  });
+
   test("the ramp's room for the tick gap also clears a label from the end's, at any font", () => {
     for (const font of [8, 11, 13, 16, 24, 40]) {
       const lineH = Math.round(font * 1.2);
       const ramp = Math.ceil((lineH + 2) / COLORBAR_EXPORT_TICK_GAP);
       assert.ok(COLORBAR_EXPORT_END_GAP * ramp >= 1.5 * lineH + 2, `${font}px: ${ramp}`);
-      assert.strictEqual(colorbarExportHeight(bare({ min: 0, max: 1, log10: false, center: null }), font, measure), Math.max(ramp, colorbarLeastHeight(font, false)));
+      const tri = Math.round(Math.round(font * 1.3) * 0.8);
+      assert.strictEqual(colorbarExportHeight(bare({ min: 0, max: 1, log10: false, center: null }), font, measure), Math.max(ramp + 2 * tri, colorbarLeastHeight(font, false)));
     }
   });
 
@@ -297,7 +336,7 @@ suite("An exported bar's least height (#2675)", () => {
     const sp = spec({ scale: s, units: "kg m-2 s-1 of some long kind", name: "Viridis (reversed, log₁₀)" });
     const h = colorbarExportHeight(sp, 11, measure);
     assert.strictEqual(h, measure("kg m-2 s-1 of some long kind" + CAPTION_SEPARATOR) + measure("Viridis (reversed, log₁₀)"));
-    assert.ok(h > 150, "longer than the ramp's room");
+    assert.ok(h > 172, "longer than the bar's room");
     assert.deepStrictEqual(at(sp, h).caption, { units: "kg m-2 s-1 of some long kind", name: "Viridis (reversed, log₁₀)" }, "drawn whole");
     assert.notDeepStrictEqual(at(sp, h - 1).caption, { units: "kg m-2 s-1 of some long kind", name: "Viridis (reversed, log₁₀)" }, "a pixel less cuts it");
     // Units alone, or a name alone, need only their own length.

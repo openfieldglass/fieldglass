@@ -517,10 +517,11 @@ suite("The color bar is an axis (#1064)", function () {
         const [, top, , colH] = out.box;
         columns.push(colH);
         // Grown past the map to the rule's height and no taller: 150 px of
-        // ramp at 11 px (colorbarExportHeight), which "K · Viridis" fits in,
-        // with no triangle or swatch on this field. Sized by the bar on
-        // screen it was some 800 px in a tall panel.
-        assert.strictEqual(colH, 150, `${width}: the column is ${colH} px`);
+        // ramp and an 11 px triangle's room at each end at 11 px
+        // (colorbarExportHeight), which "K · Viridis" fits in; no swatch on
+        // this field. Sized by the bar on screen it was some 800 px in a
+        // tall panel.
+        assert.strictEqual(colH, 172, `${width}: the column is ${colH} px`);
         assert.strictEqual(exported.png.height, top + colH + EXPORT_FOOTER_H + 14, `${width}: the image holds the column, the footer and the margin`);
         inkChecks(exported.png, out, top, colH, `${width}`);
       } finally {
@@ -531,7 +532,7 @@ suite("The color bar is an axis (#1064)", function () {
     assert.strictEqual(columns[1], columns[0], `one column height at both panel sizes: ${columns}`);
   });
 
-  test("a normal map's PNG column is its own height, and steps of one field share it (#2675)", async () => {
+  test("a normal map's PNG column is its own height, and steps of one field share it, triangles or not (#2675)", async () => {
     // Equirectangular at 1200 px the 16 × 31 field is drawn taller than the
     // bar needs: the column is the raster's height and the PNG ticks what
     // the screen does.
@@ -544,10 +545,27 @@ suite("The color bar is an axis (#1064)", function () {
         const exported = await exportPng(panel, DUMP ? path.join(DUMP, "2675-normal-export.png") : undefined);
         const out = exported.state.exportedColorbar;
         assert.ok(out, "the PNG has a bar");
-        assert.ok(ready.height >= 150, `the normal map is ${ready.height} px tall`);
+        assert.ok(ready.height >= 172, `the normal map is ${ready.height} px tall`);
         assert.deepStrictEqual(out.record, bar.record, "the PNG's bar says what the screen's says");
         assert.strictEqual(out.box[3], ready.height, "the column is the map's height");
         inkChecks(exported.png, out, out.box[1], out.box[3], "normal");
+      } finally {
+        close();
+      }
+    }
+    // The small grid on a fixed range its cells run past, so its bar has a
+    // triangle at each end, exports as tall as on its own range.
+    {
+      const { panel, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+      try {
+        await panel.drive([pageWidth(900)]);
+        await settled(panel);
+        const own = (await exportPng(panel)).state.exportedColorbar;
+        await rendered(panel, [MANUAL, { id: "range-min", value: "280" }, { id: "range-max", value: "300" }], (m) => m.range.rangeSource === "manual");
+        const fixed = (await exportPng(panel, DUMP ? path.join(DUMP, "2675-small-triangles-export.png") : undefined)).state.exportedColorbar;
+        assert.ok(own && fixed, "both have a bar");
+        assert.ok(!own.record.above && !own.record.below && fixed.record.above && fixed.record.below, "triangles only on the fixed range");
+        assert.strictEqual(fixed.box[3], own.box[3], `one column height with and without triangles: ${own.box[3]}, ${fixed.box[3]}`);
       } finally {
         close();
       }

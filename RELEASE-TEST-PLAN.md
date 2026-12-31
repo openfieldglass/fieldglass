@@ -2858,7 +2858,7 @@ round values and its whole caption, at a height from the field alone
 (#2675)") exports `regular_latlon_surface.grib2` in the source view from a
 narrow and a wide panel and checks both PNGs have the ticks 311.1, 300.0,
 290.0, 280.0 and 270.5, the caption drawn whole, a band of label ink per
-tick, and the same 150 px column. What no test judges is whether the taller
+tick, and the same 172 px column. What no test judges is whether the taller
 column reads well beside a 16 × 31 map.
 
 **`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**

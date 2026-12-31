@@ -404,7 +404,8 @@ export const COLORBAR_EXPORT_TICK_GAP = 0.1;
  *  of {@link colorbarTicks} at least {@link COLORBAR_EXPORT_END_GAP} of the
  *  ramp from both ends and {@link COLORBAR_EXPORT_TICK_GAP} from every value
  *  already chosen. A bar {@link colorbarExportHeight} tall keeps every one
- *  that it is asked to tick. */
+ *  that it is asked to tick. Export PNG does not call it: it states the rule
+ *  that height guarantees, and the tests hold the height to it. */
 export function colorbarExportTicks(scale: ColorbarScale): number[] {
   const all = colorbarTicks(scale);
   const eps = 1e-9;
@@ -412,24 +413,29 @@ export function colorbarExportTicks(scale: ColorbarScale): number[] {
   const rest = all.filter((t) => !t.end && t.at >= COLORBAR_EXPORT_END_GAP - eps && t.at <= 1 - COLORBAR_EXPORT_END_GAP + eps);
   const order = [...rest.filter((t) => t.center), ...rest.filter((t) => !t.center)];
   for (const t of order) {
-    if (chosen.every((c) => c.end || Math.abs(c.at - t.at) >= COLORBAR_EXPORT_TICK_GAP - eps)) chosen.push(t);
+    // No tolerance here: the ramp gives exactly a label and its gap at the
+    // tick gap, so a pair a hair closer would not fit. The end gap has room
+    // to spare (a 143 px ramp would do), so it takes a rounding error.
+    if (chosen.every((c) => c.end || Math.abs(c.at - t.at) >= COLORBAR_EXPORT_TICK_GAP)) chosen.push(t);
   }
   return chosen.sort((a, b) => b.at - a.at).map((t) => t.value);
 }
 
 /** The least height an exported PNG lays its bar out at (#2675). It depends
- *  on the font, the caption, and whether the bar has triangles or a no-data
- *  swatch, never on the field's values or on the bar on screen, so a field
+ *  on the font, the caption, and whether the bar has a no-data swatch, never
+ *  on the field's values, its triangles or the bar on screen, so a field
  *  exports at one height whatever the panel's size, and its steps share it
- *  unless one has triangles or a swatch another lacks. It is the more of:
+ *  unless one has a swatch another lacks. It is the more of:
  *
  *  - the whole caption, the units and the colormap's name, uncut;
  *  - a ramp long enough that a label {@link COLORBAR_EXPORT_END_GAP} of it
  *    from an end clears the end's label, pushed in half a line to stay in
  *    the column, and labels {@link COLORBAR_EXPORT_TICK_GAP} of it apart
- *    clear each other, with the triangles and the swatch's row besides. So
+ *    clear each other, with room for a triangle at each end whether the bar
+ *    has one or not (so a step past a fixed range is as tall as one inside
+ *    it), and the swatch's row when it has one. So
  *    every value of {@link colorbarExportTicks} the bar is asked to tick is
- *    kept: 150 px of ramp at 11 px. That is always more than
+ *    kept: 150 px of ramp, a 172 px bar, at 11 px. That is always more than
  *    {@link colorbarLeastHeight}, the three labels #1842 holds a column to.
  *
  *  An export draws the raster at its own size, and a bar laid out at a small
@@ -454,8 +460,10 @@ export function colorbarExportHeight(spec: ColorbarSpec, fontPx: number, measure
   // and 0.1 that is always the shorter of the two.
   const ramp = Math.ceil((m.lineH + LABEL_GAP) / COLORBAR_EXPORT_TICK_GAP);
   // A triangle is this tall on a bar at least four of it tall, as this is.
+  // Room for both is kept even when the bar has neither, so the height does
+  // not follow them; without them the ramp is longer by it.
   const tri = Math.round(m.barW * 0.8);
-  const bar = ramp + (spec.above ? tri : 0) + (spec.below ? tri : 0) + (spec.noData ? m.lineH + m.swatchGap : 0);
+  const bar = ramp + 2 * tri + (spec.noData ? m.lineH + m.swatchGap : 0);
   return Math.min(Math.max(h, bar), COLORBAR_EXPORT_MOST_HEIGHT);
 }
 
