@@ -156,6 +156,12 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Public as the sibling of [`Self::curvilinear_index`]: a host checking
     /// where a swath's cells actually landed reads the same array the index was
     /// built from, and reading it a second way would not be a check.
+    ///
+    /// # Errors
+    ///
+    /// A dataset the view left out, as
+    /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal) words
+    /// it, and what the read refuses.
     pub fn coordinate_plane(
         &self,
         view: &DatasetView,
@@ -166,14 +172,19 @@ impl<S: ByteSource> NetcdfReader<S> {
                 let source = NetcdfArrays::new(self, view);
                 fieldglass_core::cf::coordinate_plane(&source, presented_name(var.name()))
             }
-            // A decodable index the view has no variable for — a NetCDF-4
-            // pure-dimension placeholder — has no attributes to scale by, and
-            // is read as it is stored.
-            None => Ok(self
-                .decode_variable_raw(index)?
-                .into_iter()
-                .map(|v| v.unwrap_or(f64::NAN))
-                .collect()),
+            None => match view.left_out_refusal(index) {
+                // A dataset the view left out is refused for that (#2697),
+                // not read as stored: its attributes may be what it lacks.
+                Some(refusal) => Err(refusal),
+                // A decodable index the view has no variable for — a NetCDF-4
+                // pure-dimension placeholder — has no attributes to scale by,
+                // and is read as it is stored.
+                None => Ok(self
+                    .decode_variable_raw(index)?
+                    .into_iter()
+                    .map(|v| v.unwrap_or(f64::NAN))
+                    .collect()),
+            },
         }
     }
 }

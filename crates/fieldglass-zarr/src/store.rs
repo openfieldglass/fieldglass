@@ -527,9 +527,11 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// # Errors
     ///
-    /// An array this store does not read, a region of the wrong rank or past
-    /// the array's shape, and a region touching more chunks than one plan may
-    /// hold.
+    /// An array this store does not hold
+    /// ([`FieldglassError::NoSuchArray`], or
+    /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal) for one
+    /// it left out), a region of the wrong rank or past the array's shape,
+    /// and a region touching more chunks than one plan may hold.
     pub fn chunk_keys(
         &self,
         array: &str,
@@ -577,15 +579,13 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// one by that name.
     fn stored(&self, array: &str) -> Result<&StoredArray, FieldglassError> {
         self.arrays.get(array).ok_or_else(|| {
-            let why = self
-                .problems
-                .iter()
-                .find(|l| l.name == array)
-                .map_or_else(String::new, |l| format!(": {}", l.reason));
-            FieldglassError::Parse(format!(
-                "this store holds no readable array {array}{why}",
-                array = quoted(array)
-            ))
+            // An array the store left out is refused for its cause, as every
+            // container refuses one (`LeftOut::refusal`); a name it holds
+            // nothing under is the caller's request (#2697).
+            match self.problems.iter().find(|l| l.name == array) {
+                Some(left_out) => left_out.refusal(),
+                None => FieldglassError::no_such_array(array),
+            }
         })
     }
 }
@@ -5549,11 +5549,11 @@ mod tests {
         let err = store.chunk_keys("tempe\u{301}rature", &[]).unwrap_err();
         assert!(
             err.to_string()
-                .contains("no readable array \"tempe\u{301}rature\""),
+                .contains("no array is called \"tempe\u{301}rature\""),
             "{err}"
         );
         let err = store.chunk_keys("a\u{200b}b", &[]).unwrap_err();
-        assert!(err.to_string().contains("array \"a\\u{200b}b\""), "{err}");
+        assert!(err.to_string().contains("called \"a\\u{200b}b\""), "{err}");
     }
 
     /// The cap applies to the product, checked, not to any one extent.
