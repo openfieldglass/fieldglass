@@ -2393,15 +2393,29 @@ export class FieldglassEditorProvider
     // (#239) and a V component (#241); the pickers only appear when there are
     // at least two. Each carries its identity, so a page written again for a
     // changed file finds its Field B by it (#959).
-    const fieldsOf = (messages: MessageListing[]): CompareFieldOption[] =>
-      messages.map((m) => ({
+    const fieldsOf = (messages: MessageListing[]): CompareFieldOption[] => {
+      // Which messages share a parameter, and which a grid, numbered in the
+      // order they are first met: Compare's Field B starts on another field
+      // of A's parameter on A's grid (#2686).
+      const parameters = new Map<string, number>();
+      const grids = new Map<string, number>();
+      const group = (groups: Map<string, number>, key: string): number => {
+        const known = groups.get(key);
+        if (known !== undefined) return known;
+        groups.set(key, groups.size);
+        return groups.size - 1;
+      };
+      return messages.map((m) => ({
         index: m.index,
         label: pickerLabel(m),
         key: messageKey(m),
         // The frame the message states, which the Vectors row's note follows
         // for the pair's u (#1048).
         ...(m.uvRelativeToGrid === true ? { uvRelativeToGrid: true } : {}),
+        parameterGroup: group(parameters, parameterKey(m)),
+        gridGroup: group(grids, messageGridKey(m)),
       }));
+    };
     let compareFields: CompareFieldOption[] | undefined = fieldsOf(listed);
     // Set while the panel's message is not exactly once in its changed file:
     // the new file's messages, to pick one from (#959). Declared before the
@@ -5073,6 +5087,28 @@ export function messageKey(m: Pick<MessageListing, "fingerprint">): string {
   return JSON.stringify(m.fingerprint);
 }
 
+/** A GRIB message's parameter as one string (#2686): the fields of its
+ *  identity (`MessageInfo.fingerprint`) that name what is measured, and not
+ *  where, when, or which member. Two messages with the same key are one
+ *  parameter at another level, time or member. For GRIB2 that is the
+ *  discipline, category and number, the center that defines a local one, and
+ *  the template octets the identity holds whole (a probability's threshold,
+ *  or every octet of a template the reader does not parse, which can hold the
+ *  time too, so such a message matches only one written alike). For GRIB1 the
+ *  table version, the parameter and the center that defines it. */
+export function parameterKey(m: Pick<MessageListing, "fingerprint">): string {
+  const fp = m.fingerprint;
+  return fp.edition === "grib2"
+    ? JSON.stringify([fp.edition, fp.discipline, fp.parameterCategory, fp.parameterNumber, fp.localCentre, fp.productOctets])
+    : JSON.stringify([fp.edition, fp.tableVersion, fp.parameter, fp.localCentre]);
+}
+
+/** A GRIB message's grid as one string (#2686): equal for two messages
+ *  exactly where {@link sameGrid} says they are on one grid. */
+export function messageGridKey(m: Pick<MessageListing, "grid">): string {
+  return JSON.stringify(m.grid ?? null);
+}
+
 /** Whether two listings of a GRIB file hold the same messages in the same
  *  places, so an index into one means the same message in the other. */
 function sameMessages(
@@ -5575,7 +5611,7 @@ export function defaultSlicePair(
 /** Whether two messages are on the same grid, as `defaultVectorPair` and the
  *  Vectors row (#1856) both ask. */
 export function sameGrid(a: Pick<MessageListing, "grid">, b: Pick<MessageListing, "grid">): boolean {
-  return JSON.stringify(a.grid ?? null) === JSON.stringify(b.grid ?? null);
+  return messageGridKey(a) === messageGridKey(b);
 }
 
 /** The fields of a slice panel's data that say where its Vectors row starts

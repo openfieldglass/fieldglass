@@ -31,6 +31,8 @@ import {
   holdChoice,
   isWorldProjection,
   MAP_PROJECTIONS,
+  nearestMessageB,
+  nearestSliceB,
   nextFrame,
   niceTicks,
   projectionOptionsHtml,
@@ -437,5 +439,54 @@ suite("An axis with gaps in its coordinates (#2535)", () => {
     assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, 500, null, 10], "hPa", { vertical })))), true);
     // One present value has no order to read.
     assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, null], "hPa", { vertical })))), false);
+  });
+});
+
+suite("Where Compare's Field B starts (#2686)", () => {
+  test("a slice panel: one step along the time axis, else the first held axis that has more than one", () => {
+    // (lev, time, lat, lon), time detected: time steps, not lev.
+    assert.deepStrictEqual(nearestSliceB([2, 3, 5, 4], 2, 3, 1, [0, 0, 0, 0]), [0, 1, 0, 0]);
+    // No time axis: the first held axis in dimension order.
+    assert.deepStrictEqual(nearestSliceB([2, 3, 5, 4], 2, 3, null, [0, 0, 0, 0]), [1, 0, 0, 0]);
+    // A time axis of one step is passed over for one that has more.
+    assert.deepStrictEqual(nearestSliceB([1, 3, 5, 4], 2, 3, 0, [0, 2, 0, 0]), [0, 1, 0, 0]);
+    // A time axis drawn (a cross-section) is not held, so it is not stepped.
+    assert.deepStrictEqual(nearestSliceB([3, 2, 4], 0, 2, 0, [0, 0, 0]), [0, 1, 0]);
+    // The other held indices are A's.
+    assert.deepStrictEqual(nearestSliceB([4, 3, 5, 4], 2, 3, 0, [1, 2, 0, 0]), [2, 2, 0, 0]);
+  });
+
+  test("a slice panel: the previous step on the last one, and A's slice with nothing to step", () => {
+    assert.deepStrictEqual(nearestSliceB([3, 5, 4], 1, 2, 0, [2, 0, 0]), [1, 0, 0]);
+    assert.deepStrictEqual(nearestSliceB([2, 5, 4], 1, 2, 0, [1, 0, 0]), [0, 0, 0]);
+    // Every held axis has one step: Field B is Field A.
+    assert.deepStrictEqual(nearestSliceB([1, 1, 89, 180], 2, 3, 0, [0, 0, 0, 0]), [0, 0, 0, 0]);
+    // A 2-D variable holds no axis.
+    assert.deepStrictEqual(nearestSliceB([5, 4], 0, 1, null, [0, 0]), [0, 0]);
+    // A held index past the end (a stale view) is read as the last.
+    assert.deepStrictEqual(nearestSliceB([3, 5, 4], 1, 2, 0, [7, 0, 0]), [1, 0, 0]);
+  });
+
+  test("GRIB: A's parameter on A's grid, then A's grid, then the first other message", () => {
+    const m = (index: number, parameterGroup?: number, gridGroup?: number) => ({ index, parameterGroup, gridGroup });
+    // TMP at two steps with POT between them: the other TMP.
+    const file = [m(0, 0, 0), m(1, 1, 0), m(2, 0, 0), m(3, 1, 0)];
+    assert.strictEqual(nearestMessageB(file, 0), 2);
+    assert.strictEqual(nearestMessageB(file, 1), 3);
+    // None after A: the nearest before it.
+    assert.strictEqual(nearestMessageB(file, 2), 0);
+    assert.strictEqual(nearestMessageB([m(0, 0, 0), m(1, 0, 0), m(2, 0, 0)], 2), 1);
+    // A's parameter only on another grid: the next on A's grid.
+    const grids = [m(0, 0, 0), m(1, 0, 1), m(2, 1, 0)];
+    assert.strictEqual(nearestMessageB(grids, 0), 2);
+    // Alone on its grid: the first other message the picker offers.
+    assert.strictEqual(nearestMessageB([m(0, 0, 0), m(1, 1, 1), m(2, 0, 2)], 2), 0);
+    assert.strictEqual(nearestMessageB([m(0, 0, 0), m(1, 1, 1), m(2, 0, 2)], 0), 1);
+    // Groups left off match nothing.
+    assert.strictEqual(nearestMessageB([m(0), m(1), m(2)], 1), 0);
+    // A not in the list, and a list of A alone.
+    assert.strictEqual(nearestMessageB([m(4, 0, 0), m(5, 0, 0)], 9), 4);
+    assert.strictEqual(nearestMessageB([m(0, 0, 0)], 0), null);
+    assert.strictEqual(nearestMessageB([], 0), null);
   });
 });

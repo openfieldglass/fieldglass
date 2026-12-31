@@ -2865,6 +2865,47 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
+## 56. Compare's Field B starts on another field (#2686)
+
+`extension/src/test/suite/compare-start-b.test.ts` drives each rule through
+the real editor and panel: the GRIB order (A's parameter on A's grid, then
+A's grid, then any other message), the NetCDF step (the time axis first, the
+previous step on the last), Field B following A until it is picked, a pick
+kept through a step of A and a hide and show, a new variable, a saved view
+with and without a Field B, and a variable with one step on every held axis.
+What no test judges is whether the first difference looks like a useful
+guess.
+
+**`B: samples/0.6.0/ncep_air_daily_2024.nc`** (`air`, 366 days)
+
+- [ ] **priority. The first difference is not blank.** Open `air` and set
+      Compare to A − B without touching Field B. Field B's `time` stepper
+      reads step 2 of 366, the day after A, and the map is a day-to-day
+      change in blues and reds, not one color. Failure looks like Field B on
+      step 1 and a map in the bar's middle color.
+- [ ] **Field B follows A until you pick it.** Move A's `time` to step 100:
+      Field B reads step 101. Move A to step 366: Field B reads step 365.
+      Now move Field B to step 10, then A to step 50: Field B stays on step
+      10. Pick another variable and come back to `air`: Field B is one step
+      after A again. Failure looks like a picked Field B that jumps with A,
+      or one left on A's step.
+
+**`B: samples/0.6.0/grib2_leads.grib2`** (TMP at 2 m, −6 h and +6 h)
+
+- [ ] **GRIB starts on the same parameter at another time.** Draw message 0
+      and set Compare to A − B: Field B reads `#1 · TMP · 2 · +6h`, and the
+      map is not one color. On `B: samples/0.6.0/six_fields.grib2`, draw
+      message 1 (TMP 2 m): Field B starts on message 2, the next TMP at 2 m,
+      not message 0 (PRES).
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`** (`sst`, one
+month, one level)
+
+- [ ] **With nothing to step, Field B is A.** Set Compare to A − B: both of
+      Field B's steppers read step 1 of 1, and the ocean is one color, the
+      bar's middle (#2669), since there is no other field of `sst` to
+      compare with. Failure looks like an error, or steppers that can move.
+
 ---
 
 ## No manual check

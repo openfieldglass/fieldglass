@@ -2241,6 +2241,62 @@ export function defaultAnimationDim(
   return first < 0 ? null : first;
 }
 
+/** Where a slice panel's Compare Field B starts (#2686): Field A's held
+ *  indices `a`, one step along the axis {@link defaultAnimationDim} picks
+ *  (the time axis when it can be stepped, else the first held axis of more
+ *  than one step), so a first A − B is not a field minus itself. The
+ *  previous step where A is on the last one. Where no held axis has more than
+ *  one step, Field A's indices: there is no other field of the variable. */
+export function nearestSliceB(
+  dims: number[],
+  yDim: number,
+  xDim: number,
+  timeDim: number | null | undefined,
+  a: readonly number[],
+): number[] {
+  const dim = defaultAnimationDim(dims, yDim, xDim, timeDim);
+  return dims.map((length, i) => {
+    const held = a.find((_, k) => k === i) ?? 0;
+    if (i !== dim) return held;
+    const at = Math.min(Math.max(0, held), length - 1);
+    return at + 1 < length ? at + 1 : at - 1;
+  });
+}
+
+/** A GRIB message as {@link nearestMessageB} reads it: its index, and which
+ *  parameter and grid it is on, as numbers that are equal for two messages
+ *  of one parameter or one grid. Either left out matches no other. */
+export interface MessageNeighbor {
+  index: number;
+  parameterGroup?: number;
+  gridGroup?: number;
+}
+
+/** Where a GRIB panel's Compare Field B starts for Field A at message `a`
+ *  (#2686), among `fields` in the order the picker lists them: the next one
+ *  after A of A's parameter on A's grid, so another time, level or member;
+ *  else the next on A's grid; else the first other message. Each time the
+ *  next after A, or where none follows, the nearest before it. `null` when
+ *  `fields` has no message but A. */
+export function nearestMessageB(fields: readonly MessageNeighbor[], a: number): number | null {
+  const at = fields.findIndex((f) => f.index === a);
+  const own = fields.find((f) => f.index === a);
+  const same = (x: number | undefined, y: number | undefined) => x !== undefined && x === y;
+  const nearest = (keep: (f: MessageNeighbor) => boolean): number | null => {
+    const after = fields.slice(at + 1).find((f) => f.index !== a && keep(f));
+    if (after) return after.index;
+    const before = fields.slice(0, Math.max(0, at)).filter((f) => f.index !== a && keep(f)).pop();
+    return before ? before.index : null;
+  };
+  if (own) {
+    const onGrid = (f: MessageNeighbor) => same(f.gridGroup, own.gridGroup);
+    const found = nearest((f) => onGrid(f) && same(f.parameterGroup, own.parameterGroup)) ?? nearest(onGrid);
+    if (found !== null) return found;
+  }
+  const first = fields.find((f) => f.index !== a);
+  return first ? first.index : null;
+}
+
 /** A geographic window in degrees: what the lat/lon targets render (#245). */
 export interface MapWindow {
   latMin: number;
