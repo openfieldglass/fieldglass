@@ -546,17 +546,19 @@ const BESIDE_MS = 5_000;
  *  its tab in `column` stays. The two tabs share one webview: a click on the
  *  one left behind takes the page there, and the tab beside stays blank
  *  (#2670). So when `moved` is the editor `editor`, the tab it left behind
- *  is closed once its new one opens. A panel of its own has no `editor`:
- *  `reveal` moves it, and nothing is watched or closed.
+ *  is closed once `moved` shows in the new tab, which its view state says
+ *  just after the tab opens. A tab of the file the user opens meanwhile is
+ *  another editor's, where `moved` never shows (#2732). A panel of its own
+ *  has no `editor`: `reveal` moves it, and nothing is watched or closed.
  *
  *  When `column` is the one beside, `reveal` brings `moved` forward there
  *  and opens no tab. The editor can be open twice, and when the column
  *  beside holds a second editor of the file behind another tab, `reveal`
  *  brings that one forward instead: `broughtForward` is told its column.
- *  Either way nothing is closed then, nor later (#2723, #2732). When that
- *  second editor is in front already, no tab changes at all. So the tab
- *  left behind is closed only once `moved` shows in the tab that opened:
- *  a tab of the file the user opens is another editor's. */
+ *  Either way nothing is closed then, nor later (#2723, #2732). When the
+ *  column beside shows a second editor of the file already, `reveal`
+ *  changes no tab at all, so no tab coming forward after is taken for one
+ *  it brought forward. */
 function revealBeside(
   moved: vscode.WebviewPanel,
   editor: EditorTab | undefined,
@@ -570,6 +572,39 @@ function revealBeside(
     moved.reveal(vscode.ViewColumn.Beside, true);
     return;
   }
+  // Only when an editor of the file is in front in another column already
+  // can `reveal` change nothing, and then which column is beside decides.
+  const inFront = vscode.window.tabGroups.all.some(
+    (g) => g.viewColumn !== asking && g.activeTab !== undefined && editorKey(g.activeTab) === key,
+  );
+  if (!inFront) {
+    watchBeside(moved, key, before, column, asking, true, broughtForward);
+    return;
+  }
+  void besideColumn(asking).then(
+    (beside) => {
+      // Not known: a group in front could be the one beside, so no tab
+      // coming forward is taken for one `reveal` brought.
+      const unchanged = beside === null || (beside !== undefined && shows(beside, key));
+      watchBeside(moved, key, before, column, asking, !unchanged, broughtForward);
+    },
+    () => watchBeside(moved, key, before, column, asking, false, broughtForward),
+  );
+}
+
+/** Watch the tabs while `moved`, the editor whose tabs are `key`, is
+ *  revealed beside `asking`, and reveal it; see {@link revealBeside}.
+ *  `forward` says whether a tab of the editor coming forward can be one
+ *  `reveal` brought. */
+function watchBeside(
+  moved: vscode.WebviewPanel,
+  key: string,
+  before: vscode.TabGroup,
+  column: vscode.ViewColumn | undefined,
+  asking: vscode.ViewColumn | undefined,
+  forward: boolean,
+  broughtForward: (column: vscode.ViewColumn | undefined) => void,
+): void {
   // The group the tab is left in is found again by its tabs, not by its
   // column: a group the reveal adds before it renumbers it. Nor by the
   // object, which VS Code 1.85 makes anew on each change, and whose tabs it
@@ -596,30 +631,24 @@ function revealBeside(
       // names the old one here. A tab in `asking`'s column is not one
       // brought forward, as `reveal` shows nothing there; VS Code 1.85 can
       // report an unsaved tab there in front while it is hidden.
-      const forward = e.changed.find((t) => editorKey(t) === key && t.isActive && t.group.viewColumn !== asking);
-      if (!forward) return;
+      const ahead = forward && e.changed.find((t) => editorKey(t) === key && t.isActive && t.group.viewColumn !== asking);
+      if (!ahead) return;
       done();
-      if (forward.group.viewColumn !== column) broughtForward(forward.group.viewColumn);
+      if (ahead.group.viewColumn !== column) broughtForward(ahead.group.viewColumn);
       return;
     }
     // The tab opened is the moved one only once `moved` shows in its
-    // column. When the column beside holds a second editor of the file in
-    // front already, `reveal` changes no tab, and a tab of the file the
-    // user opens next is another editor's (#2732). `moved.viewColumn` names
-    // the old column until its view state comes, after this event.
+    // column. `moved.viewColumn` names the old column until its view state
+    // comes, after this event on VS Code 1.85 and 1.151; the check is made
+    // here too in case it comes first.
     const into = opened.group.viewColumn;
-    if (moved.viewColumn === into) {
-      done();
-      closeLeft(into);
-      return;
-    }
-    shown = moved.onDidChangeViewState(() => {
-      if (moved.viewColumn !== into) return;
-      done();
-      closeLeft(into);
-    });
+    const check = (): boolean => moved.viewColumn === into && (done(), closeLeft(into), true);
+    if (!check()) shown = moved.onDidChangeViewState(check);
   });
   const closeLeft = (into: vscode.ViewColumn): void => {
+    // Not `into`: the group `moved` now shows in can hold the same tabs
+    // as the one it left (a second editor of the other file beside), and
+    // its tab there is the one to keep.
     const left = vscode.window.tabGroups.all.filter((g) => g.viewColumn !== into && groupShape(g) === shape);
     // Two groups of the same tabs can't be told apart: none is closed.
     const tab = left.length === 1 ? left[0].tabs.find((t) => editorKey(t) === key) : undefined;
@@ -634,6 +663,27 @@ function revealBeside(
   const gone = moved.onDidDispose(done);
   const timer = setTimeout(done, BESIDE_MS);
   moved.reveal(vscode.ViewColumn.Beside, true);
+}
+
+/** The column `ViewColumn.Beside` opens in from `asking`: `undefined` for
+ *  a group it adds, `null` when it can't be told. VS Code takes the group
+ *  next to the active one in `workbench.editor.openSideBySideDirection`,
+ *  or adds one; that is worked out here only for a layout of one row or
+ *  one column of groups, numbered in order. */
+async function besideColumn(asking: vscode.ViewColumn | undefined): Promise<vscode.ViewColumn | undefined | null> {
+  const layout = await vscode.commands.executeCommand<{ orientation?: number; groups?: Array<{ groups?: unknown[] }> }>("vscode.getEditorLayout");
+  const groups = layout?.groups;
+  if (asking === undefined || !groups || groups.some((g) => (g.groups?.length ?? 0) > 0)) return null;
+  // `orientation` 0 lays the groups out side by side, 1 one over another.
+  const across = vscode.workspace.getConfiguration("workbench.editor").get("openSideBySideDirection") === "down" ? 1 : 0;
+  if ((layout.orientation ?? 0) !== across) return undefined;
+  return asking < groups.length ? asking + 1 : undefined;
+}
+
+/** Whether the group in `column` shows an editor whose tabs are `key`. */
+function shows(column: vscode.ViewColumn, key: string): boolean {
+  const active = vscode.window.tabGroups.all.find((g) => g.viewColumn === column)?.activeTab;
+  return active !== undefined && editorKey(active) === key;
 }
 
 /** What tells an editor's tab from another's: its editor and file. A tab
