@@ -2786,7 +2786,11 @@ function takePickedMessage(p: PickedMessage) {
   // it follows the message the editor moved to, and goes when it has none.
   const turned = document.getElementById('grid-turned-note');
   if (turned) {
-    turned.textContent = noteLine(p.gridTurned);
+    const note = noteLine(p.gridTurned);
+    const line = document.getElementById('grid-turned-line');
+    if (line) line.textContent = line.title = note;
+    const full = document.getElementById('grid-turned-full');
+    if (full) full.textContent = note;
     turned.hidden = !p.gridTurned;
   }
   vOffered = p.vOffered === true;
@@ -6668,6 +6672,12 @@ function setupDrawer() {
     body.addEventListener('input', used, true);
   }
   applyDrawer();
+  // The turned grid's note is a disclosure (#2672), which opens and closes
+  // as "Not available" does; its summary says which.
+  const turned = document.getElementById('grid-turned-note') as HTMLDetailsElement | null;
+  turned?.addEventListener('toggle', () => {
+    document.getElementById('grid-turned-line')?.setAttribute('aria-expanded', String(turned.open));
+  });
   // The header's lines are cut short where the panel is too narrow
   // for them; each one's whole text is its tooltip, kept as the page
   // rewrites it.
