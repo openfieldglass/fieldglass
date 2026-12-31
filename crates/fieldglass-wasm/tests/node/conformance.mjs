@@ -944,7 +944,8 @@ for (const [op, want] of [
   ['messageListing', 24],
   ['vectorMismatch', 41],
   ['findMessages', 29],
-  ['variable', 10],
+  // Two are `zarr/` cases (#2729), which a build without Zarr skips.
+  ['variable', READS_ZARR ? 13 : 11],
   ['messageGroups', MESSAGE_GROUPS_CASES],
   ['attachGrid', 1],
 ]) {

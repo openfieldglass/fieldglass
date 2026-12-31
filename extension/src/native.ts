@@ -694,8 +694,9 @@ export interface Handle {
   /** The variable called `name`, by its whole path-qualified name or the end of
    *  one (#1071). A name that starts with `/` is a path from the root, so `/t2m`
    *  is only a `t2m` at the root. An end that could mean several variables throws
-   *  `ambiguous_variable` with the `candidates`, an unknown name
-   *  `no_such_variable`, and a message stream `wrong_addressing`. */
+   *  `ambiguous_variable` with the `candidates`, the name of an array
+   *  `leftOut()` lists `unsupported` or `decode` for its cause (#2729), an
+   *  unknown name `no_such_variable`, and a message stream `wrong_addressing`. */
   variable(name: string): VariableInfo;
   /** A BUFR file's messages as sections 0 to 3 describe them, each with why it
    *  can't be read if it can't (#1997). Any other file throws

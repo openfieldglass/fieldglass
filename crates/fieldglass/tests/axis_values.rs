@@ -86,7 +86,9 @@ fn an_axis_outside_the_variable_is_refused() {
 
 /// The functions keyed by name refuse a name the source does not list, and say
 /// which name (#872). They used to answer `no_such_message` for message 0,
-/// which tells a NetCDF caller about a position its call never named.
+/// which tells a NetCDF caller about a position its call never named, and
+/// then `invalid_option`; a name is now refused as `Session::variable`
+/// refuses one, `no_such_variable` (#2729).
 #[test]
 fn an_array_name_the_source_does_not_list_is_refused_by_name() {
     use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
@@ -104,7 +106,7 @@ fn an_array_name_the_source_does_not_list_is_refused_by_name() {
         axis_values(&arrays, "salinity", 0).expect_err("axis of an unlisted name"),
         line_through(&arrays, "salinity", 0, &Selection::new(), &opts).expect_err("line of one"),
     ] {
-        assert_eq!(err.code(), "invalid_option", "{err:?}");
+        assert_eq!(err.code(), "no_such_variable", "{err:?}");
         assert!(err.to_string().contains(r#""salinity""#), "{err}");
     }
 }

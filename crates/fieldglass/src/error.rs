@@ -224,26 +224,33 @@ pub enum Error {
         location: ErrorLocation,
     },
     /// A variable name that names no variable (#1071): no variable listed by
-    /// [`crate::Session::variables`] is called that, or ends in it.
+    /// [`crate::Session::variables`] is called that, or ends in it. Nor does
+    /// any array [`crate::Session::left_out`] lists, which is refused for
+    /// its cause instead (#2729).
     #[non_exhaustive]
     NoSuchVariable {
         /// The name that was asked for, as given. Not `name`, which a
         /// thrown JavaScript error already has.
         variable: String,
     },
-    /// A variable name that could mean more than one variable (#1071): it is
-    /// the end of several variables' paths, such as `t2m` for both
-    /// `analysis/t2m` and `forecast/t2m`, and the whole name of none.
+    /// A variable name that could mean more than one array (#1071): it is
+    /// the end of several paths, such as `t2m` for both `analysis/t2m` and
+    /// `forecast/t2m`, and the whole name of none. The paths are those of
+    /// the variables [`crate::Session::variables`] lists and of the arrays
+    /// [`crate::Session::left_out`] lists (#2729).
     ///
     /// Refused rather than picked, since either answer could be the wrong
-    /// field. A host shows the candidates and asks for one by its whole name,
-    /// which always finds it.
+    /// field. A host shows the candidates and asks for one by its whole name.
+    /// That finds a variable, and for a left-out array gives the refusal a
+    /// read of it gives.
     #[non_exhaustive]
     AmbiguousVariable {
         /// The name that was asked for, as given.
         variable: String,
-        /// The whole name of every variable it could mean, in the order
-        /// [`crate::Session::variables`] lists them.
+        /// The whole name of every array it could mean: the variables first,
+        /// in the order [`crate::Session::variables`] lists them, then the
+        /// left-out arrays, in the order [`crate::Session::left_out`] lists
+        /// them.
         candidates: Vec<String>,
     },
     /// The host canceled the call before it finished (#1527).
