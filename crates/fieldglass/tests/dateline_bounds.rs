@@ -121,15 +121,26 @@ fn a_warp_across_the_date_line_matches_its_plus_360_twin() {
 fn a_box_with_no_area_is_refused_on_both_surfaces() {
     let s = subject();
     for b in [[0.0, 60.0, 10.0, 10.0], [10.0, 10.0, 0.0, 60.0]] {
-        match fieldglass::render::project(&s.field.source(), &s.cells, &render_options(b)) {
-            Err(e @ Error::InvalidOption { .. }) => {
-                assert!(e.to_string().contains("encloses no area"), "{b:?}: {e}");
+        // Both targets that read the window refuse it.
+        for projection in [
+            fieldglass::Projection::Equirectangular,
+            fieldglass::Projection::WebMercator,
+        ] {
+            let mut o = render_options(b);
+            o.projection = projection;
+            match fieldglass::render::project(&s.field.source(), &s.cells, &o) {
+                Err(e @ Error::InvalidOption { .. }) => {
+                    assert!(
+                        e.to_string().contains("encloses no area"),
+                        "{projection:?} {b:?}: {e}"
+                    );
+                }
+                Err(e) => panic!("{projection:?} {b:?}: refused as another kind: {e}"),
+                Ok(p) => panic!(
+                    "{projection:?} {b:?}: drawn as {} × {} over {:?}",
+                    p.width, p.height, p.bounds
+                ),
             }
-            Err(e) => panic!("{b:?}: refused as another kind: {e}"),
-            Ok(p) => panic!(
-                "{b:?}: drawn as {} × {} over {:?}",
-                p.width, p.height, p.bounds
-            ),
         }
         match s.session.warp(&s.field, &warp_options(b)) {
             Err(e @ Error::InvalidOption { .. }) => {
