@@ -541,9 +541,11 @@ function editorKey(tab: vscode.Tab): string | undefined {
   return tab.input instanceof vscode.TabInputCustom ? `${tab.input.viewType}\n${tab.input.uri.toString()}` : undefined;
 }
 
-/** A group's tabs in order, each by what it shows, and which is in front. */
+/** A group's tabs in order, each by what it shows. Not which is in front:
+ *  VS Code 1.85 can still report an unsaved tab in front of its group when
+ *  the other tab is, and then the group would not be found again. */
 function groupShape(group: vscode.TabGroup): string {
-  return JSON.stringify(group.tabs.map((t) => [tabIdentity(t), t.isActive]));
+  return JSON.stringify(group.tabs.map(tabIdentity));
 }
 
 function tabIdentity(tab: vscode.Tab): string {

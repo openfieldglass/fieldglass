@@ -612,4 +612,64 @@ suite("Compare With… another open map (#1070)", function () {
       editor.close();
     }
   });
+
+  /** Mark the file of `name` changed, as an edit of it does, so its tab
+   *  shows it unsaved. */
+  async function makeDirty(name: string): Promise<void> {
+    const p = await provider();
+    const uri = vscode.Uri.file(path.join(dir, name));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = p as any;
+    const document = internals._editorDocs.get(uri.toString());
+    assert.ok(document, `${name} is open`);
+    internals._onDidChangeCustomDocument.fire({ document, label: "test edit", undo: () => undefined, redo: () => undefined });
+    await waitUntil(
+      () => (vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => t.isDirty && t.input instanceof vscode.TabInputCustom && t.input.uri.toString() === uri.toString())) ? true : undefined),
+      `${name} shown unsaved`,
+    );
+  }
+
+  /** Put the unsaved file of `panel` back as it is on disk. */
+  async function revertTo(panel: RealPanel): Promise<void> {
+    await focused(panel);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+  }
+
+  test("an unsaved map moved beside leaves no tab behind either (#2670)", async () => {
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    const b = await map("b15.nc", oneField(B));
+    const a = await map("a15.nc", oneField(A));
+    try {
+      await focused(a);
+      // Changed while hidden behind A.
+      await makeDirty(nameOf(b));
+      assert.ok(!b.visible(), layout());
+      assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
+      await settled(b);
+      await pause(500);
+      assert.strictEqual(tabsOf(nameOf(b)).length, 1, `B's one tab: ${layout()}`);
+      assert.ok(a.visible() && b.visible(), layout());
+    } finally {
+      await revertTo(b);
+    }
+  });
+
+  test("two groups of the same tabs can't be told apart, and neither tab is closed (#2670)", async () => {
+    // Column 1 and 3 each hold B behind A, as two editors of each file;
+    // column 2 is where B opens beside A.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}, {}] });
+    const b = await map("b16.nc", oneField(B), vscode.ViewColumn.One);
+    const a = await map("a16.nc", oneField(A), vscode.ViewColumn.One);
+    await map("b16.nc", oneField(B), vscode.ViewColumn.Three);
+    const a3 = await map("a16.nc", oneField(A), vscode.ViewColumn.Three);
+    await focused(a3);
+    await focused(a);
+    assert.deepStrictEqual([tabsOf(nameOf(b)).sort(), a.column(), b.visible()], [[1, 3], 1, false], layout());
+    assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
+    await settled(b);
+    await pause(1000);
+    assert.strictEqual(b.column(), 2, layout());
+    assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2, 3], `no tab of B closed: ${layout()}`);
+  });
 });
