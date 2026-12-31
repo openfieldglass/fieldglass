@@ -2100,6 +2100,13 @@ it saved as `ersst-copy.nc` in the same folder, and
       beside: the copy still shows its map. Failure looks like a second tab
       for the copy in the first column, or the column beside going blank
       after a click there.
+- [ ] **A file open twice (#2723, #2732).** Open B and then A in one
+      column, and B's file again in a second column with another file in
+      front of it. Click A, run Compare With…, pick the first B and Side by
+      Side. B's editor in the second column comes forward. Change the
+      projection on A: that editor follows. Then, within five seconds, open
+      B's file in a third column: no editor of B closes. Failure looks like
+      the B on screen not following A, or an editor of B closing.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
