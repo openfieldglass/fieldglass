@@ -2909,8 +2909,9 @@ kept through a step of A and a hide and show, an axis swap, a new variable,
 the panel's own saved state with and without a Field B (and one saved before
 #2686, whose Field B on A itself starts afresh), and a variable with one step
 on every held axis. Whether Field B was picked is kept only in the panel's own
-state, which a reload or a hide and show restores; a view file from Save View,
-Copy View or an exported PNG keeps the Field B it names, picked or not.
+state, which a reload or a hide and show restores. A view file from Save View,
+Copy View or an exported PNG keeps the Field B it names when it has Compare
+on, and lets it follow A when Compare is off.
 What no test judges is whether the first difference looks like a useful
 guess.
 
