@@ -2896,10 +2896,77 @@ Tab presses in a real window, which the tests stand in for.
 
 ---
 
+## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
+
+`extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
+in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
+with coastlines around it, that the heading of `srals3_eumetsat.bufr` and of
+a truncated file says no message can be read, and that a listing that fails
+keeps its reason at the top. `crates/fieldglass-bufr/tests/decode.rs`
+(`a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means`)
+checks 0 31 031's meaning for 0 and 1. `crates/fieldglass/src/render/points.rs`
+holds the 10° least extent for one station or stations at one place, and
+the window inside Web Mercator's band.
+What no test judges is whether the one-station map gives the station enough
+context.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/dwd_temp.bufr`**, a DWD sounding
+from one station, Idar-Oberstein; **`F: crates/fieldglass/tests/fixtures/srals3_eumetsat.bufr`**,
+whose one message is refused for local tables Fieldglass doesn't have.
+
+- [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
+      *0 08 042 Extended vertical sounding significance* row whose value is
+      0. Its meaning reads *(no flag set)*, since this table gives a clear
+      flag no meaning. A row with flags set lists their names. Failure looks
+      like *(not in the table)* on a 0.
+- [ ] **One station has a map around it.** On the same page, the map draws
+      the one station with the North Sea coast and the borders of Germany,
+      France and their neighbors around it, about 10° across. Failure looks
+      like a lone dot on an empty map.
+- [ ] **The heading agrees with the table.** Open `srals3_eumetsat.bufr`. The
+      line under the file name reads *No message in this file can be read, so
+      there is no map.*, and the report says *No message in this file can be
+      read.* Failure looks like a heading that says the reports are listed.
+
+---
+
+## 57. A small grid's PNG keeps the color bar's ticks and the colormap's name (#2675)
+
+`extension/src/test/suite/colorbar.test.ts` ("a small grid's PNG keeps its
+round values and its whole caption, at a height from the field alone
+(#2675)") exports `regular_latlon_surface.grib2` in the source view from a
+narrow and a wide panel and checks both PNGs have the ticks 311.1, 300.0,
+290.0, 280.0 and 270.5, the caption drawn whole, a band of label ink per
+tick, and the same 172 px column. What no test judges is whether the taller
+column reads well beside a 16 × 31 map.
+
+**`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**
+
+- [ ] **The PNG's bar has its round values and "K · Viridis", at one
+      height.** Open the field in the source view in a narrow panel and
+      Export PNG, then widen the panel and export again. Both bars beside
+      the small map write 311.1, 300.0, 290.0, 280.0 and 270.5, their
+      caption reads `K · Viridis` in full, and the two images are the same
+      height. The column is taller than the map, and the line under it
+      sits below the column, not over it. Failure looks like only the two
+      end values, a caption of `K`, or images of different heights.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2737, a GRIB group's cells are indexed by position.** The sliders show
+  what they showed; only the time a drag step takes changed, and only on a
+  group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
+  holds every answer to a look at every cell over several group shapes, and
+  times a fill of 480 runs by 40 forecasts.
+- **#2679, the ICON grid note keeps its addresses and file names in the
+  sentence.** Its layout is measured in a real webview by
+  `extension/src/test/suite/inline-code.test.ts`, in a dark and a high
+  contrast theme, with the addresses, long file names in a narrow page, and
+  the header dump that keeps its two lines.
 - **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
   editor opens no kerchunk reference as a store: only the library does,
   through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
@@ -2908,6 +2975,12 @@ Tab presses in a real window, which the tests stand in for.
   long and missing past its 2 records. The store's unit tests in
   `crates/fieldglass-zarr/src/store.rs` hold a store that is not a
   reference to the #2459 lengths, which §50 checks in the editor.
+- **#2746, kerchunk's `phony_dim_N` and a short coordinate through a
+  reference.** The editor opens no kerchunk reference as a store, as for
+  #2694. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `no_dimension_scales.h5` and `short_time_coordinate.nc` directly and
+  through their references, and holds the two to the same dimensions, axes,
+  shapes and values.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
@@ -4556,6 +4629,14 @@ Tab presses in a real window, which the tests stand in for.
   reads -3.40282346638529e38 as `-FLT_MAX` in both NetCDF fixtures,
   patched, and `crates/fieldglass/tests/out_of_type_attributes.rs` in a
   classic file and a Zarr v2 store, each through a `Session`.
+- **#2718, an `_Unsigned` fill or missing value stated past the signed
+  range in a Zarr store or a kerchunk reference.** No manual check: no
+  sample has one, and the editor does not show findings.
+  `crates/fieldglass-zarr/tests/unsigned_sentinel.rs` reads the values,
+  findings and placement of v2 and v3 stores, and
+  `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
+  kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
+  file, read `mvu` as the file does.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and

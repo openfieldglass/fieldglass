@@ -230,8 +230,10 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
 /// is read at the dimension's length, and past its own shape as a chunk the
 /// store never wrote. That is how netCDF-C reads a NetCDF-4 variable written
 /// to fewer records than its unlimited dimension, which kerchunk's
-/// reference states at its own length. An axis longer than its dimension
-/// is not a finding: the array is listed on anonymous axes with a note
+/// reference states at its own length, a coordinate's as any other's
+/// (#2746). Only a store opened over a reference is read so. In another
+/// store an axis of another length than its dimension is not a finding:
+/// the array is listed on anonymous axes with a note
 /// ([`ArraySource::attributes_not_read`](fieldglass_core::array::ArraySource::attributes_not_read), #2459).
 pub(crate) static DIMENSION_LENGTH: Rule = Rule::new(
     "zarr.dimension.length",
@@ -409,10 +411,12 @@ fn shown_number(value: f64) -> String {
 }
 
 /// Every rule this crate's findings can cite, each once: its own, and
-/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
+/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+/// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL), which
 /// another reader may cite too.
 pub static RULES: &[&Rule] = &[
     &fieldglass_core::array::VALUE_OF_TYPE,
+    &fieldglass_core::array::UNSIGNED_SENTINEL,
     &ZARR_FORMAT,
     &EDITION_LIMIT,
     &DEPTH_LIMIT,
@@ -815,8 +819,11 @@ mod tests {
     }
 
     /// Ids are unique, lowercase and start with the format, or with `cf.`
-    /// for core's CF rule (#2570); every rule cites a document, with an
-    /// edition and an https link.
+    /// for core's CF rule (#2570). The one other is core's
+    /// `UNSIGNED_SENTINEL`, named for netCDF's `_Unsigned` convention, which
+    /// a Zarr array follows when it states it (#2718), so a core rule with
+    /// another stray prefix still fails here. Every rule cites a document,
+    /// with an edition and an https link.
     #[test]
     fn every_rule_is_cited_and_named_once() {
         let mut ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
@@ -830,7 +837,8 @@ mod tests {
                 limit
                     || rule.id().starts_with("zarr.")
                     || rule.id().starts_with("zip.")
-                    || rule.id().starts_with("cf."),
+                    || rule.id().starts_with("cf.")
+                    || std::ptr::eq(*rule, &fieldglass_core::array::UNSIGNED_SENTINEL),
                 "{}",
                 rule.id()
             );

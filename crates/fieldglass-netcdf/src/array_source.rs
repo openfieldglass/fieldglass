@@ -290,7 +290,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
             &unsigned,
             |_| {
                 (
-                    &crate::rules::UNSIGNED_SENTINEL,
+                    &fieldglass_core::array::UNSIGNED_SENTINEL,
                     fieldglass_core::ReaderAction::Repaired,
                 )
             },

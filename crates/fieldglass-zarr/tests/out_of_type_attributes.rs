@@ -14,9 +14,10 @@
 //!   array states, so it is no finding of this rule;
 //! - `c`, a `<u2` with a `_FillValue` of -1;
 //! - `d`, an `_Unsigned` `<i2` with a `_FillValue` of 65535, the unsigned
-//!   value of its stored -1, which the stored type does not hold. A NetCDF
-//!   reader repairs that one (#2550); a Zarr store reads it as stated, and
-//!   says it matches no stored value;
+//!   value of its stored -1, which the stored type does not hold. It is
+//!   read as the stored -1 and masked, as a NetCDF reader reads it (#2550,
+//!   #2718), so it is no finding of this rule but a repair
+//!   (`tests/unsigned_sentinel.rs`);
 //! - `e`, an `<f4` of 1 to 4 with a `valid_min` of 1e40, past every
 //!   `float32`. Taken as stated it masked every value;
 //! - `f`, an `|i1` with a `valid_range` of 0 and 255. A netCDF reader takes
@@ -100,10 +101,7 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
         physical("c"),
         [Some(1.0), Some(2.0), Some(3.0), Some(65535.0)]
     );
-    assert_eq!(
-        physical("d"),
-        [Some(65535.0), Some(1.0), Some(2.0), Some(3.0)]
-    );
+    assert_eq!(physical("d"), [None, Some(1.0), Some(2.0), Some(3.0)]);
     assert_eq!(physical("e"), [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]);
     assert_eq!(
         physical("f"),
@@ -144,13 +142,6 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
                 "_FillValue",
                 "-1",
                 "uint16",
-                "no stored value matches it"
-            ),
-            row(
-                "d",
-                "_FillValue",
-                "65535",
-                "int16",
                 "no stored value matches it"
             ),
             row("e", "valid_min", "1e40", "float32", "it is not used"),

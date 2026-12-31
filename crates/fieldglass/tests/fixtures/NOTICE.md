@@ -1089,6 +1089,153 @@ for `ur`, which the file read does not.
 | `kerchunk_netcdf/netcdf_unsigned_unwritten_classic.nc.kerchunk.json` | 1902 | `2365428c166c414d2d059a356620a63cf21d5ddab549d4ecb1d27fd60f34dc1d` |
 | `kerchunk_netcdf/netcdf4_unsigned_unwritten.nc.kerchunk.json` | 1972 | `8287321be27db7dd3c41d2f7adbbc7b41bd78f4e82cc7dc50b05f47b7a5a90a1` |
 
+## kerchunk's `phony_dim_N` and a short coordinate (#2746)
+
+`kerchunk_netcdf/no_dimension_scales.h5`, `fixed_scale_shorter.h5`,
+`short_time_coordinate.nc`, `phony_named_dims.nc`, `scale_named_phony.h5`,
+`phony_named_unlimited.nc`, `phony_unlimited_whole_chunk.nc` and
+`phony_unlimited_long_proof.nc`, and kerchunk 0.2.10's `SingleHdf5ToZarr` references to them, are built by
+`tools/build_kerchunk_phony_dims_fixtures.py` in the venv above (kerchunk
+0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.6 with netCDF-C 4.10.1
+and libhdf5 2.2.0, plus xarray 2026.12.0), reproducible byte for byte, with
+the same two settings: inline threshold 0, and the URL moved to a template
+`u` holding the bare file name. `tests/kerchunk_netcdf_dimensions.rs` reads
+them.
+
+- `no_dimension_scales.h5` is plain HDF5 from h5py with no dimension
+  scales: `a` (3 x 4, float64, 1 to 12), `b` (6, int32, 10 to 60) and `c`
+  (2 x 5, float32, 100 to 109). No value is 0, h5py's default fill, which
+  kerchunk writes as each array's `fill_value`.
+- `fixed_scale_shorter.h5` is plain HDF5 from h5py: a dimension scale `x`
+  (3, float64, 1 to 3) attached to `d` (5, float32, 1 to 5). It is not valid
+  netCDF, as a fixed dimension has one length. It pins a known difference.
+- `short_time_coordinate.nc` is NetCDF-4: `time` unlimited, the `time`
+  coordinate written for 2 records (10, 20), and `v` on `time` for 4
+  (1, 2, 3, 4).
+- `phony_named_dims.nc` is NetCDF-4 whose real dimensions are named
+  `phony_dim_0` (3), `phony_dim_1` (4) and `phony_dim_2` (6), as netCDF-C,
+  nccopy and xarray name them when they convert an HDF5 file with no
+  dimension scales: `a` (phony_dim_0, phony_dim_1, 1 to 12), `s`
+  (phony_dim_1, 5 to 8) and `b` (phony_dim_2, 10 to 60).
+- `scale_named_phony.h5` is plain HDF5 from h5py: a dimension scale named
+  `phony_dim_0` (4, float64, 10 to 40) attached to `v` (4, float32, 101 to
+  104), and `a` (6, float32, 1 to 6) with no scale, which sorts first.
+- `phony_named_unlimited.nc` is NetCDF-4 whose real dimensions are
+  `phony_dim_0` (3) and `phony_dim_1`, unlimited: `a` (phony_dim_0,
+  phony_dim_1) written for 4 records (1 to 12) and `s` (phony_dim_1) for 2
+  (1, 2). `s` is chunked by netCDF-C's default, 1024 records.
+- `phony_unlimited_whole_chunk.nc` is the same, but for `s`'s chunks of 2
+  records, so no chunk of `s` is longer than its records.
+- `phony_unlimited_long_proof.nc` is the same, with `a` written for 2
+  records (1 to 6) and `s` for 4 (1 to 4) in chunks of 4.
+
+kerchunk names an axis with no dimension scale `phony_dim_{axis index}`
+(`kerchunk/hdf.py`, `_get_array_dims`) and drops `DIMENSION_LIST`,
+`REFERENCE_LIST`, `CLASS`, `NAME`, `_Netcdf4Dimid` and
+`_Netcdf4Coordinates` (its `_HIDDEN_ATTRS`), so nothing else in the
+reference says which axes have a scale. It writes each array at the extent
+of its own dataset. Read under a 4 GiB memory cap (`_` is missing):
+
+```
+no_dimension_scales.h5
+  netCDF4-python, the file         a (phony_dim_0=3, phony_dim_1=4), b (phony_dim_2=6),
+                                   c (phony_dim_3=2, phony_dim_4=5)
+  kerchunk _ARRAY_DIMENSIONS       a and c [phony_dim_0, phony_dim_1], b [phony_dim_0]
+  zarr-python, the reference       each array at its own shape
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_0'
+  Fieldglass, file and reference   as netCDF4-python, no finding
+fixed_scale_shorter.h5
+  netCDF4-python, the file         x = 3; d on x, 3 values [1, 2, 3]; x [1, 2, 3]
+  kerchunk                         d on [x] shape [5], x on [x] shape [3]
+  zarr-python, the reference       d [1, 2, 3, 4, 5], x [1, 2, 3]
+  xarray, the reference            refuses: conflicting sizes for dimension 'x'
+  Fieldglass, the file             x = 3; d on phony_dim_0 (5) [1, 2, 3, 4, 5], with the
+                                   #2412 note; x [1, 2, 3]
+  Fieldglass, the reference        x = 5; d on x [1, 2, 3, 4, 5]; x [1, 2, 3, _, _], with a
+                                   zarr.dimension.length finding for x
+short_time_coordinate.nc
+  netCDF4-python, the file         time = 4 (unlimited), time [10, 20, _, _], v on time [1, 2, 3, 4]
+  kerchunk                         time on [time] shape [2], v on [time] shape [4]
+  zarr-python, the reference       time [10, 20], v [1, 2, 3, 4]
+  xarray, the reference            refuses: conflicting sizes for dimension 'time'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for time
+phony_named_dims.nc
+  netCDF4-python, the file         a (phony_dim_0=3, phony_dim_1=4), s (phony_dim_1),
+                                   b (phony_dim_2=6)
+  kerchunk _ARRAY_DIMENSIONS       as the file: a [phony_dim_0, phony_dim_1], s [phony_dim_1],
+                                   b [phony_dim_2]
+  xarray, the reference            as the file
+  Fieldglass, file and reference   as the file, no finding
+scale_named_phony.h5
+  netCDF4-python, the file         phony_dim_0 = 4, phony_dim_1 = 6; a on phony_dim_1;
+                                   phony_dim_0 and v on phony_dim_0
+  kerchunk _ARRAY_DIMENSIONS       a, phony_dim_0 and v all [phony_dim_0]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_0'
+  Fieldglass, file and reference   as netCDF4-python, no finding
+phony_named_unlimited.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both; s on phony_dim_1 [1, 2, _, _]
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 4] chunks [3, 1];
+                                   s [phony_dim_1] shape [2] chunks [1024]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for s
+phony_unlimited_whole_chunk.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both; s on phony_dim_1 [1, 2, _, _]
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 4] chunks [3, 1];
+                                   s [phony_dim_1] shape [2] chunks [2]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for s
+phony_unlimited_long_proof.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both [1, 2, 3, 4, 5, 6 then _ x 6]; s on phony_dim_1
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 2] chunks [3, 1];
+                                   s [phony_dim_1] shape [4] chunks [4]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for a
+```
+
+Over a reference, Fieldglass reads axis `N` named `phony_dim_N` as unnamed
+and names it by extent, as the file read names it in the root group, unless
+the group proves the name real. An array that states the name on another
+axis than `N`, which kerchunk never writes, proves it at any length: `s`
+states `phony_dim_1` on its axis 0 in `phony_named_dims.nc` and in the
+three unlimited files, whatever the lengths of `s` and `a` or the chunks of
+`s`. An array named after the dimension, as `phony_dim_0` is in
+`scale_named_phony.h5`, proves it at its own length only, as kerchunk names
+`a`'s axis there `phony_dim_0` too, at the length of the file's
+`phony_dim_1`. Such an array whose chunk is longer than it proves the name
+at any length, as libhdf5 allows that only on an unlimited dimension.
+Fieldglass gives a dimension the length
+of its longest axis, a coordinate's included. zarr-python and xarray are
+not followed. kerchunk records no maximum extent, so the reference cannot
+tell `fixed_scale_shorter.h5`'s fixed `x` from an unlimited one, and reads
+it as the valid file it would then be: that is the one difference from
+the file read here, listed in the `fieldglass-zarr` crate docs.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/no_dimension_scales.h5` | 2208 | `4fc6e13b1065c4ff2739f75394720031269c7318a3ada4ac97ce6887f4945884` |
+| `kerchunk_netcdf/no_dimension_scales.h5.kerchunk.json` | 1051 | `cd1408ef60e1a6e46965bebfb71bfbf0918ff0c84e52e54511cbf0af46043643` |
+| `kerchunk_netcdf/fixed_scale_shorter.h5` | 6188 | `62cc9cfe8a4c0044c9650a267d62df242bed532bfb99ec1a1fc3e03d5026d0da` |
+| `kerchunk_netcdf/fixed_scale_shorter.h5.kerchunk.json` | 699 | `dda7b30d9854e09985031a7efc02d3c95fe24df3630d9abe961ec8894e6d4617` |
+| `kerchunk_netcdf/short_time_coordinate.nc` | 18528 | `e0f40ba2a6d6206d2d0747f057668467f268d149892d929609757b9542d788ef` |
+| `kerchunk_netcdf/short_time_coordinate.nc.kerchunk.json` | 729 | `c70642cfe3fb82d3557fe0a3a324c08d8c1dfbac137d5a5f96ae5b3238a885c3` |
+| `kerchunk_netcdf/phony_named_dims.nc` | 9037 | `9bf17d69ae35c3416858faf9c10fbc43f36e650839ee849f0821c7e0893371fd` |
+| `kerchunk_netcdf/phony_named_dims.nc.kerchunk.json` | 1031 | `a77abb40842a731416a709d2e33064250c9008a300625c16f73732926a51621b` |
+| `kerchunk_netcdf/scale_named_phony.h5` | 6408 | `b7de451f431da0644de5ab28fc9604b5d5a53ecdc8b82cd821070bde7ac7299e` |
+| `kerchunk_netcdf/scale_named_phony.h5.kerchunk.json` | 1037 | `109c6372290e0b6bdf9bdf551d2ef1ab68da63f0cde87bf90a2786e53aabf1ee` |
+| `kerchunk_netcdf/phony_named_unlimited.nc` | 17096 | `1777de87818f89ba5798b7ac46373d8ac4193750fb569953e0a2fb00a96a0d8d` |
+| `kerchunk_netcdf/phony_named_unlimited.nc.kerchunk.json` | 890 | `e651c17bbd17101ae242a86530ea34c9943347de1e42e6031484e6b2fa5ba89c` |
+| `kerchunk_netcdf/phony_unlimited_whole_chunk.nc` | 13008 | `f1734da26b8bd22ab639e6649b58665c91c63d8f47f34494c0b2f035b6b1822c` |
+| `kerchunk_netcdf/phony_unlimited_whole_chunk.nc.kerchunk.json` | 890 | `576d21ad89191384cc573510e5e0f9d994a27b2742bf5392a75fb38c8a675483` |
+| `kerchunk_netcdf/phony_unlimited_long_proof.nc` | 12968 | `6b668e996d9a84e0ec06b733ec3f597819ee651b5fc606691abe4ce1879e6d73` |
+| `kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json` | 798 | `88377ac965687535175a1c2ead2e83189a0387467c1871aa2ed5479465c7bb67` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk
@@ -1130,6 +1277,48 @@ kerchunk 0.2.10 cannot translate the classic
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` | 1792 | `1052630d7d95d9760e5bbe7a7a73c8a0fd2cdd3cc84607cedd7d0cf0008dc32c` |
+
+## A kerchunk reference to an `_Unsigned` sentinel (#2718)
+
+`kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` is kerchunk 0.2.10's
+`SingleHdf5ToZarr` output for
+`fieldglass-netcdf/tests/fixtures/netcdf4_unsigned.nc` (its `NOTICE.md`),
+which is not copied here. Built by
+`tools/build_kerchunk_netcdf_unsigned_sentinel_fixture.py` with kerchunk
+0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 and xarray 2026.7.0,
+reproducible byte for byte, with the same two settings as the references
+above: inline threshold 0, and the URL moved to a template `u` holding the
+bare file name. `tests/kerchunk_unsigned_sentinel.rs` reads it.
+
+kerchunk keeps `mvu`'s `int` `missing_value` of 65534, the unsigned value
+of its stored -2, in `.zattrs` as stated, with `fill_value: null`, and
+moves `hf`'s `int` `_FillValue` of 65535 into the array's `fill_value`,
+cast to `<i2`, so -1. Read from the file by netCDF4-python 1.7.4, through
+the reference by zarr-python (kerchunk's own read) and xarray 2026.7.0, and
+by Fieldglass both ways (`_` is missing):
+
+```
+var  netCDF4-python        zarr-python (raw)    xarray                  Fieldglass, file and reference
+mvu  [65534, 1, 2, 3]      [-2, 1, 2, 3]        [nan, 1, 2, 3]          [_, 1, 2, 3]
+hf   [65535, 32769, 1, 2]  [-1, -32767, 1, 2]   [nan, 32769, 1, 2]      [_, 32769, 1, 2]
+```
+
+netCDF4-python does not use either sentinel ("cannot be safely cast"), the
+divergence the `fieldglass-netcdf` fixtures' NOTICE.md records. Fieldglass
+reads each as the stored value it stands for, as xarray reads the
+reference. From the file, both are repairs under
+`netcdf.attribute.unsigned-sentinel`. Through the reference only `mvu`'s
+is: kerchunk has already cast `hf`'s `_FillValue` to the `fill_value` -1,
+a value of the type, so there is nothing left to repair.
+
+kerchunk 0.2.10 cannot translate the classic `netcdf_unsigned_classic.nc`:
+`NetCDF3ToZarr` takes `mvu`'s `missing_value` as the array's `fill_value`,
+and zarr-python 3.3.0 refuses 65534 for an `int16` (`OverflowError`). The
+test builds that reference by hand.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` | 9663 | `f0955ad4b5ad3a72d19cb9574d220e8bd4b6b9253b897d3ef0286d1d4acfe4ce` |
 
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 

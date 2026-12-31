@@ -117,12 +117,25 @@ function isCoded(unit: string | null): boolean {
   return !!unit && /\b(code|flag) table\b/i.test(unit);
 }
 
+/** Whether a unit names a flag table, whose figure is a set of bits. */
+function isFlag(unit: string | null): boolean {
+  return !!unit && /\bflag table\b/i.test(unit);
+}
+
 /** The table's meaning cell: what a code figure or a flag table's bits
  *  mean. A coded element whose table isn't bundled (the WMO Common Code
  *  tables, a local element's center's own) says so rather than leave the
- *  cell empty, and a figure its table doesn't list says that. */
+ *  cell empty, and a figure its table doesn't list says that. A flag
+ *  table's 0 is every flag clear (WMO-No. 306, a flag table's bit N set
+ *  means its entry N holds): it shows the entries the reader gives for a
+ *  clear flag, as 0 31 031's "0 = Data present", and says no flag is set
+ *  when the table gives 0 no meaning (#2677). A missing value, all bits
+ *  set, has no meanings and so no text. */
 export function meaningText(meanings: string[] | null, unit: string | null, value: ReportValue): string {
-  if (meanings != null) return meanings.length > 0 ? meanings.join("; ") : "(not in the table)";
+  if (meanings != null) {
+    if (meanings.length > 0) return meanings.join("; ");
+    return isFlag(unit) && value.kind === "number" && value.number === 0 ? "(no flag set)" : "(not in the table)";
+  }
   if (isCoded(unit) && value.kind === "number") return "(no table bundled)";
   return "";
 }
@@ -206,6 +219,21 @@ export function refusalLines(r: ReportRefusal): { sentence: string; detail: stri
   if (r.error.code === "decode") return { sentence: `This message is damaged: ${text}.`, detail: null };
   if (r.error.code === "unsupported") return { sentence: "Fieldglass doesn't read this message.", detail: text };
   return { sentence: "Fieldglass couldn't read this message.", detail: text };
+}
+
+/** The first message with a report the table can show: read, and with a
+ *  subset. The page asks for its first report, and the heading counts the
+ *  same messages, so the two agree (#2677). */
+export function firstReadable(messages: readonly ReportMessage[]): ReportMessage | undefined {
+  return messages.find((m) => !m.refusal && (m.subsetCount ?? 0) > 0);
+}
+
+/** The heading of a page with no map: no message, none that can be read,
+ *  or reports listed that carry no position. */
+export function noMapText(messages: readonly ReportMessage[]): string {
+  if (messages.length === 0) return "No BUFR message was found in this file.";
+  if (!firstReadable(messages)) return "No message in this file can be read, so there is no map.";
+  return "These reports carry no position, so there is no map; their reports are listed.";
 }
 
 /** Section 1's date and time, `2026-12-11 00:00`; an edition 3 year of the
