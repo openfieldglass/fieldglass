@@ -1268,6 +1268,24 @@ mod tests {
         use fieldglass_core::array::ArrayError;
         let cases: Vec<(FieldglassError, &str)> = vec![
             (FieldglassError::Parse("p".into()), "decode"),
+            // A caller's index or region past the end keeps the code `Parse`
+            // gave it before #2697 moved it to these.
+            (FieldglassError::out_of_range(3, 1), "decode"),
+            (
+                FieldglassError::Array(ArrayError::WrongRank {
+                    expected: 3,
+                    found: 2,
+                }),
+                "decode",
+            ),
+            (
+                FieldglassError::Array(ArrayError::PointOutOfRange {
+                    axis: 0,
+                    index: 4,
+                    extent: 3,
+                }),
+                "decode",
+            ),
             (
                 FieldglassError::UnsupportedSection("5.99".into()),
                 "unsupported",
