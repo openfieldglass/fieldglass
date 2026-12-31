@@ -2905,6 +2905,13 @@ whose one message is refused for local tables Fieldglass doesn't have.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2754, a cleared flag's meaning at any value.** No sample the editor
+  opens has a flag whose table says what clear means at a value with
+  other flags set: the one altimeter file, `srals3_eumetsat.bufr`, is
+  refused. `crates/fieldglass-bufr/tests/decode.rs`
+  (`a_clear_flag_shows_its_own_meaning_whatever_the_other_bits_are`) reads
+  `flags.bufr`, eccodes-encoded 0 40 023, 0 40 011 and 0 33 052 values, and
+  holds each one's meanings; `hostile.rs` holds a flag narrowed by 2 06.
 - **#2737, a GRIB group's cells are indexed by position.** The sliders show
   what they showed; only the time a drag step takes changed, and only on a
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`

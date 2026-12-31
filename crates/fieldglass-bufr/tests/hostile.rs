@@ -1207,6 +1207,43 @@ fn a_flag_element_narrowed_by_206_names_only_bits_it_has() {
     );
 }
 
+/// A flag whose entry says what it means when clear is listed when clear
+/// only if the element has its bit (#2754). 0 40 011 is 8 bits; 2 06 002
+/// reads it at 2, so bits 3 and 4, whose entries say "0 = 4 points over
+/// ocean", aren't in it and aren't listed, while bit 2's is, set or clear.
+#[cfg(feature = "code-tables")]
+#[test]
+fn a_narrowed_flag_element_lists_no_clear_flag_past_its_width() {
+    let data = Bits::default().put(0b10, 2).put(0b00, 2).octets();
+    let reader = with_data(&[206002, 40011, 206002, 40011], 1, data);
+    let subset = reader.subset(0, 0).unwrap();
+    let named: Vec<(u32, Vec<&str>)> = subset
+        .entries()
+        .iter()
+        .map(|entry| {
+            let Entry::Element(flags) = entry else {
+                panic!("{entry:?}")
+            };
+            assert_eq!(flags.width(), 2);
+            (
+                flags.descriptor().fxxyyy(),
+                flags.meanings().iter().map(|m| m.name()).collect(),
+            )
+        })
+        .collect();
+    let tide = "Ocean tide solution 1 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)";
+    assert_eq!(
+        named,
+        [
+            (
+                40011,
+                vec!["Mean sea-surface (MSS) interpolation flag", tide]
+            ),
+            (40011, vec![tide]),
+        ]
+    );
+}
+
 /// A second 2 03 definition replaces the first, as eccodes reads it: an
 /// element the first defined and the second doesn't reads with its Table B
 /// reference again.

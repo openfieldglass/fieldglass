@@ -136,17 +136,20 @@ impl ElementEntry {
         &self.value
     }
 
-    /// The code or flag table entries for the value: the entry for a code
-    /// figure, or the entry for each flag set, bit 1 being the most
-    /// significant of the element's width. A flag table's 0 sets no flag, so
-    /// it gives the entries whose text says what a clear flag means, as
-    /// 0 31 031's "0 = Data present, 1 = Data not present" does, and none
-    /// when no entry says. Empty for an element that isn't a code or flag
-    /// table, a missing value, a value its table doesn't list, a flag
-    /// table's 0 that no entry gives a meaning, an element whose table the
-    /// WMO publishes elsewhere (see
-    /// [`tables::code_table`]), and a local element, whose code tables
-    /// aren't bundled.
+    /// The code or flag table entries for the value: for a code table, the
+    /// entry for the figure; for a flag table, the entry for each flag set,
+    /// bit 1 being the most significant of the element's width, and the
+    /// entry for each flag clear whose text says what a clear flag means,
+    /// as 0 31 031's "0 = Data present, 1 = Data not present" and 0 40 023's
+    /// "C band status (0 = On, 1 = Off)" do. Such an entry is given whether
+    /// its flag is set or clear, since its text names both states; the
+    /// value says which holds. A flag table's entries come in table order.
+    /// Empty for an element that isn't a code or flag table, a missing
+    /// value, a code figure its table doesn't list, a flag table value none
+    /// of whose entries holds (no named flag set, and none clear that says
+    /// what clear means), an element whose table the WMO publishes
+    /// elsewhere (see [`tables::code_table`]), and a local element, whose
+    /// code tables aren't bundled.
     #[cfg(feature = "code-tables")]
     pub fn meanings(&self) -> Vec<&'static tables::CodeEntry> {
         use tables::{Figure, ValueKind};
@@ -163,32 +166,30 @@ impl ElementEntry {
             return Vec::new();
         }
         let figure = *number as u32;
-        let within = |first: u8, last: u8| {
-            (first..=last).all(|bit| bit >= 1 && u32::from(bit) <= self.width)
-        };
         match element.kind() {
             ValueKind::CodeTable => table.for_code(figure).collect(),
-            ValueKind::FlagTable if figure == 0 => table
-                .entries()
-                .iter()
-                .filter(|entry| match entry.figure() {
-                    Figure::Bits { first, last } => {
-                        within(first, last) && says_what_clear_means(entry.name())
-                    }
-                    _ => false,
-                })
-                .collect(),
+            // An entry holds when a bit of it within the element's width is
+            // set. An entry whose text says what its flag means when clear,
+            // as "(0 = On, 1 = Off)" does, also holds when one is clear, so
+            // a flag reads the same whatever the other bits are (#2754).
             ValueKind::FlagTable => table
                 .entries()
                 .iter()
-                .filter(|entry| match entry.figure() {
-                    Figure::Bits { first, last } => (first..=last).any(|bit| {
-                        let bit = u32::from(bit);
-                        bit >= 1
-                            && bit <= self.width
-                            && (u64::from(figure) >> (self.width - bit)) & 1 == 1
-                    }),
-                    _ => false,
+                .filter(|entry| {
+                    let Figure::Bits { first, last } = entry.figure() else {
+                        return false;
+                    };
+                    let mut clear = false;
+                    for bit in (first..=last).map(u32::from) {
+                        if bit < 1 || bit > self.width {
+                            continue;
+                        }
+                        if (u64::from(figure) >> (self.width - bit)) & 1 == 1 {
+                            return true;
+                        }
+                        clear = true;
+                    }
+                    clear && says_what_clear_means(entry.name())
                 })
                 .collect(),
             _ => Vec::new(),

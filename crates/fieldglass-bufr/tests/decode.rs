@@ -55,6 +55,10 @@ fn fixture(name: &str) -> (&'static [u8], &'static str) {
             include_bytes!("fixtures/compressed.bufr"),
             include_str!("fixtures/compressed.bufr.values.json"),
         ),
+        "flags" => (
+            include_bytes!("fixtures/flags.bufr"),
+            include_str!("fixtures/flags.bufr.values.json"),
+        ),
         _ => panic!("no fixture {name}"),
     }
 }
@@ -637,6 +641,7 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
             .join(" ")
     };
     let mut elsewhere = BTreeSet::new();
+    let mut cleared = Vec::new();
     let mut checked = 0;
     for name in [
         "dwd_synop",
@@ -699,7 +704,14 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
                         .map(|m| (m[0].as_u64().unwrap(), words(m[1].as_str().unwrap())))
                         .collect();
                     // One (figure, words) per code figure or flag bit set,
-                    // as eccodes' tables list them.
+                    // as eccodes' tables list them. An entry the reader
+                    // gives for a clear flag, because its text says what
+                    // clear means (#2754), names no bit set and so adds
+                    // nothing here: eccodes' flag tables give the meaning
+                    // of a bit set and nothing for one clear, so there is
+                    // no oracle for it. These fixtures have no such entry
+                    // (`cleared` holds that); `flags.bufr` and
+                    // `compressed.bufr` test them below.
                     let figure = *value as u64;
                     let width = entry.width();
                     let found: Vec<(u64, String)> = entry
@@ -721,6 +733,9 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
                                     .collect(),
                                 other => panic!("{place}: {other:?}"),
                             };
+                            if figures.is_empty() {
+                                cleared.push(place.clone());
+                            }
                             figures.into_iter().map(|f| (f, words(m.name())))
                         })
                         .collect();
@@ -744,6 +759,10 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
     // 0 01 033, the originating center (C-1); 0 02 011, the radiosonde type
     // (C-2); 0 02 014, the tracking technique (C-7).
     assert_eq!(elsewhere, BTreeSet::from([1033, 2011, 2014]));
+    assert!(
+        cleared.is_empty(),
+        "clear flag entries eccodes can't check: {cleared:?}"
+    );
     assert!(checked > 1500, "{checked}");
 }
 
@@ -776,4 +795,63 @@ fn a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means() {
             "subset {s}"
         );
     }
+}
+
+/// A flag whose entry says what it means when clear reads the same whatever
+/// the other bits are (#2754): 0 40 023's four entries each give both
+/// states, "(0 = On, 1 = Off)", so all four are listed at every value, set
+/// bits or clear, in table order. 0 40 011's bit 1 says nothing of its clear
+/// state and is listed only when set; its bits 2 to 4 give both and are
+/// always listed. 0 33 052's one entry for bits 1 to 20 gives both and is
+/// listed at bit 21 alone, which no entry names, and at 0. All ones is
+/// missing and has none. eccodes 2.48.0 wrote `flags.bufr`, and its values
+/// are checked against eccodes first.
+#[cfg(feature = "code-tables")]
+#[test]
+fn a_clear_flag_shows_its_own_meaning_whatever_the_other_bits_are() {
+    check_message("flags", 0);
+    let reader = reader("flags");
+    let subset = reader.subset(0, 0).unwrap();
+    let mut flat = Vec::new();
+    flatten(subset.entries(), &mut flat);
+    let got: Vec<(String, Vec<&str>)> = flat
+        .iter()
+        .map(|e| {
+            (
+                e.descriptor().to_string(),
+                e.meanings().iter().map(|m| m.name()).collect(),
+            )
+        })
+        .collect();
+    let band = [
+        "Band sequence (0 = 3Ku_1C_3Ku, 1 = 2Ku_1C_2Ku)",
+        "C band frequency (0 = 320 MHz, 1 = 100 MHz)",
+        "C band status (0 = On, 1 = Off)",
+        "Ku band status (0 = On, 1 = Off)",
+    ];
+    let tides = [
+        "Ocean tide solution 1 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)",
+        "Ocean tide solution 2 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)",
+        "Meteorological data interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)",
+    ];
+    let mss = "Mean sea-surface (MSS) interpolation flag";
+    let quality = "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1 = invalid). Bit 1 applies to the 20th data block";
+    let row = |d: &str, names: &[&'static str]| (d.to_string(), names.to_vec());
+    let expected = vec![
+        // 10000, 01010, 00000, 11110: every entry each time.
+        row("0 40 023", &band),
+        row("0 40 023", &band),
+        row("0 40 023", &band),
+        row("0 40 023", &band),
+        // 11111 is missing.
+        row("0 40 023", &[]),
+        // 10000000: bit 1 set, and bits 2 to 4 clear.
+        row("0 40 011", &[mss, tides[0], tides[1], tides[2]]),
+        // 01000000: bit 1 clear says nothing; bit 2 set, 3 and 4 clear.
+        row("0 40 011", &tides),
+        row("0 40 011", &tides),
+        row("0 33 052", &[quality]),
+        row("0 33 052", &[quality]),
+    ];
+    assert_eq!(got, expected);
 }
