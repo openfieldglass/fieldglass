@@ -439,12 +439,22 @@ export interface PageState {
     note: string;
     /** The sliders' box, all of them (#2309). */
     box: Box;
+    /** Whether the values were last fitted at the sliders' width (#2702). */
+    fitted: boolean;
     sliders: Array<{
       /** Its name's box, and its slider's, marks and all (#2309). */
       nameBox: Box;
       sliderBox: Box;
       /** Its value's box. */
       textBox: Box;
+      /** Its place's box, "(2 of 5)" (#2702). */
+      placeBox: Box;
+      /** The lines its value is drawn on, as drawn (#2702). */
+      textLines: string[];
+      /** The value's whole text when the slider shows it shortened to fit
+       *  its name's line, from its tooltip; `null` when it is shown whole
+       *  (#2702). */
+      fullText: string | null;
       name: string;
       value: number | null;
       max: number | null;
@@ -624,6 +634,9 @@ export interface StepperState {
    *  taller than a line (#1393). */
   nameBox: Box;
   lenBox: Box;
+  /** The number box's and the coordinate's boxes (#2702). */
+  numberBox: Box;
+  coordinateBox: Box;
   /** The slider's box: on a line of its own under the name (#2309). */
   sliderBox: Box;
   /** The furthest left and right any part of it is drawn: its slider, number
@@ -1598,6 +1611,7 @@ const DRIVER = `
         label: (byId('group-label') || {}).textContent || '',
         note: (byId('group-note') || {}).textContent || '',
         box: boxOf(byId('group-dims')),
+        fitted: byId('group-dims').dataset.fitted === String(byId('group-dims').getBoundingClientRect().width),
         sliders: Array.from(row.querySelectorAll('#group-dims .group-index')).map((l) => {
           const input = l.querySelector('input[type="range"]');
           const coord = l.querySelector('.slice-coord');
@@ -1605,6 +1619,9 @@ const DRIVER = `
             nameBox: boxOf(l.querySelector('.slice-name')),
             sliderBox: boxOf(l.querySelector('.group-slider')),
             textBox: boxOf(coord),
+            placeBox: boxOf(l.querySelector('.slice-len')),
+            textLines: coord ? textLines(coord) : [],
+            fullText: coord && coord.hasAttribute('title') ? coord.getAttribute('title') : null,
             name: (l.querySelector('.slice-name') || {}).textContent || '',
             value: input ? Number(input.value) : null,
             max: input ? Number(input.max) : null,
@@ -1804,6 +1821,8 @@ const DRIVER = `
           box: boxOf(el),
           nameBox: boxOf(el.querySelector('.slice-name')),
           lenBox: boxOf(el.querySelector('.slice-len')),
+          numberBox: boxOf(number),
+          coordinateBox: boxOf(coord),
           sliderBox: boxOf(el.querySelector('input[type="range"]')),
           reach: Array.from(el.querySelectorAll('*')).filter((p) => p.getClientRects().length > 0).reduce(
             (r, p) => { const b = p.getBoundingClientRect(); return { left: Math.min(r.left, b.left), right: Math.max(r.right, b.right, b.left + p.scrollWidth) }; },
@@ -1908,7 +1927,13 @@ const DRIVER = `
       const need = line ? parseFloat(line.parentElement.style.getPropertyValue('--bounds-need')) : NaN;
       const boundsOk = !line || line.getClientRects().length === 0 || !(need > 0) ||
         line.classList.contains('paged') === (line.clientWidth < need);
-      return railsOk && plotOk && boundsOk;
+      // A GRIB group's slider values are fitted to their row's width from a
+      // ResizeObserver as well (#2702), and record the width they were
+      // fitted at.
+      const steps = byId('group-dims');
+      const stepsOk = !steps || steps.getClientRects().length === 0 || steps.children.length === 0 ||
+        steps.dataset.fitted === String(steps.getBoundingClientRect().width);
+      return railsOk && plotOk && boundsOk && stepsOk;
     }
     // Run done once fitted() holds, checked every 16 ms (not by frames, which
     // a throttled page may not paint), or after five

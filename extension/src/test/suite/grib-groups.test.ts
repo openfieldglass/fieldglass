@@ -21,6 +21,7 @@ import * as vscode from "vscode";
 import type { MessageGroup } from "../../native";
 import { type FieldglassEditorProvider, gribInventory, groupsOf } from "../../provider";
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
+import { groupStepForms } from "../../webview/render-panel/shared";
 import { loadNative } from "../../native";
 import {
   answerTo,
@@ -304,6 +305,25 @@ async function slide(panel: RealPanel, dim: number, value: number): Promise<Page
 }
 
 
+/** Whether each group slider's value is on one line, its name's, with its
+ *  place on that line too and the slider under them (owner decision on
+ *  #2293 question 2, #2309; #2702). */
+function sliderLineFaults(state: PageState): string[] {
+  const faults: string[] = [];
+  for (const s of state.groupSteppers?.sliders ?? []) {
+    if (s.textLines.length !== 1) faults.push(`${s.name}: its value is drawn on ${s.textLines.length} lines: ${JSON.stringify(s.textLines)}`);
+    if (Math.abs(s.textBox.top - s.nameBox.top) > 2) faults.push(`${s.name}: its value "${s.text}" is not on its name's line`);
+    if (s.placeBox.top >= s.nameBox.bottom) faults.push(`${s.name}: its place "${s.place}" is under its name`);
+    if (s.sliderBox.top < s.nameBox.bottom - 1) faults.push(`${s.name}: the slider is not under its name`);
+  }
+  return faults;
+}
+const linesHold = (state: PageState) => (state.groupSteppers?.sliders.length ?? 0) > 0 && sliderLineFaults(state).length === 0;
+function assertSliderLines(state: PageState, what: string): void {
+  assert.ok((state.groupSteppers?.sliders.length ?? 0) > 0, `${what}: the sliders are shown`);
+  assert.deepStrictEqual(sliderLineFaults(state), [], what);
+}
+
 /** The page as wide as `px`, inside the body's padding. */
 const pageWidth = (px: number) => ({ id: "body", width: `calc(${px}px - 3rem)` });
 suite("A GRIB file listed by group, with sliders (#2293)", function () {
@@ -407,6 +427,111 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.strictEqual(saved.selection?.index, 2);
       const groups = loadNative()!.open(fs.readFileSync(GFS)).messageGroups();
       assert.deepStrictEqual(saved.selection?.group, { id: groups[0].id, at: { level: 2 } });
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("at the drawer's narrowest beside the map, and at 1600 px, each slider's value and place stay on its name's line (#2702)", async () => {
+    const p = await provider();
+    const groups = loadNative()!.open(fs.readFileSync(GFS)).messageGroups();
+    const rh = groups.findIndex((g) => g.label.startsWith("Relative humidity"));
+    const g = groups[rh];
+    const opened = await openFile(p, "gfs.grib2", fs.readFileSync(GFS));
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first map");
+      const from = panel.sent.length;
+      await panel.drive([{ selector: `#inventory button.inv-draw[data-group="${rh}"]`, click: true }]);
+      await panel.waitSent(drawnOrRefused, from, "the humidity group drawn");
+      const at = g.cells[0].at;
+      const forms = g.dimensions.map((_, i) => groupStepForms(g, i, at[i], at));
+      assert.ok(forms[1].length > 1, `the forecast has shorter forms: ${JSON.stringify(forms[1])}`);
+      // 700 px puts the list over the map and 1000 px beside it; at both,
+      // the drawer is beside the map at its 18rem minimum, where the
+      // Forecast's whole value and its place did not fit beside its name.
+      for (const px of [700, 1000, 1600]) {
+        const state = await panel.drive([pageWidth(px)]);
+        const drawer = state.layout.drawer!.box;
+        const map = state.layout.renderArea!;
+        assert.ok(map.right <= drawer.left && map.top < drawer.bottom && drawer.top < map.bottom, `${px} px: the drawer is beside the map`);
+        if (px < 1600) assert.strictEqual(Math.round(drawer.right - drawer.left), 18 * 16, `${px} px: the drawer is at its narrowest`);
+        assert.ok(state.groupSteppers!.fitted, `${px} px: the values are fitted at this width`);
+        assertSliderLines(state, `${px} px`);
+        const sliders = state.groupSteppers!.sliders;
+        sliders.forEach((s, i) => {
+          // The value is one of its forms, and a shortened one has the whole
+          // text in its tooltip; a screen reader always hears it whole.
+          assert.ok(forms[i].includes(s.text), `${px} px: ${s.name} reads "${s.text}", one of ${JSON.stringify(forms[i])}`);
+          assert.strictEqual(s.fullText, s.text === forms[i][0] ? null : forms[i][0], `${px} px: ${s.name}'s tooltip`);
+          assert.strictEqual(s.valueText, forms[i][0], `${px} px: ${s.name}'s value is read whole`);
+          // Nothing is shortened that fits whole.
+          if (px === 1600) assert.strictEqual(s.text, forms[i][0], `${px} px: ${s.name} is shown whole`);
+        });
+      }
+      // A panel too narrow for even the shortest form shows the value in
+      // full, wrapping at its spaces as before, rather than a part of it.
+      const narrow = await panel.drive([pageWidth(200)]);
+      assert.ok(narrow.groupSteppers!.fitted, "200 px: the values are fitted at this width");
+      const forecast = narrow.groupSteppers!.sliders[1];
+      assert.ok(forecast.placeBox.top >= forecast.nameBox.bottom, "200 px: no form of the Forecast fits beside its name");
+      assert.deepStrictEqual([forecast.text, forecast.fullText], [forms[1][0], null], "200 px: the Forecast is shown in full");
+      // Sliders built while put away are shown whole, and fitted when they
+      // are laid out again, with no window resize to tell the page.
+      await panel.drive([pageWidth(700)]);
+      await panel.drive([{ id: "group-row", display: "none" }]);
+      for (const group of [0, rh]) {
+        const before = panel.sent.length;
+        await panel.drive([{ selector: `#inventory button.inv-draw[data-group="${group}"]`, click: true }]);
+        await panel.waitSent(drawnOrRefused, before, `group ${group} drawn`);
+      }
+      await panel.drive([{ id: "group-row", display: "" }]);
+      let shown = await panel.drive([]);
+      for (const until = Date.now() + 5000; !linesHold(shown) && Date.now() < until; ) {
+        await new Promise((r) => setTimeout(r, 50));
+        shown = await panel.drive([]);
+      }
+      assertSliderLines(shown, "700 px, laid out again");
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("runs over several years keep their year at the drawer's narrowest, so no two read alike (#2702)", async () => {
+    // TMP at 2 m (message 4) run monthly for ten years: one group whose
+    // Run slider has 120 values, the same day and hour in every year.
+    const tmp = gribMessages(fs.readFileSync(GFS))[4];
+    const runs: Buffer[] = [];
+    for (let year = 2017; year < 2027; year++) {
+      for (let month = 1; month <= 12; month++) {
+        const msg = Buffer.from(tmp);
+        const s1 = section(msg, 1);
+        msg.writeUInt16BE(year, s1 + 12);
+        msg[s1 + 14] = month;
+        runs.push(msg);
+      }
+    }
+    const bytes = Buffer.concat(runs);
+    const g = loadNative()!.open(bytes).messageGroups()[0];
+    const run = g.dimensions.findIndex((d) => d.kind === "reference_time");
+    assert.strictEqual(g.dimensions[run]?.values.length, 120, "one group with 120 runs");
+    const opened = await openFile(await provider(), "runs.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first map");
+      await panel.drive([pageWidth(700)]);
+      for (const pos of [0, 12, 99, 111, 119]) {
+        const before = panel.sent.length;
+        if (pos > 0) {
+          await slide(panel, run, pos);
+          await panel.waitSent(drawnOrRefused, before, `run ${pos} drawn`);
+        }
+        const state = await panel.drive([]);
+        assertSliderLines(state, `run ${pos + 1} of 120`);
+        const s = state.groupSteppers!.sliders[run];
+        const year = g.dimensions[run].values[pos].label.slice(0, 4);
+        assert.ok(s.text.startsWith(`${year}-`), `run ${pos + 1} of 120 reads "${s.text}", with its year ${year}`);
+      }
     } finally {
       await opened.close();
     }

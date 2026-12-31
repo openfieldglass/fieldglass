@@ -747,13 +747,18 @@ fn a_netcdf_double_sentinel_on_a_float_is_its_nearest_float() {
     assert_eq!(placed[1..], [10.0, 20.0, 30.0]);
 }
 
-/// Two edges of #2700's narrowing, in a classic file read as a host reads
-/// it.
+/// Edges of #2700's narrowing, in a classic file read as a host reads it.
 ///
-/// A `double` `missing_value` past the `float` range as stated, such as
-/// 3.4028235e38, is overflow and kept as stated, though it would round to
-/// the largest `float`: the stored `f32::MAX` is data, and the entry is
-/// ignored. xarray 2026.12.0 checks the stated value against the range too.
+/// A `double` sentinel just past the `float` range as stated that rounds
+/// to the largest `float` is that `float` (#2717): a `missing_value` of
+/// 3.4028235e38 masks the stored `f32::MAX`, and a `_FillValue` or
+/// `missing_value` of -3.40282346638529e38, `-FLT_MAX` printed to 15
+/// significant digits, masks the stored `-f32::MAX`. Each is reported as
+/// repaired. A bound so is that `float` too, so a `valid_range` with it for
+/// an end is used. One that rounds past the range, to an infinity, such as
+/// 1e40, is kept as stated and ignored. xarray 2026.12.0 checks the stated
+/// value against the range instead and masks none of these, a known
+/// divergence (the NetCDF fixtures' NOTICE.md).
 ///
 /// An `int` `missing_value` of 16777217 on a `float` is no `float`, and is
 /// read as the nearest one, 16777216, which it masks, as the CF conventions
@@ -761,12 +766,33 @@ fn a_netcdf_double_sentinel_on_a_float_is_its_nearest_float() {
 /// nor xarray 2026.12.0 masks it, a known divergence (the fixtures'
 /// NOTICE.md).
 #[test]
-fn a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed() {
+fn a_float_sentinel_is_kept_only_when_it_rounds_past_the_range_and_an_int_one_is_narrowed() {
+    const NEG_MAX: f64 = -3.402_823_466_385_29e38;
     let file = classic(&[
         floats(
             "fover",
             [f32::MAX, 1.0, 2.0, 3.0],
             vec![("missing_value", Value::Double(vec![3.402_823_5e38]))],
+        ),
+        floats(
+            "fneg",
+            [-f32::MAX, 1.0, 2.0, 3.0],
+            vec![("_FillValue", Value::Double(vec![NEG_MAX]))],
+        ),
+        floats(
+            "fnegm",
+            [1.0, -f32::MAX, 2.0, 3.0],
+            vec![("missing_value", Value::Double(vec![NEG_MAX]))],
+        ),
+        floats(
+            "finf",
+            [f32::MAX, 1.0, 2.0, 3.0],
+            vec![("missing_value", Value::Double(vec![1e40]))],
+        ),
+        floats(
+            "frange",
+            [-f32::MAX, 5.0, 20.0, 1.0],
+            vec![("valid_range", Value::Double(vec![NEG_MAX, 10.0]))],
         ),
         floats(
             "fint",
@@ -775,22 +801,50 @@ fn a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed() {
         ),
     ]);
     let source = arrays(&file);
-    let max = Some(f64::from(f32::MAX));
+    let max = f64::from(f32::MAX);
+    let first_masked = vec![None, Some(1.0), Some(2.0), Some(3.0)];
+    for name in ["fover", "fneg", "fint"] {
+        assert_eq!(physical(&source, name), first_masked, "{name}");
+        assert_eq!(raw(&source, name), first_masked, "{name}");
+    }
+    let second_masked = vec![Some(1.0), None, Some(2.0), Some(3.0)];
+    assert_eq!(physical(&source, "fnegm"), second_masked);
+    assert_eq!(raw(&source, "fnegm"), second_masked);
+    let kept = vec![Some(max), Some(1.0), Some(2.0), Some(3.0)];
+    assert_eq!(physical(&source, "finf"), kept);
+    assert_eq!(raw(&source, "finf"), kept);
     assert_eq!(
-        physical(&source, "fover"),
-        [max, Some(1.0), Some(2.0), Some(3.0)]
+        physical(&source, "frange"),
+        [Some(-max), Some(5.0), None, Some(1.0)]
     );
-    assert_eq!(
-        raw(&source, "fover"),
-        [max, Some(1.0), Some(2.0), Some(3.0)]
-    );
-    let masked = vec![None, Some(1.0), Some(2.0), Some(3.0)];
-    assert_eq!(physical(&source, "fint"), masked);
-    assert_eq!(raw(&source, "fint"), masked);
+    let max_used = format!("{max:?}");
+    let neg_used = format!("{:?}", -max);
     assert_eq!(
         out_of_type(&source),
         [
-            row("fover", "missing_value", "3.4028235e38", "float", ""),
+            row("fover", "missing_value", "3.4028235e38", "float", &max_used),
+            row(
+                "fneg",
+                "_FillValue",
+                "-3.40282346638529e38",
+                "float",
+                &neg_used
+            ),
+            row(
+                "fnegm",
+                "missing_value",
+                "-3.40282346638529e38",
+                "float",
+                &neg_used
+            ),
+            row("finf", "missing_value", "1e40", "float", ""),
+            row(
+                "frange",
+                "valid_range",
+                "-3.40282346638529e38",
+                "float",
+                &neg_used
+            ),
             row("fint", "missing_value", "16777217", "float", "16777216.0"),
         ]
     );
@@ -802,7 +856,17 @@ fn a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed() {
         .filter(|f| f.rule() == "cf.attribute.value-of-type")
         .map(|f| f.action())
         .collect();
-    assert_eq!(actions, [ReaderAction::Ignored, ReaderAction::Repaired]);
+    assert_eq!(
+        actions,
+        [
+            ReaderAction::Repaired,
+            ReaderAction::Repaired,
+            ReaderAction::Repaired,
+            ReaderAction::Ignored,
+            ReaderAction::Repaired,
+            ReaderAction::Repaired,
+        ]
+    );
 }
 
 /// The Zarr fixes of #2619 and #2620 as a host reads them, through a
@@ -903,6 +967,127 @@ fn zarr_float32_sentinels_and_fill_values_through_a_session() {
             .filter(|r| r.id() == "zarr.metadata.fill-value")
             .count(),
         1
+    );
+}
+
+/// A Zarr v2 `.zattrs` `_FillValue` or `missing_value` of
+/// -3.40282346638529e+38 on a `<f4`, `-FLT_MAX` printed to 15 significant
+/// digits, rounds to `-f32::MAX`, so it masks the stored `-f32::MAX` and is
+/// reported as repaired, as the same number as the `.zarray` `fill_value`
+/// masks it (#2717). One of 1e40, which rounds to an infinity, is kept as
+/// stated and ignored. xarray 2026.12.0 checks the attribute's value as
+/// stated against the range and masks nothing for it, a known divergence.
+#[cfg(feature = "zarr")]
+#[test]
+fn a_zarr_sentinel_that_rounds_to_the_largest_float_masks_it() {
+    use fieldglass::{DecodeOptions, Selection, Values};
+    let zarray = |fill: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":[2,2],"chunks":[1,2],"dtype":"<f4",
+                "compressor":null,"fill_value":{fill},"filters":null,"order":"C"}}"#
+        )
+        .into_bytes()
+    };
+    let zattrs = |more: &str| format!(r#"{{"_ARRAY_DIMENSIONS":["y","x"]{more}}}"#).into_bytes();
+    let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let mut objects = vec![(".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec())];
+    for (name, fill, more, first) in [
+        (
+            "fv",
+            "null",
+            r#","_FillValue":-3.40282346638529e+38"#,
+            -f32::MAX,
+        ),
+        (
+            "mv",
+            "null",
+            r#","missing_value":-3.40282346638529e+38"#,
+            -f32::MAX,
+        ),
+        ("big", "null", r#","missing_value":1e40"#, f32::MAX),
+        ("fill", "-3.40282346638529e+38", "", -f32::MAX),
+    ] {
+        objects.push((format!("{name}/.zarray"), zarray(fill)));
+        objects.push((format!("{name}/.zattrs"), zattrs(more)));
+        objects.push((format!("{name}/0.0"), f32s(&[first, 2.0])));
+        // `fill`'s second chunk is never written, so it holds the fill.
+        if name != "fill" {
+            objects.push((format!("{name}/1.0"), f32s(&[3.0, 4.0])));
+        }
+    }
+    let session =
+        Session::open_store(fieldglass::MemoryObjects::from_iter(objects)).expect("opens");
+    let plane = |name: &str| {
+        let index = session
+            .variables()
+            .iter()
+            .position(|v| v.name == name)
+            .map(|i| u32::try_from(i).expect("few"))
+            .unwrap_or_else(|| panic!("{name} is listed"));
+        let field = session
+            .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
+            .expect("decodes");
+        let values = match field.values {
+            Values::F32(v) => v.into_iter().map(f64::from).collect::<Vec<_>>(),
+            Values::F64(v) => v,
+            other => panic!("{other:?}"),
+        };
+        values
+            .into_iter()
+            .zip(field.mask)
+            .map(|(v, present)| (present == 1).then_some(v))
+            .collect::<Vec<_>>()
+    };
+    let masked = [None, Some(2.0), Some(3.0), Some(4.0)];
+    assert_eq!(plane("fv"), masked);
+    assert_eq!(plane("mv"), masked);
+    let max = f64::from(f32::MAX);
+    assert_eq!(plane("big"), [Some(max), Some(2.0), Some(3.0), Some(4.0)]);
+    assert_eq!(plane("fill"), [None, Some(2.0), None, None]);
+    let mut wire: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "cf.attribute.value-of-type")
+        .map(|f| {
+            (
+                f.location().variable.clone().unwrap_or_default(),
+                f.action(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    wire.sort_by(|a, b| a.0.cmp(&b.0));
+    let neg = format!("{:?}", -max);
+    let row = |var: &str, action, attribute: &str, found: &str, used: &str| {
+        (
+            var.to_string(),
+            action,
+            format!("attribute \"{attribute}\""),
+            found.to_string(),
+            used.to_string(),
+        )
+    };
+    assert_eq!(
+        wire,
+        [
+            row("big", ReaderAction::Ignored, "missing_value", "1e40", ""),
+            row(
+                "fv",
+                ReaderAction::Repaired,
+                "_FillValue",
+                "-3.40282346638529e38",
+                &neg
+            ),
+            row(
+                "mv",
+                ReaderAction::Repaired,
+                "missing_value",
+                "-3.40282346638529e38",
+                &neg
+            ),
+        ]
     );
 }
 
