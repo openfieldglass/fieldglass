@@ -2784,7 +2784,7 @@ function takePickedMessage(p: PickedMessage) {
   CRUMB_BASE = p.crumbBase;
   // The note of a HEALPix grid drawn turned (#2103) is the message's own, so
   // it follows the message the editor moved to, and goes when it has none.
-  const turned = document.getElementById('grid-turned-note');
+  const turned = document.getElementById('grid-turned-note') as HTMLDetailsElement | null;
   if (turned) {
     const note = noteLine(p.gridTurned);
     const line = document.getElementById('grid-turned-line');
@@ -2792,6 +2792,9 @@ function takePickedMessage(p: PickedMessage) {
     const full = document.getElementById('grid-turned-full');
     if (full) full.textContent = note;
     turned.hidden = !p.gridTurned;
+    // Opened, it was this message's note: another message's opens closed
+    // (#2731), whether or not it is a turned grid too.
+    if (moved && turned.open) closeDisclosure(turned);
   }
   vOffered = p.vOffered === true;
   if (messagesOffered || awaitingPick) {
@@ -6672,15 +6675,15 @@ function setupDrawer() {
     body.addEventListener('input', used, true);
   }
   applyDrawer();
-  // The turned grid's note is a disclosure (#2672), which opens and closes
-  // as "Not available" does; its summary says which.
-  const turned = document.getElementById('grid-turned-note') as HTMLDetailsElement | null;
-  turned?.addEventListener('toggle', () => {
-    document.getElementById('grid-turned-line')?.setAttribute('aria-expanded', String(turned.open));
-  });
   // The header's lines are cut short where the panel is too narrow
   // for them; each one's whole text is its tooltip, kept as the page
-  // rewrites it.
+  // rewrites it. The markup gives the heading, the breadcrumb and the
+  // turned grid's note line an empty aria-description: Chromium 114
+  // (VS Code 1.85) reads a title equal to the text as its description,
+  // so a screen reader read the line twice, and gives the breadcrumb,
+  // named by its label, its text as a description (#2731). Chromium 150
+  // (VS Code 1.151) gives neither. The caption is a plain div, named by
+  // its title alone.
   const header = document.getElementById('panel-header');
   if (header) {
     const lines = Array.from(header.querySelectorAll<HTMLElement>(':scope > .breadcrumb, :scope > h1, :scope > .projection'));
@@ -6696,6 +6699,62 @@ function setupDrawer() {
       new MutationObserver(tip).observe(header, { childList: true, characterData: true, subtree: true });
     }
   }
+}
+
+// The header's two disclosures, "Not available" (#1036) and the turned
+// grid's note (#2672), open over the map. Escape closes them, and a press
+// anywhere but on an opened one closes it (#2731). A press on the map
+// that closes one does only that, as a menu's dismissing click does: the
+// text may have hidden the place pressed, so it neither probes nor
+// starts a drag.
+const HEADER_DISCLOSURES = ['unavailable', 'grid-turned-note'];
+
+function openDisclosures(): HTMLDetailsElement[] {
+  return HEADER_DISCLOSURES
+    .map((id) => document.getElementById(id) as HTMLDetailsElement | null)
+    .filter((d): d is HTMLDetailsElement => d !== null && d.open && !d.hidden);
+}
+
+// The turned grid's note says on its line whether it is open. Set here as
+// well as on its toggle, which fires a task later.
+function syncTurnedExpanded() {
+  const turned = document.getElementById('grid-turned-note') as HTMLDetailsElement | null;
+  document.getElementById('grid-turned-line')?.setAttribute('aria-expanded', String(!!turned?.open));
+}
+
+function closeDisclosure(d: HTMLDetailsElement) {
+  d.open = false;
+  syncTurnedExpanded();
+}
+
+function setupHeaderDisclosures() {
+  document.getElementById('grid-turned-note')?.addEventListener('toggle', syncTurnedExpanded);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    const open = openDisclosures();
+    if (open.length === 0) return;
+    // The focus goes back to the line of the one it was in, or from the
+    // page itself to a line; a control elsewhere keeps it.
+    const active = document.activeElement;
+    const within = open.find((d) => d.contains(active));
+    const back = within ?? (!active || active === document.body ? open[0] : null);
+    for (const d of open) closeDisclosure(d);
+    back?.querySelector('summary')?.focus();
+    ev.preventDefault();
+  });
+  // Capture, so the map's own press is not reached when this one only
+  // dismisses.
+  document.addEventListener('mousedown', (ev) => {
+    const target = ev.target instanceof Node ? ev.target : null;
+    const open = openDisclosures().filter((d) => !(target && d.contains(target)));
+    if (open.length === 0) return;
+    for (const d of open) closeDisclosure(d);
+    if (target instanceof Element && target.closest('.canvas-wrap')) {
+      ev.stopPropagation();
+      // And the click the release fires is not a probe.
+      suppressNextClick = true;
+    }
+  }, true);
 }
 
 // --- Selection persistence across tab hide/show ----------------------
@@ -8050,6 +8109,7 @@ const keptAtLoad = keptPicture();
 restoreState();
 attachControls();
 setupDrawer();
+setupHeaderDisclosures();
 setupInventory();
 setupGroupSteppers();
 // Picked from a drawer shown only for the pick, now put away again:

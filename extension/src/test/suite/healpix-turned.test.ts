@@ -12,15 +12,14 @@
 import * as assert from "assert";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import type { FieldglassEditorProvider } from "../../provider";
 import { renderImagePanelHtml } from "../../render-panel";
 import { fakeWebview } from "./fake-webview";
-import { extensionPath, isType, type Msg, openEditor, openReal, type PageState, provider, type RealPanel } from "./real-panel";
+import { atWidth, below, HOSTS, openFile, WIDTHS } from "./header-hosts";
+import { extensionPath, isType, type Msg, provider, type RealPanel } from "./real-panel";
 
 const FIXTURES = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -39,47 +38,6 @@ function edited(at: number, patch: number[]): Buffer {
   return bytes;
 }
 
-interface Opened {
-  panel: RealPanel;
-  close: () => Promise<void>;
-}
-
-async function openFile(p: FieldglassEditorProvider, name: string, bytes: Buffer): Promise<Opened> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2103-"));
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, bytes);
-  const panel = await openReal(
-    p,
-    () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), "fieldglass.viewer"),
-    "editor",
-  );
-  return {
-    panel,
-    close: async () => {
-      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-/** A render panel of its own for the file's first message, as Open in New
- *  Panel makes one: it has the header and no Details. */
-async function openPanel(p: FieldglassEditorProvider, name: string, bytes: Buffer): Promise<Opened> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2672-"));
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, bytes);
-  const editor = await openEditor(p, file);
-  const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
-  return {
-    panel,
-    close: async () => {
-      panel.dispose();
-      editor.close();
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
 /** With FIELDGLASS_SHOTS_DIR set, the window as it is, for a reviewer. Only
  *  on a virtual display: never the desktop's. */
 async function shot(name: string): Promise<void> {
@@ -89,23 +47,6 @@ async function shot(name: string): Promise<void> {
   // The webview paints a moment after the page reports what it shows.
   await new Promise((r) => setTimeout(r, 1500));
   execFileSync("import", ["-window", "root", path.join(dir, `${name}.png`)]);
-}
-
-/** The page at `px` wide, the body's padding of 1.5rem a side included, once
- *  it has been laid out. */
-async function atWidth(panel: RealPanel, px: number): Promise<PageState> {
-  await panel.drive([{ id: "body", width: `calc(${px}px - 3rem)` }]);
-  await panel.pageTimer(60);
-  return panel.drive([]);
-}
-
-const WIDTHS = [300, 450, 900];
-
-/** How far under the header's top the map is, which neither the list above the
- *  header nor a scrolled page changes. */
-function below(state: PageState): number {
-  assert.ok(state.layout.header, "the header is shown");
-  return state.image.top - state.layout.header.top;
 }
 
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
@@ -129,7 +70,7 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
     const note = (name: string) => {
       const meta = native.open(fixture(name)).message(0);
       const html = renderImagePanelHtml(fakeWebview(), meta, "summary", [], []);
-      const tag = /<details class="grid-note" id="grid-turned-note"( hidden)?>.*?<p id="grid-turned-full" role="note">([^<]*)<\/p>/.exec(html);
+      const tag = /<details class="grid-note" id="grid-turned-note"( hidden)?>.*?<p id="grid-turned-full" aria-hidden="true">([^<]*)<\/p>/.exec(html);
       assert.ok(tag, `${name}: the page has the note's place`);
       return tag[1] ? null : tag[2];
     };
@@ -159,7 +100,7 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
   // The longer of the two notes, in both hosts. Its line is cut short like
   // the header's others, and opens to the whole note over the map, since a
   // render panel has nowhere else to read it (#2672).
-  for (const [host, open] of [["the editor", openFile], ["a render panel", openPanel]] as const) {
+  for (const [host, open] of HOSTS) {
     test(`the line opens to the whole note in ${host}, narrow or wide`, async () => {
       const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
       const { panel } = opened;
