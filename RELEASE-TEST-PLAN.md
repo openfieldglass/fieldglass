@@ -1282,9 +1282,12 @@ to south and eastward along each ring.
       east, with no sentence about the sample. Then use Open in New Panel
       on the Lo 0 map: the new panel shows the same line. Failure looks
       like no line, a line on the standard map, or the line cut off or
-      overlapping the map. `crates/fieldglass/tests/synthesized_grids.rs`
-      and `extension/src/test/suite/healpix-turned.test.ts` hold the
-      text; what they don't see is how it reads on the page.
+      overlapping the map. Drag both the editor and the new panel narrow
+      (#2672): the line wraps and every sentence can be read, with the map
+      below it. `crates/fieldglass/tests/synthesized_grids.rs` and
+      `extension/src/test/suite/healpix-turned.test.ts` hold the text and
+      that none of it is cut off; what they don't see is how it reads on
+      the page.
 - [ ] **A HEALPix message Fieldglass won't place says why in its row
       (#2119).** Open `healpix_n4_ring_refused.grib2`, three messages. Each
       row has no Render button, and in its place a line gives the reason:

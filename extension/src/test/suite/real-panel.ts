@@ -197,6 +197,10 @@ export interface PageState {
   /** The note under it of a HEALPix grid drawn turned (#2103), `null` while
    *  it is hidden. */
   turnedNote: string | null;
+  /** That note as laid out (#2672): whether its text overflows its own box
+   *  either way, and the box; `null` while it is hidden. A page wider than
+   *  its window does not count. */
+  turnedNoteLayout: { clipped: boolean; box: Box } | null;
   /** The projection caption under the image's heading. */
   caption: string;
   /** Whether a slice panel's Y and X axis pickers and its index steppers each
@@ -1357,6 +1361,12 @@ const DRIVER = `
         turnedNote: byId('grid-turned-note') && !byId('grid-turned-note').hidden
           ? byId('grid-turned-note').textContent
           : null,
+        turnedNoteLayout: (() => {
+          const note = byId('grid-turned-note');
+          if (!note || note.hidden) return null;
+          const over = note.scrollWidth > note.clientWidth + 1 || note.scrollHeight > note.clientHeight + 1;
+          return { clipped: over, box: boxOf(note) };
+        })(),
         caption: byId('projection-summary').textContent,
         drawnControlsShown: Object.fromEntries(Object.entries({
           frame: document.querySelector('.render-area'),

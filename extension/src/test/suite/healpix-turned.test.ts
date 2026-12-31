@@ -10,6 +10,7 @@
 // grids are `healpix_n4_ring.grib2` patched here, as the Rust tests patch it.
 
 import * as assert from "assert";
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -19,7 +20,7 @@ import { loadNative } from "../../native";
 import type { FieldglassEditorProvider } from "../../provider";
 import { renderImagePanelHtml } from "../../render-panel";
 import { fakeWebview } from "./fake-webview";
-import { extensionPath, isType, type Msg, openReal, provider, type RealPanel } from "./real-panel";
+import { extensionPath, isType, type Msg, openEditor, openReal, type PageState, provider, type RealPanel } from "./real-panel";
 
 const FIXTURES = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -59,6 +60,46 @@ async function openFile(p: FieldglassEditorProvider, name: string, bytes: Buffer
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** A render panel of its own for the file's first message, as Open in New
+ *  Panel makes one: it has the header and no Details. */
+async function openPanel(p: FieldglassEditorProvider, name: string, bytes: Buffer): Promise<Opened> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2672-"));
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, bytes);
+  const editor = await openEditor(p, file);
+  const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
+  return {
+    panel,
+    close: async () => {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** With FIELDGLASS_SHOTS_DIR set, the window as it is, for a reviewer. Only
+ *  on a virtual display: never the desktop's. */
+async function shot(name: string): Promise<void> {
+  const dir = process.env.FIELDGLASS_SHOTS_DIR;
+  if (!dir || !process.env.DISPLAY || process.env.DISPLAY.startsWith(":0")) return;
+  fs.mkdirSync(dir, { recursive: true });
+  // The webview paints a moment after the page reports what it shows.
+  await new Promise((r) => setTimeout(r, 1500));
+  execFileSync("import", ["-window", "root", path.join(dir, `${name}.png`)]);
+}
+
+/** Fail unless the whole note is drawn, inside a header that ends above the
+ *  map. */
+function assertNoteWhole(state: PageState, what: string): void {
+  const note = state.turnedNoteLayout;
+  const header = state.layout.header;
+  assert.ok(note && header && state.layout.renderArea, `${what}: the note, the header and the map are shown`);
+  assert.ok(!note.clipped, `${what}: the note is cut off: ${JSON.stringify(note.box)}`);
+  assert.ok(note.box.bottom <= header.bottom + 0.5, `${what}: the note runs out of the header`);
+  assert.ok(header.bottom <= state.layout.renderArea.top + 0.5, `${what}: the header runs into the map`);
 }
 
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
@@ -108,6 +149,32 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
       await opened.close();
     }
   });
+
+  // The longer of the two notes, in both hosts, from a narrow panel to a wide
+  // one. The header's other lines are cut short with a tooltip; the note
+  // wraps, since a render panel has nowhere else to read it (#2672).
+  for (const [host, open] of [["the editor", openFile], ["a render panel", openPanel]] as const) {
+    test(`the whole note is readable in ${host}, narrow or wide`, async () => {
+      const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
+      try {
+        await opened.panel.waitSent(isType("gridReady"), 0, "the first render");
+        const lines: number[] = [];
+        for (const px of [300, 450, 900]) {
+          await opened.panel.drive([{ id: "body", width: `calc(${px}px - 3rem)` }]);
+          await opened.panel.pageTimer(60);
+          const state = await opened.panel.drive([]);
+          await shot(`${host.replace(/^(the|a) /, "").replace(" ", "-")}-${px}`);
+          assert.match(state.turnedNote ?? "", /eccodes GRIB2 sample often state 0° by mistake.*is drawn\.$/);
+          assertNoteWhole(state, `${host}, ${px} px`);
+          const box = state.turnedNoteLayout!.box;
+          lines.push(box.bottom - box.top);
+        }
+        assert.ok(lines[0] > lines[2], `the note takes more lines in a narrower panel: ${lines}`);
+      } finally {
+        await opened.close();
+      }
+    });
+  }
 
   test("the note follows the message the editor moves to", async () => {
     const bytes = Buffer.concat([

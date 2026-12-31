@@ -1172,7 +1172,8 @@ export function renderImagePanelHtml(
 ${THEME_CONTROLS_CSS}
 ${codiconStyles(webview)}
     /* The map-first layout (#1054): the map and its color bar under a
-       header of fixed height, the status lines and the plots under the map,
+       header of fixed height (but for a note that wraps), the status lines
+       and the plots under the map,
        and the controls in a drawer on the right. A panel too narrow for the
        map beside the drawer stacks the drawer under everything else, as a
        sheet at the bottom of the page. The width is the page's own, read
@@ -1251,13 +1252,16 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       padding: 0.35rem 0 0.2rem;
     }
     .drawer-section:not(:has(> .section-body > :not([hidden]))) { display: none; }
-    /* The header above the map holds the same height whatever it says, so
-       nothing in it moves the map (#1054): each line is one line high, cut
-       short with an ellipsis where the panel is too narrow (its whole text
-       is its tooltip), and the "Not available" line keeps its room while it
-       is not shown. */
-    .panel-header { height: calc(1.35 * (1.1rem + 0.85rem + 0.8rem + 0.8rem) + 3 * 0.2rem); margin-bottom: 0.6rem; }
+    /* The header above the map holds the same height whatever its lines say,
+       so they don't move the map (#1054): each is one line high, cut short
+       with an ellipsis where the panel is too narrow (its whole text is its
+       tooltip), and the "Not available" line keeps its room while it is not
+       shown. A note is the exception, below. */
+    .panel-header { min-height: calc(1.35 * (1.1rem + 0.85rem + 0.8rem + 0.8rem) + 3 * 0.2rem); margin-bottom: 0.6rem; }
     .panel-header > * { line-height: 1.35; height: 1lh; margin: 0 0 0.2rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* A note is a sentence to be read, and a render panel has nowhere else to
+       read it: it wraps, and the header grows to hold it (#2672). */
+    .panel-header > [role="note"] { height: auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
     h1 { font-size: 1.1rem; }
     /* The breadcrumb (#1057) stands where the line under the heading stood,
        one line high: the format badge, then the trail. */
