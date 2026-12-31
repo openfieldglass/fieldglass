@@ -149,6 +149,20 @@ fn a_grid_of_hairline_columns_is_held_to_its_rows_on_web_mercator() {
     assert_eq!(drawn(&grid, Projection::Equirectangular, None), (2, 801));
 }
 
+/// The stretch is read over the band the map keeps. Bounds from 0 to 90°N
+/// over the same grid is drawn from 0 to 85.0511°N, whose span in `y` is
+/// `π`, over `1.484422` rad of latitude: `801 × 2.116374 × 2 = 3390.4`, so
+/// 1 × 3390. Read over the 90° asked for, the stretch would be `π / (π / 2)
+/// = 2` and the raster 1 × 3204.
+#[test]
+fn the_stretch_is_read_over_the_band_web_mercator_keeps() {
+    let grid = latlon(2, 801, (80.0, 0.0), (0.0, 1e-6));
+    assert_eq!(
+        drawn(&grid, Projection::WebMercator, Some([0.0, 90.0, 0.0, 1e-6])),
+        (1, 3390)
+    );
+}
+
 /// A grid of square cells far from the equator is drawn taller than its
 /// `max(ni, nj)` on Web Mercator, and keeps every column: 400 × 400 of 0.05°
 /// cells from 60°N to 79.95°N by 0 to 19.95°E. Its own window is

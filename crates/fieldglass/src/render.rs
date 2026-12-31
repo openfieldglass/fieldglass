@@ -1380,7 +1380,7 @@ fn build_warp_target(
                 // column, is held to twice its rows.
                 let stretch = degree_aspect(on_map.extent())
                     .zip(on_the_map)
-                    .map_or(1.0, |(degrees, map)| (degrees / map).max(1.0));
+                    .map_or(1.0, |(degrees, map)| degrees / map);
                 let cell = cell_aspect(ni, nj, own).unwrap_or(1.0).min(2.0);
                 let grid_edge = f64::from(ni).max(f64::from(nj) * stretch * cell);
                 array_raster_dims(ni, nj, columns, on_the_map, grid_edge, DisplayFloor::On)
