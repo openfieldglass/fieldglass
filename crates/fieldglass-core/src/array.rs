@@ -1359,9 +1359,12 @@ pub struct LeftOut {
 }
 
 impl LeftOut {
-    /// What a read of this item by name refuses with (#2697): the container
-    /// holds it and could not read it, so this is no request of the caller's
-    /// but the file's. A damaged document or metadata
+    /// What a read of this item by name refuses with (#2697), for an entry
+    /// of [`ArraySource::left_out`]: the container holds it and could not
+    /// read it, so this is no request of the caller's but the file's. It is
+    /// not for the readable entries other listings build, such as the CF
+    /// renderable listing's (a coordinate, or too few dimensions), which
+    /// name arrays a read takes. A damaged document or metadata
     /// ([`LeftOutCause::UnreadableMetadata`],
     /// [`LeftOutCause::UnreadableDocument`]) is
     /// [`FieldglassError::Parse`](crate::FieldglassError::Parse), and any other

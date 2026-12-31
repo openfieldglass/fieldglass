@@ -581,10 +581,11 @@ impl<O: ObjectSource> ZarrStore<O> {
                 "this store holds no readable array {array}",
                 array = quoted(array)
             );
-            // An array the store left out is refused with the store's reason;
-            // a name it holds nothing under is the caller's request (#2697).
+            // An array the store left out is refused for its cause, as every
+            // container refuses one (`LeftOut::refusal`); a name it holds
+            // nothing under is the caller's request (#2697).
             match self.problems.iter().find(|l| l.name == array) {
-                Some(left_out) => FieldglassError::Parse(format!("{said}: {}", left_out.reason)),
+                Some(left_out) => left_out.refusal(),
                 None => FieldglassError::invalid_request(said),
             }
         })
