@@ -231,7 +231,30 @@ export class CompareViews {
       post(panel, { type: "compareWith", rider: { op: DIFFERENCE_OP, view: id, caption: this.caption(DIFFERENCE_OP, own, other, id) } });
       return null;
     }
-    // A third map beside the other one loses it, and is told.
+    // Beside the map asking, unless it is on screen beside it already.
+    if (other.panel.visible && other.panel.viewColumn !== panel.viewColumn) {
+      this.link(own, other);
+      other.panel.reveal(other.panel.viewColumn, true);
+      return null;
+    }
+    // A second editor of the other map's file on screen beside is the one
+    // the user sees: `reveal` would only bring it forward (#2723).
+    const copy = this.copies(own, other).find((c) => c.panel.visible && c.panel.viewColumn !== panel.viewColumn);
+    if (copy) {
+      this.link(own, copy, other);
+      return null;
+    }
+    this.link(own, other);
+    revealBeside(other.panel, other.editor?.(), other.panel.viewColumn, (column) => this.broughtForward(own, other, column));
+    return null;
+  }
+
+  /** Side by side `own` and `other`, which shows the map `picked` (by
+   *  default itself): a third map beside `other` loses it, and is told, and
+   *  `other` is told the camera `own` asked for last. When `other` is a
+   *  copy drawing another field than `picked`, the user is told which. */
+  private link(own: MapView, other: MapView, picked: MapView = other): void {
+    const panel = own.panel;
     const third = this.partners.get(other.panel);
     if (this.unlink(other.panel) && third) {
       const was = this.viewOf(third)?.name() ?? "A map";
@@ -241,15 +264,41 @@ export class CompareViews {
     }
     this.partners.set(panel, other.panel);
     this.partners.set(other.panel, panel);
-    // Beside the map asking, unless it is on screen beside it already.
-    if (!other.panel.visible || other.panel.viewColumn === panel.viewColumn) {
-      revealBeside(other.panel, other.editor?.(), other.panel.viewColumn);
-    } else {
-      other.panel.reveal(other.panel.viewColumn, true);
-    }
     const camera = this.cameras.get(panel);
     if (camera) this.share(other.panel, camera);
-    return null;
+    const shows = other.drawn();
+    const asked = picked.drawn();
+    if (other !== picked && shows && asked && JSON.stringify(shows.field) !== JSON.stringify(asked.field)) {
+      void vscode.window.showInformationMessage(
+        `Fieldglass: ${other.name()} is open twice, and Side by Side links the copy on screen beside ${own.name()}, which shows ${shows.label}.`,
+      );
+    }
+  }
+
+  /** The other editors of `other`'s file, as its tab names it, that `own`
+   *  can be compared with. A panel of its own (a render panel) has none. */
+  private copies(own: MapView, other: MapView): MapView[] {
+    const editor = other.editor?.();
+    if (!editor) return [];
+    const key = tabKey(editor);
+    return [...this.views.values()].filter((v) => {
+      const e = v.editor?.();
+      return v !== other && v !== own && e !== undefined && tabKey(e) === key && this.refusal(own, v) === null;
+    });
+  }
+
+  /** Side by Side brought forward, in `column`, a second editor of the file
+   *  of `other`, which it linked with `own`, and opened no tab for `other`
+   *  (#2723): that copy is the one beside `own` now. */
+  private broughtForward(own: MapView, other: MapView, column: vscode.ViewColumn | undefined): void {
+    if (this.partners.get(own.panel) !== other.panel) return;
+    const copy = this.copies(own, other).find((c) => c.panel.viewColumn === column);
+    if (!copy) {
+      console.error("[Fieldglass] Side by Side brought forward another editor of the file, which can't be linked, so the map picked stays hidden.");
+      return;
+    }
+    this.unlink(own.panel);
+    this.link(own, copy, other);
   }
 
   /** End what `panel` is compared in: its side by side, and a difference it
@@ -496,9 +545,19 @@ const BESIDE_MS = 5_000;
  *  one left behind takes the page there, and the tab beside stays blank
  *  (#2670). So when `moved` is the editor `editor`, the tab it left behind
  *  is closed once its new one opens. A panel of its own has no `editor`:
- *  `reveal` moves it, and nothing is watched or closed. */
-function revealBeside(moved: vscode.WebviewPanel, editor: EditorTab | undefined, column: vscode.ViewColumn | undefined): void {
-  const key = editor ? `${editor.viewType}\n${editor.uri.toString()}` : undefined;
+ *  `reveal` moves it, and nothing is watched or closed.
+ *
+ *  The editor can be open twice. When the column beside holds a second
+ *  editor of the file behind another tab, `reveal` brings that one forward
+ *  and opens no tab: `broughtForward` is told its column, and nothing is
+ *  closed then, nor later (#2723, #2732). */
+function revealBeside(
+  moved: vscode.WebviewPanel,
+  editor: EditorTab | undefined,
+  column: vscode.ViewColumn | undefined,
+  broughtForward: (column: vscode.ViewColumn | undefined) => void,
+): void {
+  const key = editor ? tabKey(editor) : undefined;
   const before = column === undefined ? undefined : vscode.window.tabGroups.all.find((g) => g.viewColumn === column);
   if (key === undefined || !before || !before.tabs.some((t) => editorKey(t) === key)) {
     moved.reveal(vscode.ViewColumn.Beside, true);
@@ -516,7 +575,18 @@ function revealBeside(moved: vscode.WebviewPanel, editor: EditorTab | undefined,
   };
   const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
     const opened = e.opened.find((t) => editorKey(t) === key);
-    if (!opened) return;
+    if (!opened) {
+      // Another editor of the file, in another group, brought forward
+      // instead of a tab opened: `moved` stays where it was, and its tab is
+      // not left behind. A tab of the file opened later is someone else's
+      // (#2732). The group is told by the tab: `moved.viewColumn` still
+      // names the old one here.
+      const forward = e.changed.find((t) => editorKey(t) === key && t.isActive && t.group.viewColumn !== column);
+      if (!forward) return;
+      done();
+      broughtForward(forward.group.viewColumn);
+      return;
+    }
     done();
     const into = opened.group.viewColumn;
     const left = vscode.window.tabGroups.all.filter((g) => g.viewColumn !== into && groupShape(g) === shape);
@@ -538,7 +608,12 @@ function revealBeside(moved: vscode.WebviewPanel, editor: EditorTab | undefined,
 /** What tells an editor's tab from another's: its editor and file. A tab
  *  that is not an editor's has none. */
 function editorKey(tab: vscode.Tab): string | undefined {
-  return tab.input instanceof vscode.TabInputCustom ? `${tab.input.viewType}\n${tab.input.uri.toString()}` : undefined;
+  return tab.input instanceof vscode.TabInputCustom ? tabKey(tab.input) : undefined;
+}
+
+/** The editor and file a tab names, as one key. */
+function tabKey(editor: EditorTab): string {
+  return `${editor.viewType}\n${editor.uri.toString()}`;
 }
 
 /** A group's tabs in order, each by what it shows. Not which is in front:

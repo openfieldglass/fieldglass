@@ -672,4 +672,154 @@ suite("Compare With… another open map (#1070)", function () {
     assert.strictEqual(b.column(), 2, layout());
     assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2, 3], `no tab of B closed: ${layout()}`);
   });
+
+  /** The copy of B's file on screen in a column other than A's: the one
+   *  the user sees beside A. */
+  const shownBeside = (a: RealPanel, copies: RealPanel[]) => {
+    const shown = copies.filter((c) => c.visible() && c.column() !== a.column());
+    assert.strictEqual(shown.length, 1, `one copy of B on screen beside A: ${layout()}`);
+    return shown[0];
+  };
+
+  /** A on Equirectangular, and `shown` drawn on it too, as a linked map is. */
+  async function projectionReaches(a: RealPanel, shown: RealPanel): Promise<void> {
+    const drawnA = a.sent.length;
+    const drawnB = shown.sent.length;
+    await a.drive([{ id: "picker-projection", value: "equirectangular" }]);
+    const onEquirect = (m: Msg) => isType("gridReady")(m) && m.options?.projection === "equirectangular";
+    await a.waitSent(onEquirect, drawnA, "A on Equirectangular");
+    await shown.waitSent(onEquirect, drawnB, "the copy of B on screen drawn on A's projection");
+  }
+
+  /** Run Compare With… Side by Side on `from`, picking the first map
+   *  offered under `name`: with a file open twice, the copy opened first. */
+  async function besideFirst(from: RealPanel, name: string): Promise<void> {
+    await focused(from);
+    const first = (items: vscode.QuickPickItem[]) => {
+      assert.strictEqual(items.filter((i) => i.label === name).length, 2, "both copies offered");
+      return items.find((i) => i.label === name);
+    };
+    const asked = await recordingInfo(() =>
+      picking([first, mode("sideBySide")], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith")),
+    );
+    assert.strictEqual(asked.result.result, true);
+    assert.deepStrictEqual(asked.info, [], "nothing to tell: both copies show one field");
+  }
+
+  test("with B's file open twice, the copy on screen beside A is the one linked (#2723)", async () => {
+    // B hidden behind A in column 1; a second editor of B's file on screen
+    // in column 2.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}] });
+    const b = await map("b17.nc", oneField(B), vscode.ViewColumn.One);
+    const a = await map("a17.nc", oneField(A), vscode.ViewColumn.One);
+    const copy = await map("b17.nc", oneField(B), vscode.ViewColumn.Two);
+    await focused(copy);
+    await focused(a);
+    assert.deepStrictEqual([a.column(), b.column(), b.visible(), copy.column(), copy.visible()], [1, 1, false, 2, true], layout());
+    await besideFirst(a, nameOf(b));
+    await pause(500);
+    const shown = shownBeside(a, [b, copy]);
+    await projectionReaches(a, shown);
+    assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2], `no tab of B opened or closed: ${layout()}`);
+  });
+
+  test("a copy on screen beside that shows another field is linked, and the user is told which (#2723)", async () => {
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}] });
+    const bytes = oneField(B, NJ, "K", (k) => 2 * k);
+    const b = await map("b20.nc", bytes, vscode.ViewColumn.One);
+    const a = await map("a20.nc", oneField(A), vscode.ViewColumn.One);
+    const copy = await map("b20.nc", bytes, vscode.ViewColumn.Two);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const u = native.open(bytes).variables().find((v) => v.name === "u")!.index;
+    const sent = copy.sent.length;
+    await copy.drive([{ id: "slice-variable", value: u }]);
+    await copy.waitSent(isType("gridReady"), sent, "the copy drawn on u");
+    await focused(copy);
+    await focused(a);
+    assert.deepStrictEqual([b.visible(), copy.column(), copy.visible()], [false, 2, true], layout());
+    const first = (items: vscode.QuickPickItem[]) => items.find((i) => i.label === nameOf(b));
+    const asked = await recordingInfo(() =>
+      picking([first, mode("sideBySide")], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith")),
+    );
+    assert.strictEqual(asked.result.result, true);
+    assert.strictEqual(asked.info.length, 1, JSON.stringify(asked.info));
+    assert.match(asked.info[0], /b20\.nc is open twice, and Side by Side links the copy on screen beside a20\.nc, which shows .*u/);
+    await projectionReaches(a, copy);
+  });
+
+  test("with B's file open twice, a copy brought forward is linked, and an editor of B opened after closes nothing (#2723, #2732)", async () => {
+    // B hidden behind A in column 1; a second editor of B's file hidden
+    // behind C in column 2, which Side by Side brings forward.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}, {}] });
+    const b = await map("b18.nc", oneField(B), vscode.ViewColumn.One);
+    const a = await map("a18.nc", oneField(A), vscode.ViewColumn.One);
+    const copy = await map("b18.nc", oneField(B), vscode.ViewColumn.Two);
+    const c = await map("c18.nc", oneField(B), vscode.ViewColumn.Two);
+    await focused(c);
+    await focused(a);
+    let gone = false;
+    const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
+      if (e.closed.some((t) => t.input instanceof vscode.TabInputCustom && t.input.uri.toString().endsWith("/b18.nc"))) gone = true;
+    });
+    try {
+      assert.deepStrictEqual([b.column(), b.visible(), copy.column(), copy.visible()], [1, false, 2, false], layout());
+      await besideFirst(a, nameOf(b));
+      await waitUntil(() => (copy.visible() || b.visible() ? true : undefined), `a copy of B on screen: ${layout()}`);
+      // An editor of B's file opened in column 3 while a watch for the tab
+      // left behind would still run.
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(path.join(dir, nameOf(b))), FieldglassEditorProvider.viewType, vscode.ViewColumn.Three);
+      await waitUntil(() => (tabsOf(nameOf(b)).length >= 3 || gone ? true : undefined), `B in column 3: ${layout()}`);
+      await pause(1000);
+      assert.ok(!gone, `no tab of B closed: ${layout()}`);
+      assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2, 3], layout());
+      assert.strictEqual(b.column(), 1, "the map picked is still open in column 1");
+      await vscode.commands.executeCommand("workbench.action.focusThirdEditorGroup");
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      await focused(a);
+      const shown = shownBeside(a, [b, copy]);
+      assert.strictEqual(shown.column(), 2, layout());
+      await projectionReaches(a, shown);
+    } finally {
+      watching.dispose();
+    }
+  });
+
+  test("a render panel moved beside an editor of its own file is the one linked (#2723)", async () => {
+    // B: a render panel behind A in column 1; an editor of B's file on
+    // screen in column 2. The render panel is no copy of that editor.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}] });
+    const a = await map("a19.nc", oneField(A), vscode.ViewColumn.One);
+    const editorB = await map("b19.nc", oneField(B), vscode.ViewColumn.Two);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const file = path.join(dir, nameOf(editorB));
+    const t = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "t")!.index;
+    const p = await provider();
+    const opener = await openEditor(p, file);
+    const b = await openReal(p, () => opener.send({ type: "renderVariable", variableIndex: t }));
+    open.push(b);
+    try {
+      await b.waitSent(isType("gridReady"), 0, "B drawn");
+      b.reveal(vscode.ViewColumn.One, true);
+      await waitUntil(() => (b.column() === 1 ? true : undefined), `B in column 1: ${layout()}`);
+      await focused(editorB);
+      await focused(a);
+      assert.deepStrictEqual([b.visible(), editorB.column(), editorB.visible()], [false, 2, true], layout());
+      // The render panel is offered last under the file's name.
+      const last = (items: vscode.QuickPickItem[]) => [...items].reverse().find((i) => i.label === nameOf(editorB));
+      await focused(a);
+      const asked = await picking([last, mode("sideBySide")], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith"));
+      assert.strictEqual(asked.result, true);
+      await waitUntil(() => (b.visible() && b.column() !== a.column() ? true : undefined), `B moved beside: ${layout()}`);
+      await settled(b);
+      await projectionReaches(a, b);
+    } finally {
+      opener.close();
+    }
+  });
 });
