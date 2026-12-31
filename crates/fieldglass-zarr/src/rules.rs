@@ -221,6 +221,68 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
+/// An array that names a dimension of its group gives it the length the
+/// group's other arrays give it, as a netCDF dimension has one length.
+/// Zarr itself places no such restriction on a name, and xarray refuses a
+/// store whose arrays disagree.
+///
+/// Repaired when an axis is shorter than its dimension (#2694): the array
+/// is read at the dimension's length, and past its own shape as a chunk the
+/// store never wrote. That is how netCDF-C reads a NetCDF-4 variable written
+/// to fewer records than its unlimited dimension, which kerchunk's
+/// reference states at its own length. An axis longer than its dimension
+/// is not a finding: the array is listed on anonymous axes with a note
+/// ([`ArraySource::attributes_not_read`](fieldglass_core::array::ArraySource::attributes_not_read), #2459).
+pub(crate) static DIMENSION_LENGTH: Rule = Rule::new(
+    "zarr.dimension.length",
+    "Every array of a group that names a dimension gives it one length, as a netCDF \
+     dimension has one; the length of an unlimited one is its number of records",
+    &[
+        Reference::new(
+            "NetCDF Users Guide, Variables: the length of the unlimited dimension is the \
+             number of records",
+            "NetCDF Users Guide",
+            "https://docs.unidata.ucar.edu/nug/current/netcdf_data_set_components.html",
+        ),
+        Reference::new(
+            "Zarr v3 core, Array metadata, dimension_names: no restriction on one name \
+             across arrays, which applications may place",
+            V3,
+            "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#dimension-names",
+        ),
+    ],
+);
+
+/// The [`DIMENSION_LENGTH`] finding for the array `array`, whose document
+/// `key` states an axis of `own` values on the dimension `dimension`, read
+/// as the `given` its group gives it.
+pub(crate) fn short_axis_finding(
+    key: &DocKey,
+    array: &str,
+    dimension: &str,
+    own: u64,
+    given: u64,
+) -> Finding {
+    finding_in(
+        &DIMENSION_LENGTH,
+        ReaderAction::Repaired,
+        key.object(),
+        Some(array),
+        format!(
+            "the axis of {array} on its dimension {dimension} has {own} in {doc}, where its \
+             group gives {dimension} {given}; it is read {given} long, and missing past its own \
+             values",
+            array = quoted(array),
+            dimension = quoted(dimension),
+            own = fieldglass_core::error::counted(own, "value"),
+            doc = key.shown(),
+        ),
+    )
+    .with_found(own.to_string())
+    .with_expected(given.to_string())
+    .with_used(given.to_string())
+}
+
 /// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
 /// root), whose document `key` states the `fill_value` that `problem`
 /// describes. A [`FillProblem::Zeroed`](crate::metadata::FillProblem)
@@ -361,6 +423,7 @@ pub static RULES: &[&Rule] = &[
     &ATTRIBUTES,
     &NODE_TYPE,
     &FILL_VALUE,
+    &DIMENSION_LENGTH,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,
 ];

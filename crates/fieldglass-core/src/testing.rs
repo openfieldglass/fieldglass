@@ -293,6 +293,10 @@ impl<O: ObjectSource> ObjectSource for Recording<O> {
     fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         self.inner.range_origin(key)
     }
+
+    fn is_kerchunk_reference(&self) -> bool {
+        self.inner.is_kerchunk_reference()
+    }
 }
 
 /// Serves fewer bytes than it was asked for, from an address onward.
@@ -778,6 +782,10 @@ mod tests {
         fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
             Some(RangeOrigin::new(format!("file of {key}"), 1000, Some(24)))
         }
+
+        fn is_kerchunk_reference(&self) -> bool {
+            true
+        }
     }
 
     /// Where a key's bytes come from reaches through a borrow and through
@@ -792,6 +800,19 @@ mod tests {
         assert_eq!(origin(&Referenced), said);
         assert_eq!(Recording::new(Referenced).range_origin("a/0"), said);
         assert_eq!(Minimal::default().range_origin("a/0"), None);
+    }
+
+    /// Whether the objects are a kerchunk reference's reaches through a
+    /// borrow and through `Recording` (#2694), and a source of its own
+    /// objects is not one.
+    #[test]
+    fn is_kerchunk_reference_is_forwarded() {
+        fn reference<O: ObjectSource>(source: O) -> bool {
+            source.is_kerchunk_reference()
+        }
+        assert!(reference(&Referenced));
+        assert!(reference(Recording::new(Referenced)));
+        assert!(!reference(Minimal::default()));
     }
 
     /// Each batch is marked with the reads before it, so a read the second

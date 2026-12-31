@@ -207,4 +207,9 @@ impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
             item.range.length(),
         ))
     }
+
+    /// Always: these are a reference document's objects (#2694).
+    fn is_kerchunk_reference(&self) -> bool {
+        true
+    }
 }
