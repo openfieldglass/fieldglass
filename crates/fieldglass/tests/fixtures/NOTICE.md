@@ -1092,8 +1092,9 @@ for `ur`, which the file read does not.
 ## kerchunk's `phony_dim_N` and a short coordinate (#2746)
 
 `kerchunk_netcdf/no_dimension_scales.h5`, `fixed_scale_shorter.h5`,
-`short_time_coordinate.nc`, `phony_named_dims.nc`, `scale_named_phony.h5`
-and `phony_named_unlimited.nc`, and kerchunk 0.2.10's `SingleHdf5ToZarr` references to them, are built by
+`short_time_coordinate.nc`, `phony_named_dims.nc`, `scale_named_phony.h5`,
+`phony_named_unlimited.nc`, `phony_unlimited_whole_chunk.nc` and
+`phony_unlimited_long_proof.nc`, and kerchunk 0.2.10's `SingleHdf5ToZarr` references to them, are built by
 `tools/build_kerchunk_phony_dims_fixtures.py` in the venv above (kerchunk
 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.6 with netCDF-C 4.10.1
 and libhdf5 2.2.0, plus xarray 2026.12.0), reproducible byte for byte, with
@@ -1122,7 +1123,11 @@ them.
 - `phony_named_unlimited.nc` is NetCDF-4 whose real dimensions are
   `phony_dim_0` (3) and `phony_dim_1`, unlimited: `a` (phony_dim_0,
   phony_dim_1) written for 4 records (1 to 12) and `s` (phony_dim_1) for 2
-  (1, 2).
+  (1, 2). `s` is chunked by netCDF-C's default, 1024 records.
+- `phony_unlimited_whole_chunk.nc` is the same, but for `s`'s chunks of 2
+  records, so no chunk of `s` is longer than its records.
+- `phony_unlimited_long_proof.nc` is the same, with `a` written for 2
+  records (1 to 6) and `s` for 4 (1 to 4) in chunks of 4.
 
 kerchunk names an axis with no dimension scale `phony_dim_{axis index}`
 (`kerchunk/hdf.py`, `_get_array_dims`) and drops `DIMENSION_LIST`,
@@ -1176,16 +1181,35 @@ phony_named_unlimited.nc
   xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
   Fieldglass, file and reference   as netCDF4-python; the reference lists a
                                    zarr.dimension.length finding for s
+phony_unlimited_whole_chunk.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both; s on phony_dim_1 [1, 2, _, _]
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 4] chunks [3, 1];
+                                   s [phony_dim_1] shape [2] chunks [2]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for s
+phony_unlimited_long_proof.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both [1, 2, 3, 4, 5, 6 then _ x 6]; s on phony_dim_1
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 2] chunks [3, 1];
+                                   s [phony_dim_1] shape [4] chunks [4]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for a
 ```
 
 Over a reference, Fieldglass reads axis `N` named `phony_dim_N` as unnamed
 and names it by extent, as the file read names it in the root group, unless
-the group proves the name real at that axis's length: in
-`phony_named_dims.nc`, `s` states `phony_dim_1` on its axis 0, which
-kerchunk never writes, and in `scale_named_phony.h5` the array
-`phony_dim_0` is named after its dimension. The length is not asked when a
-proving axis's chunk is longer than the axis, which libhdf5 allows only on
-an extensible one: `s`'s chunk of 1024 in `phony_named_unlimited.nc`. It
+the group proves the name real. An array that states the name on another
+axis than `N`, which kerchunk never writes, proves it at any length: `s`
+states `phony_dim_1` on its axis 0 in `phony_named_dims.nc` and in the
+three unlimited files, whatever the lengths of `s` and `a` or the chunks of
+`s`. An array named after the dimension, as `phony_dim_0` is in
+`scale_named_phony.h5`, proves it at its own length only, as kerchunk names
+`a`'s axis there `phony_dim_0` too, at the length of the file's
+`phony_dim_1`. Such an array whose chunk is longer than it proves the name
+at any length, as libhdf5 allows that only on an unlimited dimension.
 Fieldglass gives a dimension the length
 of its longest axis, a coordinate's included. zarr-python and xarray are
 not followed. kerchunk records no maximum extent, so the reference cannot
@@ -1207,6 +1231,10 @@ the file read here, listed in the `fieldglass-zarr` crate docs.
 | `kerchunk_netcdf/scale_named_phony.h5.kerchunk.json` | 1037 | `109c6372290e0b6bdf9bdf551d2ef1ab68da63f0cde87bf90a2786e53aabf1ee` |
 | `kerchunk_netcdf/phony_named_unlimited.nc` | 17096 | `1777de87818f89ba5798b7ac46373d8ac4193750fb569953e0a2fb00a96a0d8d` |
 | `kerchunk_netcdf/phony_named_unlimited.nc.kerchunk.json` | 890 | `e651c17bbd17101ae242a86530ea34c9943347de1e42e6031484e6b2fa5ba89c` |
+| `kerchunk_netcdf/phony_unlimited_whole_chunk.nc` | 13008 | `f1734da26b8bd22ab639e6649b58665c91c63d8f47f34494c0b2f035b6b1822c` |
+| `kerchunk_netcdf/phony_unlimited_whole_chunk.nc.kerchunk.json` | 890 | `576d21ad89191384cc573510e5e0f9d994a27b2742bf5392a75fb38c8a675483` |
+| `kerchunk_netcdf/phony_unlimited_long_proof.nc` | 12968 | `6b668e996d9a84e0ec06b733ec3f597819ee651b5fc606691abe4ce1879e6d73` |
+| `kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json` | 798 | `88377ac965687535175a1c2ead2e83189a0387467c1871aa2ed5479465c7bb67` |
 
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 

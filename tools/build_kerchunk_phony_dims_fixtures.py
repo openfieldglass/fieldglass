@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build six files and kerchunk's references to them, for #2746.
+"""Build eight files and kerchunk's references to them, for #2746.
 
 kerchunk 0.2.10's `SingleHdf5ToZarr` names an axis of an HDF5 dataset that
 has no dimension scale attached `phony_dim_{axis index}` (`kerchunk/hdf.py`,
@@ -32,6 +32,11 @@ extent of its own dataset. This writes:
     (phony_dim_0, phony_dim_1) written for 4 records (1 to 12) and `s`
     (phony_dim_1) for 2 (1, 2). kerchunk gives `s` shape `[2]` with chunks
     `[1024]`, longer than its shape, and `a` shape `[3, 4]`;
+  * `phony_unlimited_whole_chunk.nc`, the same but for `s`'s chunks of 2
+    records, so no chunk is longer than its array: `s` holds 2 records and
+    `a` 4;
+  * `phony_unlimited_long_proof.nc`, the same with `s` (1 to 4) written for
+    4 records in chunks of 4 and `a` (1 to 6) for 2;
   * `short_time_coordinate.nc`, NetCDF-4 from netCDF4-python: `time`
     unlimited, the `time` coordinate written for 2 records (10, 20) and `v`
     on `time` for 4 (1, 2, 3, 4). kerchunk gives `time` shape `[2]` and `v`
@@ -76,6 +81,8 @@ NC = OUT / "short_time_coordinate.nc"
 PHONY_NAMED = OUT / "phony_named_dims.nc"
 SCALE_NAMED = OUT / "scale_named_phony.h5"
 PHONY_UNLIMITED = OUT / "phony_named_unlimited.nc"
+WHOLE_CHUNK = OUT / "phony_unlimited_whole_chunk.nc"
+LONG_PROOF = OUT / "phony_unlimited_long_proof.nc"
 
 EXPECTED_KERCHUNK = "0.2.10"
 
@@ -124,6 +131,16 @@ def write_phony_unlimited(path: Path) -> None:
         a[:, 0:4] = (np.arange(12, dtype="f8") + 1).reshape(3, 4)
         s = f.createVariable("s", "f4", ("phony_dim_1",))
         s[0:2] = np.array([1, 2], dtype="f4")
+
+
+def write_phony_unlimited_chunked(path: Path, a_records: int, s_records: int) -> None:
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as f:
+        f.createDimension("phony_dim_0", 3)
+        f.createDimension("phony_dim_1", None)
+        a = f.createVariable("a", "f8", ("phony_dim_0", "phony_dim_1"))
+        a[:, 0:a_records] = (np.arange(3 * a_records, dtype="f8") + 1).reshape(3, a_records)
+        s = f.createVariable("s", "f4", ("phony_dim_1",), chunksizes=(s_records,))
+        s[0:s_records] = np.arange(1, s_records + 1, dtype="f4")
 
 
 def write_nc(path: Path) -> None:
@@ -207,7 +224,9 @@ def main() -> int:
     write_phony_named(PHONY_NAMED)
     write_scale_named(SCALE_NAMED)
     write_phony_unlimited(PHONY_UNLIMITED)
-    for path in (H5, FIXED, NC, PHONY_NAMED, SCALE_NAMED, PHONY_UNLIMITED):
+    write_phony_unlimited_chunked(WHOLE_CHUNK, a_records=4, s_records=2)
+    write_phony_unlimited_chunked(LONG_PROOF, a_records=2, s_records=4)
+    for path in (H5, FIXED, NC, PHONY_NAMED, SCALE_NAMED, PHONY_UNLIMITED, WHOLE_CHUNK, LONG_PROOF):
         refs = translate(path)
         (OUT / f"{path.name}.kerchunk.json").write_text(
             json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"

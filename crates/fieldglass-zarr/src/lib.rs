@@ -94,14 +94,16 @@
 //! and keeps nothing else that says the axis has no scale. Over a
 //! reference, axis `N` named `phony_dim_N` is read as unnamed, and named by
 //! extent as the file read names it in the root group, unless its group
-//! proves the name real at that axis's length: an array of the group
-//! states it on another axis, or is named after it, as a dimension scale
-//! is. netCDF-C, nccopy and xarray name real dimensions so when they
-//! convert an HDF5 file with no dimension scales. A proving axis whose
-//! chunk is longer than it is extensible, as libhdf5 allows no chunk longer
-//! than a fixed dimension, and proves the name at any length. An
-//! extensible one holding at least a chunk's worth of records shows
-//! nothing of the kind, and proves the name at its own length only.
+//! proves the name real. netCDF-C, nccopy and xarray name real dimensions
+//! so when they convert an HDF5 file with no dimension scales. An array of
+//! the group that states the name on another axis than `N`, which kerchunk
+//! never writes, proves it at any length. An array named after it, as a
+//! dimension scale is, proves it at its own length only, unless its chunk
+//! is longer than it, as libhdf5 allows only on an unlimited dimension. So
+//! one case is left: a dimension scale named `phony_dim_N` on an unlimited
+//! dimension, holding a whole chunk's worth of records or more, that no
+//! array states on another axis. An axis of that dimension of another
+//! length is then read as a placeholder of its own.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with

@@ -228,6 +228,8 @@ fn a_session_over_either_reference_lists_the_files_dimensions() {
         &PHONY_NAMED,
         &SCALE_NAMED,
         &PHONY_UNLIMITED,
+        &WHOLE_CHUNK,
+        &LONG_PROOF,
     ] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
@@ -362,10 +364,10 @@ const PHONY_UNLIMITED: Case = Case {
     refs: include_str!("fixtures/kerchunk_netcdf/phony_named_unlimited.nc.kerchunk.json"),
 };
 
-/// A real `phony_dim_1` that is unlimited: `s` proves the name real, at 2
-/// records, and its chunk of 1024 records shows the axis is extensible, so
-/// `a`'s axis of 4 records keeps the name whatever its length. The
-/// dimension is 4, as in the file, and `s` reads missing past its 2.
+/// A real `phony_dim_1` that is unlimited: `s` states the name on its
+/// axis 0, which proves it real at any length, so `a`'s axis of 4 records
+/// keeps it. The dimension is 4, as in the file, and `s` reads missing past
+/// its 2.
 #[test]
 fn a_reference_keeps_an_unlimited_dimension_named_phony_dim() {
     let (file, store) = reads_as_the_file(&PHONY_UNLIMITED, &["a", "s"]);
@@ -379,4 +381,40 @@ fn a_reference_keeps_an_unlimited_dimension_named_phony_dim() {
     expected.push(("zarr.dimension.length".to_string(), Some("s".to_string())));
     expected.sort();
     assert_eq!(findings(&store), expected);
+}
+
+const WHOLE_CHUNK: Case = Case {
+    name: "phony_unlimited_whole_chunk.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/phony_unlimited_whole_chunk.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/phony_unlimited_whole_chunk.nc.kerchunk.json"),
+};
+
+const LONG_PROOF: Case = Case {
+    name: "phony_unlimited_long_proof.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/phony_unlimited_long_proof.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json"),
+};
+
+/// `s` states `phony_dim_1` on its axis 0, which kerchunk never writes, so
+/// the name is the file's at any length, though no chunk shows the
+/// dimension is unlimited: `s` holds 2 records in a chunk of 2 beside `a`'s
+/// 4, and in the other file 4 in a chunk of 4 beside `a`'s 2. Either way
+/// the two share `phony_dim_1`, 4 long, as in the file, and the shorter
+/// reads missing past its records, with a finding.
+#[test]
+fn a_name_off_its_axis_proves_an_unlimited_phony_dim_at_any_length() {
+    for (case, short) in [(&WHOLE_CHUNK, "s"), (&LONG_PROOF, "a")] {
+        let (file, store) = reads_as_the_file(case, &["a", "s"]);
+        let phony = |n: u64, length: u64| (format!("phony_dim_{n}"), length);
+        assert_eq!(
+            dimensions(file.group()),
+            [phony(0, 3), phony(1, 4)],
+            "{}",
+            case.name
+        );
+        let mut expected = findings(&file);
+        expected.push(("zarr.dimension.length".to_string(), Some(short.to_string())));
+        expected.sort();
+        assert_eq!(findings(&store), expected, "{}", case.name);
+    }
 }
