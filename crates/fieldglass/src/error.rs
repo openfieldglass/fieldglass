@@ -1096,6 +1096,9 @@ impl From<FieldglassError> for Error {
             FieldglassError::InvalidRequest { detail, .. } => {
                 Self::invalid_option(with_place(detail, &location))
             }
+            // An array name the container does not hold is the host's, the
+            // same refusal a `Session` gives a name no variable has (#2697).
+            FieldglassError::NoSuchArray { name, .. } => Self::no_such_variable(name),
             refused @ FieldglassError::Array(
                 fieldglass_core::array::ArrayError::VariableTooLarge { .. }
                 | fieldglass_core::array::ArrayError::FieldTooLarge { .. }
@@ -1268,6 +1271,24 @@ mod tests {
         use fieldglass_core::array::ArrayError;
         let cases: Vec<(FieldglassError, &str)> = vec![
             (FieldglassError::Parse("p".into()), "decode"),
+            // A caller's index or region past the end keeps the code `Parse`
+            // gave it before #2697 moved it to these.
+            (FieldglassError::out_of_range(3, 1), "decode"),
+            (
+                FieldglassError::Array(ArrayError::WrongRank {
+                    expected: 3,
+                    found: 2,
+                }),
+                "decode",
+            ),
+            (
+                FieldglassError::Array(ArrayError::PointOutOfRange {
+                    axis: 0,
+                    index: 4,
+                    extent: 3,
+                }),
+                "decode",
+            ),
             (
                 FieldglassError::UnsupportedSection("5.99".into()),
                 "unsupported",
@@ -1288,6 +1309,7 @@ mod tests {
                 FieldglassError::invalid_request("a grid past the budget"),
                 "invalid_option",
             ),
+            (FieldglassError::no_such_array("t2m"), "no_such_variable"),
             (
                 FieldglassError::Array(ArrayError::VariableTooLarge {
                     elements: 1,
@@ -1313,6 +1335,13 @@ mod tests {
                         .ends_with("(at message 2, section 7, byte 99)"),
                     "{api}"
                 );
+                continue;
+            }
+            // A name no array has is the `Session`'s own refusal of an
+            // unknown name, which says no place (#2697).
+            if code == "no_such_variable" {
+                assert!(api.location().is_none(), "{text}");
+                assert_eq!(api.to_string(), r#"no variable is called "t2m""#);
                 continue;
             }
             let location = api.location().expect("a reader error says where");

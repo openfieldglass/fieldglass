@@ -422,7 +422,9 @@ pub trait ForwardMap {
     /// `false` by default: the run breaks at the last vertex the map places.
     /// The source projection's domain is the picture, so its runs are carried
     /// to the picture's edge, where a coastline meets it
-    /// ([`crate::overlay::project_polylines`], #1464).
+    /// ([`crate::overlay::project_polylines`], #1464). The disc targets
+    /// ([`Orthographic`], [`PolarStereographic`]) carry theirs to the rim, the
+    /// horizon or the equator, since nothing clips a line there (#2671).
     fn runs_reach_domain_edge(&self) -> bool {
         false
     }
@@ -1024,6 +1026,13 @@ impl ForwardMap for OrthographicPrepared {
         PIXEL_CENTER_OFFSET
     }
 
+    fn runs_reach_domain_edge(&self) -> bool {
+        // The disc's rim is the edge of what is drawn, and no canvas clip
+        // falls on it: a line that leaves stops there, not at its last
+        // vertex before it (#2671).
+        true
+    }
+
     fn lonlat_to_pixel(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
         // Snyder PP-1395 §20 forward (sphere, R = 1), eqs 20-3/20-4. `cos_c`
         // is the cosine of the angular distance from the center; the visible
@@ -1144,6 +1153,13 @@ impl TargetProjection for PolarStereographic {
 impl ForwardMap for PolarStereographicPrepared {
     fn pixel_offset(&self) -> f64 {
         PIXEL_CENTER_OFFSET
+    }
+
+    fn runs_reach_domain_edge(&self) -> bool {
+        // The disc's rim is the edge of what is drawn, and no canvas clip
+        // falls on it: a line that leaves stops there, not at its last
+        // vertex before it (#2671).
+        true
     }
 
     fn lonlat_to_pixel(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {

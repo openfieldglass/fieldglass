@@ -16,7 +16,6 @@
 //! containers presenting one shape of file should present one spelling, so this
 //! is where they are made to agree. A root-level variable has no `/` in either.
 
-use fieldglass_core::quoted;
 use std::borrow::Borrow;
 use std::marker::PhantomData;
 use std::ops::Range;
@@ -378,10 +377,15 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         let var = found
             .and_then(|at| self.view().vars.get(at))
             .ok_or_else(|| {
-                FieldglassError::Parse(format!(
-                    "this file holds no variable {array}",
-                    array = quoted(array)
-                ))
+                // A variable the view left out is refused for that; any other
+                // name is the caller's, not damage (#2697).
+                self.left_out()
+                    .into_iter()
+                    .find(|l| l.name == array)
+                    .map_or_else(
+                        || FieldglassError::no_such_array(array),
+                        |left_out| left_out.refusal(),
+                    )
             })?;
         // An axis whose dimension is not listed has length 0, as everywhere
         // a shape is read off the group.

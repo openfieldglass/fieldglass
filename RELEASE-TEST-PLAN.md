@@ -2832,6 +2832,17 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   `crates/fieldglass-grib1/tests/spectral_render.rs` and
   `crates/fieldglass-grib2/tests/spectral_render.rs`.
 
+- **#2697, a caller's bad index, region, axis or array name is no longer
+  `Parse`.** No host reaches these refusals: the `Session` checks a
+  variable's name, its axes and its held indices before it reads, so the
+  editor, the npm package and the addon throw what they threw. The
+  refusals are in `crates/fieldglass-core/tests/caller_arguments.rs`,
+  `crates/fieldglass-grib1/tests/index_out_of_range.rs`,
+  `crates/fieldglass-grib2/tests/index_out_of_range.rs`,
+  `crates/fieldglass-netcdf/tests/caller_arguments.rs`,
+  `crates/fieldglass-geotiff/tests/unknown_array.rs` and
+  `crates/fieldglass-zarr/tests/unknown_array.rs`.
+
 - **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
   Findings are added, which the editor does not show, and no value read
   changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and

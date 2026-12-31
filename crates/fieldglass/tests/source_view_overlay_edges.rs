@@ -322,12 +322,13 @@ fn every_layer_stays_on_the_picture_of_a_projected_and_a_lookup_grid() {
 
 #[test]
 fn reprojected_overlays_keep_their_pixels() {
-    // Carrying a run to the domain's edge is the source view's alone (#1464).
-    // On a lat/lon box, the window's corners land in the middle of the first
-    // and last pixels, which sample them (#1470), a line past the window keeps
-    // its vertex off the raster for the canvas to clip, and an arrow starts
-    // where its grid point projects. On an orthographic globe a line leaving
-    // the disc still stops at its last vertex on it.
+    // A box target does not carry a run to the domain's edge, as the source
+    // view does (#1464). On a lat/lon box, the window's corners land in the
+    // middle of the first and last pixels, which sample them (#1470), a line
+    // past the window keeps its vertex off the raster for the canvas to clip,
+    // and an arrow starts where its grid point projects. An orthographic
+    // globe has no canvas edge on its rim, so a line leaving the disc is
+    // carried to the rim (#2671; `disc_overlay_horizon.rs`).
     for (what, field) in [
         ("regular_latlon_surface.grib2", message(LATLON)),
         ("eta_lambert_msg0.grib2", message(ETA)),
@@ -415,8 +416,8 @@ fn reprojected_overlays_keep_their_pixels() {
     let out = overlay_polylines(&source, &options, &line, &[4]).expect("projects");
     assert_eq!(
         out.seg_lengths,
-        vec![2],
-        "the run stops at its last vertex on the disc: {:?}",
+        vec![3],
+        "the run goes on past its last vertex on the disc to the rim: {:?}",
         out.xy
     );
 }

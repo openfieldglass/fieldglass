@@ -468,7 +468,8 @@ pub struct ComplexGroupLayout {
 /// that value minus one as missing.
 ///
 /// An error, never a panic, when: a field width is over 32; `NG` is 0 (the
-/// constant-field case, which the caller handles) or exceeds `present_count`;
+/// constant-field case, which the caller handles, so this is
+/// [`FieldglassError::InvalidRequest`]) or exceeds `present_count`;
 /// a group length overflows `usize`; the lengths do not sum to
 /// `present_count`; a group's width is over 32; or the reader runs out. A
 /// width over 32 is [`FieldglassError::packed_width`]'s refusal,
@@ -523,11 +524,9 @@ pub fn expand_complex_groups(
     let num_groups = layout.num_groups as usize;
     // NG == 0 is the constant-field case (ECC-2095) and both callers
     // intercept it before any §7 read; reaching here with 0 groups is a
-    // caller bug, kept as an error.
+    // caller bug, kept as an error and refused as the caller's (#2697).
     if num_groups == 0 {
-        return Err(parse_error(
-            "complex packing: group expansion invoked with 0 groups",
-        ));
+        return Err(no_groups());
     }
     // Every group covers at least one point, so NG can't legitimately exceed
     // the number of present points — this bounds the per-group allocations
@@ -984,6 +983,11 @@ fn too_many_groups(num_groups: usize, present_count: usize) -> FieldglassError {
         counted(present_count, "value"),
         if present_count == 1 { "is" } else { "are" }
     ))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+fn no_groups() -> FieldglassError {
+    FieldglassError::invalid_request("complex packing: group expansion invoked with 0 groups")
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
