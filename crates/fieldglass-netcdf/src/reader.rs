@@ -220,9 +220,14 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// # Errors
     ///
-    /// A region of the wrong rank or past the variable's shape, one of more
-    /// than [`fieldglass_core::MAX_FIELD_POINTS`] elements, and anything a whole
-    /// decode of the variable would refuse for its type or storage.
+    /// A region of the wrong rank
+    /// ([`ArrayError::WrongRank`](fieldglass_core::array::ArrayError::WrongRank)),
+    /// past the variable's shape
+    /// ([`ArrayError::PointOutOfRange`](fieldglass_core::array::ArrayError::PointOutOfRange)),
+    /// with a range that runs backward ([`FieldglassError::InvalidRequest`]),
+    /// or of more than [`fieldglass_core::MAX_FIELD_POINTS`] elements, and
+    /// anything a whole decode of the variable would refuse for its type or
+    /// storage.
     pub fn decode_region_raw(
         &self,
         var_index: usize,
@@ -491,8 +496,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// # Errors
     ///
     /// As [`Self::fetch_plan`], and as [`Self::decode_region_raw`] refuses a
-    /// region: the wrong rank, past the variable's shape, or of more than
-    /// [`fieldglass_core::MAX_FIELD_POINTS`] elements.
+    /// region: the wrong rank, past the variable's shape, with a range that
+    /// runs backward, or of more than [`fieldglass_core::MAX_FIELD_POINTS`]
+    /// elements, each as the kind that method names.
     pub fn region_fetch_plan(
         &self,
         var_index: usize,
@@ -592,20 +598,44 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// hold one view and take [`Self::decode_plane`] per variable, which also
     /// reads only the plane rather than the whole variable.
     ///
-    /// Errors for a decodable index the view has no variable for — a NetCDF-4
-    /// pure-dimension placeholder, which carries no attributes and so has no
-    /// physical form. The raw method still reads it. The view is resolved
-    /// before the decode so that failure costs nothing.
+    /// The view is resolved before the decode so that a refusal costs
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// What the view refuses; a dataset the view left out, for its type, for
+    /// damage or for a limit of this reader, as
+    /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal) words
+    /// it ([`FieldglassError::Parse`] for damage,
+    /// [`FieldglassError::UnsupportedSection`] otherwise);
+    /// [`FieldglassError::OutOfRange`] past the last variable, as
+    /// [`Self::decode_variable_raw`] refuses it;
+    /// [`FieldglassError::InvalidRequest`] for any other index the view has no
+    /// variable for: a NetCDF-4 pure-dimension placeholder, which carries no
+    /// attributes and so has no physical form, and which the raw method
+    /// still reads. Then whatever the raw decode refuses.
     pub fn decode_variable_physical(
         &self,
         var_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let view = self.view()?;
-        let var = view.var(var_index).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "no variable at decode index {var_index}, so no CF attributes to unpack with"
-            ))
-        })?;
+        let Some(var) = view.var(var_index) else {
+            // A dataset the view left out, for its type, for damage or for
+            // a limit of this reader, is refused for that (#2697): its shape
+            // may read when its attributes do not.
+            if let Some(refusal) = view.left_out_refusal(var_index) {
+                return Err(refusal);
+            }
+            // An index past the last variable is refused as the raw decode
+            // refuses it. What is left is a dataset that reads and is no
+            // variable: a pure-dimension placeholder.
+            self.variable_shape(var_index)?;
+            return Err(FieldglassError::invalid_request(format!(
+                "decode index {var_index} is a dataset with no variable, such as a NetCDF-4 \
+                 dimension, so it has no CF attributes to unpack with; read it with \
+                 decode_variable_raw"
+            )));
+        };
         Ok(var.unpack(&self.decode_variable_raw(var_index)?))
     }
 

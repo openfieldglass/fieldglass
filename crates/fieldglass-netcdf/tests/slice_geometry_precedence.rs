@@ -171,11 +171,14 @@ fn the_same_axis_twice_is_refused() {
         .find(|v| v.detected_y_dim.is_some())
         .expect("a renderable variable");
     let y = var.detected_y_dim.expect("y axis");
-    // `WrongLayout`, in the one wording every slice check uses (#1804).
+    // The caller's request (#2697), in the one wording every slice check
+    // uses (#1804).
     let want = fieldglass_core::cf::slice_axes_refusal(&var.name, var.dims.len(), y, y)
         .expect("one axis twice is refused");
     match reader.slice_geometry(&view, &var, y, y) {
-        Err(fieldglass_core::FieldglassError::WrongLayout(said)) => assert_eq!(said, want),
+        Err(fieldglass_core::FieldglassError::InvalidRequest { detail, .. }) => {
+            assert_eq!(detail, want);
+        }
         other => panic!("one axis twice: {other:?}"),
     }
     // An axis past the rank keeps its own variant, which carries the numbers.
