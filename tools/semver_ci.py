@@ -292,8 +292,11 @@ RUST_TOOLCHAIN = re.compile(r"(?:.*/)?rust-toolchain(?:\.toml)?", re.IGNORECASE)
 # The endings of a file Python's path finder imports as a module: source
 # (`.py`, and `.pyw` on Windows) and extension modules (`.so`, and `.pyd` on
 # Windows, each after a tag such as `.cpython-312-x86_64-linux-gnu`). Compiled
-# `.pyc` and `.pyo` files are matched on their own. A file with any other
-# ending, `tools/types.ts` or `tools/json.md`, is not a module.
+# `.pyc` and `.pyo` files are matched on their own. A file or directory
+# with any other ending, `tools/types.ts` or `tools/json.d/`, is not a
+# module: a package directory is named exactly as its module. A name with no
+# dot at all counts, file or directory: a symlink of that name to a
+# directory imports as a package, and the PR's file list shows it as a file.
 IMPORTABLE_FILE = (".py", ".pyw", ".so", ".pyd")
 
 
@@ -309,8 +312,9 @@ def import_shadow(path: object) -> str | None:
     is compiled code (`tools/__pycache__/…`, `tools/x.pyc`), or when it takes
     the name of a guarded sibling in another form (`tools/release_notes.so`,
     `tools/release_notes/`), which Python would load first. A module there is
-    a directory, or a file with one of the `IMPORTABLE_FILE` endings; a file
-    with another ending (`tools/types.ts`) is not. Names compare without case.
+    a file or directory whose name has no dot (a symlink can make either a
+    directory), or one whose name has one of the `IMPORTABLE_FILE` endings;
+    `tools/types.ts` and `tools/json.d/` are not. Names compare without case.
     A cargo configuration file anywhere in the repository counts too: cargo
     reads `.cargo/config.toml`, or the older `.cargo/config`, from the
     directory it runs in and every parent, and one can set a `runner` or a
@@ -334,7 +338,7 @@ def import_shadow(path: object) -> str | None:
         name = top.split(".", 1)[0].lower()
         if top.lower() == "__pycache__" or top.lower().endswith((".pyc", ".pyo")):
             return f"compiled Python beside a guarded script in {directory} can run in its place"
-        if "/" not in rest and not top.lower().endswith(IMPORTABLE_FILE):
+        if "." in top and not top.lower().endswith(IMPORTABLE_FILE):
             continue
         if name in STDLIB_MODULES:
             return f"it would take the place of the standard-library module '{name}' for a guarded script in {directory}"

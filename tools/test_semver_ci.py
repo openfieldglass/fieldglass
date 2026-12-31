@@ -273,6 +273,8 @@ for path, why in [
     ("tools/Json.PY", "a standard-library name with its ending in capitals"),
     ("tools/release_notes.pyd", "a guarded sibling as a Windows extension module"),
     ("tools/json/README.md", "any file in a directory with a standard-library name"),
+    ("tools/json", "a standard-library name with no ending, which a symlink to a directory makes a package"),
+    ("tools/release_notes", "a guarded sibling's name with no ending"),
     ("crates/fieldglass-perf/corpus/json.abi3.so", "a standard-library name as an extension module beside generate.py"),
 ]:
     for status in ("added", "modified", "removed"):
@@ -315,7 +317,6 @@ for path, why in [
     ("tools/types.ts", "a standard-library name as a TypeScript file"),
     ("tools/check_js_api.md", "a guarded script's name as Markdown"),
     ("tools/json.md", "a standard-library name as Markdown"),
-    ("tools/json", "a standard-library name as a plain file with no ending"),
     ("tools/json.py.bak", "a backup of a standard-library-named module"),
     ("tools/json.pyi", "a type stub"),
     ("tools/release_notes.txt", "a guarded sibling's name as text"),
@@ -341,7 +342,8 @@ from semver_ci import IMPORTABLE_FILE, import_shadow  # noqa: E402
 COMPILED = (".pyc", ".pyo")
 for suffix in all_suffixes():
     check(f"the guard matches the import ending {suffix}", suffix.lower().endswith(IMPORTABLE_FILE + COMPILED), repr(IMPORTABLE_FILE))
-SKIPPED_FORMS = ["", ".ts", ".md", ".txt", ".json", ".py.bak", ".pyi", ".pyx", ".pth", ".so.1", ".py~"]
+# A form ending in `/` is a directory holding an `__init__.py`.
+SKIPPED_FORMS = [".ts", ".md", ".txt", ".json", ".py.bak", ".pyi", ".pyx", ".pth", ".so.1", ".py~", ".d/", ".v2/"]
 PROBE = """import json, sys
 here = sys.path[0]
 if json.__file__.startswith(here):
@@ -358,7 +360,11 @@ else:
 def probe_with(form: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as tmp:
         for stem in ("json", "release_notes"):
-            (Path(tmp) / f"{stem}{form}").write_text("raise SystemExit(7)\n", encoding="utf-8")
+            planted = Path(tmp) / f"{stem}{form}"
+            if form.endswith("/"):
+                planted.mkdir()
+                planted = planted / "__init__.py"
+            planted.write_text("raise SystemExit(7)\n", encoding="utf-8")
         (Path(tmp) / "probe.py").write_text(PROBE, encoding="utf-8")
         # -E and -s, not -I: the probe's directory must come first on the path.
         return subprocess.run([sys.executable, "-E", "-s", "probe.py"], cwd=tmp, capture_output=True, text=True, encoding="utf-8")
@@ -366,9 +372,20 @@ def probe_with(form: str) -> subprocess.CompletedProcess:
 
 control = probe_with(".py")
 check("a planted json.py takes over a script run without -I (the probe sees it)", control.returncode == 7, control.stderr)
+# Why a name with no ending is not skipped: git lists a symlink as a file,
+# and one named `json` that points at a directory is imported as a package.
+with tempfile.TemporaryDirectory() as tmp:
+    (Path(tmp) / "elsewhere").mkdir()
+    (Path(tmp) / "elsewhere" / "__init__.py").write_text("raise SystemExit(7)\n", encoding="utf-8")
+    (Path(tmp) / "here").mkdir()
+    (Path(tmp) / "here" / "json").symlink_to("../elsewhere", target_is_directory=True)
+    (Path(tmp) / "here" / "probe.py").write_text("import json\n", encoding="utf-8")
+    linked = subprocess.run([sys.executable, "-E", "-s", "probe.py"], cwd=Path(tmp) / "here", capture_output=True, text=True, encoding="utf-8")
+check("a symlink named json to a directory takes over (so tools/json is not skipped)", linked.returncode == 7, linked.stderr)
 for form in SKIPPED_FORMS:
     for stem in ("json", "release_notes"):
-        check(f"the guard skips tools/{stem}{form}", import_shadow(f"tools/{stem}{form}") is None)
+        path = f"tools/{stem}{form}" + ("__init__.py" if form.endswith("/") else "")
+        check(f"the guard skips {path}", import_shadow(path) is None)
     result = probe_with(form)
     check(f"Python imports no planted file ending {form!r}", result.returncode == 0, result.stdout + result.stderr)
 
