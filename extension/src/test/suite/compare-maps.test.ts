@@ -82,6 +82,23 @@ async function recordingInfo<T>(body: () => Thenable<T>): Promise<{ result: T; i
 const byLabel = (label: string) => (items: vscode.QuickPickItem[]) => items.find((i) => i.label === label);
 const mode = (m: "sideBySide" | "difference") => byLabel(COMPARE_MODES.find((x) => x.mode === m)!.label);
 
+/** `panel`'s page once VS Code takes the focus away to the Panel and the
+ *  page takes it back itself, which gives it to the element it was last
+ *  given (#2295). The Panel is closed again, as left open it would shrink
+ *  every editor after the test. */
+async function refocused(panel: RealPanel): Promise<Awaited<ReturnType<RealPanel["drive"]>>> {
+  try {
+    await vscode.commands.executeCommand("workbench.action.focusPanel");
+    await pollAsync(async () => ((await panel.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
+    return await pollAsync(async () => {
+      const s = await panel.drive([{ id: "body", focus: true }]);
+      return s.docHasFocus ? s : undefined;
+    }, "the page to have the focus");
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.closePanel");
+  }
+}
+
 /** `get`'s first defined answer, asked every 20 ms for up to 15 s. */
 async function pollAsync<T>(get: () => Promise<T | undefined>, what: string, ms = 15_000): Promise<T> {
   const until = Date.now() + ms;
@@ -496,18 +513,7 @@ suite("Compare With… another open map (#1070)", function () {
     // The quick pick had the focus. The page taking it back (#2295) gives
     // it to the Compare header, not to the dimmed Operation it left: take
     // it away to the Panel and let the page take it again.
-    let state: Awaited<ReturnType<RealPanel["drive"]>>;
-    try {
-      await vscode.commands.executeCommand("workbench.action.focusPanel");
-      await pollAsync(async () => ((await a.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
-      state = await pollAsync(async () => {
-        const s = await a.drive([{ id: "body", focus: true }]);
-        return s.docHasFocus ? s : undefined;
-      }, "the page to have the focus");
-    } finally {
-      // The Panel left open would shrink every editor after this test.
-      await vscode.commands.executeCommand("workbench.action.closePanel");
-    }
+    let state = await refocused(a);
     let controls = await a.controls();
     assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus left the dimmed Operation for the Compare header");
     assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B is dimmed");
@@ -519,7 +525,9 @@ suite("Compare With… another open map (#1070)", function () {
     b.dispose();
     await a.waitSent(isType("compareEnded"), ended, "the difference ended");
     await a.waitSent((m) => isType("gridReady")(m) && !(m.compare && m.compare.view), ended, "A's own difference again");
-    state = await a.drive([]);
+    // Closing B moves VS Code's focus, so the page is given it back as
+    // above: enabling the controls did not move it off the header.
+    state = await refocused(a);
     controls = await a.controls();
     assert.strictEqual(state.dependents["compare-dims"]?.dimmed, false, "Field B is usable, an operation being picked");
     assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"), "the note is gone");
