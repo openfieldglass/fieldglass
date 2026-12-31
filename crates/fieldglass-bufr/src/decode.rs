@@ -139,7 +139,8 @@ impl ElementEntry {
     /// The code or flag table entries for the value: the entry for a code
     /// figure, or the entry for each flag set, bit 1 being the most
     /// significant of the element's width. Empty for an element that isn't a
-    /// code or flag table, a missing value, a value its table doesn't list,
+    /// code or flag table, a missing value, a value its table doesn't list, a
+    /// flag table's 0 (no flag set),
     /// an element whose table the WMO publishes elsewhere (see
     /// [`tables::code_table`]), and a local element, whose code tables
     /// aren't bundled.

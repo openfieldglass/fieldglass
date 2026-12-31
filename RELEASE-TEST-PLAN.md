@@ -2853,6 +2853,36 @@ pixels a rounding error off the value.
 
 ---
 
+## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
+
+`extension/src/test/suite/bufr-page.test.ts` checks that every `0 08 042` of 0
+in `dwd_temp.bufr` reads *(no flag set)*, that the TEMP's one station is drawn
+with coastlines around it, and that the heading of `srals3_eumetsat.bufr` and
+of a truncated file says no message can be read.
+`crates/fieldglass/src/render/points.rs`
+(`one_station_or_one_place_gets_a_map_around_it`) holds the 10° least extent.
+What no test judges is whether the one-station map gives the station enough
+context.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/dwd_temp.bufr`**, a DWD sounding
+from one station, Idar-Oberstein; **`F: crates/fieldglass/tests/fixtures/srals3_eumetsat.bufr`**,
+whose one message is refused for local tables Fieldglass doesn't have.
+
+- [ ] **A flag of 0.** Open `dwd_temp.bufr` and scroll the table to a
+      *0 08 042 Extended vertical sounding significance* row whose value is
+      0. Its meaning reads *(no flag set)*. A row with flags set lists their
+      names. Failure looks like *(not in the table)* on a 0.
+- [ ] **One station has a map around it.** On the same page, the map draws
+      the one station with the North Sea coast and the borders of Germany,
+      France and their neighbors around it, about 10° across. Failure looks
+      like a lone dot on an empty map.
+- [ ] **The heading agrees with the table.** Open `srals3_eumetsat.bufr`. The
+      line under the file name reads *No message in this file can be read, so
+      there is no map.*, and the report says *No message in this file can be
+      read.* Failure looks like a heading that says the reports are listed.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.

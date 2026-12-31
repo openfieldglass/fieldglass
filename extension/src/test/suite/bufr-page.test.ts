@@ -359,8 +359,18 @@ suite("A BUFR file in the editor (#1998)", function () {
       assert.ok(s.rowClasses.includes("repetition"), "its repetitions");
       const rep = s.rows[s.rowClasses.indexOf("replication")];
       assert.match(rep[1], /^Replication, \d+ times? \(/, rep[1]);
-      const { state } = await draw(page, "12101:1");
+      // 0 08 042 is a flag table; a 0 is every flag clear, not a figure the
+      // table leaves out (#2677).
+      const clear = s.rows.filter((r) => r[0] === "0 08 042" && r[2] === "0");
+      assert.ok(clear.length > 0, "a 0 08 042 of 0");
+      assert.deepStrictEqual([...new Set(clear.map((r) => r[4]))], ["(no flag set)"]);
+      assert.ok(!s.rows.some((r) => /flag table/i.test(r[3]) && r[4] === "(not in the table)"), "no flag figure reads as unlisted");
+      const { drawn, state } = await draw(page, "12101:1");
       assert.match(state.summary, /^1 station\. Its one station with a value is 203\.85 K, at /, state.summary);
+      // One station, Idar-Oberstein: the map reaches far enough around it
+      // that the coastlines are drawn (#2677).
+      const coast = drawn.overlays.find((o: { layer: string }) => o.layer === "coastlines");
+      assert.ok(coast && coast.segLengths.length > 0, `coastlines drawn around one station: ${JSON.stringify(drawn.overlays.map((o: { layer: string; segLengths: number[] }) => [o.layer, o.segLengths.length]))}`);
     } finally {
       await page.close();
     }
@@ -400,6 +410,25 @@ suite("A BUFR file in the editor (#1998)", function () {
       assert.match(s.refusals[0], /^This message is damaged: section 0 says it is 4525 bytes long, but only \d+ bytes of it are in the file\.$/, s.refusals[0]);
       assert.strictEqual(s.subsets, 0);
       assert.strictEqual(s.reportStatus, "No message in this file can be read.");
+      // The heading says what the list and table say (#2677).
+      assert.strictEqual(s.status, "No message in this file can be read, so there is no map.");
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("EUMETSAT altimetry under local tables: the heading agrees that no report can be read (#2677)", async () => {
+    const file = path.join(extensionPath(), "..", "crates", "fieldglass", "tests", "fixtures", "srals3_eumetsat.bufr");
+    const page = await openBufr("srals3_eumetsat.bufr", fs.readFileSync(file));
+    try {
+      const s = await page.read();
+      assert.strictEqual(s.messages.length, 1, s.messages.join(" | "));
+      assert.strictEqual(s.refusals.length >= 1, true, JSON.stringify(s.refusals));
+      assert.strictEqual(s.subsets, 0);
+      assert.strictEqual(s.reportStatus, "No message in this file can be read.");
+      assert.strictEqual(s.status, "No message in this file can be read, so there is no map.");
+      assert.strictEqual(s.mapHidden, true);
+      assert.deepStrictEqual(s.errors, []);
     } finally {
       await page.close();
     }

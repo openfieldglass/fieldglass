@@ -4,7 +4,7 @@
 
 import * as assert from "assert";
 
-import type { ReportElement, ReportEntry } from "../../api.generated";
+import type { ReportElement, ReportEntry, ReportMessage } from "../../api.generated";
 import {
   descriptorText,
   drawable,
@@ -12,6 +12,7 @@ import {
   firstMeasured,
   leftOutText,
   meaningText,
+  noMapText,
   pointLine,
   pointsSummary,
   reportRows,
@@ -44,6 +45,37 @@ suite("BUFR page logic, without Electron (#1998)", () => {
     assert.strictEqual(meaningText(null, "K", figure), "");
     assert.strictEqual(meaningText(["Manned"], "Code table", figure), "Manned");
     assert.strictEqual(meaningText([], "Code table", figure), "(not in the table)");
+  });
+
+  test("a flag table value of 0 has no flag set; all ones stays missing (#2677)", () => {
+    const zero = { kind: "number" as const, number: 0 };
+    // WMO-No. 306 flag tables: bit N set means the flag holds, so 0 is
+    // every flag clear, not a figure the table leaves out.
+    assert.strictEqual(meaningText([], "Flag table", zero), "(no flag set)");
+    assert.strictEqual(meaningText([], "FLAG TABLE", zero), "(no flag set)");
+    // Bits set that the table doesn't name are still not in the table.
+    assert.strictEqual(meaningText([], "Flag table", { kind: "number", number: 4 }), "(not in the table)");
+    // A code figure 0 the table doesn't list is not in it.
+    assert.strictEqual(meaningText([], "Code table", zero), "(not in the table)");
+    // All ones is missing (Regulation 94.1.5): no meanings, and no cell text.
+    assert.strictEqual(meaningText(null, "Flag table", { kind: "missing" }), "");
+    assert.strictEqual(valueText({ kind: "missing" }), "missing");
+  });
+
+  test("with no map, the heading says what the list shows (#2677)", () => {
+    const msg = (index: number, subsetCount: number | null, refused: boolean) =>
+      ({
+        index,
+        subsetCount,
+        refusal: refused ? { error: { code: "unsupported", detail: "local tables" }, descriptor: null } : null,
+      }) as unknown as ReportMessage;
+    assert.strictEqual(noMapText([]), "No BUFR message was found in this file.");
+    assert.strictEqual(noMapText([msg(0, 5, true)]), "No message in this file can be read, so there is no map.");
+    assert.strictEqual(noMapText([msg(0, 0, false)]), "No message in this file can be read, so there is no map.");
+    assert.strictEqual(
+      noMapText([msg(0, 5, true), msg(1, 2, false)]),
+      "These reports carry no position, so there is no map; their reports are listed.",
+    );
   });
 
   test("a replication nests its repetitions and their entries", () => {

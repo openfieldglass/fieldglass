@@ -18,10 +18,12 @@ import { MAP_PROJECTIONS } from "../render-panel/shared";
 import {
   type BufrPageData,
   elementLabel,
+  firstReadable,
   keyText,
   leftOutText,
   type MapPoint,
   messageLine,
+  noMapText,
   pointLine,
   pointsSummary,
   rangeEnds,
@@ -262,7 +264,7 @@ function buildList() {
     return;
   }
   if (DATA.messages.length === 0) {
-    status.textContent = "No BUFR message was found in this file.";
+    status.textContent = noMapText(DATA.messages);
   }
   messagePager.className = "pager-row";
   nav.appendChild(messagePager);
@@ -430,7 +432,7 @@ function buildPickers() {
   }
   if (!DATA.pointable) {
     mapSection.hidden = true;
-    status.textContent = "These reports carry no position, so there is no map; their reports are listed.";
+    status.textContent = noMapText(DATA.messages);
   }
 }
 
@@ -618,7 +620,7 @@ buildList();
 buildPickers();
 post({ type: "ready" });
 if (!DATA.listError) {
-  const first = DATA.messages.find((m) => !m.refusal && (m.subsetCount ?? 0) > 0);
+  const first = firstReadable(DATA.messages);
   const want = saved.report ?? (first ? { message: first.index, subset: 0 } : null);
   if (want) askReport(want.message, want.subset);
   else if (DATA.messages.length > 0) reportStatus.textContent = "No message in this file can be read.";

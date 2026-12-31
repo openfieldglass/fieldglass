@@ -5474,7 +5474,8 @@ export type ReportEntry =
      * table, when its value is missing, and when its table isn't
      * bundled: the WMO publishes some elsewhere, and a local
      * element's tables are its center's own. An empty list for a
-     * value the table doesn't list.
+     * value the table doesn't list, and for a flag table's 0, which
+     * sets no flag.
      */
     meanings: string[] | null;
   }
