@@ -290,14 +290,17 @@ fn the_overlay_and_contour_projections_use_the_named_size() {
 /// Pinned as numbers rather than recomputed, because the rule being pinned
 /// *is* the derivation. Over a Bounds window a lat/lon grid takes the
 /// window's shape, 59° by 26° here, scaled by how its `ni × nj` differs from
-/// its own window's shape (#2664); a projected grid keeps its `ni × nj`.
+/// its own window's shape (#2664); a projected grid takes it at the
+/// columns its own window is drawn at (#2683).
 /// Either is raised until its long edge reaches `MIN_REPROJECTED_LONG_EDGE`
 /// (#514). A test that re-derived it would agree with a broken derivation.
 #[test]
 fn an_unnamed_size_renders_exactly_as_before() {
     // GFS is 144 wide, floored to a 720 long edge, and was 720 × 365 before
-    // #2664. HRRR, a Lambert grid, is already past the floor.
-    for (path, want) in [(GFS, (720, 322)), (HRRR, (1799, 1059))] {
+    // #2664. HRRR, a Lambert grid, is past the floor: 0.806 of the 2105
+    // columns its own window is drawn at, where it was 1799 × 1059 before
+    // #2683.
+    for (path, want) in [(GFS, (720, 322)), (HRRR, (1697, 748))] {
         let s = subject(path);
         let plain = fieldglass::render::project(&s.source(), &s.cells, &conus(None))
             .unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -400,24 +403,19 @@ fn a_half_stated_size_is_refused_by_both_option_types() {
     }
 }
 
-/// A projected grid keeps its own `ni × nj` on Equirectangular under a
-/// Bounds window, as before #2664: its `ni × nj` is not its shape in degrees
-/// even over its own extent, so a window's shape scaled by it would carry
-/// that distortion into every box. Only a lat/lon or Gaussian grid takes the
-/// window's shape there. A rotated and a Lambert grid, with and without
-/// Bounds, draw the raster master drew: `ni × nj` floored to 720.
+/// A rotated or projected grid on Equirectangular takes its window's shape
+/// in degrees with or without Bounds (#2683): its `ni × nj` is not that
+/// shape even over its own extent. Its own window is drawn with the pixels
+/// its `ni × nj` copy had after the 720 floor, and a Bounds box keeps that
+/// raster's pixels a degree across. Master drew 372 × 720, 720 × 503 and
+/// 1799 × 1059 whatever the box.
 #[test]
-fn a_projected_grid_under_bounds_keeps_its_own_raster_on_equirectangular() {
-    for (path, want) in [
-        (
-            "../fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2",
-            (372, 720),
-        ),
-        (
-            "../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2",
-            (720, 503),
-        ),
-        (HRRR, (1799, 1059)),
+fn a_projected_grid_takes_the_windows_shape_on_equirectangular() {
+    let mut got = Vec::new();
+    for path in [
+        "../fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2",
+        "../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2",
+        HRRR,
     ] {
         let s = subject(path);
         let mut o = conus(None);
@@ -437,7 +435,26 @@ fn a_projected_grid_under_bounds_keeps_its_own_raster_on_equirectangular() {
             };
             let map = fieldglass::render::project(&s.source(), &s.cells, &o)
                 .unwrap_or_else(|e| panic!("{path}: {e}"));
-            assert_eq!((map.width, map.height), want, "{path} over {bounds:?}");
+            got.push((map.width, map.height));
         }
     }
+    // Rows: each grid with no Bounds, over CONUS and over 0 to 60°N by 0 to
+    // 10°E. With no Bounds the small grids keep the pixels of their copy at
+    // the 720 floor (372 × 720 and 720 × 503), in their window's shape; under
+    // Bounds they cover few enough columns to sit on the floor. HRRR's 2105
+    // columns cover 0.806 of themselves over CONUS and 0.137 over the 10° box.
+    assert_eq!(
+        got,
+        [
+            (866, 310),
+            (720, 317),
+            (120, 720),
+            (874, 415),
+            (720, 317),
+            (120, 720),
+            (2105, 905),
+            (1697, 748),
+            (288, 1726),
+        ]
+    );
 }
