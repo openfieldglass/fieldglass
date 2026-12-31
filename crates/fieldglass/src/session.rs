@@ -7123,8 +7123,9 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // or Gaussian grid's `ni × nj` over its own extent and the columns a
     // named window covers, in that window's shape; any other array grid in
     // the window's shape, at its `ni × nj` cells over its own window
-    // (`render::equirect_array_dims`). A raster derived from a window is held
-    // to the budget a raster the engine derives is held to there.
+    // (`render::warp_default_dims`). A raster other than the field's own
+    // `ni × nj` is held to the budget a raster the engine derives is held to
+    // there.
     // That default reads the field's stated shape, so it must be the shape of
     // the values the field holds (#913). A named raster samples by index and
     // needs no such check. The default also gets the allocation check a named
