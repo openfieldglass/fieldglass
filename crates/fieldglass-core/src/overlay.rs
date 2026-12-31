@@ -236,6 +236,17 @@ impl ProjectedPolylines {
 ///
 /// `latlon` is flat `[lat, lon, lat, lon, …]`; `ring_lengths[k]` is the
 /// vertex count of ring `k`. See the module docs for the run-splitting rules.
+///
+/// Every segment is drawn as a straight line between its two ends in pixels,
+/// including the piece a disc target adds from a run's last vertex to the rim
+/// (see the module docs). Nothing follows the curve the segment makes on the
+/// map, so a long segment comes out as a chord. On an orthographic globe
+/// centered on 0°N 0°E, the segment from `(60, 89.9999)` to `(-60, 90.0001)`
+/// runs along the horizon and leaves the disc on the equator, and it is drawn
+/// as one straight piece from its first end to that point, across the disc
+/// rather than round its rim. A caller drawing
+/// long lines should give them vertices close enough together for the map
+/// they are drawn on.
 pub fn project_polylines<P: ForwardMap + ?Sized>(
     prepared: &P,
     width: u32,

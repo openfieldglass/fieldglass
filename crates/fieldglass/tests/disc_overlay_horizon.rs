@@ -24,12 +24,17 @@ use std::sync::Arc;
 use fieldglass::render::ProjectionPreset;
 use fieldglass::render::{contour_polylines, overlay_polylines, points_overlay, project};
 use fieldglass::{
-    DecodeOptions, Field, ProjectedPolylines, Projection, RenderOptions, Resampling, Session,
-    WarpMemo,
+    ContourOptions, DecodeOptions, Field, ProjectedPolylines, Projection, RenderOptions,
+    Resampling, Session, WarpMemo,
 };
 
 /// NCEP GFS on a global 1° lat/lon grid.
 const GFS: &[u8] = include_bytes!("../../fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2");
+
+/// ECMWF on a reduced Gaussian grid. Its rows miss the equator and its
+/// columns differ row to row, so few contour vertices sit exactly on a rim.
+const REDUCED_GAUSSIAN: &[u8] =
+    include_bytes!("../../fieldglass-grib2/tests/fixtures/reduced_gaussian_pressure_level.grib2");
 
 /// The values eccodes reads from `synop_compressed.bufr`, which hold its
 /// thirteen Armenian stations' positions.
@@ -125,36 +130,43 @@ fn values(field: &Field) -> Vec<Option<f64>> {
 }
 
 /// The disc views checked: the globe from the stations, from the equator
-/// (its poles on the rim) and from a pole, and both polar aspects.
-fn disc_views() -> Vec<(String, RenderOptions)> {
+/// (its poles on the rim) and from a pole, and both polar aspects. Each with
+/// the point it faces, whose hemisphere is what the disc shows: the center of
+/// the globe, or the pole of the polar view, whose rim is the equator.
+fn disc_views() -> Vec<(String, RenderOptions, (f64, f64))> {
     let ortho = RenderOptions::new(Projection::Orthographic, Resampling::Nearest);
     let polar = RenderOptions::new(Projection::PolarStereographic, Resampling::Nearest);
     vec![
         (
             "orthographic 40.3N 44.9E".into(),
             ortho.clone().with_center_lat(40.3).with_center_lon(44.9),
+            (40.3, 44.9),
         ),
         (
             "orthographic atlantic".into(),
             ortho
                 .clone()
                 .with_projection_preset(ProjectionPreset::Atlantic),
+            (0.0, 0.0),
         ),
         (
             "orthographic south_pole".into(),
             ortho.with_projection_preset(ProjectionPreset::SouthPole),
+            (-90.0, 0.0),
         ),
         (
             "polar north".into(),
             polar
                 .clone()
                 .with_projection_preset(ProjectionPreset::North),
+            (90.0, 0.0),
         ),
         (
             "polar south".into(),
             polar
                 .with_projection_preset(ProjectionPreset::South)
                 .with_center_lon(-60.0),
+            (-90.0, 0.0),
         ),
     ]
 }
@@ -262,7 +274,7 @@ fn every_layer_on_a_disc_is_drawn_to_the_rim_and_not_past_it() {
     let values = values(&field);
     let geometry = Arc::new((*source.geometry.as_ref().expect("placed")).clone());
     let memo = WarpMemo::new();
-    for (view, options) in disc_views() {
+    for (view, options, _) in disc_views() {
         let picture = project(&source, &values, &options).expect("the field renders");
         assert_eq!(picture.width, picture.height, "{view}: a disc is square");
         let side = picture.width;
@@ -287,26 +299,114 @@ fn every_layer_on_a_disc_is_drawn_to_the_rim_and_not_past_it() {
     }
 }
 
+/// How close a run's end must be to the exact crossing. The globe counts a
+/// point up to `1e-9` past the horizon (in the cosine of its distance from
+/// the center) as on it, which on a segment that grazes the rim moves the
+/// crossing by about `1e-6` px. Halving the segment 32 times leaves it under
+/// `1e-8` px out; 12 times, `1e-3` px on these segments.
+const CROSSING_TOL: f64 = 1e-4;
+
+/// A point's unit vector.
+fn unit(lat: f64, lon: f64) -> [f64; 3] {
+    let (p, l) = (lat.to_radians(), lon.to_radians());
+    [p.cos() * l.cos(), p.cos() * l.sin(), p.sin()]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Where the great circle from `inside` to `outside` crosses the rim of the
+/// hemisphere facing `facing`, as `(lat, lon)`, a billionth of the segment
+/// inside it so the map still places it. Along `normalize(a (1 - t) + b t)`,
+/// the side of the rim is the sign of `a·f (1 - t) + b·f t`, which is linear in
+/// `t`, so the crossing is exact rather than searched for.
+fn rim_crossing(inside: [f64; 3], outside: [f64; 3], facing: [f64; 3]) -> (f64, f64) {
+    let (di, d_o) = (dot(inside, facing), dot(outside, facing));
+    let t = di / (di - d_o) * (1.0 - 1e-9);
+    let m = [0, 1, 2].map(|k| inside[k] * (1.0 - t) + outside[k] * t);
+    let norm = dot(m, m).sqrt();
+    (
+        (m[2] / norm).asin().to_degrees(),
+        m[1].atan2(m[0]).to_degrees(),
+    )
+}
+
 #[test]
 fn contours_on_a_disc_are_drawn_to_the_rim_and_not_past_it() {
-    let field = gfs();
+    // Each contour segment is a line of its own, one grid cell long, so
+    // every run ends on a vertex of its own except where it crosses the rim.
+    // One that crossed used to be dropped whole, leaving a gap of up to a
+    // cell inside the rim. Now each segment that straddles the rim gives
+    // a run that ends where the segment's great circle crosses it.
+    //
+    // The segments are the ones `Session::contours_lonlat` traces, the same
+    // levels and lines `contour_polylines` projects (a segment it cuts on the
+    // ±180° meridian comes back as two, of which at most one straddles the
+    // rim). Each crossing is worked out here exactly and placed on its own.
+    let session = Session::open(REDUCED_GAUSSIAN.to_vec()).expect("the fixture opens");
+    let field = session
+        .decode(0, &DecodeOptions::default())
+        .expect("the fixture decodes");
     let source = field.source();
     let values = values(&field);
     let geometry = Arc::new((*source.geometry.as_ref().expect("placed")).clone());
-    for (view, options) in disc_views() {
+    let isolines = session
+        .contours_lonlat(&field, &[], &ContourOptions::default())
+        .expect("contours");
+    let mut crossed = Vec::new();
+    for (view, options, (lat0, lon0)) in disc_views() {
+        let what = format!("{view} contours");
         let picture = project(&source, &values, &options).expect("the field renders");
         let out = contour_polylines(&source, &values, &options, None).expect("contours");
         let kept = WarpMemo::new()
             .contour_polylines(&geometry, &source, &values, &options, None)
             .expect("contours");
         assert_eq!(kept, out, "{view}: WarpMemo and render disagree");
-        assert!(!out.seg_lengths.is_empty(), "{view}: contours draw");
-        // Each contour segment is a line of its own, one grid cell long (2.5°
-        // here). One that crossed the horizon used to be dropped whole,
-        // leaving a gap of up to a cell inside the rim; its visible part now
-        // runs to the rim.
-        let reached = assert_clipped_at_rim(&format!("{view} contours"), &out, picture.width, None);
-        assert!(reached > 0, "{view}: no contour reaches the rim");
+        assert!(!out.seg_lengths.is_empty(), "{what}: contours draw");
+        assert_clipped_at_rim(&what, &out, picture.width, None);
+
+        let ends: Vec<[f64; 2]> = runs(&out)
+            .iter()
+            .flat_map(|run| [run[0], run[run.len() - 1]])
+            .collect();
+        let facing = unit(lat0, lon0);
+        let mut straddles = 0;
+        for &[lon_a, lat_a, lon_b, lat_b] in isolines.iter().flat_map(|l| &l.segments) {
+            let (a, b) = (unit(lat_a, lon_a), unit(lat_b, lon_b));
+            let (da, db) = (dot(a, facing), dot(b, facing));
+            // An end on the rim itself, as a vertex on the equator row is on
+            // the polar rim, is not a crossing.
+            if da.abs() < 1e-9 || db.abs() < 1e-9 || (da > 0.0) == (db > 0.0) {
+                continue;
+            }
+            let (inside, outside) = if da > 0.0 { (a, b) } else { (b, a) };
+            let (lat, lon) = rim_crossing(inside, outside, facing);
+            let at = overlay_polylines(&source, &options, &[lat, lon, lat, lon], &[2])
+                .expect("projects");
+            let want = [at.xy[0], at.xy[1]];
+            assert!(
+                ends.iter()
+                    .any(|e| (e[0] - want[0]).hypot(e[1] - want[1]) < CROSSING_TOL),
+                "{what}: the segment {lat_a},{lon_a} to {lat_b},{lon_b} crosses the rim at \
+                 {want:?}, and no run ends there (nearest {:?})",
+                ends.iter()
+                    .map(|e| (e[0] - want[0]).hypot(e[1] - want[1]))
+                    .fold(f64::INFINITY, f64::min)
+            );
+            straddles += 1;
+        }
+        crossed.push((view, straddles));
+    }
+    // From 0°N 0°E the rim is the ±90° meridians, where every row of this
+    // grid has a column, so contour vertices sit on the rim and no segment
+    // straddles it. Each other view has crossings.
+    for (view, straddles) in crossed {
+        assert_eq!(
+            straddles == 0,
+            view == "orthographic atlantic",
+            "{view}: {straddles} contour segments cross the rim"
+        );
     }
 }
 
