@@ -45,6 +45,7 @@ import {
   composeVectorScale,
   composeVectorScaleNote,
   controlStates,
+  focusAfterStates,
   coordinateTicks,
   datedAxis,
   defaultAnimationDim,
@@ -610,6 +611,8 @@ function renderAsTold() {
 function setCrossCompare(rider: CrossRider | null) {
   crossCompare = rider;
   savePage({ compareWith: rider || undefined });
+  // The local Compare controls are dimmed while it lasts (#2685).
+  syncControls();
 }
 
 // The difference-map request rider (#239): when an operation is chosen
@@ -687,8 +690,13 @@ function controlFacts() {
     contours: on('overlay-contours'),
     arrows: on('overlay-vectors'),
     noVComponent: !SLICE && !vOffered,
-    frameUnsettled: vectorFrameUnsettled(),
+    noVectorRow: !el('vector-fieldset'),
+    // With no arrows on screen (Arrows off, or an answer on its way), the
+    // last answer's verdict for this pair stands, so turning Arrows off
+    // does not take the Components picker away (#2685).
+    frameUnsettled: lastVectors ? vectorFrameUnsettled() : frameUnsettledFor !== null && frameUnsettledFor === framePairKey(),
     compare: !!(el('compare-op') || {} as { value?: string }).value,
+    crossCompare: crossCompare !== null,
     lineAxes: !!SLICE && lineAxes().length > 0,
     animateAxes: !!animate && animate.options.length > 0,
     logFloor: logFloor,
@@ -697,23 +705,91 @@ function controlFacts() {
   };
 }
 
+// The element last focused in the page, given the focus back when the page
+// gets it with nothing focused (#2295; see the focus listener below).
+let lastFocused: HTMLElement | null = null;
+
 // Put controlStates' answer on the page. Says whether a control that
-// went held the keyboard focus.
+// went held the keyboard focus. Focus inside a group that is dimmed now
+// moves to the group's trigger (#2685), the switch just before it, as
+// the browser would otherwise drop it on the page.
 function syncControls() {
   const states = controlStates(controlFacts());
-  const focused = document.activeElement;
-  let focusLost = false;
+  // While the page has no focus of its own (VS Code's quick pick has it, as
+  // during Compare With…), what holds it is the element it will be given
+  // back to: dimmed, that one is replaced by the group's switch (#2685).
+  const active = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  const focused = active ?? lastFocused;
+  const { focusTo, focusLost } = focusAfterStates(states, (id) => {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    return {
+      hidden: el.hidden === true,
+      dimmed: isDimmed(el),
+      holdsFocus: !!focused && el.contains(focused),
+    };
+  }, (id) => {
+    const el = document.getElementById(id);
+    return el ? { shown: el.getClientRects().length > 0, disabled: (el as FormControl).disabled === true } : null;
+  });
   for (const id of Object.keys(states)) {
     const el = document.getElementById(id);
     if (!el) continue;
     const s = states[id];
-    if (s.hidden && !el.hidden && focused && focused !== document.body && el.contains(focused)) focusLost = true;
     if (el.hidden !== s.hidden) el.hidden = s.hidden;
-    if (/^(INPUT|BUTTON|SELECT)$/.test(el.tagName) && (el as FormControl).disabled !== s.disabled) (el as FormControl).disabled = s.disabled;
+    setDimmed(el, s.disabled);
     showReason(el, s.disabled ? s.reason : null);
   }
+  // Kept as the element to give the focus back to, too: VS Code gives a
+  // webview the focus back on its body when its quick pick closes.
+  const to = focusTo ? document.getElementById(focusTo) : null;
+  if (to) lastFocused = to;
+  if (to && active) to.focus();
   syncMapText();
-  return focusLost;
+  // A hidden control the page would give the focus back to is forgotten
+  // when the page next gets it (forgetLastFocusedIfGone); only one holding
+  // it now is reported.
+  return focusLost && !!active;
+}
+
+// How a control is disabled follows its markup (ControlState, #2685): a
+// control or a fieldset natively, which disables everything in a
+// fieldset but its first legend (Arrows' box); a wrapper with role
+// group (Range's and Bounds' Manual fields) by making its fields
+// read-only and taking them out of the Tab order, so the automatic
+// values they show can still be selected and copied; a note by keeping
+// its room and showing nothing. A wrapper or note is changed only when
+// its state flips, so a control never dimmed keeps its own attributes.
+function isDimmed(el: HTMLElement) {
+  if (/^(INPUT|BUTTON|SELECT|FIELDSET)$/.test(el.tagName)) return (el as FormControl | HTMLFieldSetElement).disabled;
+  if (el.getAttribute('role') === 'group') return el.getAttribute('aria-disabled') === 'true';
+  return el.hasAttribute('data-blank');
+}
+function setDimmed(el: HTMLElement, on: boolean) {
+  if (/^(INPUT|BUTTON|SELECT|FIELDSET)$/.test(el.tagName)) {
+    const c = el as FormControl | HTMLFieldSetElement;
+    if (c.disabled !== on) c.disabled = on;
+    return;
+  }
+  if (isDimmed(el) === on) return;
+  if (el.getAttribute('role') === 'group') {
+    if (on) el.setAttribute('aria-disabled', 'true');
+    else el.removeAttribute('aria-disabled');
+    el.querySelectorAll('input').forEach((input) => {
+      input.readOnly = on;
+      if (on) {
+        input.tabIndex = -1;
+        input.setAttribute('aria-disabled', 'true');
+      } else {
+        input.removeAttribute('tabindex');
+        input.removeAttribute('aria-disabled');
+      }
+    });
+    return;
+  }
+  el.toggleAttribute('data-blank', on);
+  if (on) el.setAttribute('aria-hidden', 'true');
+  else el.removeAttribute('aria-hidden');
 }
 
 // The map's name, and the text a screen reader is given in place of
@@ -798,17 +874,19 @@ function showReason(el: HTMLElement, reason: string | null, nodeId = reasonNodeI
   }
 }
 
-// Field B's picker (a GRIB message, or a slice panel's steppers) shows
-// only while Compare has an operation (#1715): with Compare off it
-// changes nothing on the map. Its choice is kept while hidden.
+// Field B's picker (a GRIB message, or a slice panel's steppers) is
+// usable only while Compare has an operation: with Compare off it
+// changes nothing on the map. It stays in place, dimmed, keeping its
+// choice (#2685).
 function syncCompareFieldB() {
   syncControls();
 }
 
-// The V component, the arrow spacing and the note that the file states
-// its components along the grid's axes (#1945) show only while Arrows
-// is ticked (#1715). The arrows' color and weight stay, as every
-// overlay layer's do.
+// The components and the arrow spacing are usable, and the note that
+// the file states its components along the grid's axes (#1945) shows,
+// only while Arrows is ticked; unticked they are dimmed in place
+// (#2685). The arrows' color and weight stay usable, as every overlay
+// layer's do.
 function syncVectorFields() {
   syncControls();
 }
@@ -1024,9 +1102,12 @@ function buildCompareAxes() {
   if (!wrap || !sliceState) return;
   const v = sliceVariable(sliceState.variableIndex);
   if (!v) return;
-  // A variable with no dimension to hold still has no steppers, and
-  // the row still says which field is B.
-  wrap.innerHTML = dimStepperHtml(v, sliceState.yDim, sliceState.xDim, compareIndices, true) || 'Field B';
+  // The group's legend names Field B whatever it holds (#2685), so a
+  // variable with no dimension to hold, which has no steppers, still
+  // says which field is B.
+  const legend = wrap.querySelector(':scope > legend');
+  wrap.innerHTML = dimStepperHtml(v, sliceState.yDim, sliceState.xDim, compareIndices, true);
+  if (legend) wrap.prepend(legend);
   explainSingleSteppers(wrap, v);
   fillSliceCoordinates();
 }
@@ -1039,7 +1120,9 @@ function explainSingleSteppers(wrap: HTMLElement, v: VariableInfo) {
   // reasons.
   const prefix = wrap.id + '-dim-';
   document.querySelectorAll('#control-reasons > [id^="' + prefix + '"]').forEach((n) => { n.textContent = ''; });
-  wrap.querySelectorAll<HTMLInputElement>('input[data-dim]:disabled').forEach((el) => {
+  // The stepper's own attribute, not :disabled, which matches every
+  // stepper of Field B while its group is dimmed (#2685).
+  wrap.querySelectorAll<HTMLInputElement>('input[data-dim][disabled]').forEach((el) => {
     const dim = Number(el.dataset.dim);
     const d = v.dims[dim];
     if (d) showReason(el, singleSliceReason(d.name), reasonNodeId(wrap.id + '-dim-' + dim));
@@ -2002,8 +2085,12 @@ function setContourStatus(text: string) { setLine('contour-status', text); }
 // that clears it, or clears it and says it again when the reply
 // lands, does not move the map under a pointer held still (#1255).
 // The room is given back by a render of a new picture, when the
-// drawn image goes, or when the feature is turned off, since no answer
-// is coming to say anything there (releaseLineRoom).
+// drawn image goes, or, beside the drawer, when the feature is turned
+// off, since no answer is coming to say anything there
+// (releaseFeatureLine). Under the map in the narrow layout the lines
+// sit above the drawer, so there a line keeps its room through its
+// feature's switch, as the drawer itself does (#2685), and holds at
+// least one line while its feature is available (the CSS).
 const FEATURE_LINES = ['contour-status', 'vector-status', 'overlay-status', 'export-status'];
 function setLine(id: string, text: string|null) {
   const el = document.getElementById(id);
@@ -2023,6 +2110,18 @@ function releaseLineRoom(...only: string[]) {
     el.style.minHeight = '';
     el.classList.remove('kept-room');
   }
+}
+// The drawer is the sheet under the map (#1054): the panel is under
+// 40rem, and the status lines sit between the map and the drawer.
+function narrowLayout() {
+  const drawer = document.getElementById('drawer');
+  return !!drawer && getComputedStyle(drawer).position === 'static';
+}
+// A feature turned off gives back its line's room, but not in the
+// narrow layout, where that would move the drawer under the switch
+// just used (#2685).
+function releaseFeatureLine(id: string) {
+  if (!narrowLayout()) releaseLineRoom(id);
 }
 function setVectorStatus(text: string) { setLine('vector-status', text); }
 function setOverlayStatus(text: string) { setLine('overlay-status', text); }
@@ -3413,6 +3512,7 @@ function clearDrawn() {
   failedOver = false;
   lastContour = null;
   lastVectors = null;
+  frameUnsettledFor = null;
   vectorRowArmed = false;
   reserveVectorRow();
   // Replies in flight were asked about the picture that goes.
@@ -3840,7 +3940,7 @@ function requestOverlay() {
   if (!OVERLAY_LAYERS.some((l) => state[l.flag])) {
     // A reply still in flight was asked for the field this one replaced.
     channels.overlay.cancel();
-    releaseLineRoom('overlay-status');
+    releaseFeatureLine('overlay-status');
     clearOverlay();
     return;
   }
@@ -3918,9 +4018,17 @@ function vectorRowRoom(row: HTMLElement) {
     .reduce((sum, k) => sum + (parseFloat(cs[k]) || 0), 0);
   return Math.max(0, box.getBoundingClientRect().width - edges);
 }
+// With no arrow key to say (Arrows off, or no answer yet), a dimmed,
+// wordless placeholder stands where the key goes, as wide as the widest
+// key, so the room the row holds for the key is not an empty band
+// (#2674). It is hidden from a screen reader, and the live key stays
+// empty, so nothing is announced (#2685).
 function reserveVectorRow() {
   const row = document.getElementById('vector-fieldset');
   if (!row) return;
+  const scale = document.getElementById('vector-scale');
+  const placeholder = document.getElementById('vector-key-placeholder');
+  if (placeholder) placeholder.hidden = !!scale && scale.textContent !== '';
   if (row.hidden || row.clientWidth === 0) {
     row.style.minHeight = '';
     row.classList.remove('kept-room');
@@ -3949,13 +4057,21 @@ function reserveVectorRow() {
   copy.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;min-height:0;' +
     'width:max-content;max-width:' + room + 'px';
   row.parentNode!.insertBefore(copy, row.nextSibling);
-  const label = copy.querySelector('.slice-len');
+  const label = copy.querySelector('.vector-scale');
+  // The copy measures the key in words, so its placeholder goes.
+  const copyPlaceholder = copy.querySelector<HTMLElement>('.key-placeholder');
+  if (copyPlaceholder) copyPlaceholder.hidden = true;
   let widest = 0;
+  let widestKey = 0;
   for (const speed of WIDE_SPEEDS) {
     if (label) label.textContent = composeVectorScaleNote(composeVectorScale(speed, vectorUnits()));
     widest = Math.max(widest, copy.getBoundingClientRect().height);
+    if (label) widestKey = Math.max(widestKey, label.getBoundingClientRect().width);
   }
   copy.remove();
+  // No wider than the row, which a narrow drawer makes narrower than the
+  // widest key.
+  if (placeholder) placeholder.style.minWidth = 'min(' + widestKey + 'px, 100%)';
   row.style.minHeight = Math.max(widest, held) + 'px';
   row.classList.add('kept-room');
 }
@@ -3987,7 +4103,7 @@ function requestVectors() {
     if (keyNote) keyNote.textContent = '';
     clearVectorPairNote();
     setVectorStatus('');
-    releaseLineRoom('vector-status');
+    releaseFeatureLine('vector-status');
     reserveVectorRow();
     drawOverlay();
     return;
@@ -4098,6 +4214,17 @@ function vectorUnits(): string {
   return typeof lastVectors.units === 'string' ? lastVectors.units : '';
 }
 
+// The pair the last answer said the file does not plainly state the frame
+// of (#2199), as framePairKey writes it, or null. With no arrows on screen
+// the Components picker follows it, so turning Arrows off leaves the
+// picker in place, dimmed (#2685).
+let frameUnsettledFor: string | null = null;
+function framePairKey(): string {
+  const u = (document.getElementById('vector-field-u') || {} as { value?: string }).value;
+  const v = (document.getElementById('vector-field-v') || {} as { value?: string }).value;
+  return JSON.stringify([drawnSpec() || null, u, v]);
+}
+
 // Whether the user picked the arrows' pair (#1048): a pair the page started
 // on itself goes with the message, one the user picked stays with them.
 let vectorPairChosen = false;
@@ -4174,6 +4301,7 @@ function handleVectorResult(msg: VectorResultReply & { error?: string; canceled?
   }
   lastVectors = msg.error || canceled ? null : msg as VectorArrows;
   vectorsHeldPair = lastVectors ? vectorsAskedPair : null;
+  if (lastVectors) frameUnsettledFor = vectorFrameUnsettled() ? framePairKey() : null;
   // The frame picker shows for a pair whose file does not plainly state
   // its frame (#2199), which only an answer says.
   syncControls();
@@ -4265,7 +4393,7 @@ function requestContours() {
     lastContour = null;
     lastContourKey = null;
     contourFailed = false;
-    releaseLineRoom('contour-status');
+    releaseFeatureLine('contour-status');
     drawOverlay();
     return;
   }
@@ -5722,14 +5850,19 @@ function followDefaultPalette(msg: GridReadyMessage) {
 }
 
 // The note beside the colormap picker: "Balance (diverging, centered on
-// 0: difference)". Empty and hidden when the colors are the user's.
+// 0: difference)". Empty and hidden when the colors are the user's. Until
+// the user chooses a colormap, a page with Compare keeps the room a
+// difference's note takes while there is no note (`data-room`, drawn unseen
+// by CSS), so turning Compare on or off moves nothing in the drawer (#2685).
 function showPaletteNote(note: string | null) {
   const el = document.getElementById('palette-note');
   if (!el) return;
   const name = (document.getElementById('picker-colormap') || {} as { value?: string }).value;
   const entry = COLORMAPS.find((c) => c.name === name);
   el.textContent = note && entry ? entry.label + ' (' + note + ')' : '';
-  el.hidden = !el.textContent;
+  const keepsRoom = !colormapChosen && el.hasAttribute('data-room') && !!document.getElementById('compare-op');
+  el.hidden = !el.textContent && !keepsRoom;
+  if (el.textContent) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
   // The bar's caption says it too (#1064).
   paletteNoteShown = el.textContent ? note : null;
   fitColorbar();
@@ -7708,6 +7841,13 @@ function pressButton(action: PanelAction): string | null {
 // Open the drawer on Compare and put the focus on its first control.
 function openCompare(): string | null {
   if (awaitingPick) return 'Pick a ' + (SLICE ? 'variable' : 'message') + ' to draw first. Compare works on the field drawn.';
+  // The page's own Compare is asked for: a difference with another map
+  // ends, as a choice in these controls ended it before they were
+  // dimmed while it lasts (#1070, #2685).
+  if (crossCompare) {
+    setCrossCompare(null);
+    renderAsTold();
+  }
   const section = document.getElementById('section-compare') as HTMLDetailsElement | null;
   const first = section
     ? Array.from(section.querySelectorAll<HTMLElement>('select, input'))
@@ -7731,8 +7871,8 @@ function openCompare(): string | null {
 // focused something, or while it already has the focus (#2295). So when
 // the page gets the focus with nothing in it focused, the focus goes
 // back to that element. A press in the page ends it, and so does the
-// element going from the page or from the screen.
-let lastFocused: HTMLElement | null = null;
+// element going from the page or from the screen. (`lastFocused` is
+// declared above syncControls, which can run before this line does.)
 
 // Put the focus on `el` as a command does, and keep it there.
 function focusForCommand(el: HTMLElement) {

@@ -25,6 +25,10 @@ import {
   applyReprojectable,
   composeRangeText,
   composeVectorMapNote,
+  controlStates,
+  type ControlFacts,
+  type ControlOnPage,
+  focusAfterStates,
   composeSubtitle,
   displayAspect,
   followSliceGrid,
@@ -437,5 +441,83 @@ suite("An axis with gaps in its coordinates (#2535)", () => {
     assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, 500, null, 10], "hPa", { vertical })))), true);
     // One present value has no order to read.
     assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, null], "hPa", { vertical })))), false);
+  });
+});
+
+// syncControls puts controlStates' answer on the page and moves the focus
+// out of what it dims (#2685): the decision is focusAfterStates', tested here
+// on a stand-in page; the Electron suite drives it through the real one.
+suite("The focus leaves a group dimmed around it for the group's switch (#2685)", () => {
+  const facts = (over: Partial<ControlFacts> = {}): ControlFacts => ({
+    unavailable: [],
+    crossSection: false,
+    noFieldNamed: false,
+    nothingDrawn: false,
+    noPicture: false,
+    nothingToExport: false,
+    awaitingPick: false,
+    messagesOffered: false,
+    projection: "equirectangular",
+    rangeManual: true,
+    boundsManual: true,
+    graticule: true,
+    contours: true,
+    arrows: true,
+    compare: true,
+    lineAxes: true,
+    animateAxes: true,
+    logFloor: true,
+    ...over,
+  });
+  /** The page as `before` leaves it, with the focus inside `focusIn`. */
+  const page = (before: ControlFacts, focusIn: string | null) => {
+    const states = controlStates(before);
+    return (id: string): ControlOnPage | null =>
+      states[id] ? { hidden: states[id].hidden, dimmed: states[id].disabled, holdsFocus: id === focusIn } : null;
+  };
+  const everyUsable = () => ({ shown: true, disabled: false });
+
+  test("each switch turned off around the focus sends it to the switch", () => {
+    const cases: Array<[Partial<ControlFacts>, string, string]> = [
+      [{ graticule: false }, "graticule-dep", "overlay-graticule"],
+      [{ contours: false }, "contour-dep", "overlay-contours"],
+      [{ arrows: false }, "vector-dep", "overlay-vectors"],
+      [{ compare: false }, "compare-field-b-group", "compare-op"],
+      [{ compare: false }, "compare-dims", "compare-op"],
+      [{ rangeManual: false }, "range-manual-fields", "range-mode-auto"],
+      [{ boundsManual: false }, "bounds-manual-fields", "bounds-mode-auto"],
+    ];
+    for (const [off, group, trigger] of cases) {
+      const after = controlStates(facts(off));
+      assert.deepStrictEqual(focusAfterStates(after, page(facts(), group), everyUsable), { focusTo: trigger, focusLost: false }, group);
+    }
+  });
+
+  test("a Compare With… difference begun from another map sends it to the Compare header", () => {
+    // Field B's switch is dimmed with it, so the header is next.
+    const usable = (id: string) => ({ shown: true, disabled: id === "compare-op" });
+    const after = controlStates(facts({ crossCompare: true }));
+    for (const holder of ["compare-field-b-group", "compare-dims", "compare-op"]) {
+      assert.deepStrictEqual(focusAfterStates(after, page(facts(), holder), usable), { focusTo: "section-compare-summary", focusLost: false }, holder);
+    }
+  });
+
+  test("enabling never moves the focus, nor does a group already dimmed", () => {
+    const off = facts({ graticule: false, contours: false, arrows: false, compare: false, rangeManual: false, boundsManual: false });
+    const on = controlStates(facts());
+    for (const group of ["graticule-dep", "contour-dep", "vector-dep", "compare-field-b-group", "range-manual-fields", "bounds-manual-fields"]) {
+      assert.deepStrictEqual(focusAfterStates(on, page(off, group), everyUsable), { focusTo: null, focusLost: false }, `${group} enabled`);
+      assert.deepStrictEqual(focusAfterStates(controlStates(off), page(off, group), everyUsable), { focusTo: null, focusLost: false }, `${group} stays dimmed`);
+    }
+  });
+
+  test("the focus elsewhere stays, and a hidden control holding it is reported as before (#1426)", () => {
+    assert.deepStrictEqual(focusAfterStates(controlStates(facts({ arrows: false })), page(facts(), "colormap-fieldset"), everyUsable), { focusTo: null, focusLost: false });
+    assert.deepStrictEqual(focusAfterStates(controlStates(facts({ nothingDrawn: true })), page(facts(), "colormap-fieldset"), everyUsable), { focusTo: null, focusLost: true });
+  });
+
+  test("with no usable switch the focus is left to the browser", () => {
+    const none = () => ({ shown: false, disabled: false });
+    assert.deepStrictEqual(focusAfterStates(controlStates(facts({ arrows: false })), page(facts(), "vector-dep"), none), { focusTo: null, focusLost: false });
   });
 });

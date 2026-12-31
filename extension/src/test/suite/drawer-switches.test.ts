@@ -31,6 +31,7 @@ import {
   type PageState,
   provider,
   type RealPanel,
+  waitUntil,
 } from "./real-panel";
 
 type Action = Parameters<RealPanel["drive"]>[0][number];
@@ -110,8 +111,10 @@ interface Switch {
   next: string | null;
   on: Action[];
   off: Action[];
-  /** The answer a toggle asks for, `null` for none. */
+  /** The answer turning it on asks for, `null` for none. Turning a layer
+   *  off asks for nothing; turning Compare off asks for a render. */
   answer: string | null;
+  answerOff?: string;
   /** Only for the GRIB or the NetCDF panel. */
   only?: "grib" | "netcdf";
 }
@@ -136,8 +139,8 @@ const SWITCHES: Switch[] = [
   { name: "Graticule", key: "graticule", next: "section-compare", on: [{ id: "overlay-graticule", checked: true }], off: [{ id: "overlay-graticule", checked: false }], answer: "overlayReady" },
   { name: "Contours", key: "contours", next: "section-compare", on: [{ id: "overlay-contours", checked: true }], off: [{ id: "overlay-contours", checked: false }], answer: "contourReady" },
   { name: "Arrows", key: "arrows", next: "section-compare", on: [{ id: "overlay-vectors", checked: true }], off: [{ id: "overlay-vectors", checked: false }], answer: "vectorResult", only: "grib" },
-  { name: "Compare Operation (GRIB)", key: "compare", next: null, on: [{ id: "compare-op", value: "a_minus_b" }], off: [{ id: "compare-op", value: "" }], answer: "gridReady", only: "grib" },
-  { name: "Compare Operation (NetCDF)", key: "compare", next: "section-animate", on: [{ id: "compare-op", value: "a_minus_b" }], off: [{ id: "compare-op", value: "" }], answer: "gridReady", only: "netcdf" },
+  { name: "Compare Operation (GRIB)", key: "compare", next: null, on: [{ id: "compare-op", value: "a_minus_b" }], off: [{ id: "compare-op", value: "" }], answer: "gridReady", answerOff: "gridReady", only: "grib" },
+  { name: "Compare Operation (NetCDF)", key: "compare", next: "section-animate", on: [{ id: "compare-op", value: "a_minus_b" }], off: [{ id: "compare-op", value: "" }], answer: "gridReady", answerOff: "gridReady", only: "netcdf" },
 ];
 
 /** What must hold across a toggle: the scroll extent (narrow: the page's),
@@ -218,7 +221,8 @@ async function measure(panel: RealPanel, kind: "grib" | "netcdf", rows: Row[]): 
         for (const [state, actions] of [["on", sw.on], ["off", sw.off]] as const) {
           const from = panel.sent.length;
           row.steps.push({ step: `${state}, at once`, at: where(await panel.drive(actions), sw, w.narrow) });
-          if (sw.answer) await panel.waitSent(isType(sw.answer), from, `${kind} ${w.name} ${sw.name} ${state}: the answer`);
+          const answer = state === "on" ? sw.answer : sw.answerOff;
+          if (answer) await panel.waitSent(isType(answer), from, `${kind} ${w.name} ${sw.name} ${state}: the answer`);
           row.steps.push({ step: `${state}, answered`, at: where(await settled(panel), sw, w.narrow) });
         }
         rows.push(row);
@@ -268,6 +272,48 @@ suite("No on/off switch moves the drawer (#2685)", function () {
     });
   }
 
+  // In the narrow layout a feature's status line sits between the map and
+  // the drawer, so it holds a line while the feature is offered, even empty,
+  // and keeps a taller room it took until a new file, variable or resize:
+  // turning Contours off does not give it back (#2685). A message longer
+  // than the room may grow it once, which the issue allows.
+  test("narrow: a feature's status line holds its room under the map through its switch", async () => {
+    const { panel, close } = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
+    const held = panel.hold((m) => (m.type === "contourReady" || m.type === "contourError") && !m.byTest);
+    try {
+      await panel.drive([pageWidth(320)]);
+      const length = async () => (await settled(panel)).geometry.pageScrollHeight;
+      const refuse = async (error: string) => {
+        const asked = await waitUntil(() => {
+          const all = panel.received.filter(isType("contourRequest"));
+          const last = all[all.length - 1];
+          return last && held.held.some((m) => m.seq === last.seq) ? last : undefined;
+        }, "the contour request");
+        await panel.post({ type: "contourError", seq: asked.seq, error, byTest: true });
+      };
+      const start = await length();
+      await panel.drive([{ id: "overlay-contours", checked: true }]);
+      await refuse("not on this grid");
+      assert.strictEqual((await panel.drive([])).contourStatus, "Contours: not on this grid");
+      assert.strictEqual(await length(), start, "a one-line refusal takes the line held for it");
+      // Two lines at 320 px: the room grows once.
+      await panel.drive([{ id: "overlay-contours", checked: false }]);
+      await panel.drive([{ id: "overlay-contours", checked: true }]);
+      await refuse("not on this grid, which has no regular spacing along either of its axes for the lines to follow");
+      const tall = await length();
+      assert.ok(tall > start, `the long refusal takes two lines: ${start} -> ${tall}`);
+      await panel.drive([{ id: "overlay-contours", checked: false }]);
+      assert.strictEqual((await panel.drive([])).contourStatus, "", "Contours off clears the line");
+      assert.strictEqual(await length(), tall, "Contours off keeps the room the line took");
+      await panel.drive([{ id: "overlay-contours", checked: true }]);
+      await refuse("not on this grid");
+      assert.strictEqual(await length(), tall, "on again, in the same room");
+    } finally {
+      await held.release();
+      close();
+    }
+  });
+
   // The tripwire the owner set (#2685): the drawer's length with every switch
   // off and every section open, at the 18rem drawer and in the bottom sheet
   // (the page's length there), on the four-dimensional NetCDF file. Recorded,
@@ -289,6 +335,121 @@ suite("No on/off switch moves the drawer (#2685)", function () {
       }
       console.log(`#2685 drawer length, every switch off: ${JSON.stringify(lengths)}`);
       assert.ok(lengths.wide > 0 && lengths.narrow > 0);
+    } finally {
+      close();
+    }
+  });
+});
+
+// A dimmed group is named by its switch, Tab passes over it, and the focus
+// inside one that is dimmed goes to the switch (#2685). The Vectors row has
+// no empty band with Arrows off: a wordless placeholder, hidden from a screen
+// reader, stands where the key goes (#2674).
+suite("Dimmed groups: names, focus and the arrow key's place (#2685, #2674)", function () {
+  this.timeout(300_000);
+  let dir: string;
+  suiteSetup(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2685-"));
+  });
+  suiteTeardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  test("each group is named by its switch, and the GRIB Field B picker by the group's legend", async () => {
+    const { panel, close } = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
+    try {
+      const state = await panel.drive([]);
+      const named = (id: keyof PageState["dependents"]) => {
+        const d = state.dependents[id];
+        return d && { name: d.name, role: d.role, dimmed: d.dimmed, tabbable: d.tabbable };
+      };
+      assert.deepStrictEqual(named("graticule-dep"), { name: "Graticule", role: null, dimmed: true, tabbable: 0 });
+      assert.deepStrictEqual(named("contour-dep"), { name: "Contours", role: null, dimmed: true, tabbable: 0 });
+      assert.deepStrictEqual(named("vector-dep"), { name: "Arrows", role: null, dimmed: true, tabbable: 0 });
+      assert.deepStrictEqual(named("compare-field-b-group"), { name: "Field B (used by the operation)", role: null, dimmed: true, tabbable: 0 });
+      assert.deepStrictEqual(named("range-manual-fields"), { name: "Manual", role: "group", dimmed: true, tabbable: 0 });
+      assert.deepStrictEqual(named("bounds-manual-fields"), { name: "Manual", role: "group", dimmed: true, tabbable: 0 });
+      const html = panel.html();
+      assert.ok(/<select id="compare-field-b" aria-labelledby="compare-field-b-legend">/.test(html), "the picker is named by the legend");
+      assert.ok(/<legend id="compare-field-b-legend">Field B \(used by the operation\)<\/legend>/.test(html));
+      // The Arrows box is the group's first legend, so it stays usable.
+      const on = await panel.drive([{ id: "overlay-vectors", checked: true }]);
+      assert.strictEqual(on.dependents["vector-dep"]?.dimmed, false, "ticked through the dimmed group's legend");
+      assert.strictEqual(on.dependents["vector-dep"]?.tabbable, 3, "U, V and the spacing");
+    } finally {
+      close();
+    }
+  });
+
+  test("the NetCDF Field B steppers are under the same legend", async () => {
+    const file = fourDimFile(dir);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const air = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "air");
+    assert.ok(air, "air is renderable");
+    const { panel, close } = await openPanel(file, { type: "renderVariable", variableIndex: air.index });
+    try {
+      let state = await panel.drive([]);
+      assert.deepStrictEqual(state.dependents["compare-dims"] && { name: state.dependents["compare-dims"].name, dimmed: state.dependents["compare-dims"].dimmed, tabbable: state.dependents["compare-dims"].tabbable },
+        { name: "Field B (used by the operation)", dimmed: true, tabbable: 0 });
+      // A step set while on is kept, and shown, while off.
+      const from = panel.sent.length;
+      await panel.drive([{ id: "compare-op", value: "a_minus_b" }]);
+      await panel.waitSent(isType("gridReady"), from, "the difference");
+      state = await panel.drive([{ selector: '#compare-dims input.slice-number[data-dim="0"]', value: 3 }]);
+      assert.strictEqual(state.dependents["compare-dims"]?.tabbable, 4, "two steppers, a slider and a box each");
+      state = await panel.drive([{ id: "compare-op", value: "" }]);
+      assert.strictEqual(state.steppers?.fieldB.find((s) => s.dim === 0)?.index, "3", "the step is kept while dimmed");
+      assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true);
+    } finally {
+      close();
+    }
+  });
+
+  test("the focus inside a group dimmed from outside it goes to the group's switch", async () => {
+    const { panel, close } = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
+    try {
+      // The driver sets a box or a radio and fires its change without moving
+      // the focus, as a change made from outside the group would.
+      const cases: Array<[string, Action[], Action[], Action, string]> = [
+        ["Graticule", [{ id: "overlay-graticule", checked: true }], [{ id: "graticule-spacing", focus: true }], { id: "overlay-graticule", checked: false }, "input#overlay-graticule"],
+        ["Contours", [{ id: "overlay-contours", checked: true }], [{ id: "contour-interval", focus: true }], { id: "overlay-contours", checked: false }, "input#overlay-contours"],
+        ["Arrows", [{ id: "overlay-vectors", checked: true }], [{ id: "vector-field-v", focus: true }], { id: "overlay-vectors", checked: false }, "input#overlay-vectors"],
+        ["Compare", [{ id: "compare-op", value: "a_minus_b" }], [{ id: "compare-field-b", focus: true }], { id: "compare-op", value: "" }, "select#compare-op"],
+        ["Range", [{ selector: 'input[name="range-mode"][value="manual"]', checked: true }], [{ id: "range-min", focus: true }], { selector: 'input[name="range-mode"][value="auto"]', checked: true }, "input#range-mode-auto"],
+        ["Bounds", [{ selector: 'input[name="bounds-mode"][value="manual"]', checked: true }], [{ id: "bounds-lat-min", focus: true }], { selector: 'input[name="bounds-mode"][value="auto"]', checked: true }, "input#bounds-mode-auto"],
+      ];
+      for (const [name, on, focus, off, to] of cases) {
+        await panel.drive(on);
+        const inside = await panel.drive(focus);
+        assert.notStrictEqual(inside.focused, to, `${name}: the focus starts inside the group`);
+        const after = await panel.drive([off]);
+        assert.strictEqual(after.focused, to, `${name}: the focus went to the switch`);
+        // Turned on again, the focus stays on the switch.
+        const again = await panel.drive(on);
+        assert.strictEqual(again.focused, to, `${name}: enabling moved the focus`);
+        await panel.drive([off]);
+      }
+    } finally {
+      close();
+    }
+  });
+
+  test("with Arrows off the key's place holds a wordless placeholder, not an empty band (#2674)", async () => {
+    const { panel, close } = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
+    try {
+      for (const w of WIDTHS) {
+        await panel.drive([pageWidth(w.px)]);
+        let state = await settled(panel);
+        assert.ok(state.vectorKeyLine, "the Vectors row is shown");
+        assert.deepStrictEqual({ ...state.vectorKeyLine, band: undefined }, { live: "", placeholderShown: true, placeholder: "key —", placeholderAriaHidden: true, band: undefined }, `${w.name}: Arrows off`);
+        assert.ok(state.vectorKeyLine.band < 4, `${w.name}: an empty band of ${state.vectorKeyLine.band} px under the row`);
+        const from = panel.sent.length;
+        await panel.drive([{ id: "overlay-vectors", checked: true }]);
+        await panel.waitSent(isType("vectorResult"), from, "the arrows");
+        state = await settled(panel);
+        assert.ok(state.vectorKeyLine && state.vectorKeyLine.live !== "" && !state.vectorKeyLine.placeholderShown, `${w.name}: the key in words replaces it: ${JSON.stringify(state.vectorKeyLine)}`);
+        state = await panel.drive([{ id: "overlay-vectors", checked: false }]);
+        assert.ok(state.vectorKeyLine && state.vectorKeyLine.live === "" && state.vectorKeyLine.placeholderShown, `${w.name}: Arrows off again`);
+      }
     } finally {
       close();
     }

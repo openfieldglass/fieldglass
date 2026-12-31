@@ -33,6 +33,8 @@ import {
   composeSubtitle,
   displayUnits,
   DRAWER_HIDE_TITLE,
+  COMPARE_WITH_REASON,
+  FIELD_B_LEGEND,
   MAP_PROJECTIONS,
   OPEN_IN_NEW_PANEL_TITLE,
   NO_MESSAGE_HEADING,
@@ -176,6 +178,10 @@ export interface PanelExtra {
   /** The editor of a file of many fields, opening on its first (#2293):
    *  the page's saved view names the field to draw instead. */
   opening?: boolean;
+  /** The longest note the colormap picker shows while a difference is
+   *  drawn in its default palette: the room the note keeps while Compare is
+   *  off, so the Compare switch moves nothing in the drawer (#2685). */
+  paletteRoom?: string;
 }
 
 /** This extension's version, as its manifest states it: the Fieldglass
@@ -250,7 +256,7 @@ export type DrawerSectionId = (typeof DRAWER_SECTIONS)[number]["id"];
 function drawerSectionOpen(id: DrawerSectionId): string {
   const section = DRAWER_SECTIONS.find((s) => s.id === id);
   return `    <details class="drawer-section" id="section-${id}" data-section="${id}" open>
-      <summary>${section ? section.label : id}</summary>
+      <summary id="section-${id}-summary">${section ? section.label : id}</summary>
       <div class="section-body">`;
 }
 
@@ -258,7 +264,7 @@ function drawerSectionOpen(id: DrawerSectionId): string {
 const DRAWER_SECTION_CLOSE = `      </div>
     </details>`;
 
-function colormapFieldsetHtml(colormaps: PickerColormap[]): string {
+function colormapFieldsetHtml(colormaps: PickerColormap[], paletteRoom?: string): string {
   if (colormaps.length === 0) {
     return "";
   }
@@ -298,7 +304,7 @@ ${groups}
       </label>
       <label><input type="checkbox" id="reverse-colormap"> Reverse</label>
       <label><input type="checkbox" id="scale-log"> Log₁₀</label>
-      <span id="palette-note" class="palette-note" hidden></span>
+      <span id="palette-note" class="palette-note"${paletteRoom ? ` data-room="${escapeHtml(paletteRoom)}"` : ""} hidden></span>
     </fieldset>
 `;
 }
@@ -335,8 +341,10 @@ function messageOptionsHtml(fields: CompareFieldOption[], selected?: number): st
 /** The GRIB Compare row: the operation selector plus a Field B message picker.
  *  Omitted (empty string) when there is nothing to compare — fewer than two
  *  messages — so a single-message file shows no Compare row. `hidden` while
- *  the page is written waiting for a pick (#1237). Field B's picker is
- *  written hidden, as the operation starts `(off)` (#1715). */
+ *  the page is written waiting for a pick (#1237). Field B is a group dimmed
+ *  in place while the operation is `(off)`, as it starts (#2685), named by
+ *  its legend, which is also the picker's name: a legend names the group,
+ *  not the control in it. */
 function gribCompareFieldsetHtml(
   fields: CompareFieldOption[],
   combineOps: CombineOpInfo[],
@@ -349,11 +357,13 @@ function gribCompareFieldsetHtml(
   return `    <fieldset id="compare-fieldset"${hidden ? " hidden" : ""}>
       <legend>Compare:</legend>
 ${compareOpSelectHtml(combineOps)}
-      <label id="compare-field-b-label" hidden>Field B
-        <select id="compare-field-b">
+      <fieldset class="dep" id="compare-field-b-group" disabled>
+        <legend id="compare-field-b-legend">${escapeHtml(FIELD_B_LEGEND)}</legend>
+        <select id="compare-field-b" aria-labelledby="compare-field-b-legend">
 ${options}
         </select>
-      </label>
+      </fieldset>
+${compareWithNoteHtml()}
     </fieldset>
 `;
 }
@@ -398,23 +408,27 @@ function vectorFieldsetHtml(
   // places takes none (#840), and neither does a placed one the library
   // cannot yet map to the Earth point by point (#945, #979). The row is then
   // `hidden` and the "Not available" line says why (#1036). A GRIB panel
-  // draws one message, so this is settled when the panel is written. The two
-  // components and the arrow spacing are written hidden, as Arrows starts
-  // unticked, and keep their room while it is (#1715, #1260).
+  // draws one message, so this is settled when the panel is written. The
+  // two components, the arrow spacing and the frame picker are a group
+  // dimmed in place while Arrows is unticked, as it starts (#2685). The box
+  // is the group's first legend, so it stays usable while the rest is
+  // disabled, and it names the group. The color and weight follow, usable,
+  // as every overlay layer's are.
   return `    <fieldset id="vector-fieldset"${hidden ? " hidden" : ""}>
       <legend>Vectors:</legend>
-      <label><input type="checkbox" id="overlay-vectors"> Arrows</label>
-      <label id="vector-field-u-label" hidden>U component
+      <fieldset class="dep" id="vector-dep" disabled>
+      <legend class="dep-trigger"><label><input type="checkbox" id="overlay-vectors"> Arrows</label></legend>
+      <label id="vector-field-u-label">U component
         <select id="vector-field-u">
 ${optionsU}
         </select>
       </label>
-      <label id="vector-field-v-label" hidden>V component
+      <label id="vector-field-v-label">V component
         <select id="vector-field-v">
 ${options}
         </select>
       </label>
-      <label id="vector-spacing-label" hidden>every
+      <label id="vector-spacing-label">every
         <input type="number" id="vector-spacing" class="layer-width" min="1" max="64" step="1" placeholder="auto" title="Draw an arrow every N grid cells; blank fits about 24 across">
         cells</label>
       <label id="vector-frame-label" hidden title="The file does not plainly say which way u and v run">Components
@@ -424,9 +438,11 @@ ${options}
           <option value="grid_relative">grid-relative</option>
         </select>
       </label>
+      </fieldset>
       <input type="color" id="color-vectors" class="layer-color" aria-label="Arrow color">
       <input type="number" id="width-vectors" class="layer-width" value="1" min="0.2" max="5" step="0.1" aria-label="Arrow line weight">
-      <span class="slice-len" id="vector-scale" aria-live="polite"></span>
+      <span class="slice-len vector-scale" id="vector-scale" aria-live="polite"></span>
+      <span class="slice-len key-placeholder" id="vector-key-placeholder" aria-hidden="true">key \u2014</span>
       <span class="picker-note" id="vector-note" hidden>${
         // Said only of arrows that can be drawn, and shown only while they
         // are (#1945).
@@ -444,15 +460,25 @@ ${options}
  *  "difference of two time steps / levels" case). The steppers are built
  *  dynamically into `#compare-dims` by the panel script, mirroring Field A's,
  *  each named as Field B's and set apart from Field A's (#1041). `hidden`
- *  while the page is written waiting for a pick (#1237). Field B's steppers
- *  are written hidden, as the operation starts `(off)` (#1715). */
+ *  while the page is written waiting for a pick (#1237). The steppers are a
+ *  group dimmed in place while the operation is `(off)`, as it starts
+ *  (#2685), under the same legend as GRIB's Field B. */
 function netcdfCompareFieldsetHtml(combineOps: CombineOpInfo[], hidden = false): string {
   return `    <fieldset id="compare-fieldset"${hidden ? " hidden" : ""}>
       <legend>Compare:</legend>
 ${compareOpSelectHtml(combineOps)}
-      <span class="compare-b slice-steppers" id="compare-dims" hidden role="group" aria-label="Field B"></span>
+      <fieldset class="dep compare-b slice-steppers" id="compare-dims" disabled>
+        <legend id="compare-dims-legend">${escapeHtml(FIELD_B_LEGEND)}</legend>
+      </fieldset>
+${compareWithNoteHtml()}
     </fieldset>
 `;
+}
+
+/** Why the page's own Compare controls are dimmed while a Compare With…
+ *  difference with another map is drawn (#2685). Shown only then. */
+function compareWithNoteHtml(): string {
+  return `      <span class="picker-note" id="compare-with-note" hidden>${escapeHtml(COMPARE_WITH_REASON)}</span>`;
 }
 
 /** Longest stem an export's file name has, before its extension. Comfortably
@@ -1314,6 +1340,16 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     #export-status:empty { display: none; }
     /* A line cleared by a render keeps its room (#1255). */
     .contour-status.kept-room:empty, #export-status.kept-room:empty { display: block; }
+    /* Under 40rem the lines sit between the map and the drawer, so a line
+       that came and went would move the drawer, switch and all (#2685).
+       There each holds a line while its feature is available, empty when
+       it has nothing to say; a feature ruled out for the field hides its
+       line (controlStates). After the rules above: a container query adds
+       no specificity, so it must come later to win. */
+    @container panel (max-width: 40rem) {
+      .contour-status:empty, #export-status:empty { display: block; }
+      .contour-status, #export-status { min-height: 1lh; }
+    }
     /* The Vectors row holds the height of its longest wording, so the arrow
        label and key note changing with a zoom never move the map (#1309). */
     #vector-fieldset.kept-room { align-content: flex-start; }
@@ -1550,6 +1586,9 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       font-size: 0.75rem;
       color: var(--vscode-descriptionForeground);
     }
+    /* With no note to show, the note keeps the room a difference's note
+       takes, unseen and unread, so Compare's switch moves nothing (#2685). */
+    .palette-note:empty::after { content: attr(data-room); visibility: hidden; }
     /* The toolbar stacks its control groups vertically: the projection pickers
        on the first row, then one row each for Color Range, Bounds, and Overlay.
        Giving every group its own row is what keeps the layout stable — a group's
@@ -1601,12 +1640,61 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
        controlStates can hide the whole group; inline-flex spaces the
        fields like the other groups. */
     .toolbar-row > span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; }
-    /* A field that shows only while its toggle is on (the graticule
-       spacing, the contour interval, the Bounds fields, Field B, the V
-       component and the arrow spacing) is hidden outright, as every control
-       is (controlStates, #1054). It used to keep its room, so that showing it
-       could not push the map down (#1260); the map is no longer under the
-       controls, so nothing needs the room. */
+    /* A setting that only matters while its switch is on (the graticule
+       spacing, the contour interval and "only", the arrows' components and
+       spacing, Field B, the Manual range and bounds) stays where it is,
+       dimmed and keeping its value, while the switch is off (controlStates,
+       #2685), so no switch changes the drawer's height. Only what can never
+       apply to the field is hidden (#1036). Each group is a fieldset with no
+       box of its own; a legend in it (the Arrows box, Field B's name) is
+       floated, so it is not drawn as the fieldset's caption but laid out
+       with the group's items, the first of them, and it is still the
+       fieldset's first legend, which keeps the Arrows box usable while the
+       rest is disabled. */
+    .toolbar fieldset.dep { margin: 0; min-width: 0; gap: 0.25rem 0.5rem; }
+    /* No box of its own, but Field B's steppers keep their rule and tint
+       (.compare-b). */
+    .toolbar fieldset.dep:not(.compare-b) { border: none; padding: 0; }
+    .toolbar .dep > legend {
+      float: left;
+      display: flex;
+      align-items: center;
+      padding: 0;
+      margin: 0;
+      font-size: inherit;
+      color: inherit;
+    }
+    /* Dimmed in the theme's disabled color, not by opacity, so the kept
+       values stay readable. That color alone reads about 2:1 on Light
+       Modern's drawer, so a third of the text color is mixed in, which
+       brings each of the four default themes to at least 3:1
+       (dimmed-contrast.test.ts). The Arrows box in the group's legend is
+       not dimmed: it is live. */
+    .toolbar, .key-placeholder {
+      --dimmed-foreground: color-mix(in srgb, var(--vscode-disabledForeground), var(--vscode-foreground) 35%);
+    }
+    .toolbar .dep:disabled > :not(.dep-trigger),
+    .toolbar .dep:disabled > :not(.dep-trigger) *,
+    .toolbar [role="group"][aria-disabled="true"],
+    .toolbar [role="group"][aria-disabled="true"] *,
+    .key-placeholder {
+      color: var(--dimmed-foreground);
+    }
+    .toolbar .dep:disabled > select, .toolbar .dep:disabled > input,
+    .toolbar .dep:disabled > :not(.dep-trigger) select, .toolbar .dep:disabled > :not(.dep-trigger) input,
+    .toolbar [role="group"][aria-disabled="true"] input {
+      opacity: 1;
+      color: var(--dimmed-foreground);
+      border-color: var(--dimmed-foreground);
+      cursor: default;
+    }
+    .toolbar .dep:disabled input[type="range"]::-webkit-slider-thumb {
+      background-color: var(--dimmed-foreground);
+      border-color: var(--dimmed-foreground);
+    }
+    .toolbar .dep:disabled input[type="range"]::-webkit-slider-runnable-track { border-color: var(--dimmed-foreground); }
+    /* A note kept in its place while its switch is off, showing nothing. */
+    .toolbar [data-blank] { visibility: hidden; }
     /* One overlay layer per group: its toggle, then its color and line weight.
        Keeping the three together stops the row from reading as a loose pile of
        inputs when five layers sit side by side. */
@@ -1708,8 +1796,10 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
        the panel's own slice. The tint is the rule's own orange over whatever
        the toolbar is (the toolbar is already the editor-widget color, so that
        token shows nothing here, #1390). High Contrast also draws a
-       border: --vscode-contrastBorder is defined only there. */
-    .compare-b {
+       border: --vscode-contrastBorder is defined only there. As specific
+       as the toolbar's fieldset rule, which it must beat now that the
+       steppers are a fieldset (#2685). */
+    .toolbar .compare-b {
       padding: 0.15rem 0.5rem;
       border: 1px solid var(--vscode-contrastBorder, transparent);
       border-left: 3px solid var(--vscode-charts-orange);
@@ -1974,12 +2064,12 @@ ${extra.groups ? `    <div class="toolbar-row" id="group-row" hidden>
     </div>
 ` : ""}${DRAWER_SECTION_CLOSE}`}
 ${drawerSectionOpen("color")}
-${colormapFieldsetHtml(colormaps)}
+${colormapFieldsetHtml(colormaps, extra.paletteRoom)}
     <fieldset id="range-fieldset">
       <legend>Color Range:</legend>
-      <label><input type="radio" name="range-mode" value="auto" checked> Auto</label>
-      <label><input type="radio" name="range-mode" value="manual"> Manual</label>
-      <span id="range-manual-fields" hidden>
+      <label><input type="radio" name="range-mode" value="auto" id="range-mode-auto" checked> Auto</label>
+      <label id="range-mode-manual-label"><input type="radio" name="range-mode" value="manual" id="range-mode-manual"> Manual</label>
+      <span id="range-manual-fields" role="group" aria-labelledby="range-mode-manual-label">
         <label>min <input type="number" id="range-min" step="any" aria-describedby="range-note"></label>
         <label>max <input type="number" id="range-max" step="any" aria-describedby="range-note"></label>
       </span>
@@ -2022,14 +2112,14 @@ ${drawerSectionOpen("projection")}
     </div>
     <fieldset id="bounds-fieldset" hidden>
       <legend>Bounds:</legend>
-      <label><input type="radio" name="bounds-mode" value="auto" checked> Auto</label>
-      <label><input type="radio" name="bounds-mode" value="manual"> Manual</label>
+      <label><input type="radio" name="bounds-mode" value="auto" id="bounds-mode-auto" checked> Auto</label>
+      <label id="bounds-mode-manual-label"><input type="radio" name="bounds-mode" value="manual" id="bounds-mode-manual"> Manual</label>
       <span class="zoom-buttons" title="Scroll over the map to zoom, drag it to pan">
         <button type="button" id="zoom-in" class="icon-button" aria-label="Zoom in"><span class="codicon codicon-zoom-in" aria-hidden="true"></span></button>
         <button type="button" id="zoom-out" class="icon-button" aria-label="Zoom out"><span class="codicon codicon-zoom-out" aria-hidden="true"></span></button>
         <button type="button" id="zoom-reset">Reset view</button>
       </span>
-      <span class="bounds-wrap" id="bounds-wrap"><span id="bounds-manual-fields" hidden>
+      <span class="bounds-wrap" id="bounds-wrap"><span id="bounds-manual-fields" role="group" aria-labelledby="bounds-mode-manual-label">
         <span class="bounds-pair"><label class="bounds-axis" for="bounds-lat-min">lat</label>
           <input type="number" id="bounds-lat-min" step="any" aria-label="lat min">
           <span class="bounds-dash" aria-hidden="true">–</span>
@@ -2044,41 +2134,45 @@ ${DRAWER_SECTION_CLOSE}
 ${drawerSectionOpen("overlays")}
     <fieldset id="overlay-fieldset"${hides("overlay") ? " hidden" : ""}>
       <legend>Overlay:</legend>
-      <span class="overlay-layer">
+      <div class="overlay-layer">
         <label><input type="checkbox" id="overlay-coastlines"> Coastlines</label>
         <input type="color" id="color-coastline" class="layer-color" aria-label="Coastline color">
         <input type="number" id="width-coastline" class="layer-width" value="1.1" min="0.2" max="5" step="0.1" aria-label="Coastline line weight">
-      </span>
-      <span class="overlay-layer">
+      </div>
+      <div class="overlay-layer">
         <label><input type="checkbox" id="overlay-borders"> Borders</label>
         <input type="color" id="color-borders" class="layer-color" aria-label="Border color">
         <input type="number" id="width-borders" class="layer-width" value="0.8" min="0.2" max="5" step="0.1" aria-label="Border line weight">
-      </span>
-      <span class="overlay-layer">
+      </div>
+      <div class="overlay-layer">
         <label><input type="checkbox" id="overlay-lakes"> Lakes</label>
         <input type="color" id="color-lakes" class="layer-color" value="#4f9fd8" aria-label="Lake color">
         <input type="number" id="width-lakes" class="layer-width" value="0.9" min="0.2" max="5" step="0.1" aria-label="Lake line weight">
-      </span>
-      <span class="overlay-layer">
+      </div>
+      <div class="overlay-layer">
         <label><input type="checkbox" id="overlay-rivers"> Rivers</label>
         <input type="color" id="color-rivers" class="layer-color" value="#4f9fd8" aria-label="River color">
         <input type="number" id="width-rivers" class="layer-width" value="0.7" min="0.2" max="5" step="0.1" aria-label="River line weight">
-      </span>
-      <span class="overlay-layer">
-        <label><input type="checkbox" id="overlay-graticule"> Graticule</label>
+      </div>
+      <div class="overlay-layer">
+        <label id="overlay-graticule-label"><input type="checkbox" id="overlay-graticule"> Graticule</label>
         <input type="color" id="color-graticule" class="layer-color" aria-label="Graticule color">
         <input type="number" id="width-graticule" class="layer-width" value="0.6" min="0.2" max="5" step="0.1" aria-label="Graticule line weight">
-        <label id="graticule-spacing-label" hidden>spacing
-          <input type="number" id="graticule-spacing" value="30" min="5" max="90" step="5"></label>
-      </span>
-      <span class="overlay-layer" id="contour-layer"${hides("contours") ? " hidden" : ""}>
-        <label><input type="checkbox" id="overlay-contours"> Contours</label>
+        <fieldset class="dep" id="graticule-dep" aria-labelledby="overlay-graticule-label" disabled>
+          <label id="graticule-spacing-label">spacing
+            <input type="number" id="graticule-spacing" value="30" min="5" max="90" step="5"></label>
+        </fieldset>
+      </div>
+      <div class="overlay-layer" id="contour-layer"${hides("contours") ? " hidden" : ""}>
+        <label id="overlay-contours-label"><input type="checkbox" id="overlay-contours"> Contours</label>
         <input type="color" id="color-contours" class="layer-color" aria-label="Contour color">
         <input type="number" id="width-contours" class="layer-width" value="0.8" min="0.2" max="5" step="0.1" aria-label="Contour line weight">
-        <label id="contour-interval-label" hidden>interval
-          <input type="number" id="contour-interval" min="0" step="any" placeholder="auto" title="Level spacing; blank picks ~8 nice levels"></label>
-        <label id="contours-only-label" hidden><input type="checkbox" id="contours-only"> only</label>
-      </span>
+        <fieldset class="dep" id="contour-dep" aria-labelledby="overlay-contours-label" disabled>
+          <label id="contour-interval-label">interval
+            <input type="number" id="contour-interval" min="0" step="any" placeholder="auto" title="Level spacing; blank picks ~8 nice levels"></label>
+          <label id="contours-only-label"><input type="checkbox" id="contours-only"> only</label>
+        </fieldset>
+      </div>
     </fieldset>
 ${slice
     ? vectorFieldsetHtml(sliceVectorFields(slice), false, hides("arrows") || slice.picking === true, false, slice.vectorPairCapped === true)

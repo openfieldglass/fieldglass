@@ -92,7 +92,7 @@ import {
   type RenderedGrid,
   type RenderOptions,
 } from "./native";
-import type { LeftOutArray, MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
+import type { LeftOutArray, MessageGroup, PaletteDefault, UnstructuredGridInfo, ViewSpec } from "./api.generated";
 import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable, typeInFull } from "./reasons";
 import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type OffThread } from "./off-thread";
 import { paletteDefaultOf, paletteNoteFor, withPaletteDefault } from "./palette-default";
@@ -2463,6 +2463,7 @@ export class FieldglassEditorProvider
           source: { kind: "file", uri: document.uri.toString() },
           badge,
           ...(search?.capped ? { vectorPairCapped: true } : {}),
+          paletteRoom: comparePaletteRoom(),
         },
       );
     };
@@ -3565,6 +3566,7 @@ export class FieldglassEditorProvider
           seed: opts.seed,
           source: subject.origin,
           badge: subject.container,
+          paletteRoom: comparePaletteRoom(),
         },
       );
     };
@@ -5482,6 +5484,28 @@ function knownColormaps(): ReadonlySet<string> {
 function combineOpRegistry(): CombineOpInfo[] {
   const native = loadNative();
   return native ? native.combineOps() : [];
+}
+
+/** The note beside the colormap picker while a difference is drawn in its
+ *  default palette, as the page writes it, "Balance (diverging, centered on
+ *  0: difference)": the page keeps that room while Compare is off, so turning
+ *  Compare on and off moves nothing in the drawer (#2685). `undefined` when
+ *  no operation has a default palette or no addon is loaded. */
+function comparePaletteRoom(): string | undefined {
+  const colormaps = colormapRegistry();
+  let widest: string | undefined;
+  for (const op of combineOpRegistry()) {
+    let palette: PaletteDefault | null = null;
+    try {
+      palette = paletteDefaultOf(loadNative(), { combineOp: op.value });
+    } catch {
+      continue;
+    }
+    const entry = palette ? colormaps.find((c) => c.name === palette.colormap) : undefined;
+    const note = palette && entry ? `${entry.label} (${palette.note})` : undefined;
+    if (note && (!widest || note.length > widest.length)) widest = note;
+  }
+  return widest;
 }
 
 /** The combine-op tags the Rust side accepts, read once from the registry.

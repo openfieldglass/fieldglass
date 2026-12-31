@@ -82,6 +82,17 @@ async function recordingInfo<T>(body: () => Thenable<T>): Promise<{ result: T; i
 const byLabel = (label: string) => (items: vscode.QuickPickItem[]) => items.find((i) => i.label === label);
 const mode = (m: "sideBySide" | "difference") => byLabel(COMPARE_MODES.find((x) => x.mode === m)!.label);
 
+/** `get`'s first defined answer, asked every 20 ms for up to 15 s. */
+async function pollAsync<T>(get: () => Promise<T | undefined>, what: string, ms = 15_000): Promise<T> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const got = await get();
+    if (got !== undefined) return got;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 suite("Compare With… another open map (#1070)", function () {
   this.timeout(120_000);
   let dir: string;
@@ -464,5 +475,68 @@ suite("Compare With… another open map (#1070)", function () {
     const after = await probe();
     k = after.gridJ * NI + after.gridI;
     assert.strictEqual(after.value, A(k) - U(k), "the new picture: A − u");
+  });
+
+  // While a difference with another map is drawn, the page's own Compare is
+  // dimmed, saying why: its request is the host's then (#2685). Begun with the
+  // Operation focused, the focus moves to the Compare header, as the
+  // Operation is dimmed too; ended, the controls are usable again with their
+  // values, and the focus stays where it is.
+  test("a difference dims the page's own Compare, and its end makes it usable again (#2685)", async () => {
+    const a = await map("a11.nc", oneField(A));
+    const b = await map("b11.nc", oneField(B));
+    await focused(a);
+    let from = a.sent.length;
+    await a.drive([{ id: "compare-op", value: "a_minus_b" }]);
+    await a.waitSent(isType("gridReady"), from, "A's own difference");
+    assert.strictEqual((await a.drive([{ id: "compare-op", focus: true }])).focused, "select#compare-op");
+    from = a.sent.length;
+    assert.strictEqual((await compare(a, b, "difference")).result, true);
+    await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+    // The quick pick had the focus. The page taking it back (#2295) gives
+    // it to the Compare header, not to the dimmed Operation it left: take
+    // it away to the Panel and let the page take it again.
+    await vscode.commands.executeCommand("workbench.action.focusPanel");
+    await pollAsync(async () => ((await a.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
+    let state = await pollAsync(async () => {
+      const s = await a.drive([{ id: "body", focus: true }]);
+      return s.docHasFocus ? s : undefined;
+    }, "the page to have the focus");
+    let controls = await a.controls();
+    assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus left the dimmed Operation for the Compare header");
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B is dimmed");
+    assert.ok(state.text.includes("Compare With\u2026 sets the difference now"), "the note says why");
+    assert.strictEqual(controls["compare-op"], "a_minus_b", "the Operation keeps its value");
+
+    // B closed ends it.
+    const ended = a.sent.length;
+    b.dispose();
+    await a.waitSent(isType("compareEnded"), ended, "the difference ended");
+    await a.waitSent((m) => isType("gridReady")(m) && !(m.compare && m.compare.view), ended, "A's own difference again");
+    state = await a.drive([]);
+    controls = await a.controls();
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, false, "Field B is usable, an operation being picked");
+    assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"), "the note is gone");
+    assert.strictEqual(controls["compare-op"], "a_minus_b", "the Operation kept its value");
+    assert.strictEqual(state.focused, "summary#section-compare-summary", "enabling moves no focus");
+  });
+
+  // "This map's own fields" in Compare With… goes to the page's Compare: while
+  // a difference with another map is drawn there, that ends it, so the
+  // Operation it focuses is usable (#2685).
+  test("picking this map's own fields ends a difference with another map (#2685)", async () => {
+    const a = await map("a12.nc", oneField(A));
+    const b = await map("b12.nc", oneField(B));
+    let from = a.sent.length;
+    assert.strictEqual((await compare(a, b, "difference")).result, true);
+    await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+    await focused(a);
+    from = a.sent.length;
+    await picking([byLabel(OWN_FIELDS)], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith"));
+    await a.waitSent((m) => isType("gridReady")(m) && !(m.compare && m.compare.view), from, "A's own field again");
+    const state = await a.drive([]);
+    assert.strictEqual(state.focused, "select#compare-op", "the Operation has the focus");
+    assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"));
+    assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B dimmed: no operation picked");
   });
 });

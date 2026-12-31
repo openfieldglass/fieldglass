@@ -450,8 +450,10 @@ suite("A GRIB render panel whose file changed", function () {
       // Compare is off with Field B to pick, and the single field drawn is not
       // labeled a difference (#1230).
       assert.strictEqual((await panel.controls())["compare-op"], "", "Operation is off");
-      // And Field B's picker with it, synced after the drop above (#1715).
-      assert.strictEqual(state.compareFieldBControl?.visibility, "hidden", "Field B is hidden with Compare off");
+      // And Field B's picker is dimmed with it, synced after the drop above
+      // (#1715, #2685).
+      assert.strictEqual(state.compareFieldBControl?.dimmed, true, "Field B is dimmed with Compare off");
+      assert.strictEqual(state.compareFieldBControl?.visibility, "visible", "and stays in its place");
       assert.ok(!state.status.startsWith("A − B"), `the summary "${state.status}" names no operation`);
     } finally {
       done();
@@ -501,13 +503,15 @@ suite("A GRIB render panel whose file changed", function () {
       assert.strictEqual(controls["compare-op"], "a_minus_b");
       assert.strictEqual(controls["overlay-vectors"], false, "the arrows go with their V component");
       assert.strictEqual(controls["vector-field-v"], "", "which is left to pick");
-      // And the V component and arrow spacing hide with Arrows, synced after
-      // the drop above (#1715).
+      // And the V component and arrow spacing are dimmed with Arrows, in
+      // their place, synced after the drop above (#1715, #2685).
+      state = await panel.drive([]);
       assert.deepStrictEqual(
-        (await panel.drive([])).vectorFieldVisibility,
-        { "vector-field-v-label": "hidden", "vector-spacing-label": "hidden" },
-        "the arrow settings are hidden with Arrows off",
+        state.vectorFieldVisibility,
+        { "vector-field-v-label": "visible", "vector-spacing-label": "visible" },
+        "the arrow settings stay in their place with Arrows off",
       );
+      assert.strictEqual(state.dependents["vector-dep"]?.dimmed, true, "dimmed");
       assert.ok(
         !panel.received.slice(asked).some(isType("vectorRequest")),
         "no arrows asked for against a V component nobody picked",
