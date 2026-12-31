@@ -67,6 +67,7 @@ interface Look {
   outlineStyle: string;
   outlineColor: string;
   outlineWidth: string;
+  outlineOffset: string;
 }
 
 /** What the driver answers, by the `test:` message it was sent. */
@@ -160,14 +161,37 @@ const DRIVER = `
       if (m.type === 'test:pointerFocus') { window.focus(); document.querySelector(m.selector).focus({ focusVisible: false }); }
       // The computed look of each selector's element, and of a probe given
       // each of m.vars, so the test holds no copy of the theme's colors.
+      // With m.hover, as each element looks under the pointer: a test can't
+      // move it, so every :hover rule is copied in place, just after the
+      // original, for a class the element is given while it is read.
       if (m.type === 'test:style') {
+        const added = [];
+        if (m.hover) {
+          for (const sheet of Array.from(document.styleSheets)) {
+            for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+              const rule = sheet.cssRules[i];
+              if (rule.selectorText && rule.selectorText.includes(':hover')) {
+                sheet.insertRule(rule.cssText.split(':hover').join('.test-hover'), i + 1);
+                added.push(sheet);
+              }
+            }
+          }
+        }
         reply.looks = (m.selectors || []).map((sel) => {
           const el = document.querySelector(sel);
           if (!el) throw new Error('no ' + sel);
+          if (m.hover) el.classList.add('test-hover');
           const cs = getComputedStyle(el);
-          return { backgroundColor: cs.backgroundColor, color: cs.color, borderTopColor: cs.borderTopColor, borderTopWidth: cs.borderTopWidth,
-            boxShadow: cs.boxShadow, outlineStyle: cs.outlineStyle, outlineColor: cs.outlineColor, outlineWidth: cs.outlineWidth };
+          const look = { backgroundColor: cs.backgroundColor, color: cs.color, borderTopColor: cs.borderTopColor, borderTopWidth: cs.borderTopWidth,
+            boxShadow: cs.boxShadow, outlineStyle: cs.outlineStyle, outlineColor: cs.outlineColor, outlineWidth: cs.outlineWidth, outlineOffset: cs.outlineOffset };
+          el.classList.remove('test-hover');
+          return look;
         });
+        for (const sheet of added) {
+          for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+            if (sheet.cssRules[i].selectorText && sheet.cssRules[i].selectorText.includes('.test-hover')) { sheet.deleteRule(i); break; }
+          }
+        }
         const probe = document.createElement('span');
         document.body.appendChild(probe);
         reply.vars = (m.vars || []).map((v) => { probe.style.color = ''; probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; });
@@ -677,6 +701,15 @@ suite("A BUFR file in the editor (#1998)", function () {
         assert.match(shown.boxShadow, /inset/, `the line is doubled inside the border ${at}`);
         assert.strictEqual(other.boxShadow, "none", `another subset has no second line ${at}`);
         assert.strictEqual(shown.outlineStyle, "none", `the mark is not an outline ${at}`);
+        // Under the pointer, the shown subset takes the theme's dashed line,
+        // clear of the 2px mark (border and inset line), so it shows.
+        const [hovered] = (await page.act({ type: "test:style", selectors: [shownSel], hover: true })).looks!;
+        const where = `in ${theme}: hovered ${JSON.stringify(hovered)}`;
+        assert.strictEqual(hovered.outlineStyle, "dashed", `the hovered shown subset has the dashed line ${where}`);
+        assert.notStrictEqual(hovered.outlineStyle, shown.outlineStyle, `which it has not unhovered ${where}`);
+        const offset = Number.parseFloat(hovered.outlineOffset);
+        const width = Number.parseFloat(hovered.outlineWidth);
+        assert.ok(offset >= 0 || offset + width <= -2, `the line is not drawn on the mark ${where}`);
       });
     } finally {
       await page.close();

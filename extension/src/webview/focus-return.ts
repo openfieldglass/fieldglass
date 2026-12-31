@@ -19,7 +19,8 @@
 
 /** What a page keeps of its focus. */
 export interface FocusReturn {
-  /** Put the focus on `el` as a command does, and keep it there. */
+  /** Put the focus on `el` as a command does, with its ring, and keep it
+   *  there. */
   focusForCommand(el: HTMLElement): void;
   /** Forget the element last focused once it is gone from the page or from
    *  the screen (a drawer put away, a control hidden), so it is not given
@@ -49,7 +50,9 @@ export function keepFocusAcrossVisits(): FocusReturn {
   return {
     focusForCommand(el) {
       last = el;
-      el.focus();
+      // A command comes from the keyboard or the palette, so its focus
+      // shows its ring even after a click in the page.
+      el.focus({ focusVisible: true });
     },
     forgetIfGone,
   };

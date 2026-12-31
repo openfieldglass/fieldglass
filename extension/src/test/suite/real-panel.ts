@@ -190,9 +190,10 @@ export interface PageState {
    *  the page itself (#2678). */
   focusRing: { focusVisible: boolean; outlineStyle: string; outlineWidth: string; outlineColor: string } | null;
   /** Every `focus()` made in the page, oldest first: the list row it was
-   *  made on, as its message index (`null` for anything else), and whether
+   *  made on, as its message index (`null` for anything else), the
+   *  element's id (`null` for none), and whether
    *  it asked for the ring (#2678). */
-  focusCalls: Array<{ inventoryRow: string | null; focusVisible: boolean }>;
+  focusCalls: Array<{ id: string | null; inventoryRow: string | null; focusVisible: boolean }>;
   /** The size of the PNG Copy Image last put on the clipboard, `null` before one. */
   copiedImageBytes: number | null;
   projection: string;
@@ -959,7 +960,7 @@ const DRIVER = `
     const focusCalls = [];
     const realFocus = HTMLElement.prototype.focus;
     HTMLElement.prototype.focus = function (options) {
-      focusCalls.push({ inventoryRow: this.classList && this.classList.contains('inv-draw') ? (this.dataset.messageIndex ?? null) : null, focusVisible: !!(options && options.focusVisible) });
+      focusCalls.push({ id: this.id || null, inventoryRow: this.classList && this.classList.contains('inv-draw') ? (this.dataset.messageIndex ?? null) : null, focusVisible: !!(options && options.focusVisible) });
       return realFocus.call(this, options);
     };
     // The page keeps a dot with the text before it by a no-break space
