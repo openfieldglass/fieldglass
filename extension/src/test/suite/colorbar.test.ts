@@ -18,7 +18,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { COLORBAR_ABOVE_TEXT, COLORBAR_BELOW_TEXT, colorbarTicks, NO_DATA_LABEL, NO_DATA_OR_NON_POSITIVE_LABEL } from "../../render-panel";
+import { COLORBAR_ABOVE_TEXT, COLORBAR_BELOW_TEXT, colorbarTicks, EXPORT_FOOTER_H, NO_DATA_LABEL, NO_DATA_OR_NON_POSITIVE_LABEL } from "../../render-panel";
 import {
   answerToRender,
   classicNetcdf,
@@ -46,6 +46,8 @@ const TEMPERATURE = testFixture("regular_latlon_surface.grib2");
 const WIND = testFixture("cmc_wind_300_2010052400_p012.grib");
 /** Sea surface temperature with its land masked. */
 const ERSST = crateFixture("fieldglass-netcdf", "ersst_v5_187001_cdf1.nc");
+/** The walkthrough's sample: four months of sea surface temperature. */
+const SAMPLE = path.join(extensionPath(), "samples", "ersst_v5_2023_sst.nc");
 /** Two 2 m temperatures (messages 1 and 2) whose difference is drawn diverging (#1972). */
 const PALETTES = crateFixture("fieldglass", "palette_defaults.grib2");
 
@@ -178,6 +180,38 @@ const pixel = (png: { width: number; rgba: Uint8Array }, x: number, y: number) =
   const i = (Math.round(y) * png.width + Math.round(x)) * 4;
   return [png.rgba[i], png.rgba[i + 1], png.rgba[i + 2]];
 };
+
+/** The exported bar's ink agrees with its record (#2675): one band of dark
+ *  label rows per tick, past the bar, its tick marks and their gap; and the
+ *  caption up the column spanning more rows than "K" alone would (under 10)
+ *  when it holds the colormap's name. */
+function inkChecks(png: ReturnType<typeof decodePng>, out: NonNullable<PageState["exportedColorbar"]>, top: number, colH: number, what: string): void {
+  const dark = (x: number, y: number, below: number) => {
+    const [r, g, b] = pixel(png, x, y);
+    return r < below && g < below && b < below;
+  };
+  const labelX = out.box[0] + out.bar.w + 6;
+  const rows: boolean[] = [];
+  for (let y = top; y < top + colH; y++) {
+    let ink = false;
+    for (let x = labelX; x < Math.min(labelX + 24, png.width); x++) if (dark(x, y, 128)) ink = true;
+    rows.push(ink);
+  }
+  const bands = rows.filter((d, i) => d && !rows[i - 1]).length;
+  assert.strictEqual(bands, out.record.ticks.length, `${what}: a band of label ink per tick, got ${bands}`);
+  assert.ok(out.caption, `${what}: a caption`);
+  let inkTop = -1;
+  let inkBottom = -1;
+  for (let y = top; y < top + colH; y++) {
+    let ink = false;
+    for (let x = out.caption.x; x < Math.min(out.caption.x + 13, png.width); x++) if (dark(x, y, 200)) ink = true;
+    if (ink) {
+      if (inkTop < 0) inkTop = y;
+      inkBottom = y;
+    }
+  }
+  assert.ok(inkTop >= 0 && inkBottom - inkTop >= 50, `${what}: the caption's ink spans rows ${inkTop} to ${inkBottom}`);
+}
 
 suite("The color bar is an axis (#1064)", function () {
   this.timeout(180_000);
@@ -450,18 +484,106 @@ suite("The color bar is an axis (#1064)", function () {
     } finally {
       narrow.close();
     }
-    // A PNG shorter than the screen's bar (16 × 31 cells) keeps the ends
-    // and only ticks the screen has, in the same places.
-    const { panel, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+  });
+
+  test("a small grid's PNG keeps its round values and its whole caption, at a height from the field alone (#2675)", async () => {
+    // 16 × 31 cells in the source view: the raster is drawn at one PNG pixel
+    // a cell, 31 px tall, and the bar's column grows past it, to the same
+    // height in a narrow panel and a wide one, whose bars on screen differ.
+    const columns: number[] = [];
+    const screens: number[] = [];
+    for (const width of [300, 1300]) {
+      const { panel, first, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+      try {
+        await panel.drive([pageWidth(width)]);
+        const bar = barOf(await settled(panel), `${width}`);
+        screens.push(bar.box.bottom - bar.box.top);
+        const dump = DUMP ? path.join(DUMP, `2675-small-${width}-export.png`) : undefined;
+        if (DUMP) fs.mkdirSync(DUMP, { recursive: true });
+        const exported = await exportPng(panel, dump);
+        const out = exported.state.exportedColorbar;
+        assert.ok(out, `${width}: the PNG has a bar`);
+        assert.strictEqual(first.height, 31, "the small grid is 31 cells tall");
+        const texts = out.record.ticks.map((t) => t.text);
+        // The issue's five: the ends and the round values a tenth of the ramp
+        // from them, whatever the screen kept besides (310.0 on a tall bar).
+        for (const t of ["311.1", "300.0", "290.0", "280.0", "270.5"]) assert.ok(texts.includes(t), `${width}: the PNG ticks ${t}: ${texts}`);
+        const screenTicks = bar.record.ticks.map((t) => JSON.stringify(t));
+        assert.ok(out.record.ticks.every((t) => screenTicks.includes(JSON.stringify(t))), `${width}: each PNG tick is one of the screen's: ${texts} of ${bar.record.ticks.map((t) => t.text)}`);
+        assert.deepStrictEqual({ ...out.record, ticks: [] }, { ...bar.record, ticks: [] }, `${width}: the same units, name, markers`);
+        // The caption is written whole: "K · Viridis".
+        assert.deepStrictEqual(out.caption && { units: out.caption.units, name: out.caption.name }, { units: "K", name: bar.record.name });
+        assert.ok(bar.record.name.startsWith("Viridis"), `caption name ${bar.record.name}`);
+        const [, top, , colH] = out.box;
+        columns.push(colH);
+        // Grown past the map to the rule's height and no taller: 150 px of
+        // ramp and an 11 px triangle's room at each end at 11 px
+        // (colorbarExportHeight), which "K · Viridis" fits in; no swatch on
+        // this field. Sized by the bar on screen it was some 800 px in a
+        // tall panel.
+        assert.strictEqual(colH, 172, `${width}: the column is ${colH} px`);
+        assert.strictEqual(exported.png.height, top + colH + EXPORT_FOOTER_H + 14, `${width}: the image holds the column, the footer and the margin`);
+        inkChecks(exported.png, out, top, colH, `${width}`);
+      } finally {
+        close();
+      }
+    }
+    assert.ok(Math.abs(screens[1] - screens[0]) > 100, `the bars on screen differ: ${screens}`);
+    assert.strictEqual(columns[1], columns[0], `one column height at both panel sizes: ${columns}`);
+  });
+
+  test("a normal map's PNG column is its own height, and steps of one field share it, triangles or not (#2675)", async () => {
+    // Equirectangular at 1200 px the 16 × 31 field is drawn taller than the
+    // bar needs: the column is the raster's height and the PNG ticks what
+    // the screen does.
+    {
+      const { panel, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+      try {
+        await panel.drive([pageWidth(1200)]);
+        const { ready } = await rendered(panel, [{ id: "picker-projection", value: "equirectangular" }], (m) => m.options.projection === "equirectangular");
+        const bar = barOf(await settled(panel), "normal");
+        const exported = await exportPng(panel, DUMP ? path.join(DUMP, "2675-normal-export.png") : undefined);
+        const out = exported.state.exportedColorbar;
+        assert.ok(out, "the PNG has a bar");
+        assert.ok(ready.height >= 172, `the normal map is ${ready.height} px tall`);
+        assert.deepStrictEqual(out.record, bar.record, "the PNG's bar says what the screen's says");
+        assert.strictEqual(out.box[3], ready.height, "the column is the map's height");
+        inkChecks(exported.png, out, out.box[1], out.box[3], "normal");
+      } finally {
+        close();
+      }
+    }
+    // The small grid on a fixed range its cells run past, so its bar has a
+    // triangle at each end, exports as tall as on its own range.
+    {
+      const { panel, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+      try {
+        await panel.drive([pageWidth(900)]);
+        await settled(panel);
+        const own = (await exportPng(panel)).state.exportedColorbar;
+        await rendered(panel, [MANUAL, { id: "range-min", value: "280" }, { id: "range-max", value: "300" }], (m) => m.range.rangeSource === "manual");
+        const fixed = (await exportPng(panel, DUMP ? path.join(DUMP, "2675-small-triangles-export.png") : undefined)).state.exportedColorbar;
+        assert.ok(own && fixed, "both have a bar");
+        assert.ok(!own.record.above && !own.record.below && fixed.record.above && fixed.record.below, "triangles only on the fixed range");
+        assert.strictEqual(fixed.box[3], own.box[3], `one column height with and without triangles: ${own.box[3]}, ${fixed.box[3]}`);
+      } finally {
+        close();
+      }
+    }
+    // The four months of the sample's sea surface temperature export at one
+    // height.
+    const { panel, close } = await panelOn(SAMPLE, { variable: "sst" });
     try {
-      await panel.drive([pageWidth(1200)]);
-      const bar = barOf(await settled(panel), "the source view");
-      const out = (await exportPng(panel)).state.exportedColorbar;
-      assert.ok(out, "the PNG has a bar");
-      const screenTicks = bar.record.ticks.map((t) => JSON.stringify(t));
-      assert.ok(out.record.ticks.length >= 2 && out.record.ticks.length < bar.record.ticks.length, `fewer: ${out.record.ticks.map((t) => t.text)}`);
-      assert.ok(out.record.ticks.every((t) => screenTicks.includes(JSON.stringify(t))), "each is one of the screen's");
-      assert.deepStrictEqual({ ...out.record, ticks: [] }, { ...bar.record, ticks: [] });
+      await panel.drive([pageWidth(900)]);
+      const heights: number[] = [];
+      for (let month = 0; month < 4; month++) {
+        if (month > 0) await rendered(panel, [{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: month }]);
+        else await settled(panel);
+        const out = (await exportPng(panel)).state.exportedColorbar;
+        assert.ok(out, `month ${month}: a bar`);
+        heights.push(out.box[3]);
+      }
+      assert.ok(heights.every((h) => h === heights[0]), `one column height for every month: ${heights}`);
     } finally {
       close();
     }

@@ -118,6 +118,7 @@ import {
 } from "./shared";
 import {
   colorbarCaption,
+  colorbarExportHeight,
   colorbarLeastHeight,
   colorbarRecord,
   type ColorbarLayout,
@@ -5917,14 +5918,29 @@ function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'c
   // (#1064), at the PNG's 11px. Best-effort, as it always was: on a
   // throw the picture exports with no bar.
   const cbSpec = hasRange && !contoursOnlyOn() ? colorbarSpec() : null;
-  // The bar's column, at least tall enough for its labels (#1842).
-  const colH = exportColumnHeight(H, !!cbSpec || keyLines.length > 0, cbSpec ? colorbarLeastHeight(11, cbSpec.noData) : undefined);
+  // The ticks the bar on screen kept, so the PNG ticks what it does.
+  const onScreen = shownColorbar ? shownColorbar.ticks.filter((t) => !t.end).map((t) => t.value) : undefined;
+  // The bar's column, at least tall enough for its labels (#1842), and for
+  // the field's round values and its whole caption (#2675): from the field
+  // alone, so its height does not follow the panel's. The bar then ticks
+  // what the screen does, less what does not fit. The contour key's column
+  // is sized by the bar the field would have, so the picture's height does
+  // not depend on which of the two is drawn.
+  const sizedBy = cbSpec || (keyLines.length ? colorbarSpec() : null);
+  let least = sizedBy ? colorbarLeastHeight(11, sizedBy.noData) : undefined;
+  if (sizedBy && measure) {
+    try {
+      measure.font = '11px sans-serif';
+      least = colorbarExportHeight(sizedBy, 11, (t) => measure.measureText(t).width);
+    } catch {
+      // Best-effort, as the bar is: the least the labels need.
+    }
+  }
+  const colH = exportColumnHeight(H, !!cbSpec || keyLines.length > 0, least);
   let cbLayout: ColorbarLayout | null = null;
   try {
     if (measure) {
       measure.font = '11px sans-serif';
-      // The ticks the bar on screen kept, so the PNG ticks what it does.
-      const onScreen = shownColorbar ? shownColorbar.ticks.filter((t) => !t.end).map((t) => t.value) : undefined;
       if (cbSpec) cbLayout = layoutColorbar(cbSpec, colH, 11, (t) => measure.measureText(t).width, onScreen);
       keyLines.forEach((t) => { keyW = Math.max(keyW, Math.ceil(measure.measureText(t).width) + 7); });
     }
@@ -6055,6 +6071,8 @@ function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'c
   g.textBaseline = 'alphabetic';
   haloText(g, footer, margin, mapY + colH + footerH - 4, halo);
   document.body.dataset.exportedFooter = footer;
+  // Where the map is in the PNG: the column beside it may be taller (#2675).
+  document.body.dataset.exportedMap = JSON.stringify([margin, mapY, W, H]);
   // The two lines over the map, as drawn above.
   document.body.dataset.exportedHeading = TITLE_LINE;
   document.body.dataset.exportedSubLine = SUB_LINE;
@@ -6074,6 +6092,10 @@ function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'c
     box: [margin + W + gap, mapY, drawnBar.width, drawnBar.height],
     bar: drawnBar.bar,
     ramp: drawnBar.ramp,
+    // The caption as written, cut or not (#2675); the record holds it whole.
+    caption: drawnBar.caption
+      ? { units: drawnBar.caption.units, name: drawnBar.caption.name, x: margin + W + gap + drawnBar.caption.x }
+      : null,
   }) : '';
   // The contour key it wrote in the bar's place under Contours "only"
   // (#1463), empty otherwise.

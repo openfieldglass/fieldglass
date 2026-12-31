@@ -402,6 +402,9 @@ export interface PageState {
   /** The color bar the last Export PNG drew (#1064): what it says, and where
    *  it is in the PNG; `null` when it drew none or nothing was exported. */
   exportedColorbar: ExportedColorbar | null;
+  /** The map's box `[x, y, width, height]` in the last exported PNG
+   *  (#2675), `null` when nothing was exported. */
+  exportedMap: [number, number, number, number] | null;
   /** The contour key the last Export PNG wrote in the color bar's place
    *  under Contours "only" (#1463), `""` when it wrote none. */
   exportedContourKey: string;
@@ -872,6 +875,9 @@ export interface ExportedColorbar {
   box: [number, number, number, number];
   bar: { x: number; y: number; w: number; h: number };
   ramp: { top: number; bottom: number };
+  /** The caption as the PNG wrote it, cut with `…` where it did not fit
+   *  (#2675), and where its line starts in the PNG; `null` for none. */
+  caption: { units: string; name: string; x: number } | null;
 }
 
 /** The page-side reader of every `<button>` (#1118), as script text: the
@@ -1575,6 +1581,7 @@ const DRIVER = `
         exportedColorbarLabels: document.body.dataset.exportedLabels ? JSON.parse(document.body.dataset.exportedLabels) : null,
         exportedLabelBoxes: document.body.dataset.exportedLabelBoxes ? JSON.parse(document.body.dataset.exportedLabelBoxes) : null,
         exportedColorbar: document.body.dataset.exportedColorbar ? JSON.parse(document.body.dataset.exportedColorbar) : null,
+        exportedMap: document.body.dataset.exportedMap ? JSON.parse(document.body.dataset.exportedMap) : null,
         // What the PNG wrote in the color bar's place under Contours "only".
         exportedContourKey: document.body.dataset.exportedContourKey || '',
         exportedFooter: document.body.dataset.exportedFooter || '',

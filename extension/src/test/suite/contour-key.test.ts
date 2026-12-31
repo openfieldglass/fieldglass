@@ -15,7 +15,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { type GridTarget, loadNative } from "../../native";
-import { composeContourKey, exportColumnHeight } from "../../render-panel";
+import { composeContourKey } from "../../render-panel";
 import { waitForRead } from "./themed-panel";
 import {
   answerToRender,
@@ -40,8 +40,10 @@ const BAR_WIDTH = 18;
 type Image = ReturnType<typeof decodePng>;
 
 /** Click Export PNG with the save dialog answered "cancel": the PNG the page
- *  made, and what the page says it wrote in the bar's place. */
-async function exportedPng(panel: RealPanel): Promise<{ png: Image; key: string; lines: string[] }> {
+ *  made, what the page says it wrote in the bar's place, and the row its map
+ *  starts at as the page says it drew it (the column beside the map can be
+ *  taller, #2675). */
+async function exportedPng(panel: RealPanel): Promise<{ png: Image; key: string; lines: string[]; top: number }> {
   const saved = vscode.window.showSaveDialog;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (vscode.window as any).showSaveDialog = () => Promise.resolve(undefined);
@@ -53,7 +55,8 @@ async function exportedPng(panel: RealPanel): Promise<{ png: Image; key: string;
     await panel.waitSent(isType("exportPngDone"), sentFrom, "the PNG export's outcome");
     const png = decodePng(Buffer.from(String(exported.dataUrl).replace(/^data:image\/png;base64,/, ""), "base64"));
     const state = await panel.drive([]);
-    return { png, key: state.exportedContourKey, lines: state.exportedContourKeyLines };
+    assert.ok(state.exportedMap, "the page says where the map is");
+    return { png, key: state.exportedContourKey, lines: state.exportedContourKeyLines, top: state.exportedMap[1] };
   } finally {
     vscode.window.showSaveDialog = saved;
   }
@@ -78,8 +81,7 @@ function inkIn(img: Image, x0: number, y0: number, x1: number, y1: number): { in
 
 /** The column right of the map in the PNG: where the bar is drawn, or where
  *  the key is written in its place. */
-function barColumn(png: Image, drawn: Msg): { ink: boolean; color: boolean } {
-  const top = png.height - MARGIN - exportColumnHeight(drawn.height, true);
+function barColumn({ png, top }: { png: Image; top: number }, drawn: Msg): { ink: boolean; color: boolean } {
   const x = MARGIN + drawn.width + GAP;
   return inkIn(png, x, top, x + BAR_WIDTH, top + drawn.height);
 }
@@ -217,12 +219,12 @@ async function checkPanel(
     const only = await exportedPng(panel);
     assert.strictEqual(only.key, state.contourKey, "the PNG writes the key the screen shows");
     assert.deepStrictEqual(only.lines, state.contourKey.split(" \u00b7 "), "the PNG breaks only between the parts");
-    const column = barColumn(only.png, drawn);
+    const column = barColumn(only, drawn);
     assert.strictEqual(column.color, false, "no gradient in the bar's column of the PNG");
     assert.strictEqual(only.png.width > MARGIN * 2 + drawn.width + GAP + BAR_WIDTH, true, "room for the key beside the map");
     // The key's own text sits at the top of that column, in dark ink.
     const keyX = MARGIN + drawn.width + GAP;
-    const top = only.png.height - MARGIN - exportColumnHeight(drawn.height, true);
+    const top = only.top;
     assert.ok(inkIn(only.png, keyX, top, only.png.width - 1, top + 34).ink, "the key's text is in the PNG");
 
     // A typed interval is the one in use.
@@ -243,7 +245,7 @@ async function checkPanel(
     assert.strictEqual(state.contourKey, null, "the key is gone");
     const bar = await exportedPng(panel);
     assert.strictEqual(bar.key, "", "the PNG writes no key");
-    assert.strictEqual(barColumn(bar.png, drawn).color, true, "the PNG has its gradient again");
+    assert.strictEqual(barColumn(bar, drawn).color, true, "the PNG has its gradient again");
 
     // Unticking Contours with "only" ticked does the same.
     await panel.drive([{ id: "contours-only", checked: true }]);
@@ -418,9 +420,8 @@ const NO_CONTOURS = "No contours drawn";
 
 /** Pixels of the PNG's map near the Contours color: 0 when it holds no
  *  isoline. */
-function pngContourInk(png: Image, drawn: Msg): number {
+function pngContourInk({ png, top }: { png: Image; top: number }, drawn: Msg): number {
   const want = [1, 3, 5].map((i) => parseInt(CONTOUR_HEX.slice(i, i + 2), 16));
-  const top = png.height - MARGIN - exportColumnHeight(drawn.height, true);
   let n = 0;
   for (let y = top; y < top + drawn.height; y++) {
     for (let x = MARGIN; x < MARGIN + drawn.width; x++) {
@@ -447,7 +448,7 @@ async function contoursOnlyDrawn(panel: RealPanel, drawn: Msg): Promise<void> {
   assert.ok(state.contourInk > 0, "the isolines are on screen");
   const png = await exportedPng(panel);
   assert.strictEqual(png.key, state.contourKey, "the PNG writes the key the screen shows");
-  assert.ok(pngContourInk(png.png, drawn) > 0, "the isolines are in the PNG");
+  assert.ok(pngContourInk(png, drawn) > 0, "the isolines are in the PNG");
 }
 
 suite("The contour key claims no lines that are not drawn (#1484)", function () {
@@ -479,7 +480,7 @@ suite("The contour key claims no lines that are not drawn (#1484)", function () 
       const png = await exportedPng(panel);
       assert.strictEqual(png.key, NO_CONTOURS, "the PNG says the same");
       assert.deepStrictEqual(png.lines, [NO_CONTOURS], "on one line");
-      assert.strictEqual(pngContourInk(png.png, drawn), 0, "no isoline in the PNG");
+      assert.strictEqual(pngContourInk(png, drawn), 0, "no isoline in the PNG");
 
       // An interval under the cap draws again, and the key describes it.
       from = panel.sent.length;

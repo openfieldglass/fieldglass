@@ -1,0 +1,31 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "a/.zarray": "{\"shape\":[3,4],\"chunks\":[3,4],\"dtype\":\"<f8\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "a/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "a/0.0": [
+   "{{u}}",
+   6253,
+   96
+  ],
+  "b/.zarray": "{\"shape\":[6],\"chunks\":[6],\"dtype\":\"<i4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "b/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_2\"]}",
+  "b/0": [
+   "{{u}}",
+   6365,
+   24
+  ],
+  "s/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "s/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_1\"]}",
+  "s/0": [
+   "{{u}}",
+   6349,
+   16
+  ]
+ },
+ "templates": {
+  "u": "phony_named_dims.nc"
+ },
+ "version": 1
+}
