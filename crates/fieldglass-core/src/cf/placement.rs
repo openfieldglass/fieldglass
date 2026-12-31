@@ -988,9 +988,9 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 ///
 /// A sentinel stated as the unsigned value of a stored one, on an array
 /// read as unsigned, masks that stored value when the container's own rule
-/// ([`ArraySource::unpacking`]) takes it as a fill: a netCDF reader's does,
-/// for every entry, where its decode masks only the first `missing_value`
-/// (#2596).
+/// ([`ArraySource::unpacking`]) takes it as a fill: core's does, for every
+/// entry, in a netCDF reader and a Zarr store alike (#2596, #2718), where a
+/// netCDF decode masks only the first `missing_value`.
 fn masked(
     source: &dyn ArraySource,
     entry: &Entry<'_>,
@@ -1018,8 +1018,8 @@ fn masked(
     // A sentinel stated as the unsigned value of a stored one, such as 65535
     // on an `_Unsigned` short or 255 on a netCDF byte read as unsigned by
     // its range, is that stored value when the container's own rule reads
-    // it so (#2596): a netCDF reader repairs it, a Zarr store does not. The
-    // rule is asked for once, and only when such a value is met.
+    // it so (#2596): core's rule does, in every container (#2718). The rule
+    // is asked for once, and only when such a value is met.
     let view = UnsignedView::of_nug(
         &entry.array.element_type,
         &entry.array.attributes,
