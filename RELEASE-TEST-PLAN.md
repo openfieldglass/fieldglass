@@ -2862,6 +2862,14 @@ pixels a rounding error off the value.
   `extension/src/test/suite/inline-code.test.ts`, in a dark and a high
   contrast theme, with the addresses, long file names in a narrow page, and
   the header dump that keeps its two lines.
+- **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
+  editor opens no kerchunk reference as a store: only the library does,
+  through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
+  `netcdf4_unsigned_unwritten.nc` directly and through its reference, and
+  holds the two to the same dimensions, axes and values, with `ur` read 4
+  long and missing past its 2 records. The store's unit tests in
+  `crates/fieldglass-zarr/src/store.rs` hold a store that is not a
+  reference to the #2459 lengths, which §50 checks in the editor.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

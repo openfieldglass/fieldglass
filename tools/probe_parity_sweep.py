@@ -112,6 +112,11 @@ which index eccodes' lookup answers in there.
 Run it under a memory cap, like every reader of files you did not write:
     ( ulimit -v 12000000; python3 -I tools/probe_parity_sweep.py )
 
+Memory grows with `--jobs` (default 4), since each worker reads its own copy
+of what it checks. `rtofs_ice.nc` alone peaked near 2 GiB with `--jobs 1` and
+went past a 4 GiB cap on the whole process tree with `--jobs 4`, so under a
+cap that small pass `--jobs 1`.
+
 Python dependencies (the pre-commit venv's `python3`): eccodes (the PyPI
 wheel), xarray, netCDF4, h5netcdf (for the files netCDF4's libhdf5 is too old
 to open), zarr 3, numpy, scipy. None is a crate dependency.
@@ -157,21 +162,31 @@ SENTINELS = {"mrms.grib2": -999.0}
 
 EARTH_RADIUS_KM = 6371.0
 
+# The API's generated schema, which lists every placement Fieldglass can report.
+SCHEMA = REPO / "crates" / "fieldglass" / "schema" / "api.schema.json"
+
+
+def placement_values() -> list[str]:
+    """Every `Placement` the API can state, read from its schema so that a new one is known here."""
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    return [variant["const"] for variant in schema["$defs"]["Placement"]["oneOf"]]
+
+
 # Reasons Fieldglass itself reports for not placing something. Each is allowed
 # only for the (file, item) pairs below, so a file that stops placing, or an
 # axis that stops being detected, fails instead of being listed as a skip.
 # Add a pair here after deciding the new case really has no raster to probe.
+# The first entries are the probe's report of a grid that is not reprojectable,
+# one per placement.
 PINNED_REASONS = (
-    "grid is not reprojectable (unplaceable)",
-    "grid is not reprojectable (no_raster)",
-    "grid is not reprojectable (unsupported)",
+    *(f"grid is not reprojectable ({value})" for value in placement_values()),
     "no CF image axes",
     "no variables listed",
 )
 PINNED_SKIPS = {
     ("tiny_earth_pair.grib2", "msg#0", "grid is not reprojectable (unplaceable)"),
     ("tiny_earth_pair.grib2", "msg#1", "grid is not reprojectable (unplaceable)"),
-    ("icon.grib2", "msg#0", "grid is not reprojectable (unsupported)"),
+    ("icon.grib2", "msg#0", "grid is not reprojectable (grid_unresolved)"),
     ("spectral_pair.grib2", "msg#0", "grid is not reprojectable (no_raster)"),
     ("spectral_pair.grib2", "msg#1", "grid is not reprojectable (no_raster)"),
     ("six_fields.grib2", "msg#4", "grid is not reprojectable (no_raster)"),
@@ -1140,7 +1155,7 @@ def main(argv=None, executor=None) -> int:
     ap.add_argument("--seed", type=int, default=1, help="seed for the point draw (default 1)")
     ap.add_argument("--slices", type=int, default=3, help="slices tried per NetCDF/Zarr variable (default 3)")
     ap.add_argument("--addon", type=Path, default=None, help="native addon (default extension/bin/fieldglass.linux-x64-gnu.node)")
-    ap.add_argument("--jobs", type=int, default=4, help="worker processes (default 4)")
+    ap.add_argument("--jobs", type=int, default=4, help="worker processes (default 4); each adds memory, so use 1 under a 4 GiB cap")
     ap.add_argument("--only", default=None, help="only files whose name contains this text")
     args = ap.parse_args(argv)
 
