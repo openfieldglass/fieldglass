@@ -76,7 +76,9 @@
 //! does, with a `zarr.dimension.length` finding that the file read does not
 //! list. xarray 2026.7.0 refuses such a reference, for conflicting sizes of
 //! the dimension, and zarr-python reads the shorter array at its own
-//! length.
+//! length. Only a store opened over a kerchunk reference is read so: a
+//! store of its own whose arrays give a dimension two lengths keeps the
+//! first, with the others on anonymous axes (#2459).
 //!
 //! # Where a read differs from xarray
 //!

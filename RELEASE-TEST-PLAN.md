@@ -2657,33 +2657,28 @@ the cells are placed by a lookup.
 
 ---
 
-## 50. A Zarr array on a dimension of another length is listed (#2459, #2694)
+## 50. A Zarr array on a dimension of another length is listed (#2459)
 
 `crates/fieldglass-zarr/tests/dimension_clash.rs` checks every array's
-axes, notes, findings and values in the four `clash_` archives (v2 and v3,
-walked and consolidated), `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+axes, notes and values in the four `clash_` archives (v2 and v3, walked
+and consolidated), `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
 the same store as a kerchunk reference document, and
-`crates/fieldglass/tests/zarr_zip.rs` what `Session` offers.
-`crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` checks a kerchunk
-reference to a NetCDF-4 variable written to fewer records than its
-unlimited dimension. What no test judges is how the editor shows the note
-and the missing cells.
+`crates/fieldglass/tests/zarr_zip.rs` what `Session` offers. What no test
+judges is how the editor shows the note.
 
 **`F: crates/fieldglass-zarr/tests/fixtures/zips/clash_v2.zarr.zip`**
 
-- [ ] **An array longer than its coordinate is on unnamed axes.** Open
-      the archive. The file page's Dimensions section gives `phony_dim_1`
-      5, and where the page lists the one-dimensional `a`, it is on
-      `phony_dim_1` with the note `attribute "_ARRAY_DIMENSIONS" not read:
-      its dimension "x" has 3 values but this axis has 5, so its axes are
-      unnamed.` Failure looks like `a` listed under what can't be read, on
-      `x`, or with no note.
-- [ ] **A shorter array is drawn at its dimension's length.** `grid` and
-      `wide` are both on `x` and `y`, and the Dimensions section gives `y`
-      6. `wide` draws a 3 x 6 ramp from 400 to 417. `grid` draws 3 x 6, a
-      ramp from 100 to 111 in its first four columns and no data in the
-      last two. Failure looks like `wide` on unnamed axes, `grid` drawn
-      3 x 4, or values in its last two columns.
+- [ ] **The array is offered, on unnamed axes.** Open the archive. `wide`
+      is in the Variable picker, and the file page's table of variables
+      lists it on `phony_dim_3` and `phony_dim_4`. The file page's
+      Dimensions section gives their lengths: `phony_dim_3` 3 and
+      `phony_dim_4` 6. `wide` draws a 3 x 6 ramp from 400 to 417. `grid` is
+      on `x` and `y`. Failure looks like `wide` missing, listed under what
+      can't be read, or drawn on `x` and `y`.
+- [ ] **The note says why.** Beside `wide`, the note reads `attribute
+      "_ARRAY_DIMENSIONS" not read: its dimension "y" has 4 values but this
+      axis has 6, so its axes are unnamed.` `grid` has no note. Failure
+      looks like no note, or the note on `grid`.
 
 ---
 
@@ -2853,6 +2848,14 @@ pixels a rounding error off the value.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
+  editor opens no kerchunk reference as a store: only the library does,
+  through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
+  `netcdf4_unsigned_unwritten.nc` directly and through its reference, and
+  holds the two to the same dimensions, axes and values, with `ur` read 4
+  long and missing past its 2 records. The store's unit tests in
+  `crates/fieldglass-zarr/src/store.rs` hold a store that is not a
+  reference to the #2459 lengths, which §50 checks in the editor.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

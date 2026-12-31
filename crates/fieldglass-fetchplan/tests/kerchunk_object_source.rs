@@ -2300,11 +2300,11 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
     }
 }
 
-/// A reference document goes through the store's own walk, so an array
-/// longer than its dimension's coordinate is listed on anonymous axes of its
-/// own lengths with the note, one shorter than its dimension on it at the
-/// dimension's length, and each reads its own values, as in a directory
-/// (#2459, #2694). The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
+/// A reference document goes through the store's own walk, read as a
+/// reference: an array longer than its dimension's coordinate is listed on
+/// anonymous axes of its own lengths with the note (#2459), and one shorter
+/// than its dimension on it at the dimension's length (#2694), where a
+/// directory lists it on anonymous axes too. Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
 /// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
 /// object is fetched.

@@ -1071,9 +1071,10 @@ netCDF-C gives the dimension the length of its longest variable, and reads
 a record past a variable's dataset as its fill value, which 1.7.6 masks
 (the NetCDF Users Guide: "the length of the unlimited dimension is the
 number of records"). Fieldglass follows netCDF-C: `t` is as long as the
-longest array on it, and `ur` reads records 2 and 3 as a chunk never
-written, missing here since its `fill_value` is `null`, which agrees with
-the file read. The chunk the reference points at is 2048 records long and
+longest array on it, and `ur` reads records 2 and 3 as missing, whatever
+fill value the reference states, which agrees with the file read. Only a
+store opened over a kerchunk reference is read so; a Zarr store of its own
+keeps the lengths #2459 gives. The chunk the reference points at is 2048 records long and
 holds -32767 past the two written; those bytes are not read. zarr-python
 and xarray are not followed: one reads `ur` two records long, and the other
 reads nothing. The reference read lists one `zarr.dimension.length` finding

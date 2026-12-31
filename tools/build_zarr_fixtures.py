@@ -550,8 +550,7 @@ def describe_store(
     """What zarr-python sees in a store: its groups, and each array's layout,
     attributes and values, plus a region that crosses chunk boundaries.
     ``unnamed`` are the arrays Fieldglass lists on anonymous axes, as their
-    names give a dimension a longer length than its coordinate, or one
-    dimension two lengths (#2459, #2694)."""
+    names give a dimension another length (#2459)."""
     group = zarr.open_group(str(root), mode="r", zarr_format=edition, use_consolidated=False)
     groups = {"": {k: attribute_entry(v) for k, v in dict(group.attrs).items()}}
     arrays = {}
@@ -743,9 +742,9 @@ def write_store_fixtures() -> None:
         clash.attrs["_ARRAY_DIMENSIONS"] = ["x"]
         clash[...] = length
     zarr.consolidate_metadata(str(root))
-    # `x1` is shorter than `x2` on `x`, which has no coordinate: it is read
-    # 5 long (#2694), and neither array is on anonymous axes.
-    oracle["v2_problems"] = describe_store(root, 2, left_out={"names"}, unreadable={"bz"})
+    oracle["v2_problems"] = describe_store(
+        root, 2, left_out={"names"}, unreadable={"bz"}, unnamed={"x2"}
+    )
 
     # xarray's CF encoding, in both editions: a packed int16 with a scale,
     # an offset, a `_FillValue` and a masked cell, and a float with a -9999

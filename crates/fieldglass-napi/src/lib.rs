@@ -6079,8 +6079,8 @@ mod zarr_handle_tests {
                 .is_some_and(|r| r.contains("<U4"))
         );
         assert_eq!(left[0]["cause"], serde_json::json!({ "code": "text" }));
-        // `x1` and `x2` give `x` two lengths, and `x1` is read at the longer
-        // (#2459, #2694), so both are undrawable, not left out.
+        // `x2` gives `x` a second length, and is listed on an anonymous axis
+        // of its own since #2459, so it is undrawable, not left out.
         assert_eq!(left.as_array().map(Vec::len), Some(1));
         let undrawable = handle.undrawable().expect("serializes");
         let names: Vec<&str> = undrawable

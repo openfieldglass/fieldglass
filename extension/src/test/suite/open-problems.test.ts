@@ -182,8 +182,8 @@ suite("Open problems (#1040)", () => {
     );
     // Every array is named with why, in plain words from its code (#1129):
     // the one the reader left out, and the four it read that are lines.
-    // x1 and x2 give `x` two lengths, and x1 is read at the longer
-    // (#2459, #2694), so both are lines.
+    // x2 gives `x` a second length, and is listed on an anonymous axis of
+    // its own (#2459), so it is one of the lines.
     assert.strictEqual(
       toast.message,
       "Fieldglass: Nothing in this store can be drawn as a map. A map needs a variable of numbers " +

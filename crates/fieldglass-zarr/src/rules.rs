@@ -270,8 +270,8 @@ pub(crate) fn short_axis_finding(
         Some(array),
         format!(
             "the axis of {array} on its dimension {dimension} has {own} in {doc}, where its \
-             group gives {dimension} {given}; it is read {given} long, and past its own values \
-             as a chunk the store never wrote",
+             group gives {dimension} {given}; it is read {given} long, and missing past its own \
+             values",
             array = quoted(array),
             dimension = quoted(dimension),
             own = fieldglass_core::error::counted(own, "value"),

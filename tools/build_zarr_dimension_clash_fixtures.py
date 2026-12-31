@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Build the zipped Zarr stores and the reference document behind #2459:
-arrays that give a dimension of their group another length. The reader lists
-one longer than its dimension's coordinate, or that gives one dimension two
-lengths, on anonymous axes of its own lengths with a note, and reads one
-shorter than its dimension at the dimension's length, with a finding (#2694).
-With no coordinate, a dimension is as long as its longest axis.
+arrays that give a dimension of their group another length, which the reader
+lists on anonymous axes of their own lengths with a note.
 
 Every store holds the same nodes, all ``int16`` (little-endian), each in one
 chunk, each array's values its own (``base + index``) so a read that returns
@@ -14,25 +11,25 @@ Root group:
 
   * ``a`` — 5 values on ``x`` (base 10). Sorts before the coordinate ``x``,
     which gives ``x`` 3 values, so ``a`` is the one on anonymous axes.
-  * ``grid`` — 3 x 4 on ``x``, ``y`` (base 100). ``y`` has no coordinate
-    and ``wide`` gives it 6, so ``grid`` is read 3 x 6.
+  * ``grid`` — 3 x 4 on ``x``, ``y`` (base 100). Fits; gives ``y`` 4.
   * ``phony_named`` — 7 values on a dimension its writer named
     ``phony_dim_0`` (base 200). No anonymous axis may take that name.
   * ``twice`` — 2 x 3 on ``z``, ``z`` (base 300): one dimension, two lengths.
-  * ``wide`` — 3 x 6 on ``x``, ``y`` (base 400). It gives ``y`` its 6.
+  * ``wide`` — 3 x 6 on ``x``, ``y`` (base 400). ``x`` fits and ``y`` does
+    not: a clash on one axis of two.
   * ``x`` — 3 values on ``x`` (base 0), the coordinate.
 
 Group ``g``, which has no coordinate:
 
   * ``g/p`` — 2 values on ``t`` (base 500); ``g/q`` — 4 on ``t`` (base 600).
-    Neither is a coordinate, so the longest, ``g/q``, gives ``t``, and
-    ``g/p`` is read 4 long.
+    Neither is a coordinate, so the first by path, ``g/p``, gives ``t``.
   * ``g/r`` — 9 values on ``x`` (base 700). Dimensions are shared within a
     group, so this ``x`` is not the root's.
   * ``g/u`` — 1 value on ``s`` (base 800); ``g/v`` — 2 on ``s`` (base 900),
-    so ``g/u`` is read 2 long.
-  * ``g/w`` — 8 values with no names (base 1000): ``phony_dim_0``, as a
-    clashing array's axes are numbered last.
+    for the note's "1 value".
+  * ``g/w`` — 8 values with no names (base 1000). It sorts after ``g/q``,
+    whose axes are anonymous too, and keeps the ``phony_dim_0`` it has
+    without it: a clashing array's axes are numbered last.
 
 Written:
 
