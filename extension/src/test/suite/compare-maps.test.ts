@@ -53,6 +53,22 @@ function oneField(values: (k: number) => number, nj = NJ, units = "K", u?: (k: n
   );
 }
 
+/** Like {@link oneField}, with a second variable `w` on 6 latitudes of
+ *  its own: a field `t` can't be compared with. */
+function twoGrids(values: (k: number) => number): Buffer {
+  const nj = NJ + 1;
+  return classicNetcdf(
+    [["lat", NJ], ["lon", NI], ["lat2", nj]],
+    [
+      { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: Array.from({ length: NJ }, (_, k) => 10 + 10 * k) },
+      { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: Array.from({ length: NI }, (_, k) => 10 * k) },
+      { name: "lat2", dims: ["lat2"], attrs: { units: "degrees_north" }, values: Array.from({ length: nj }, (_, k) => 10 + 10 * k) },
+      { name: "t", dims: ["lat", "lon"], attrs: { units: "K" }, values: Array.from({ length: NJ * NI }, (_, k) => values(k)) },
+      { name: "w", dims: ["lat2", "lon"], attrs: { units: "K" }, values: Array.from({ length: nj * NI }, (_, k) => values(k)) },
+    ],
+  );
+}
+
 const DRAWN = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
 /** Run `body` with each quick pick answered by the next of `picks`, which
@@ -834,6 +850,59 @@ suite("Compare With… another open map (#1070)", function () {
       await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
       await focused(a);
       await projectionReaches(a, b);
+    } finally {
+      watching.dispose();
+    }
+  });
+
+  test("with B's file open twice, a copy already in front beside A that can't be compared closes nothing when B's file is opened just after (#2732)", async () => {
+    // B hidden behind A in column 1; a second editor of B's file in front
+    // in column 2, the column beside, drawing a field on another grid. It
+    // is not linked, so the reveal runs, and brings forward a tab that is
+    // in front already: no tab opens or changes.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}, {}] });
+    const bytes = twoGrids(B);
+    const b = await map("b22.nc", bytes, vscode.ViewColumn.One);
+    const a = await map("a22.nc", oneField(A), vscode.ViewColumn.One);
+    const copy = await map("b22.nc", bytes, vscode.ViewColumn.Two);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const w = native.open(bytes).variables().find((v) => v.name === "w")!.index;
+    const sent = copy.sent.length;
+    await copy.drive([{ id: "slice-variable", value: w }]);
+    await copy.waitSent(isType("gridReady"), sent, "the copy drawn on w");
+    await focused(copy);
+    const panelA = await focused(a);
+    let gone = false;
+    const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
+      if (e.closed.some((t) => t.input instanceof vscode.TabInputCustom && t.input.uri.toString().endsWith("/b22.nc"))) gone = true;
+    });
+    try {
+      assert.deepStrictEqual([b.column(), b.visible(), copy.column(), copy.visible()], [1, false, 2, true], layout());
+      const first = (items: vscode.QuickPickItem[]) => items.find((i) => i.label === nameOf(b) && i.detail === "On the same grid");
+      const asked = await recordingInfo(() =>
+        picking([first, mode("sideBySide")], () => vscode.commands.executeCommand<boolean>("fieldglass.compareWith")),
+      );
+      assert.strictEqual(asked.result.result, true);
+      await pause(500);
+      assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2], `no tab of B opened: ${layout()}`);
+      // An editor of B's file opened in column 3 within the 5 s a watch
+      // for the tab left behind would run.
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(path.join(dir, nameOf(b))), FieldglassEditorProvider.viewType, vscode.ViewColumn.Three);
+      await waitUntil(() => (tabsOf(nameOf(b)).length >= 3 || gone ? true : undefined), `B in column 3: ${layout()}`);
+      // And the map picked shown in its own column, still within the 5 s:
+      // its view state changes, but it has not moved.
+      b.takeFocus();
+      await waitUntil(() => (b.visible() || gone ? true : undefined), `B on screen in column 1: ${layout()}`);
+      await pause(1000);
+      assert.ok(!gone, `no tab of B closed: ${layout()}`);
+      assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [1, 2, 3], layout());
+      assert.strictEqual(b.column(), 1, "the map picked is still open in column 1");
+      const views = (await provider()).compareViews;
+      assert.ok(views.comparing(panelA), "A still side by side with the map picked");
+      await vscode.commands.executeCommand("workbench.action.focusThirdEditorGroup");
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     } finally {
       watching.dispose();
     }

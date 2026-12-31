@@ -2114,6 +2114,13 @@ it saved as `ersst-copy.nc` in the same folder, and
       Then the same with B's file open once, behind another file in the
       column beside A: after Side by Side, open B's file in a third column
       within five seconds, and B beside A stays open.
+      Last, with B's file open twice again, put the second editor of B in
+      front in its column and draw there a field that can't be compared with
+      A's (Compare With… on A lists it with the reason). Click A, run Side by
+      Side and pick the first B: no tab of B opens. Within five seconds, open
+      B's file in a third column: no editor of B closes, and Compare With…
+      on A offers Stop Comparing (#2732). Failure looks like B's tab in the
+      first column closing.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.

@@ -553,7 +553,10 @@ const BESIDE_MS = 5_000;
  *  and opens no tab. The editor can be open twice, and when the column
  *  beside holds a second editor of the file behind another tab, `reveal`
  *  brings that one forward instead: `broughtForward` is told its column.
- *  Either way nothing is closed then, nor later (#2723, #2732). */
+ *  Either way nothing is closed then, nor later (#2723, #2732). When that
+ *  second editor is in front already, no tab changes at all. So the tab
+ *  left behind is closed only once `moved` shows in the tab that opened:
+ *  a tab of the file the user opens is another editor's. */
 function revealBeside(
   moved: vscode.WebviewPanel,
   editor: EditorTab | undefined,
@@ -572,12 +575,17 @@ function revealBeside(
   // object, which VS Code 1.85 makes anew on each change, and whose tabs it
   // then refuses to close ("Invalid tab not found").
   const shape = groupShape(before);
+  let shown: vscode.Disposable | undefined;
   const done = (): void => {
     clearTimeout(timer);
     watching.dispose();
     gone.dispose();
+    shown?.dispose();
   };
   const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
+    // Once a tab of the editor has opened, the watch waits only for
+    // `moved` to show in it, below.
+    if (shown) return;
     const opened = e.opened.find((t) => editorKey(t) === key);
     if (!opened) {
       // A tab of the editor brought forward instead of one opened: `moved`
@@ -594,8 +602,24 @@ function revealBeside(
       if (forward.group.viewColumn !== column) broughtForward(forward.group.viewColumn);
       return;
     }
-    done();
+    // The tab opened is the moved one only once `moved` shows in its
+    // column. When the column beside holds a second editor of the file in
+    // front already, `reveal` changes no tab, and a tab of the file the
+    // user opens next is another editor's (#2732). `moved.viewColumn` names
+    // the old column until its view state comes, after this event.
     const into = opened.group.viewColumn;
+    if (moved.viewColumn === into) {
+      done();
+      closeLeft(into);
+      return;
+    }
+    shown = moved.onDidChangeViewState(() => {
+      if (moved.viewColumn !== into) return;
+      done();
+      closeLeft(into);
+    });
+  });
+  const closeLeft = (into: vscode.ViewColumn): void => {
     const left = vscode.window.tabGroups.all.filter((g) => g.viewColumn !== into && groupShape(g) === shape);
     // Two groups of the same tabs can't be told apart: none is closed.
     const tab = left.length === 1 ? left[0].tabs.find((t) => editorKey(t) === key) : undefined;
@@ -606,7 +630,7 @@ function revealBeside(
     vscode.window.tabGroups.close(tab, true).then(undefined, (err: unknown) => {
       console.error("[Fieldglass] the tab left behind by Side by Side could not be closed:", err);
     });
-  });
+  };
   const gone = moved.onDidDispose(done);
   const timer = setTimeout(done, BESIDE_MS);
   moved.reveal(vscode.ViewColumn.Beside, true);
