@@ -1825,8 +1825,12 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       align-self: flex-start;
       margin: 0.4rem;
       /* On an image too narrow for it on one line, it wraps rather than
-         run past the image's edge, where Cancel would be cut off. */
-      flex-wrap: wrap;
+         run past the image's edge, and Cancel's line goes on top, so a
+         flat image cuts off the bar before it cuts off Cancel. The order
+         Tab and a screen reader take is the page's, unchanged. */
+      flex-wrap: wrap-reverse;
+      /* A drag that starts on its words pans the map, not selects them. */
+      user-select: none;
       display: flex;
       align-items: center;
       gap: 0.5rem;

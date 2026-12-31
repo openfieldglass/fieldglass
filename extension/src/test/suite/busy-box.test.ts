@@ -16,7 +16,7 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
 
-import { atWidth, openFile, openPanel, type Opened } from "./header-hosts";
+import { atWidth, grib2Fixture, openFile, openPanel, type Opened, unplaceable } from "./header-hosts";
 import {
   answerToRender,
   extensionPath,
@@ -84,6 +84,8 @@ function assertPlaced(state: PageState, what: string): void {
   }
   if (place.colorbar) assert.ok(!meets(box, place.colorbar), `${what}: the box ${JSON.stringify(box)} meets the color bar ${JSON.stringify(place.colorbar)}`);
   assert.strictEqual(place.hits["cancel-work"], true, `${what}: Cancel can be pressed`);
+  // A drag that starts on its words is a pan of the map, not a selection.
+  assert.strictEqual(place.userSelect, "none", `${what}: its words cannot be selected`);
 }
 
 /** While the busy box is up, Controls (and on the editor's page Open in New
@@ -264,6 +266,65 @@ suite("The busy box sits on the map (#2687)", () => {
         assert.ok(!said.includes("probeRequest"), `and no value was read: ${said}`);
       } finally {
         hold.release();
+      }
+    } finally {
+      await opened.close();
+    }
+  });
+  // On a flat image the box wraps, and Cancel's line goes on top, inside
+  // the image, rather than below it where the map's wrapper cuts it off.
+  // An image under about 25 px tall still cuts Cancel off: its middle is
+  // that far below the image's top (single_row_gaussian_n8.grib2 at 300 px,
+  // 23 px tall).
+  for (const [name, px] of [
+    ["regular_gaussian_f32.grib2", 250],
+    ["single_row_gaussian_n8.grib2", 360],
+  ] as const) {
+    test(`on the flat image of ${name} at ${px} px, Cancel can be pressed`, async function () {
+      this.timeout(120_000);
+      const p = await provider();
+      const opened = await openPanel(p, name, grib2Fixture(name));
+      const { panel } = opened;
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        await atWidth(panel, px);
+        const gate = panel.hold(isType("gridReady"));
+        try {
+          await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+          const state = await busyUp(panel);
+          const place = state.busyPlace;
+          assert.ok(place && place.box && place.cancel, "the box and its Cancel are laid out");
+          assert.strictEqual(place.hits["cancel-work"], true,
+            `Cancel ${JSON.stringify(place.cancel)} can be pressed on the image ${JSON.stringify(place.image)}`);
+        } finally {
+          await gate.release();
+        }
+      } finally {
+        await opened.close();
+      }
+    });
+  }
+
+  test("the header's opened list goes over the box, not under it", async function () {
+    this.timeout(120_000);
+    const p = await provider();
+    // A grid nothing places, so the header lists what it can't use.
+    const opened = await openPanel(p, "unplaceable.grib2", unplaceable());
+    const { panel } = opened;
+    try {
+      await panel.waitSent((m: Msg) => m.type === "gridReady" || m.type === "gridError", 0, "the first render");
+      const gate = panel.hold(isType("gridReady"));
+      try {
+        await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+        const up = await busyUp(panel);
+        assert.strictEqual(up.busyPlace?.hits["cancel-work"], true, "with the list shut, Cancel can be pressed");
+        const open = await panel.drive([{ id: "unavailable", open: true }]);
+        const list = open.busyPlace?.others["unavailable"];
+        assert.ok(open.busy?.shown && list, "the box is up and the list is open");
+        assert.strictEqual(open.busyPlace?.hits["cancel-work"], false, "the opened list is over Cancel");
+        await panel.drive([{ id: "unavailable", open: false }]);
+      } finally {
+        await gate.release();
       }
     } finally {
       await opened.close();
