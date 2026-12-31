@@ -1713,8 +1713,11 @@ pub(crate) fn equirect_array_dims(
     // The height is held to the rows the grid's own density gives the
     // window (#2703): its `nj` rows over its own span of latitude for a
     // lat/lon or Gaussian grid, and for any other the rows of its raster
-    // over its own window, no more than its cells, as [`list_raster_dims`]
-    // holds each edge to one a cell. The floor raises a short one after.
+    // over its own window, no more than the pixels its copy had after the
+    // floor, as [`list_raster_dims`] holds each edge of that raster. Held
+    // to the cells alone, a grid under the floor drawn taller than 720 in
+    // its window's shape would lose rows: GOES-16's CMI went from 687 × 754
+    // to 656 × 720.
     let down = window.lat_max - window.lat_min;
     let own_down = own.lat_max - own.lat_min;
     if array_is_its_degree_shape(geometry) {
@@ -1732,7 +1735,8 @@ pub(crate) fn equirect_array_dims(
         );
     }
     let own_columns = reshaped_columns(ni, nj, own, floor);
-    let own_cells = f64::from(ni) * f64::from(nj);
+    let (w, h) = floor.raise((ni, nj));
+    let own_cells = f64::from(w) * f64::from(h);
     let own_rows = degree_aspect(own).map_or(f64::from(nj), |aspect| {
         (f64::from(own_columns) / aspect).min(own_cells)
     });

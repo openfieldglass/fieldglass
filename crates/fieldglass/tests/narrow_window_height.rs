@@ -232,11 +232,14 @@ fn a_degenerate_rotated_grid_is_held_to_its_cells() {
     );
 }
 
-/// The same under the floor: 2 × 30 such cells are held to their 60 rows,
-/// and the floor raises those to 1 × 720. Held to the 34,560 cells of its
-/// copy raised to the floor, 48 × 720, it would be 1 × 34,560.
+/// The same under the floor: 2 × 30 such cells, whose copy the floor
+/// raised to 48 × 720, are held to that copy's 34,560 pixels, one column of
+/// them: 1 × 34,560, where the column's shape gave it `29 / 1e-6 = 2.9e7`.
+/// The pixels, not the 60 cells, bound it, because a grid under the floor
+/// reshaped to its window can be drawn taller than 720 with no more pixels
+/// than its copy had, as GOES-16's CMI is at 687 × 754.
 #[test]
-fn a_degenerate_rotated_grid_under_the_floor_is_raised_from_its_cells() {
+fn a_degenerate_rotated_grid_under_the_floor_is_held_to_its_copys_pixels() {
     let grid = GridGeometry::RotatedLatLon(RotatedLatLonParams {
         ni: 2,
         nj: 30,
@@ -248,7 +251,7 @@ fn a_degenerate_rotated_grid_under_the_floor_is_raised_from_its_cells() {
         south_pole_lon: 0.0,
         angle_of_rotation: 0.0,
     });
-    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (1, 720));
+    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (1, 34_560));
 }
 
 /// A grid of square cells far from the equator is drawn taller than its
