@@ -430,6 +430,10 @@ name = "lead_time_agrees_across_editions"
 required-features = ["grib1", "grib2"]
 
 [[test]]
+name = "left_out_by_name"
+required-features = ["netcdf", "zarr"]
+
+[[test]]
 name = "matrix_decodes_agree_across_editions"
 required-features = ["grib1", "grib2"]
 

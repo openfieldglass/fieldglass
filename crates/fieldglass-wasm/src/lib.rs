@@ -1204,8 +1204,10 @@ impl Handle {
     ///
     /// A name whose end could mean several variables, such as `t2m` for both
     /// `analysis/t2m` and `forecast/t2m`, throws `ambiguous_variable` with the
-    /// `candidates`; a name no variable has throws `no_such_variable`; a
-    /// message stream throws `wrong_addressing`.
+    /// `candidates`; the name of an array `leftOut()` lists throws for its
+    /// cause, `unsupported` or `decode`, as a read of it does (#2729); a
+    /// name no variable has throws `no_such_variable`; a message stream
+    /// throws `wrong_addressing`.
     #[wasm_bindgen(unchecked_return_type = "VariableInfo")]
     pub fn variable(&self, name: &str) -> Result<JsValue, JsValue> {
         to_js(&self.session()?.variable(name).map_err(throw)?)
