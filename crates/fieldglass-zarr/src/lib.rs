@@ -184,6 +184,7 @@ mod fixedscaleoffset;
 // `GribDecode`: no GRIB reader is linked, so it adds no dependency.
 #[cfg(feature = "codecs")]
 mod grib;
+mod json;
 #[cfg(feature = "codecs")]
 mod lz4;
 mod metadata;
@@ -237,7 +238,7 @@ pub use fieldglass_core::bytes::{ByteRange, ObjectSource, RangeOrigin};
 pub use store::{
     ConsolidatedDocuments, HeldIn, MAX_REGION_ELEMENTS, Passed, ZarrStore, below_leaves,
     consolidated_documents, ignored_prefixes, listed_below_arrays, node_findings,
-    node_findings_past, walk_stops_at,
+    node_findings_past, read_document, walk_stops_at,
 };
 #[cfg(feature = "codecs")]
 pub use store::{InnerChunkRange, ShardIndexRange};
