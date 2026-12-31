@@ -992,3 +992,54 @@ fn a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session() {
         ]
     );
 }
+
+/// A v2 `bool` array's `fill_value` hides none of its stored values
+/// through a Session (#2699). A Session draws no `bool` array, so the read
+/// is of `level`, a `bool` coordinate whose fill is `false`, as the axis of
+/// `t`: its stored `false` is 0, its stored `true` 1, and only the chunk the
+/// store never wrote is missing. The `uint8` `count`, whose fill is 0,
+/// still hides its stored zeros (`tools/build_zarr_bool_fill_fixture.py`).
+#[cfg(feature = "zarr")]
+#[test]
+fn a_zarr_v2_bool_fill_value_hides_no_stored_value_through_a_session() {
+    use fieldglass::{DecodeOptions, Selection, Values};
+    const ZIPPED: &[u8] =
+        include_bytes!("../../fieldglass-zarr/tests/fixtures/zips/bool_fill_v2.zarr.zip");
+    let session = Session::open(ZIPPED.to_vec()).expect("opens");
+    let index = |name: &str| {
+        session
+            .variables()
+            .iter()
+            .position(|v| v.name == name)
+            .map(|i| u32::try_from(i).expect("few"))
+            .unwrap_or_else(|| panic!("{name} is listed"))
+    };
+    let axis = session.axis_values(index("t"), 0).expect("reads");
+    assert_eq!(axis.dimension, "level");
+    assert_eq!(axis.coordinates, None);
+    let gaps = axis.coordinates_with_gaps.expect("one gap");
+    assert_eq!(
+        (gaps.values, gaps.mask),
+        (vec![0.0, 1.0, 0.0], vec![1, 1, 0])
+    );
+    let field = session
+        .decode_slice(
+            index("count"),
+            0,
+            1,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let values = match field.values {
+        Values::F32(v) => v.into_iter().map(f64::from).collect::<Vec<_>>(),
+        Values::F64(v) => v,
+        other => panic!("{other:?}"),
+    };
+    let plane: Vec<_> = values
+        .into_iter()
+        .zip(field.mask)
+        .map(|(v, present)| (present == 1).then_some(v))
+        .collect();
+    assert_eq!(plane, [None, Some(1.0), Some(2.0), None, None, None]);
+}
