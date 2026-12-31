@@ -3715,9 +3715,9 @@ either.
 (Appendix A, type D; 2.5.1), so Fieldglass reads a `double` one on a
 `float` as the nearest `float`, as xarray 2026.12.0 does
 (pydata/xarray#11824), and reports it as repaired under
-`cf.attribute.value-of-type`. One that rounds to zero (1e-46) or past the
-`float` range (1e40) is kept as stated, matches nothing, and is reported
-as ignored. So Fieldglass reads, raw and then physical:
+`cf.attribute.value-of-type`. One that rounds to zero (1e-46) or rounds
+past the `float` range, to an infinity (1e40), is kept as stated, matches
+nothing, and is reported as ignored. So Fieldglass reads, raw and then physical:
 
 ```
 var  raw                         physical
@@ -3739,16 +3739,34 @@ and `sf` as Fieldglass does. It casts 1e-46 to 0, so it reads `fz` as
 the stored 0; Fieldglass keeps such a sentinel as stated, as it does on
 Zarr (#2663).
 
-Two more edges, in a classic file the test builds
-(`a_float_sentinel_past_the_range_is_kept_and_an_int_one_is_narrowed`,
+More edges, in a classic file the test builds
+(`a_float_sentinel_is_kept_only_when_it_rounds_past_the_range_and_an_int_one_is_narrowed`,
 `crates/fieldglass/tests/out_of_type_attributes.rs`), measured with
 netCDF4-python 1.7.6 and xarray 2026.12.0 on the same bytes written by
 netCDF4-python:
 
-- A `double` `missing_value` of 3.4028235e38 on a `float` holding
-  `f32::MAX`. It is past the `float` range as stated, though it would round
-  to `f32::MAX`. Fieldglass keeps it as stated and reports it as ignored;
-  netCDF4-python and xarray 2026.12.0 mask nothing either.
+- **Known divergence (#2717):** a `double` `missing_value` of 3.4028235e38
+  on a `float` holding `f32::MAX`. It is past the `float` range as stated,
+  but rounds to `f32::MAX`, so Fieldglass reads it as `f32::MAX`, masks
+  that cell and reports a repair, as the CF conventions give a sentinel
+  the type of its variable (Appendix A, type D) and the only `float` it can
+  be is `f32::MAX`. So for -3.40282346638529e38, `-FLT_MAX` printed to 15
+  significant digits, on a stored `-f32::MAX`, as a `_FillValue` or a
+  `missing_value`, and for a `valid_range` end. netCDF4-python and xarray
+  2026.12.0 mask nothing: xarray checks the stated value against the
+  type's range. #2700 kept such a sentinel as stated, matching xarray; the
+  spec comes first (`.claude/rules/conventions.md`). Only a sentinel that
+  rounds past the range, to an infinity, such as 1e40, is kept as stated.
+
+  `crates/fieldglass/tests/narrowed_sentinel.rs`
+  (`a_classic_sentinel_that_rounds_to_the_largest_float_masks_it`,
+  `a_netcdf4_sentinel_that_rounds_to_the_largest_float_masks_it`) patches
+  `fz` in both fixtures above, its first `missing_value` 1e-46 to
+  -3.40282346638529e38 and its stored `f32::MAX` to `-f32::MAX`; the
+  NetCDF-4 patch re-checksums the attribute's header chunk. Fieldglass
+  reads `fz` as `[0, --, 1, 2]`, raw and physical. On the same patched
+  bytes xarray 2026.12.0 (netCDF4 and scipy engines) and netCDF4-python
+  1.7.4 read `[0, -3.4028235e38, 1, 2]`, masking nothing.
 - **Known divergence:** an `int` `missing_value` of 16777217 on a `float`
   holding 16777216. It is no `float`, so Fieldglass reads it as the nearest
   one, 16777216, masks that cell and reports a repair, as the CF

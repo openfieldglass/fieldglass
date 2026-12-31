@@ -4422,6 +4422,12 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   findings of `netcdf_narrowed_sentinel_classic.nc` and
   `netcdf4_narrowed_sentinel.nc` through a `Session`, and checks a kerchunk
   reference to each reads the same cells as missing.
+- **#2717, a `float` sentinel just past the range that rounds to the
+  largest `float`.** No manual check: no sample has one, and the editor
+  does not show findings. `crates/fieldglass/tests/narrowed_sentinel.rs`
+  reads -3.40282346638529e38 as `-FLT_MAX` in both NetCDF fixtures,
+  patched, and `crates/fieldglass/tests/out_of_type_attributes.rs` in a
+  classic file and a Zarr v2 store, each through a `Session`.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and
