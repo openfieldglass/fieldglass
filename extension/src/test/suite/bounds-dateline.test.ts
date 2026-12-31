@@ -85,6 +85,20 @@ suite("A Bounds box across the date line (#2695)", function () {
     }
   });
 
+  test("an emptied field is a box not yet typed, not a 0 edge", async () => {
+    const { panel, own, close } = await globalPanel();
+    try {
+      const typed = await draw(panel, [MANUAL, ...edges(-30, 30, 10, 60)], "a box", [-30, 30, 10, 60]);
+      assert.strictEqual(typed.type, "gridReady", `${typed.error ?? ""}`);
+      const emptied = await draw(panel, [{ id: "bounds-lat-min", value: "" }], "the south edge emptied");
+      assert.strictEqual(emptied.type, "gridReady", `${emptied.error ?? ""}`);
+      assert.deepStrictEqual(asked(emptied), [undefined, undefined, undefined, undefined], "no edge sent");
+      assert.deepStrictEqual(box(emptied), box(own), "the grid's own window");
+    } finally {
+      close();
+    }
+  });
+
   const noArea: Array<[string, [number, number, number, number]]> = [
     ["zero wide", [0, 30, 10, 10]],
     ["zero high", [10, 10, 0, 60]],

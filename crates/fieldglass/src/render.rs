@@ -435,10 +435,13 @@ pub struct RenderOptions {
     /// extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
     /// window that crosses the antimeridian, and a `lon_max` below `lon_min`
     /// is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
-    /// window `179` to `180.5` (#2695). A box that encloses no area (a south
-    /// edge not below the north one, a `lon_max` still not above `lon_min`
-    /// after that turn, or an edge that is not finite) is refused as
+    /// window `179` to `180.5` (#2695). The window is read by the
+    /// [`Projection::Equirectangular`] and [`Projection::WebMercator`]
+    /// targets only, and on those a box that encloses no area (a south edge
+    /// not below the north one, a `lon_max` still not above `lon_min` after
+    /// that turn, or an edge that is not finite) is refused as
     /// [`Error::InvalidOption`] rather than drawn as the grid's own window.
+    /// Every other target ignores the four fields, whatever they hold.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -951,6 +954,18 @@ impl ResolvedOptions {
             options.colormap_table.as_deref(),
             options.colormap.as_deref(),
         )?;
+        // Only the two lat/lon targets draw a manual window, so only they
+        // refuse one that encloses no area. The others ignore the box, as
+        // they did before #2695: a host that keeps Bounds set and switches
+        // to the globe or the source view is not refused for it.
+        let bounds = if matches!(
+            target,
+            TargetKind::Warp(WarpTarget::Equirectangular | WarpTarget::WebMercator)
+        ) {
+            manual_render_window(options)?
+        } else {
+            manual_render_window(options).ok().flatten()
+        };
         Ok(Self {
             target,
             resampling: options.resampling,
@@ -958,7 +973,7 @@ impl ResolvedOptions {
             range_min: options.range_min,
             range_max: options.range_max,
             range_center: options.range_center,
-            bounds: manual_render_window(options)?,
+            bounds,
             size: resolve_output_size(options.width, options.height)?,
             colormap,
             reverse_colormap: options.reverse_colormap.unwrap_or(false),

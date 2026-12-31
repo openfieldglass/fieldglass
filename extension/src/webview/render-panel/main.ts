@@ -2267,27 +2267,25 @@ function typedMapWindow() {
   return edges ? boundsWindow(...edges) : null;
 }
 
-// The four Bounds edges on Manual, as numbers; null on Auto.
+// The four Bounds edges on Manual, as numbers. Null on Auto, or while
+// a field is empty: that is a box not yet typed, so all four go or
+// none does. `Number('')` is 0, so an emptied field used to be sent as
+// a 0 edge and drawn (#2695).
 function manualBoundsEdges(): [number, number, number, number] | null {
   const bmode = document.querySelector<HTMLInputElement>('input[name="bounds-mode"]:checked');
   if (!bmode || bmode.value !== 'manual') return null;
-  return [
-    Number(readBound('bounds-lat-min')),
-    Number(readBound('bounds-lat-max')),
-    Number(readBound('bounds-lon-min')),
-    Number(readBound('bounds-lon-max')),
-  ];
+  const texts = ['bounds-lat-min', 'bounds-lat-max', 'bounds-lon-min', 'bounds-lon-max'].map(readBound);
+  if (texts.some((t) => t === undefined || t.trim() === '')) return null;
+  const [latMin, latMax, lonMin, lonMax] = texts.map(Number);
+  return [latMin, latMax, lonMin, lonMax];
 }
 
-// Manual edges, every field filled, that enclose no area: sent as
-// typed for Rust to refuse with a message, which the page shows,
-// where they used to draw the grid's own window with no word (#2695).
-// Null while a field is empty, which is a box not yet typed.
+// Manual edges, all four filled, that enclose no area: sent as typed
+// for Rust to refuse with a message, which the page shows, where they
+// used to draw the grid's own window with no word (#2695).
 function noAreaBounds(): MapWindow | null {
   const edges = manualBoundsEdges();
-  const filled = ['bounds-lat-min', 'bounds-lat-max', 'bounds-lon-min', 'bounds-lon-max']
-    .every((id) => (readBound(id) ?? '').trim() !== '');
-  if (!edges || !filled) return null;
+  if (!edges) return null;
   const [latMin, latMax, lonMin, lonMax] = edges;
   return { latMin, latMax, lonMin, lonMax };
 }
@@ -4884,9 +4882,16 @@ function applyLinkedCamera(c: Record<string, unknown>) {
     setPick('picker-world-meridian', c.centerLon);
   }
   const edges = [c.boundsLatMin, c.boundsLatMax, c.boundsLonMin, c.boundsLonMax];
-  if (edges.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-    const [latMin, latMax, lonMin, lonMax] = edges as number[];
-    applyMapWindow({ latMin, latMax, lonMin, lonMax });
+  const numbers = edges.every((v) => typeof v === 'number' && Number.isFinite(v));
+  // A box with no area, which the other map was refused, is not copied:
+  // this map keeps its own window rather than a zero span no gesture can
+  // move (#2695). One across the date line comes as the window it names.
+  const linked = numbers ? boundsWindow(...(edges as [number, number, number, number])) : null;
+  if (linked) {
+    applyMapWindow(linked);
+  } else if (numbers) {
+    snapshotState();
+    requestRender();
   } else if (document.querySelector<HTMLInputElement>('input[name="bounds-mode"][value="manual"]:checked')) {
     resetMapWindow();
   } else {

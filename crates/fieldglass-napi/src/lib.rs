@@ -858,11 +858,12 @@ pub struct RenderOptions {
     /// A value to center the ramp on, for a diverging map: the range is made
     /// symmetric about it. Validated like the two ends.
     pub range_center: Option<f64>,
-    /// Manual extent override (degrees), consulted for the warped lat/lon
-    /// targets. When all four are `Some` the warp renders that window, read
-    /// as `fieldglass::RenderOptions` reads it: a `lon_max` below `lon_min`
-    /// crosses the antimeridian (`lon_max + 360`, #2695), and a box that
-    /// encloses no area is refused. With any of them `None` it falls back to
+    /// Manual extent override (degrees), consulted for the
+    /// `"equirectangular"` and `"web_mercator"` targets only; every other
+    /// target ignores it, whatever it holds. On those two, when all four are
+    /// `Some` the warp renders that window, read as `fieldglass::RenderOptions`
+    /// reads it: a `lon_max` below `lon_min` crosses the antimeridian
+    /// (`lon_max + 360`, #2695), and a box that encloses no area is refused. With any of them `None` it falls back to
     /// the computed source-grid bounds (echoed back in `RenderedGrid` so a UI
     /// can pre-fill these inputs). `lon_min`/`lon_max` may lie outside
     /// [-180, 180] to describe a window that crosses the antimeridian.

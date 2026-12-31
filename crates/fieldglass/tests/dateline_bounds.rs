@@ -139,3 +139,42 @@ fn a_box_with_no_area_is_refused_on_both_surfaces() {
         }
     }
 }
+
+/// Only Equirectangular and Web Mercator read the window. Every other target
+/// ignores the four fields, so a box with no area left set from a lat/lon map
+/// is not refused there: the picture is the one drawn with no box at all.
+/// `Session::warp` is always a lat/lon window, so it has no such target.
+#[test]
+fn a_target_that_ignores_the_window_ignores_a_box_with_no_area() {
+    use fieldglass::Projection as P;
+    let s = subject();
+    for projection in [
+        P::Source,
+        P::Mollweide,
+        P::Orthographic,
+        P::PolarStereographic,
+    ] {
+        let mut plain = RenderOptions::new(projection, fieldglass::Resampling::Bilinear);
+        let none = fieldglass::render::project(&s.field.source(), &s.cells, &plain)
+            .unwrap_or_else(|e| panic!("{projection:?}: {e}"));
+        for b in [[0.0, 60.0, 10.0, 10.0], [10.0, 10.0, 0.0, 60.0]] {
+            plain.bounds_lat_min = Some(b[0]);
+            plain.bounds_lat_max = Some(b[1]);
+            plain.bounds_lon_min = Some(b[2]);
+            plain.bounds_lon_max = Some(b[3]);
+            let set = fieldglass::render::project(&s.field.source(), &s.cells, &plain)
+                .unwrap_or_else(|e| panic!("{projection:?} with {b:?}: {e}"));
+            assert_eq!(
+                (set.width, set.height, set.bounds),
+                (none.width, none.height, none.bounds),
+                "{projection:?} with {b:?}"
+            );
+            assert_eq!(set.mask, none.mask, "{projection:?} with {b:?}");
+            assert_eq!(
+                set.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                none.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "{projection:?} with {b:?}"
+            );
+        }
+    }
+}

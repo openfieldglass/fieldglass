@@ -5235,10 +5235,13 @@ export interface RenderOptions {
    * extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
    * window that crosses the antimeridian, and a `lon_max` below `lon_min`
    * is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
-   * window `179` to `180.5` (#2695). A box that encloses no area (a south
-   * edge not below the north one, a `lon_max` still not above `lon_min`
-   * after that turn, or an edge that is not finite) is refused as
+   * window `179` to `180.5` (#2695). The window is read by the
+   * `Projection::Equirectangular` and `Projection::WebMercator`
+   * targets only, and on those a box that encloses no area (a south edge
+   * not below the north one, a `lon_max` still not above `lon_min` after
+   * that turn, or an edge that is not finite) is refused as
    * `Error::InvalidOption` rather than drawn as the grid's own window.
+   * Every other target ignores the four fields, whatever they hold.
    */
   boundsLatMin?: number | null;
   /**

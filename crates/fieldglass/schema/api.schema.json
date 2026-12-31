@@ -5154,7 +5154,7 @@
           ]
         },
         "boundsLatMin": {
-          "description": "South edge of a manual render window (degrees). With all four `Some`\nthe box is drawn; with any of them `None` the window is the grid's own\nextent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a\nwindow that crosses the antimeridian, and a `lon_max` below `lon_min`\nis read the same way, as `lon_max + 360`: `179` to `-179.5` is the\nwindow `179` to `180.5` (#2695). A box that encloses no area (a south\nedge not below the north one, a `lon_max` still not above `lon_min`\nafter that turn, or an edge that is not finite) is refused as\n[`Error::InvalidOption`] rather than drawn as the grid's own window.",
+          "description": "South edge of a manual render window (degrees). With all four `Some`\nthe box is drawn; with any of them `None` the window is the grid's own\nextent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a\nwindow that crosses the antimeridian, and a `lon_max` below `lon_min`\nis read the same way, as `lon_max + 360`: `179` to `-179.5` is the\nwindow `179` to `180.5` (#2695). The window is read by the\n[`Projection::Equirectangular`] and [`Projection::WebMercator`]\ntargets only, and on those a box that encloses no area (a south edge\nnot below the north one, a `lon_max` still not above `lon_min` after\nthat turn, or an edge that is not finite) is refused as\n[`Error::InvalidOption`] rather than drawn as the grid's own window.\nEvery other target ignores the four fields, whatever they hold.",
           "format": "double",
           "type": [
             "number",

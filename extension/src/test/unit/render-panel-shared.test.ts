@@ -172,6 +172,8 @@ suite("Render panel page logic, without Electron (#1809)", () => {
     assert.strictEqual(boundsWindow(0, 60, 10, -350), null, "a whole turn west");
     assert.strictEqual(boundsWindow(0, 60, 10, -400), null, "more than a turn west");
     assert.strictEqual(boundsWindow(0, NaN, 10, 20), null, "an edge that is no number");
+    assert.strictEqual(boundsWindow(0, Infinity, 10, 20), null, "an infinite latitude");
+    assert.strictEqual(boundsWindow(0, 60, -Infinity, 20), null, "an infinite longitude");
   });
 
   test("an animation steps, wraps when looped, and stops at the end when not", () => {
