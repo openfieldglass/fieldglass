@@ -1353,9 +1353,8 @@ fn build_warp_target(
             // at about `cos(lat)` of its height (#2664). An array grid takes it too,
             // since its `ni × nj` is its shape in degrees. A band with no
             // Mercator span has no ratio, and is refused below.
-            let on_the_map =
-                WebMercator::new(0, 0, lat_min, lat_max, lon_min, lon_max, lon_periodic)
-                    .aspect_ratio();
+            let on_map = WebMercator::new(0, 0, lat_min, lat_max, lon_min, lon_max, lon_periodic);
+            let on_the_map = on_map.aspect_ratio();
             // An array grid takes that aspect at the columns the window covers,
             // all `ni` of them over its own extent.
             let mercator_dims = || {
@@ -1365,7 +1364,46 @@ fn build_warp_target(
                     window
                 };
                 let columns = covered_columns(ni, window, own);
-                array_raster_dims(ni, nj, columns, on_the_map, DisplayFloor::On)
+                // The height is held to the rows the grid's own density
+                // gives the window (#2703), in Mercator `y`: its columns'
+                // density, since the pixels are square, over the band the
+                // map keeps, inside ±85.0511°. A grid whose cells are more
+                // than twice as tall as wide is held to the height cells
+                // twice as tall as wide would give it, so one whose columns
+                // are far closer than its rows does not draw a column of
+                // pixels for every step across.
+                let own_map = WebMercator::new(
+                    0,
+                    0,
+                    own.lat_min,
+                    own.lat_max,
+                    own.lon_min,
+                    own.lon_max,
+                    lon_periodic,
+                );
+                let kept = own_map.extent();
+                let own_across = (kept.lon_max - kept.lon_min).to_radians();
+                // A cell's height over its width in degrees: the step
+                // between row centers over the step between columns, of
+                // which a grid that closes on itself has `ni` round the
+                // circle and any other `ni - 1` between its edge columns.
+                let steps_across = if lon_periodic {
+                    ni
+                } else {
+                    ni.saturating_sub(1)
+                };
+                let cell = ((own.lat_max - own.lat_min) / f64::from(nj.saturating_sub(1)))
+                    / ((own.lon_max - own.lon_min) / f64::from(steps_across));
+                // `min` takes the 1 over a NaN, from a grid of one row or
+                // column, which has no shape to limit.
+                let density = f64::from(ni) / own_across * (2.0 / cell).min(1.0);
+                // Spans in `y`: a box's span in radians across over its
+                // aspect on the map.
+                let span_y = |across: f64, aspect: Option<f64>| aspect.map_or(0.0, |a| across / a);
+                let own_y = span_y(own_across, own_map.aspect_ratio());
+                let down = span_y((lon_max - lon_min).to_radians(), on_the_map);
+                let max_height = rows_over(own_y * density, own_y, down, ni, nj);
+                array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On)
             };
             let (width, height) = box_dims(on_the_map, Some(&mercator_dims));
             let merc = WebMercator::new(
@@ -1686,6 +1724,16 @@ pub(crate) fn equirect_array_dims(
     } else {
         window
     };
+    // The height is held to the rows the grid's own density gives the
+    // window (#2703): its `nj` rows over its own span of latitude for a
+    // lat/lon or Gaussian grid, and for any other the rows of its raster
+    // over its own window, no more than the pixels its copy had after the
+    // floor, as [`list_raster_dims`] holds each edge of that raster. Held
+    // to the cells alone, a grid under the floor drawn taller than 720 in
+    // its window's shape would lose rows: GOES-16's CMI went from 687 × 754
+    // to 656 × 720.
+    let down = window.lat_max - window.lat_min;
+    let own_down = own.lat_max - own.lat_min;
     if array_is_its_degree_shape(geometry) {
         if !bounded {
             return (ni, nj);
@@ -1696,11 +1744,42 @@ pub(crate) fn equirect_array_dims(
             nj,
             columns,
             bounds_array_aspect(ni, nj, window, own),
+            rows_over(f64::from(nj), own_down, down, ni, nj),
             floor,
         );
     }
-    let columns = covered_columns(reshaped_columns(ni, nj, own, floor), window, own);
-    array_raster_dims(ni, nj, columns, degree_aspect(window), floor)
+    let own_columns = reshaped_columns(ni, nj, own, floor);
+    let (w, h) = floor.raise((ni, nj));
+    let own_cells = f64::from(w) * f64::from(h);
+    let own_rows = degree_aspect(own).map_or(f64::from(nj), |aspect| {
+        (f64::from(own_columns) / aspect).min(own_cells)
+    });
+    let columns = covered_columns(own_columns, window, own);
+    array_raster_dims(
+        ni,
+        nj,
+        columns,
+        degree_aspect(window),
+        rows_over(own_rows, own_down, down, ni, nj),
+        floor,
+    )
+}
+
+/// The rows a grid drawn `own_rows` tall over its own span `own_down` has
+/// at that density over a window `down` tall, in the same units (#2703):
+/// the most an array grid's raster is drawn tall in [`array_raster_dims`].
+/// So a window narrower than one of its columns is drawn at the rows the
+/// grid has in view, not at the height the window's shape gives that
+/// column, while a window taller than the grid keeps every column it has
+/// and spends pixels on the part the grid does not reach in proportion.
+///
+/// A grid with no span down, a single row, has no density to take, and is
+/// held to its `max(ni, nj)` instead.
+#[cfg(feature = "render")]
+fn rows_over(own_rows: f64, own_down: f64, down: f64, ni: u32, nj: u32) -> f64 {
+    Some(own_rows * down / own_down)
+        .filter(|rows| own_down > 0.0 && rows.is_finite())
+        .unwrap_or_else(|| f64::from(ni.max(nj)))
 }
 
 /// The raster `Session::warp` makes of a source grid `ni × nj` over
@@ -1750,9 +1829,9 @@ pub(crate) fn warp_default_dims(
 /// (#2683).
 ///
 /// The width is `columns`, the grid columns the window covers
-/// ([`covered_columns`]), so no column of longitude in view is dropped and
-/// none outside it is drawn: longitude is linear across the raster on both
-/// targets. The height follows from `aspect`, the window's width : height as
+/// ([`covered_columns`]), so no column of longitude in view is dropped, short
+/// of the height cap below, and none outside it is drawn: longitude is
+/// linear across the raster on both targets. The height follows from `aspect`, the window's width : height as
 /// the target draws it. Below [`MIN_REPROJECTED_LONG_EDGE`] both edges are
 /// scaled up together before rounding, so the aspect is rounded at the size
 /// the raster is drawn at, as [`box_raster_dims`] does. A 0.1° grid over 0 to
@@ -1762,8 +1841,27 @@ pub(crate) fn warp_default_dims(
 /// pixels; at the 4 columns it covers it is 14 × 720. The caller holds the
 /// result to [`MAX_DERIVED_RASTER_PIXELS`].
 ///
+/// The height is held to `max_height`, the rows the grid's own density
+/// gives the window ([`rows_over`]), or to the floor if that is taller, with
+/// both edges scaled down together so the aspect is kept (#2703). It binds
+/// for a window narrower than one column, which covers one column all the
+/// same, and otherwise only for a degenerate grid. On Web Mercator that is
+/// one whose cells are more than twice as tall as wide, and one lying wholly
+/// beyond ±85.0511°, which the map draws none of and which is held to its
+/// `max(ni, nj)`. On Equirectangular it is a rotated or projected grid whose
+/// raster over its own window is taller than the pixels its floored copy
+/// had. A grid of a single row, with no span down to take a density from,
+/// is held to its `max(ni, nj)` on either. For the narrow window, the height its shape gives that column grows without bound as
+/// the window narrows, and on a global 0.25° grid 60° tall by 0.001° wide
+/// was 1 × 60,083, and by 1e-7° the pixel budget, 1 × 67,108,864, about
+/// 850 MB of buffers. It is now the 240 rows the grid has in those 60°,
+/// raised to the floor: 1 × 720. Any other window's height is already the
+/// rows the grid's density gives it, or fewer where the window is wider
+/// than the grid.
+///
 /// With [`DisplayFloor::Off`], as for `Session::warp`'s default, nothing is
-/// scaled up: that box is 4 × 200, the cells it covers (#2688).
+/// scaled up: that 0 to 50°N box is 4 × 200, the cells it covers (#2688),
+/// and the 60° sliver is 1 × 240.
 ///
 /// `None` (no proportions) or a grid with no columns keeps `ni × nj`.
 #[cfg(feature = "render")]
@@ -1772,21 +1870,30 @@ fn array_raster_dims(
     nj: u32,
     columns: f64,
     aspect: Option<f64>,
+    max_height: f64,
     floor: DisplayFloor,
 ) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|_| ni > 0) else {
         return (ni, nj);
     };
     let (w, h) = (columns, columns / aspect);
-    let scale = match floor {
-        DisplayFloor::On => (f64::from(MIN_REPROJECTED_LONG_EDGE) / w.max(h)).max(1.0),
-        DisplayFloor::Off => 1.0,
+    let (scale, max_height) = match floor {
+        DisplayFloor::On => {
+            let min = f64::from(MIN_REPROJECTED_LONG_EDGE);
+            ((min / w.max(h)).max(1.0), max_height.max(min))
+        }
+        DisplayFloor::Off => (1.0, max_height),
     };
     // `as u32` saturates, and both edges keep at least one pixel.
-    (
-        ((w * scale).round() as u32).max(1),
-        ((h * scale).round() as u32).max(1),
-    )
+    let edge = |e: f64| (e.round() as u32).max(1);
+    // Past the cap by more than rounding, or infinite: a window so narrow
+    // that `1 / aspect` overflows is infinitely tall here, and its width
+    // `w × cap / ∞` is zero, kept at one pixel. A height equal to the cap,
+    // as every window not narrower than a column has, is left as it was.
+    if h * scale > max_height * (1.0 + 1e-9) {
+        return (edge(w * max_height / h), edge(max_height));
+    }
+    (edge(w * scale), edge(h * scale))
 }
 
 /// Raster dims for a lat/lon-box target whose source array carries no
@@ -6280,47 +6387,129 @@ mod resolved_options_tests {
     #[test]
     fn an_array_grid_keeps_its_width_in_the_windows_shape() {
         // Past the floor, the width is `ni` whatever the shape: a tall window
-        // does not take columns away.
+        // inside the grid's long edge does not take columns away.
         assert_eq!(
-            array_raster_dims(1_000, 500, 1_000.0, Some(0.5), DisplayFloor::On),
+            array_raster_dims(1_000, 500, 1_000.0, Some(0.5), 2_000.0, DisplayFloor::On),
             (1_000, 2_000)
         );
         assert_eq!(
-            array_raster_dims(1_000, 500, 1_000.0, Some(4.0), DisplayFloor::On),
+            array_raster_dims(1_000, 500, 1_000.0, Some(4.0), 1_000.0, DisplayFloor::On),
             (1_000, 250)
         );
         // Under it, both edges scale together before rounding.
         assert_eq!(
-            array_raster_dims(20, 20, 20.0, Some(0.48), DisplayFloor::On),
+            array_raster_dims(20, 20, 20.0, Some(0.48), 20.0, DisplayFloor::On),
             (346, 720)
         );
         assert_eq!(
-            array_raster_dims(40, 20, 40.0, Some(1.5), DisplayFloor::On),
+            array_raster_dims(40, 20, 40.0, Some(1.5), 40.0, DisplayFloor::On),
             (720, 480)
         );
         // No proportions, or no columns, keep the array's own shape.
         assert_eq!(
-            array_raster_dims(40, 20, 40.0, None, DisplayFloor::On),
+            array_raster_dims(40, 20, 40.0, None, 40.0, DisplayFloor::On),
             (40, 20)
         );
         assert_eq!(
-            array_raster_dims(0, 20, 0.0, Some(1.0), DisplayFloor::On),
+            array_raster_dims(0, 20, 0.0, Some(1.0), 20.0, DisplayFloor::On),
             (0, 20)
         );
         // With the floor off, as `Session::warp` sizes it (#2688), nothing is
         // scaled up: the covered columns, and the rows the aspect gives them.
         assert_eq!(
-            array_raster_dims(20, 20, 20.0, Some(0.48), DisplayFloor::Off),
+            array_raster_dims(20, 20, 20.0, Some(0.48), 42.0, DisplayFloor::Off),
             (20, 42)
         );
         assert_eq!(
-            array_raster_dims(1_440, 721, 4.0, Some(0.02), DisplayFloor::Off),
+            array_raster_dims(1_440, 721, 4.0, Some(0.02), 1_440.0, DisplayFloor::Off),
             (4, 200)
         );
         assert_eq!(
-            array_raster_dims(40, 20, 40.0, None, DisplayFloor::Off),
+            array_raster_dims(40, 20, 40.0, None, 40.0, DisplayFloor::Off),
             (40, 20)
         );
+    }
+
+    /// A raster taller than its height cap is scaled down to it, both edges
+    /// together, and to no less than the floor where one applies (#2703).
+    #[test]
+    fn an_array_grids_height_is_held_to_its_cap() {
+        // The 1000 × 500 grid's tall window above, held to 1000 rows:
+        // 1000 × 2000 scaled by 1000 / 2000 is 500 × 1000.
+        assert_eq!(
+            array_raster_dims(1_000, 500, 1_000.0, Some(0.5), 1_000.0, DisplayFloor::On),
+            (500, 1_000)
+        );
+        // One column at a 1:60,000 aspect is 1 × 60,000; held to 1440 it is
+        // 1 × 1440, the width 1440 / 60,000 of a pixel kept at one. The floor
+        // does not lower the cap and the cap does not lower the floor.
+        let sliver = 1.0 / 60_000.0;
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1.0, Some(sliver), 1_440.0, DisplayFloor::On),
+            (1, 1_440)
+        );
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1.0, Some(sliver), 1_440.0, DisplayFloor::Off),
+            (1, 1_440)
+        );
+        // Under the floor the cap is the floor: held to 30 rows, that column
+        // is 1 × 720 with the floor, 1 × 30 without.
+        assert_eq!(
+            array_raster_dims(2, 30, 1.0, Some(sliver), 30.0, DisplayFloor::On),
+            (1, 720)
+        );
+        assert_eq!(
+            array_raster_dims(2, 30, 1.0, Some(sliver), 30.0, DisplayFloor::Off),
+            (1, 30)
+        );
+        // The cap is on the height, not the long edge: a wide raster
+        // 1440 × 144 held to 100 rows is 1000 × 100.
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1_440.0, Some(10.0), 100.0, DisplayFloor::Off),
+            (1_000, 100)
+        );
+        // Exactly at the cap: unchanged.
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1_440.0, Some(1.0), 1_440.0, DisplayFloor::Off),
+            (1_440, 1_440)
+        );
+        // A cap equal to the height but for rounding leaves it alone: 4.5
+        // columns stay 5, where scaled by the cap they would round to 4.
+        assert_eq!(
+            array_raster_dims(
+                10,
+                10,
+                4.5,
+                Some(1.0),
+                4.5 * (1.0 - 1e-12),
+                DisplayFloor::Off
+            ),
+            (5, 5)
+        );
+        // A window so narrow that `1 / aspect` overflows is infinitely tall:
+        // it takes the cap, not a NaN scale's 1 × 1.
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1.0, Some(1e-320), 240.0, DisplayFloor::Off),
+            (1, 240)
+        );
+        assert_eq!(
+            array_raster_dims(1_440, 721, 1.0, Some(1e-320), 240.0, DisplayFloor::On),
+            (1, 720)
+        );
+    }
+
+    /// The rows a grid's density gives a window, and the fallback for a
+    /// grid with no span down (#2703).
+    #[test]
+    fn a_window_holds_the_rows_the_grids_density_gives_it() {
+        // 721 rows over 180°: 240.3 in 60°, 1442 in a window twice as tall.
+        assert!((rows_over(721.0, 180.0, 60.0, 1_440, 721) - 240.333).abs() < 1e-3);
+        assert!((rows_over(721.0, 180.0, 360.0, 1_440, 721) - 1_442.0).abs() < 1e-9);
+        // A single row: `max(ni, nj)`.
+        assert_eq!(rows_over(1.0, 0.0, 50.0, 16, 1), 16.0);
+        assert_eq!(rows_over(1.0, 1e-320, 50.0, 16, 1), 16.0);
+        // A span the wrong way round, as a degenerate window has: the same.
+        assert_eq!(rows_over(1.0, -1.0, 50.0, 16, 1), 16.0);
     }
 
     /// A Bounds window's shape is scaled by how the grid's `ni × nj` differs
@@ -7468,7 +7657,7 @@ mod list_raster_tests {
 #[cfg(all(test, feature = "render"))]
 mod warp_default_tests {
     use super::*;
-    use fieldglass_core::LatLonParams;
+    use fieldglass_core::{LatLonParams, RotatedLatLonParams};
 
     /// A global 0.25° grid, 1440 × 721, west to east from 0°E and north to
     /// south.
@@ -7501,18 +7690,60 @@ mod warp_default_tests {
         assert_eq!(dims(None), (1440, 721));
         assert_eq!(dims(Some(LonLatBox::new(10.0, 11.0, 20.0, 21.0))), (4, 4));
         assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1.0))), (4, 200));
-        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 0.01))), (1, 5007));
+        // Narrower than a column: one column, at the rows the grid has in
+        // the window (#2703), `721 × 50 / 180 = 200.3`. The window's shape
+        // alone gave it 1 × 5007.
+        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 0.01))), (1, 200));
     }
 
-    /// A window far narrower than a column asks for a column of more rows
-    /// than the budget holds, and is held to it rather than allocated: at
-    /// 1e-12° the rows would saturate `u32` (#2703 is to cap the long edge
-    /// well before this).
+    /// A window far narrower than a column is held to the rows the grid has
+    /// in it, well inside the budget it used to reach: at 1e-12° the rows
+    /// would saturate `u32`, and at 1e-310° the width is subnormal and its
+    /// aspect's reciprocal infinite (#2703). 160° holds `721 × 160 / 180 =
+    /// 640.9` rows.
     #[test]
-    fn a_hairline_window_is_held_to_the_budget() {
-        let (w, h) = dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1e-12)));
-        assert_eq!(w, 1);
-        assert_eq!(u64::from(h), MAX_DERIVED_RASTER_PIXELS);
+    fn a_hairline_window_is_held_to_the_rows_in_view() {
+        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1e-12))), (1, 200));
+        assert_eq!(dims(Some(LonLatBox::new(-80.0, 80.0, 0.0, 1e-7))), (1, 641));
+        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1e-310))), (1, 200));
+    }
+
+    /// A rotated grid whose columns are far closer than its rows, 2 × 801
+    /// 1e-6° apart across and 0.1° down with the pole where it is, is
+    /// reshaped over its own window to 1 column of its 1602 cells, and its
+    /// rows are held to those cells, not to the `1 / aspect` = 8e7 that
+    /// column's shape gives it (#2703).
+    #[test]
+    fn a_degenerate_rotated_grid_is_held_to_its_cells() {
+        let geometry = GridGeometry::RotatedLatLon(RotatedLatLonParams {
+            ni: 2,
+            nj: 801,
+            lat_first: 0.0,
+            lon_first: 0.0,
+            lat_last: 80.0,
+            lon_last: 1e-6,
+            south_pole_lat: -90.0,
+            south_pole_lon: 0.0,
+            angle_of_rotation: 0.0,
+        });
+        let own = geometry_render_window(&geometry);
+        assert_eq!(warp_default_dims(&geometry, 2, 801, own, true), (1, 1_602));
+    }
+
+    /// A single row has no span down to take a density from, so a window
+    /// narrower than one of its columns is held to its `max(ni, nj)`.
+    #[test]
+    fn a_single_row_is_held_to_its_long_edge() {
+        let geometry = GridGeometry::LatLon(LatLonParams {
+            ni: 16,
+            nj: 1,
+            lat_first: 10.0,
+            lon_first: 0.0,
+            lat_last: 10.0,
+            lon_last: 337.5,
+        });
+        let window = LonLatBox::new(0.0, 50.0, 0.0, 0.01);
+        assert_eq!(warp_default_dims(&geometry, 16, 1, window, true), (1, 16));
     }
 }
 

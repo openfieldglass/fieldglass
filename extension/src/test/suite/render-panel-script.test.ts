@@ -531,7 +531,7 @@ suite("The render panel's own script", function () {
       assert.strictEqual(state.breadcrumb, "changing.nc", "the line under it names only the file");
       assert.strictEqual(panel.title(), "pick a variable · changing.nc");
       assert.ok(
-        panel.html().includes(`<h1 id="title-line">${NO_VARIABLE_HEADING}</h1>`),
+        panel.html().includes(`<h1 id="title-line" aria-description="">${NO_VARIABLE_HEADING}</h1>`),
         "the page is written with no variable's heading",
       );
       // Nothing drawn is exported either: the slice the pickers hold is one
@@ -829,7 +829,7 @@ suite("The render panel's own script", function () {
       from = panel.sent.length;
       panel.rebuild();
       assert.ok(
-        panel.html().includes(`<h1 id="title-line">${NO_VARIABLE_HEADING}</h1>`),
+        panel.html().includes(`<h1 id="title-line" aria-description="">${NO_VARIABLE_HEADING}</h1>`),
         "the page is written with no variable's heading",
       );
       await panel.waitSent(drawnOrRefused, from, "the answer after a rebuild");
@@ -984,7 +984,7 @@ suite("The render panel's own script", function () {
       const from = panel.sent.length;
       panel.rebuild();
       assert.ok(
-        panel.html().includes(`<h1 id="title-line">${drawn.titleLine.replace("placed", "masked")}</h1>`),
+        panel.html().includes(`<h1 id="title-line" aria-description="">${drawn.titleLine.replace("placed", "masked")}</h1>`),
         "the page is written with masked's heading",
       );
       await panel.waitSent(drawnOrRefused, from, "the answer after a rebuild");
