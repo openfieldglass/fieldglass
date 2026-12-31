@@ -37,6 +37,11 @@ const MARGIN_SHARE: f64 = 0.1;
 /// still get a map around them.
 const MARGIN_MIN_DEG: f64 = 1.0;
 
+/// The least extent of the window each way, in degrees: one station, or
+/// stations at one place, are drawn with the coastlines and borders around
+/// them rather than in a window of nothing but the margin (#2677).
+const MIN_SPAN_DEG: f64 = 10.0;
+
 /// The backdrop's shorter side is at least this share of its longer one.
 const MIN_ASPECT: f64 = 0.5;
 
@@ -119,7 +124,9 @@ const MERCATOR_FRAME_LAT: f64 = 85.0;
 /// The backdrop grid the points at `lat` and `lon` are drawn over: a regular
 /// lat/lon grid around every point that has a position, with a margin of a
 /// tenth of their extent (at least 1°) on each side, widened if needed so it
-/// is no flatter than 2 to 1 either way. It is the whole globe when there is
+/// is no flatter than 2 to 1 either way and at least 10° across each way
+/// ([`MIN_SPAN_DEG`]), so one station or stations at one place get a map
+/// with their surroundings in it. It is the whole globe when there is
 /// no such point, or when that window spans 180° of longitude or more, so
 /// points spread over about 150° already get the globe. Its longer side has
 /// 720 cells.
@@ -149,8 +156,10 @@ fn backdrop_params(lat: &[f64], lon: &[f64], lat_limit: f64) -> LatLonParams {
     let mut north = (lats.1 + lat_margin).min(90.0);
     let mut south = (lats.0 - lat_margin).max(-90.0);
     // No flatter than 2 to 1 either way: two stations on one parallel would
-    // otherwise draw as a strip a few pixels tall.
-    let lat_short = lon_span * MIN_ASPECT - (north - south);
+    // otherwise draw as a strip a few pixels tall. And no narrower than
+    // `MIN_SPAN_DEG` either way, so one station has its coastlines around it
+    // (#2677); a station near a pole reaches further from the pole.
+    let lat_short = (lon_span * MIN_ASPECT).max(MIN_SPAN_DEG) - (north - south);
     if lat_short > 0.0 {
         north += lat_short / 2.0;
         south -= lat_short / 2.0;
@@ -163,7 +172,7 @@ fn backdrop_params(lat: &[f64], lon: &[f64], lat_limit: f64) -> LatLonParams {
             south = -90.0;
         }
     }
-    let lon_short = (north - south) * MIN_ASPECT - lon_span;
+    let lon_short = ((north - south) * MIN_ASPECT).max(MIN_SPAN_DEG) - lon_span;
     if lon_short > 0.0 {
         west_edge -= lon_short / 2.0;
         lon_span += lon_short;
@@ -484,14 +493,15 @@ mod tests {
     #[test]
     fn the_backdrop_is_around_the_stations() {
         let p = params(&[47.5, 54.5, 51.0], &[6.0, 14.5, 10.0]);
-        // Latitude 7° plus 1° either side; longitude 8.5° plus 1° either side.
-        assert!((p.lat_first - 55.5).abs() < 1e-9, "{p:?}");
+        // Latitude 7° plus 1° either side, widened to the least 10°;
+        // longitude 8.5° plus 1° either side.
+        assert!((p.lat_first - 56.0).abs() < 1e-9, "{p:?}");
         assert!((p.lon_first - 5.0).abs() < 1e-9, "{p:?}");
         assert_eq!(p.ni, BACKDROP_CELLS, "the longer side, longitude");
         assert!(p.nj < p.ni);
         assert!((p.lon_last - 15.5).abs() < 1e-6, "{p:?}");
         assert!(
-            p.lat_last <= 46.5 + 1e-9 && p.lat_last > 46.5 - 0.02,
+            p.lat_last <= 46.0 + 1e-9 && p.lat_last > 46.0 - 0.02,
             "{p:?}"
         );
         let south = params(&[-89.5, -80.0], &[0.0, 10.0]);
@@ -515,7 +525,7 @@ mod tests {
         assert_eq!(params(&[0.0, 0.0, 0.0], &[0.0, 120.0, 240.0]), global());
         let one = params(&[50.0, 95.0], &[10.0, 100.0]);
         assert!(
-            (one.lon_first - 9.0).abs() < 1e-9,
+            (one.lon_first - 5.0).abs() < 1e-9,
             "the point past the pole is left out: {one:?}"
         );
     }
@@ -585,6 +595,58 @@ mod tests {
         assert!(points_map(&[50.0], &[8.0, 9.0], &[Some(1.0)], &o).is_err());
         assert!(points_map(&[50.0], &[8.0], &[Some(1.0), None], &o).is_err());
         assert!(points_overlay(&[50.0], &[], &o, &[], &[]).is_err());
+    }
+
+    /// One station, or stations all at one place, get a map at least
+    /// `MIN_SPAN_DEG` across each way, centered on them, so the coastlines
+    /// around them are in it (#2677); one near a pole keeps the span by
+    /// reaching further from the pole. Drawn through `points_map`, the
+    /// window it reports is that one.
+    #[test]
+    fn one_station_or_one_place_gets_a_map_around_it() {
+        let span = |p: &LatLonParams| {
+            (
+                p.lat_first - p.lat_last,
+                fieldglass_core::projection::eastward_lon_span(p.lon_first, p.lon_last),
+            )
+        };
+        for (lat, lon) in [
+            (vec![52.21], vec![14.12]),
+            (vec![52.21; 4], vec![14.12; 4]),
+            (vec![-33.9], vec![179.5]),
+        ] {
+            let p = params(&lat, &lon);
+            let (tall, wide) = span(&p);
+            assert!(
+                tall >= MIN_SPAN_DEG - 1e-9 && wide >= MIN_SPAN_DEG - 1e-9,
+                "{tall} by {wide}: {p:?}"
+            );
+            assert!(
+                tall < MIN_SPAN_DEG + 0.1 && wide < MIN_SPAN_DEG + 0.1,
+                "no wider than it needs: {tall} by {wide}"
+            );
+            let middle = p.lat_first - tall / 2.0;
+            assert!((middle - lat[0]).abs() < 0.05, "centered: {p:?}");
+        }
+        let polar = params(&[89.0], &[0.0]);
+        let (tall, _) = span(&polar);
+        assert!(
+            (polar.lat_first - 90.0).abs() < 1e-9 && tall >= MIN_SPAN_DEG - 1e-9,
+            "{polar:?}"
+        );
+        let map = points_map(
+            &[52.21, 52.21],
+            &[14.12, 14.12],
+            &[Some(1.0), Some(2.0)],
+            &options(Projection::Equirectangular),
+        )
+        .unwrap();
+        let [s, n, w, e] = map.bounds().expect("a lat/lon box target");
+        assert!(
+            n - s >= MIN_SPAN_DEG - 1e-6 && e - w >= MIN_SPAN_DEG - 1e-6,
+            "{:?}",
+            map.bounds()
+        );
     }
 
     /// Stations along one parallel get a map, not a strip.
