@@ -10,6 +10,7 @@
 // grids are `healpix_n4_ring.grib2` patched here, as the Rust tests patch it.
 
 import * as assert from "assert";
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -19,7 +20,7 @@ import { loadNative } from "../../native";
 import type { FieldglassEditorProvider } from "../../provider";
 import { renderImagePanelHtml } from "../../render-panel";
 import { fakeWebview } from "./fake-webview";
-import { extensionPath, isType, type Msg, openReal, provider, type RealPanel } from "./real-panel";
+import { extensionPath, isType, type Msg, openEditor, openReal, type PageState, provider, type RealPanel } from "./real-panel";
 
 const FIXTURES = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -61,6 +62,52 @@ async function openFile(p: FieldglassEditorProvider, name: string, bytes: Buffer
   };
 }
 
+/** A render panel of its own for the file's first message, as Open in New
+ *  Panel makes one: it has the header and no Details. */
+async function openPanel(p: FieldglassEditorProvider, name: string, bytes: Buffer): Promise<Opened> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2672-"));
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, bytes);
+  const editor = await openEditor(p, file);
+  const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
+  return {
+    panel,
+    close: async () => {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** With FIELDGLASS_SHOTS_DIR set, the window as it is, for a reviewer. Only
+ *  on a virtual display: never the desktop's. */
+async function shot(name: string): Promise<void> {
+  const dir = process.env.FIELDGLASS_SHOTS_DIR;
+  if (!dir || !process.env.DISPLAY || process.env.DISPLAY.startsWith(":0")) return;
+  fs.mkdirSync(dir, { recursive: true });
+  // The webview paints a moment after the page reports what it shows.
+  await new Promise((r) => setTimeout(r, 1500));
+  execFileSync("import", ["-window", "root", path.join(dir, `${name}.png`)]);
+}
+
+/** The page at `px` wide, the body's padding of 1.5rem a side included, once
+ *  it has been laid out. */
+async function atWidth(panel: RealPanel, px: number): Promise<PageState> {
+  await panel.drive([{ id: "body", width: `calc(${px}px - 3rem)` }]);
+  await panel.pageTimer(60);
+  return panel.drive([]);
+}
+
+const WIDTHS = [300, 450, 900];
+
+/** How far under the header's top the map is, which neither the list above the
+ *  header nor a scrolled page changes. */
+function below(state: PageState): number {
+  assert.ok(state.layout.header, "the header is shown");
+  return state.image.top - state.layout.header.top;
+}
+
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
   const from = panel.sent.length;
   await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
@@ -82,7 +129,7 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
     const note = (name: string) => {
       const meta = native.open(fixture(name)).message(0);
       const html = renderImagePanelHtml(fakeWebview(), meta, "summary", [], []);
-      const tag = /<div class="grid-note" id="grid-turned-note" role="note"( hidden)?>([^<]*)<\/div>/.exec(html);
+      const tag = /<details class="grid-note" id="grid-turned-note"( hidden)?>.*?<p id="grid-turned-full" role="note">([^<]*)<\/p>/.exec(html);
       assert.ok(tag, `${name}: the page has the note's place`);
       return tag[1] ? null : tag[2];
     };
@@ -104,6 +151,106 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
       const [row] = state.inventory?.rows ?? [];
       assert.match(row.meta, /grid turned/);
       assert.strictEqual(row.reason, null, "a turned grid is drawn");
+    } finally {
+      await opened.close();
+    }
+  });
+
+  // The longer of the two notes, in both hosts. Its line is cut short like
+  // the header's others, and opens to the whole note over the map, since a
+  // render panel has nowhere else to read it (#2672).
+  for (const [host, open] of [["the editor", openFile], ["a render panel", openPanel]] as const) {
+    test(`the line opens to the whole note in ${host}, narrow or wide`, async () => {
+      const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
+      const { panel } = opened;
+      const slug = host.replace(/^(the|a) /, "").replace(" ", "-");
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        for (const px of WIDTHS) {
+          const what = `${host}, ${px} px`;
+          const shut = await atWidth(panel, px);
+          await shot(`${slug}-${px}`);
+          const note = shut.turnedNote ?? "";
+          assert.match(note, /eccodes GRIB2 sample often state 0° by mistake.*is drawn\.$/);
+          const line = shut.turnedDisclosure;
+          assert.ok(line && !line.open && !line.full, `${what}: the note starts closed`);
+          assert.strictEqual(line.expanded, "false", what);
+          assert.strictEqual(line.title, note, `${what}: the tooltip is the whole note`);
+
+          await panel.drive([{ id: "grid-turned-line", click: true }]);
+          await panel.pageTimer(60);
+          const opening = await panel.drive([]);
+          assert.strictEqual(below(opening), below(shut), `${what}: opening the note moved the map`);
+          await shot(`${slug}-${px}-open`);
+          const state = await panel.drive([{ id: "grid-turned-full", scroll: true }]);
+          const full = state.turnedDisclosure?.full;
+          assert.ok(state.turnedDisclosure?.open && full, `${what}: a click opens the note`);
+          assert.strictEqual(state.turnedDisclosure.expanded, "true", what);
+          assert.strictEqual(full.text, note, what);
+          assert.ok(!full.overflows, `${what}: the opened note overflows its box`);
+          assert.strictEqual(full.covered, false, `${what}: the opened note's last line is not on screen`);
+          const header = state.layout.header;
+          assert.ok(header && full.box.left >= header.left - 0.5 && full.box.right <= header.right + 0.5,
+            `${what}: the opened note is wider than the header`);
+
+          const again = await panel.drive([{ id: "grid-turned-line", click: true }]);
+          await panel.pageTimer(60);
+          assert.ok(again.turnedDisclosure && !again.turnedDisclosure.full, `${what}: a second click closes it`);
+          assert.strictEqual((await panel.drive([])).turnedDisclosure?.expanded, "false", what);
+        }
+      } finally {
+        await opened.close();
+      }
+    });
+
+    // Enter and Space open a `summary` themselves, which a script's key press
+    // does not reproduce: what the page owes is a `summary` in the Tab order
+    // that leaves both keys alone.
+    test(`the note's line takes the keyboard in ${host}`, async () => {
+      const opened = await open(await provider(), "lo0.grib2", fixture("healpix_n4_ring_lo0.grib2"));
+      const { panel } = opened;
+      try {
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        const state = await panel.drive([{ id: "grid-turned-line", focus: true }]);
+        const line = state.turnedDisclosure;
+        assert.ok(line, "the note is shown");
+        assert.strictEqual(line.tag, "summary");
+        assert.strictEqual(line.tabIndex, 0);
+        assert.ok(line.focused, "the line takes focus");
+        for (const key of ["Enter", " "]) {
+          const pressed = await panel.drive([{ id: "grid-turned-line", key }]);
+          assert.strictEqual(pressed.toolbar.keyPrevented, false, `the page cancels ${JSON.stringify(key)}`);
+        }
+      } finally {
+        await opened.close();
+      }
+    });
+  }
+
+  test("the map stays put as the editor moves between a turned grid and a standard one", async () => {
+    const bytes = Buffer.concat([
+      fixture("healpix_n4_ring.grib2"),
+      fixture("healpix_n4_ring_lo0.grib2"),
+      fixture("healpix_n2_nested_lo100p5.grib2"),
+    ]);
+    const opened = await openFile(await provider(), "three.grib2", bytes);
+    const { panel } = opened;
+    try {
+      // The file opens drawn on message 0, so each round starts at 1.
+      for (const px of WIDTHS) {
+        const tops: number[] = [];
+        for (const index of [1, 2, 0]) {
+          const drawn = await pickMessage(panel, index);
+          assert.ok(isType("gridReady")(drawn), `${drawn.error ?? ""}`);
+          const state = await atWidth(panel, px);
+          assert.strictEqual(!!state.turnedNote, index !== 0, `message ${index}: the note`);
+          // The header has room for the note's line because a turned grid
+          // has no "Not available" line under it.
+          assert.strictEqual(state.unavailable?.display, "none", `message ${index}`);
+          tops.push(below(state));
+        }
+        assert.ok(tops.every((t) => Math.abs(t - tops[0]) < 0.5), `${px} px: the map moved: ${tops}`);
+      }
     } finally {
       await opened.close();
     }
@@ -131,6 +278,10 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
       assert.ok(!(notes[1] ?? "").includes("eccodes"), "only 0 can be the sample's");
       assert.strictEqual(notes[2], null, "the standard grid says nothing");
       assert.match(notes[3] ?? "", /turned 45° west/, "and the note comes back");
+      // The tooltip and the opened note follow with the line.
+      const open = (await panel.drive([{ id: "grid-turned-line", click: true }])).turnedDisclosure;
+      assert.strictEqual(open?.title, notes[3]);
+      assert.strictEqual(open?.full?.text, notes[3]);
     } finally {
       await opened.close();
     }

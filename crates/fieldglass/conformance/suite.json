@@ -3525,45 +3525,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 2048,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 4096,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 6144,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 8191,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -3628,45 +3628,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 2048,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 4096,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 6144,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 8191,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -13337,45 +13337,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 124,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 248,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 372,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 495,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -13440,45 +13440,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 124,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 248,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 372,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 495,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -15413,45 +15413,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 124,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 248,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 372,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 495,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -15516,45 +15516,45 @@
           {
             "i": 0,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 124,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 248,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 372,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           },
           {
             "i": 495,
             "rgba": [
-              68,
-              1,
-              84,
+              33,
+              145,
+              140,
               255
             ]
           }
@@ -75842,7 +75842,7 @@
               "url": "https://zarr-specs.readthedocs.io/en/latest/v3/data-types/index.html"
             }
           ],
-          "title": "An array's fill_value is a value of its data type, spelled as the type allows: for an integer type, a whole number in its range, and for a float's bit pattern, the type's width. A v2 fill_value read as its _FillValue is no number that rounds to zero"
+          "title": "An array's fill_value is a value of its data type, spelled as the type allows: for an integer type, a whole number in its range, in v3 with no fraction or exponent part; for a v3 bool, false or true; and for a float's bit pattern, the type's width. A v2 fill_value read as its _FillValue is no number that rounds to zero"
         },
         {
           "id": "zarr.metadata.node-type",

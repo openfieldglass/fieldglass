@@ -6252,7 +6252,8 @@ impl Session {
     /// [`Stats`] of the same message decoded with [`decode`](Self::decode), held
     /// from an earlier full decode (the rule #880 settled: the automatic range
     /// is the whole decoded field's). A display cell outside it takes the end's
-    /// color, as any out-of-range cell does.
+    /// color, as any out-of-range cell does, except under a zero-width range,
+    /// where every cell takes the ramp's middle color (#2669).
     ///
     /// `full` may be `None` when [`PaletteOptions::min`] and
     /// [`PaletteOptions::max`] are both given, since the range needs no data

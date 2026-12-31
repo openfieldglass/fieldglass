@@ -1282,9 +1282,14 @@ to south and eastward along each ring.
       east, with no sentence about the sample. Then use Open in New Panel
       on the Lo 0 map: the new panel shows the same line. Failure looks
       like no line, a line on the standard map, or the line cut off or
-      overlapping the map. `crates/fieldglass/tests/synthesized_grids.rs`
-      and `extension/src/test/suite/healpix-turned.test.ts` hold the
-      text; what they don't see is how it reads on the page.
+      overlapping the map. In both the editor and the new panel,
+      dragged narrow too (#2672): the line is cut short, with the whole note
+      as its tooltip; a click opens the note over the map, and so do Tab to
+      the line and Enter or Space; the same closes it, and the map does not
+      move. `crates/fieldglass/tests/synthesized_grids.rs` and
+      `extension/src/test/suite/healpix-turned.test.ts` hold the text and
+      the layout; what they don't see is a real key press and how it reads
+      on the page.
 - [ ] **A HEALPix message Fieldglass won't place says why in its row
       (#2119).** Open `healpix_n4_ring_refused.grib2`, three messages. Each
       row has no Render button, and in its place a line gives the reason:
@@ -2089,6 +2094,12 @@ it saved as `ersst-copy.nc` in the same folder, and
       other follows each time, to the same window. Click a point on either map:
       both readouts show the same grid cell. Failure looks like the two windows
       drifting apart, or one map redrawing over and over.
+- [ ] **No tab left behind (#2670).** With the two maps side by side, look at
+      the first map's column: it has no tab for the copy, which is only in the
+      column beside. Click each tab in the first column, then the copy's tab
+      beside: the copy still shows its map. Failure looks like a second tab
+      for the copy in the first column, or the column beside going blank
+      after a click there.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
@@ -2799,6 +2810,37 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
 - [ ] **A rotated grid is wide.** In Equirectangular, Export PNG writes
       866 × 310, and the field spans 0 to 180°E. Failure looks like a PNG of
       372 × 720, taller than wide.
+
+## 55. A field with one value everywhere is drawn in the bar's middle color (#2669)
+
+`crates/fieldglass/tests/color_range_rules.rs`
+(`a_constant_field_paints_the_middle_of_the_ramp`) renders A − A and A ÷ A
+through `Session` and checks every pixel is lookup-table entry 128, the
+ramp's middle, and that the shader's arithmetic picks the same entry.
+`fieldglass-napi`'s `a_constant_field_paints_the_middle_and_nothing_past_an_end`
+does the same through the addon's warp, nearest and bilinear, and checks no
+cell is counted below or above the range. What no test judges is the picture
+the panel and the exported PNG show. **Priority**: a bilinear warp puts some
+pixels a rounding error off the value.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
+
+- [ ] **A field compared with itself is the bar's middle color.** Turn on
+      Compare with Field B the same field, as A − B. The map is one color,
+      the color at the middle of the bar, where the bar writes 0. Export
+      PNG and check the same in the file. Failure looks like a map in the
+      bar's bottom color (navy on a diverging map) with the bar's middle
+      white.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2`**
+
+- [ ] **A constant 273.15 K field is the bar's middle color, with no
+      triangles.** The field is 273.15 K at every point. Draw it in the
+      source view, then in Mollweide with Bilinear resampling. Both times the
+      map is one color, the bar's middle color, and the bar shows no
+      triangle above or below the ramp. Failure looks like the bar's bottom
+      color, or, under Bilinear, triangles for values below and above the
+      range.
 
 ---
 
@@ -4448,6 +4490,18 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   agreement by `both_readers_find_a_fill_value_of_no_value_of_its_type`, and
   what a host reads by
   `a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session`
+  (`crates/fieldglass/tests/out_of_type_attributes.rs`).
+- **#2693 and #2701, a Zarr fill value the JSON parser alters.** No manual
+  check: no sample has a fill of 1e-400, or an integer fill written as
+  `100.0` or `1e2`, and the change is a finding the extension does not
+  match on. The values and findings are pinned by
+  `a_fill_value_too_small_for_a_double_is_read_as_zero_and_said_on_v2`,
+  `an_integer_fill_value_the_parser_cannot_hold_is_compared_as_written` and
+  `a_v3_integer_fill_value_written_with_a_fraction_or_exponent_is_said`
+  (`crates/fieldglass-zarr/tests/fill_value_of_type.rs`), the two readers'
+  agreement by `both_readers_find_a_fill_value_of_no_value_of_its_type`, and
+  what a host reads by
+  `a_zarr_fill_value_too_small_for_a_double_is_said_through_a_session`
   (`crates/fieldglass/tests/out_of_type_attributes.rs`).
 - **#2699, a Zarr v2 `bool` array's fill value hides no stored value.** No
   manual check: a Session draws no `bool` array, and no sample has a
