@@ -421,6 +421,7 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "error/unsupported_format",
     "error/unsupported_template",
     "error/variable/ambiguous",
+    "error/variable/left_out_unsupported_type",
     "error/variable/no_such_variable",
     "error/variable/not_at_the_root",
     "error/variable/wrong_addressing",
@@ -551,6 +552,8 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "view/error/read/record_v1",
     "view/error/read/short_identity",
     "view/error/read/unknown_target",
+    "zarr/left_out_v3/variable_chunk_grid",
+    "zarr/left_out_v3/variable_damaged",
 ];
 
 /// A case that stopped exercising its operation records a failure instead, and

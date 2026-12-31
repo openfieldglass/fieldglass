@@ -510,11 +510,14 @@ export interface ColorRange {
    */
   outOfRange: OutOfRange;
   /**
-   * Present cells below `used_min`.
+   * Present cells below `used_min`. None under a
+   * zero-width range (`used_min == used_max`), where every present cell
+   * paints the ramp's middle color (#2669).
    */
   below: number;
   /**
-   * Present cells above `used_max`.
+   * Present cells above `used_max`. None under a
+   * zero-width range, as for `below`.
    */
   above: number;
   /**
@@ -1170,7 +1173,9 @@ export type ApiError =
   }
   /**
    * A variable name that names no variable (#1071): no variable listed by
-   * `Session::variables` is called that, or ends in it.
+   * `Session::variables` is called that, or ends in it. Nor does
+   * any array `Session::left_out` lists, which is refused for
+   * its cause instead (#2729).
    */
   | {
     code: "no_such_variable";
@@ -1181,13 +1186,16 @@ export type ApiError =
     variable: string;
   }
   /**
-   * A variable name that could mean more than one variable (#1071): it is
-   * the end of several variables' paths, such as `t2m` for both
-   * `analysis/t2m` and `forecast/t2m`, and the whole name of none.
+   * A variable name that could mean more than one array (#1071): it is
+   * the end of several paths, such as `t2m` for both `analysis/t2m` and
+   * `forecast/t2m`, and the whole name of none. The paths are those of
+   * the variables `Session::variables` lists and of the arrays
+   * `Session::left_out` lists (#2729).
    *
    * Refused rather than picked, since either answer could be the wrong
-   * field. A host shows the candidates and asks for one by its whole name,
-   * which always finds it.
+   * field. A host shows the candidates and asks for one by its whole name.
+   * That finds a variable, and for a left-out array gives the refusal a
+   * read of it gives.
    */
   | {
     code: "ambiguous_variable";
@@ -1196,8 +1204,10 @@ export type ApiError =
      */
     variable: string;
     /**
-     * The whole name of every variable it could mean, in the order
-     * `Session::variables` lists them.
+     * The whole name of every array it could mean: the variables first,
+     * in the order `Session::variables` lists them, then the
+     * left-out arrays, in the order `Session::left_out` lists
+     * them.
      */
     candidates: string[];
   }
@@ -4228,6 +4238,13 @@ export type OutOfRange =
    * them, so a legend can say how many there are. A value with no place
    * on the scale at all (zero or negative under log10) is not clamped:
    * it paints like a missing cell and is in neither count.
+   *
+   * A zero-width range (`used_min == used_max`, a field with one value)
+   * has no end to be past: every present cell paints the ramp's middle
+   * color, where a color bar writes that value, and is in neither
+   * count, even one a rounding error off it (#2669). This departs from
+   * matplotlib, whose `Normalize` maps every value to 0, the low end,
+   * when `vmin == vmax`.
    */
   | "clamp";
 

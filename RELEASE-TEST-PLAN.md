@@ -2094,6 +2094,12 @@ it saved as `ersst-copy.nc` in the same folder, and
       other follows each time, to the same window. Click a point on either map:
       both readouts show the same grid cell. Failure looks like the two windows
       drifting apart, or one map redrawing over and over.
+- [ ] **No tab left behind (#2670).** With the two maps side by side, look at
+      the first map's column: it has no tab for the copy, which is only in the
+      column beside. Click each tab in the first column, then the copy's tab
+      beside: the copy still shows its map. Failure looks like a second tab
+      for the copy in the first column, or the column beside going blank
+      after a click there.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
@@ -2805,6 +2811,37 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
       866 × 310, and the field spans 0 to 180°E. Failure looks like a PNG of
       372 × 720, taller than wide.
 
+## 55. A field with one value everywhere is drawn in the bar's middle color (#2669)
+
+`crates/fieldglass/tests/color_range_rules.rs`
+(`a_constant_field_paints_the_middle_of_the_ramp`) renders A − A and A ÷ A
+through `Session` and checks every pixel is lookup-table entry 128, the
+ramp's middle, and that the shader's arithmetic picks the same entry.
+`fieldglass-napi`'s `a_constant_field_paints_the_middle_and_nothing_past_an_end`
+does the same through the addon's warp, nearest and bilinear, and checks no
+cell is counted below or above the range. What no test judges is the picture
+the panel and the exported PNG show. **Priority**: a bilinear warp puts some
+pixels a rounding error off the value.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
+
+- [ ] **A field compared with itself is the bar's middle color.** Turn on
+      Compare with Field B the same field, as A − B. The map is one color,
+      the color at the middle of the bar, where the bar writes 0. Export
+      PNG and check the same in the file. Failure looks like a map in the
+      bar's bottom color (navy on a diverging map) with the bar's middle
+      white.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2`**
+
+- [ ] **A constant 273.15 K field is the bar's middle color, with no
+      triangles.** The field is 273.15 K at every point. Draw it in the
+      source view, then in Mollweide with Bilinear resampling. Both times the
+      map is one color, the bar's middle color, and the bar shows no
+      triangle above or below the ramp. Failure looks like the bar's bottom
+      color, or, under Bilinear, triangles for values below and above the
+      range.
+
 ---
 
 ## No manual check
@@ -2860,6 +2897,13 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   `crates/fieldglass-netcdf/tests/caller_arguments.rs`,
   `crates/fieldglass-geotiff/tests/unknown_array.rs` and
   `crates/fieldglass-zarr/tests/unknown_array.rs`.
+
+- **#2729, a name lookup of a left-out array is refused for its cause.**
+  The editor never looks a variable up by name, and its axis and line
+  reads go by index. `variable(name)` in the npm package and the addon is
+  pinned by the conformance cases `error/variable/left_out_unsupported_type`
+  and `zarr/left_out_v3/variable_*`, and the Rust calls in
+  `crates/fieldglass/tests/left_out_by_name.rs`.
 
 - **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
   Findings are added, which the editor does not show, and no value read
