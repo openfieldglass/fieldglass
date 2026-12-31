@@ -6157,7 +6157,9 @@ impl Session {
     ///   the share of those columns a window covers. HRRR's 1799 × 1059 is
     ///   1799 × 1059 with no window, 2105 × 905 with its own window named, and
     ///   1697 × 748 over 24°N to 50°N by 125°W to 66°W. Its own window named
-    ///   as a window is therefore not the raster it has with none.
+    ///   as a window is therefore not the raster it has with none. Its long
+    ///   edge is held to `max(ni, nj)` or to its raster's over its own window,
+    ///   whichever is longer (#2703).
     /// - A lookup grid with two rows and columns or more keeps its `ni × nj`.
     ///
     /// A default other than the field's own `ni × nj` is held to

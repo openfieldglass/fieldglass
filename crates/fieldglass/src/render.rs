@@ -1374,10 +1374,11 @@ fn build_warp_target(
                 // over its own window is then exactly as tall as this, and
                 // keeps every column wherever it lies: 0.1° cells over 0 to
                 // 85°N are 101 × 1812, where `max(ni, nj)` would make them
-                // 47 × 851, the columns #2664 restored. Cells counted past
-                // twice as tall as wide give way, so a grid whose columns
-                // are far closer than its rows, or a window narrower than a
-                // column, is held to twice its rows.
+                // 47 × 851, the columns #2664 restored. The cell aspect is
+                // counted to 2 at most, so a grid whose columns are far
+                // closer than its rows is held to twice its rows as drawn,
+                // and a window narrower than a column or taller than the
+                // grid gives way in width.
                 let stretch = degree_aspect(on_map.extent())
                     .zip(on_the_map)
                     .map_or(1.0, |(degrees, map)| degrees / map);
@@ -1825,10 +1826,10 @@ pub(crate) fn warp_default_dims(
 /// shape gives that column grows without bound as the window narrows: on a
 /// global 0.25° grid 60° tall by 0.001° wide was 1 × 60,083, and by 1e-7°
 /// it reached the pixel budget, 1 × 67,108,864, about 850 MB of buffers. It
-/// is now 1 × 1440, the grid's own long edge. A window that is not that
-/// narrow has a long edge inside it and is not changed. Past it, the width
-/// gives way to keep the aspect, as [`box_raster_dims`] caps a lookup grid's
-/// long edge at the source's.
+/// is now 1 × 1440, the grid's own long edge. A raster inside the cap is not
+/// changed. One past it, from a window narrower than a column or taller
+/// than the grid, gives way in width to keep the aspect, as
+/// [`box_raster_dims`] caps a lookup grid's long edge at the source's.
 ///
 /// With [`DisplayFloor::Off`], as for `Session::warp`'s default, nothing is
 /// scaled up: that 0 to 50°N box is 4 × 200, the cells it covers (#2688),
