@@ -380,6 +380,51 @@ export function layoutColorbar(
   };
 }
 
+/** The tallest column {@link colorbarExportHeight} asks for, the most an
+ *  export draws on a side (as `exportMapScale` holds it). */
+export const COLORBAR_EXPORT_MOST_HEIGHT = 4096;
+
+/** The least height an exported PNG lays its bar out at (#2675): tall enough
+ *  for the range's two ends and every value in `only` between them (Export
+ *  PNG passes the ticks the bar on screen kept; every candidate when `only`
+ *  is not given), and for the whole caption, the units and the colormap's
+ *  name, uncut. Never under {@link colorbarLeastHeight}.
+ *
+ *  An export draws the raster at its own size, and a bar laid out at a small
+ *  grid's height (a 16 x 31 grid gave a 39 px column) kept only the range's
+ *  two ends and cut the colormap's name off the caption. The column grows to
+ *  this height instead, as it does for three labels (#1842), and the raster
+ *  stays at one PNG pixel per cell.
+ *
+ *  A caption that would need more than {@link COLORBAR_EXPORT_MOST_HEIGHT}
+ *  is cut there, as the bar always cuts one. Ticks that no height up to it
+ *  keeps apart (a value a hair from an end) do not grow the column: it is
+ *  what the caption and {@link colorbarLeastHeight} need, and the bar drops
+ *  what does not fit. */
+export function colorbarExportHeight(
+  spec: ColorbarSpec,
+  fontPx: number,
+  measure: MeasureText,
+  only?: ReadonlyArray<number>,
+): number {
+  const most = COLORBAR_EXPORT_MOST_HEIGHT;
+  let h = colorbarLeastHeight(fontPx, spec.noData);
+  // The caption's room is the bar's height: the units, then the separator,
+  // then the name, as layoutColorbar fits them.
+  if (spec.units && spec.name) h = Math.max(h, Math.ceil(measure(spec.units + CAPTION_SEPARATOR) + measure(spec.name)));
+  else if (spec.units || spec.name) h = Math.max(h, Math.ceil(measure(spec.units || spec.name)));
+  h = Math.min(h, most);
+  // Every tick a bar this tall may keep: the ends, and `only` between them.
+  const wanted = colorbarTicks(spec.scale).filter((t) => t.end || !only || only.includes(t.value)).length;
+  // The least height from `h` that keeps them all: how many labels a bar
+  // keeps does not follow its height in a straight line (a triangle past an
+  // end grows with the bar), so each height is laid out in turn.
+  for (let at = h; at <= most; at++) {
+    if (layoutColorbar(spec, at, fontPx, measure, only).ticks.length >= wanted) return at;
+  }
+  return h;
+}
+
 /** The colors and font a bar is drawn in: on screen the theme's, in a PNG
  *  dark text on its white page. `text` writes the labels and draws the
  *  frame and the tick marks, which WCAG 1.4.11 holds to 3:1 against the

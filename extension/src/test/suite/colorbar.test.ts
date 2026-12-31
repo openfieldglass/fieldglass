@@ -18,7 +18,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { COLORBAR_ABOVE_TEXT, COLORBAR_BELOW_TEXT, colorbarTicks, NO_DATA_LABEL, NO_DATA_OR_NON_POSITIVE_LABEL } from "../../render-panel";
+import { COLORBAR_ABOVE_TEXT, COLORBAR_BELOW_TEXT, colorbarTicks, EXPORT_FOOTER_H, NO_DATA_LABEL, NO_DATA_OR_NON_POSITIVE_LABEL } from "../../render-panel";
 import {
   answerToRender,
   classicNetcdf,
@@ -450,20 +450,80 @@ suite("The color bar is an axis (#1064)", function () {
     } finally {
       narrow.close();
     }
-    // A PNG shorter than the screen's bar (16 × 31 cells) keeps the ends
-    // and only ticks the screen has, in the same places.
-    const { panel, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
-    try {
-      await panel.drive([pageWidth(1200)]);
-      const bar = barOf(await settled(panel), "the source view");
-      const out = (await exportPng(panel)).state.exportedColorbar;
-      assert.ok(out, "the PNG has a bar");
-      const screenTicks = bar.record.ticks.map((t) => JSON.stringify(t));
-      assert.ok(out.record.ticks.length >= 2 && out.record.ticks.length < bar.record.ticks.length, `fewer: ${out.record.ticks.map((t) => t.text)}`);
-      assert.ok(out.record.ticks.every((t) => screenTicks.includes(JSON.stringify(t))), "each is one of the screen's");
-      assert.deepStrictEqual({ ...out.record, ticks: [] }, { ...bar.record, ticks: [] });
-    } finally {
-      close();
+  });
+
+  test("a small grid's PNG keeps the screen's ticks and its whole caption, as a normal one does (#2675)", async () => {
+    // 16 × 31 cells in the source view: the raster is drawn at one PNG pixel
+    // a cell, 31 px tall, and the bar's column grows past it. Equirectangular
+    // at 1200 px the same field is drawn taller than the bar needs, and its
+    // column is the raster's height, as before.
+    for (const [name, actions, pred] of [
+      ["small", [], () => true],
+      ["normal", [{ id: "picker-projection", value: "equirectangular" }], (m: Msg) => m.options.projection === "equirectangular"],
+    ] as Array<[string, Parameters<RealPanel["drive"]>[0], (m: Msg) => boolean]>) {
+      const { panel, first, close } = await panelOn(TEMPERATURE, { type: "decodeGrid", messageIndex: 0 });
+      try {
+        await panel.drive([pageWidth(1200)]);
+        const ready = actions.length ? (await rendered(panel, actions, pred)).ready : first;
+        const state = await settled(panel);
+        const bar = barOf(state, name);
+        const dump = DUMP ? path.join(DUMP, `2675-${name}-export.png`) : undefined;
+        if (DUMP) fs.mkdirSync(DUMP, { recursive: true });
+        const exported = await exportPng(panel, dump);
+        const out = exported.state.exportedColorbar;
+        assert.ok(out, `${name}: the PNG has a bar`);
+        if (name === "small") assert.strictEqual(ready.height, 31, "the small grid is 31 cells tall");
+        else assert.ok(ready.height >= 120, `the normal map is ${ready.height} px tall`);
+        assert.ok(bar.record.ticks.length >= 5, `${name}: the screen ticks ${bar.record.ticks.map((t) => t.text)}`);
+        // Every tick the screen shows, in the same places, and the rest of
+        // the record: units and the colormap's name.
+        assert.deepStrictEqual(out.record, bar.record, `${name}: the PNG's bar says what the screen's says`);
+        // And the caption is written whole, not cut: the record holds the
+        // full text, the caption what the PNG drew.
+        assert.deepStrictEqual(out.caption && { units: out.caption.units, name: out.caption.name }, { units: bar.record.units, name: bar.record.name }, `${name}: the caption is drawn whole`);
+        assert.ok(bar.record.name.startsWith("Viridis") && bar.record.units === "K", `${name}: caption ${bar.record.units} / ${bar.record.name}`);
+        // The column is the raster's height when that is enough, and the
+        // image holds it under the map: the footer follows the column.
+        const [, top, , colH] = out.box;
+        if (name === "small") assert.ok(colH > ready.height, `the small grid's column grew: ${colH}`);
+        else assert.strictEqual(colH, ready.height, "a normal map's column is its own height");
+        assert.strictEqual(exported.png.height, top + colH + EXPORT_FOOTER_H + 14, `${name}: the image holds the column, the footer and the margin`);
+        // The picture agrees. Each label is one band of dark rows in the
+        // label column, past the bar, its tick marks and their gap.
+        const png = exported.png;
+        const dark = (x: number, y: number) => {
+          const [r, g, b] = pixel(png, x, y);
+          return r < 128 && g < 128 && b < 128;
+        };
+        const labelX = out.box[0] + out.bar.w + 6;
+        const rows: boolean[] = [];
+        for (let y = top; y < top + colH; y++) {
+          let ink = false;
+          for (let x = labelX; x < Math.min(labelX + 24, png.width); x++) if (dark(x, y)) ink = true;
+          rows.push(ink);
+        }
+        const bands = rows.filter((d, i) => d && !rows[i - 1]).length;
+        assert.strictEqual(bands, out.record.ticks.length, `${name}: a band of label ink per tick, got ${bands}`);
+        // The caption runs up the column, one 13 px line wide: "K  ·  Viridis"
+        // spans some 70 rows at 11 px, "K" alone under 10.
+        assert.ok(out.caption, `${name}: a caption`);
+        let inkTop = -1;
+        let inkBottom = -1;
+        for (let y = top; y < top + colH; y++) {
+          let ink = false;
+          for (let x = out.caption.x; x < Math.min(out.caption.x + 13, png.width); x++) {
+            const [r, g, b] = pixel(png, x, y);
+            if (r < 200 && g < 200 && b < 200) ink = true;
+          }
+          if (ink) {
+            if (inkTop < 0) inkTop = y;
+            inkBottom = y;
+          }
+        }
+        assert.ok(inkTop >= 0 && inkBottom - inkTop >= 50, `${name}: the caption's ink spans rows ${inkTop} to ${inkBottom}`);
+      } finally {
+        close();
+      }
     }
   });
 

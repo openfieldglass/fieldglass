@@ -2851,6 +2851,24 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
+## 56. A small grid's PNG keeps the color bar's ticks and the colormap's name (#2675)
+
+`extension/src/test/suite/colorbar.test.ts` ("a small grid's PNG keeps the
+screen's ticks and its whole caption, as a normal one does (#2675)") exports
+`regular_latlon_surface.grib2` in the source view and checks the PNG's bar
+says what the screen's does, its caption is drawn whole, and there is a band
+of label ink per tick. What no test judges is whether the taller column reads
+well beside a 16 × 31 map.
+
+**`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**
+
+- [ ] **The PNG's bar has the screen's ticks and "K · Viridis".** Open the
+      field in the source view in a wide panel and note the bar's ticks.
+      Export PNG. The bar beside the small map writes the same ticks and
+      its caption reads `K · Viridis` in full. The column is taller than
+      the map, and the line under it sits below the column, not over it.
+      Failure looks like only the two end values and a caption of `K`.
+
 ---
 
 ## No manual check

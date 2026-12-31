@@ -5,7 +5,10 @@
 import * as assert from "assert";
 
 import {
+  CAPTION_SEPARATOR,
   colorbarCaption,
+  COLORBAR_EXPORT_MOST_HEIGHT,
+  colorbarExportHeight,
   colorbarLeastHeight,
   colorbarRecord,
   type ColorbarSpec,
@@ -203,5 +206,66 @@ suite("The color bar is an axis (#1064)", () => {
     const r = colorbarRecord(layout);
     assert.deepStrictEqual([r.above, r.below, r.noData, r.units, r.name], [true, false, true, "K", "Viridis"]);
     assert.deepStrictEqual(r.ticks.map((t) => t.text), layout.ticks.map((t) => t.text));
+  });
+});
+
+suite("An exported bar's least height (#2675)", () => {
+  /** The ticks a bar keeps at `h`, and its caption as drawn. */
+  const at = (sp: ColorbarSpec, h: number, only?: number[]) => {
+    const l = layoutColorbar(sp, h, 11, measure, only);
+    return { ticks: l.ticks.map((t) => t.value), caption: l.caption && { units: l.caption.units, name: l.caption.name } };
+  };
+
+  test("tall enough for every tick the screen kept, and no taller", () => {
+    // 210.4 … 309.7 K: round values at 220 … 300 every 20 between the ends.
+    const sp = spec();
+    const between = colorbarTicks(sp.scale).filter((t) => !t.end).map((t) => t.value);
+    assert.ok(between.length >= 4, `${between}`);
+    const h = colorbarExportHeight(sp, 11, measure, between);
+    assert.ok(h > colorbarLeastHeight(11, false), `grows past the three-label least: ${h}`);
+    assert.strictEqual(at(sp, h, between).ticks.length, between.length + 2, "every one kept");
+    assert.ok(at(sp, h - 1, between).ticks.length < between.length + 2, "one pixel less drops one");
+    // Fewer on screen, a shorter bar: only those must fit.
+    const two = between.slice(0, 1);
+    const h2 = colorbarExportHeight(sp, 11, measure, two);
+    assert.ok(h2 < h && at(sp, h2, two).ticks.length === 3, `${h2}`);
+  });
+
+  test("no ticks on screen between the ends: every candidate", () => {
+    const sp = spec();
+    const h = colorbarExportHeight(sp, 11, measure);
+    assert.strictEqual(at(sp, h).ticks.length, colorbarTicks(sp.scale).length);
+  });
+
+  test("tall enough for the whole caption, units and name", () => {
+    const sp = spec({ scale: { min: 0, max: 1, log10: false, center: null }, units: "kg m-2 s-1", name: "Viridis (reversed, log₁₀)" });
+    const h = colorbarExportHeight(sp, 11, measure, []);
+    assert.strictEqual(h, measure("kg m-2 s-1" + CAPTION_SEPARATOR) + measure("Viridis (reversed, log₁₀)"));
+    assert.deepStrictEqual(at(sp, h, []).caption, { units: "kg m-2 s-1", name: "Viridis (reversed, log₁₀)" }, "drawn whole");
+    assert.notDeepStrictEqual(at(sp, h - 1, []).caption, { units: "kg m-2 s-1", name: "Viridis (reversed, log₁₀)" }, "a pixel less cuts it");
+    // Units alone, or a name alone, need only their own length.
+    assert.strictEqual(colorbarExportHeight(spec({ units: "x".repeat(20), name: "" }), 11, measure, []), 120);
+    assert.strictEqual(colorbarExportHeight(spec({ units: "", name: "y".repeat(20) }), 11, measure, []), 120);
+  });
+
+  test("never under the three-label least, swatch included", () => {
+    const flat = spec({ scale: { min: 4, max: 4, log10: false, center: null }, units: "", name: "" });
+    assert.strictEqual(colorbarExportHeight(flat, 11, measure), colorbarLeastHeight(11, false));
+    assert.strictEqual(colorbarExportHeight({ ...flat, noData: true }, 11, measure), colorbarLeastHeight(11, true));
+  });
+
+  test("held to the most an export draws, quickly, on a caption or ticks that cannot fit", () => {
+    const long = spec({ units: "u".repeat(5000) });
+    assert.strictEqual(colorbarExportHeight(long, 11, measure, []), COLORBAR_EXPORT_MOST_HEIGHT);
+    // A diverging center a hair under the max (99.99 of 100) can't be kept
+    // apart from it under the most: the search gives up there and the
+    // column is what the ends and the caption need, not the most.
+    const near = spec({ scale: { min: 0, max: 100, log10: false, center: 99.99 } });
+    assert.ok(colorbarTicks(near.scale).some((t) => t.text === "99.99"), "the center is a candidate");
+    const t0 = Date.now();
+    const h = colorbarExportHeight(near, 11, measure, [99.99]);
+    const took = Date.now() - t0;
+    assert.strictEqual(h, colorbarExportHeight(near, 11, measure, []));
+    assert.ok(took < 2000, `took ${took} ms`);
   });
 });
