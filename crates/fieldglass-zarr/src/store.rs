@@ -4346,6 +4346,7 @@ mod tests {
                 [Some(2.0), None]
             );
             assert_eq!(store.read_region(short, &[2..4]).unwrap(), [None, None]);
+            assert_eq!(store.read_region(short, &[3..4]).unwrap(), [None]);
             assert_eq!(store.read_region(short, &[2..2]).unwrap(), []);
             assert_eq!(
                 store.read_region(long, &[0..4]).unwrap(),
@@ -4380,6 +4381,7 @@ mod tests {
             };
             assert_eq!(keys(&[0..4]), [format!("{short}/0")]);
             assert!(keys(&[2..4]).is_empty());
+            assert!(keys(&[3..4]).is_empty());
             assert!(store.chunk_keys(short, &[0..5]).is_err());
             assert!(store.unfetched_keys_for(short, &[0..4]).unwrap().is_empty());
             assert!(store.unfetched_keys_for(short, &[0..5]).is_err());
@@ -4560,9 +4562,39 @@ mod tests {
     }
 
     /// The finding of an array read from a reference's consolidated
-    /// metadata names the `.zmetadata` that states its shape.
+    /// metadata names the document that holds it: the `.zmetadata`, or in
+    /// v3 the root's `zarr.json`.
     #[test]
+    // A region over a one-dimensional array is a slice of one range.
+    #[allow(clippy::single_range_in_vec_init)]
     fn a_shorter_axis_in_consolidated_metadata_names_the_zmetadata() {
+        let array = |shape: &str| {
+            serde_json::from_str::<Value>(&format!(
+                r#"{{"zarr_format": 3, "node_type": "array", "shape": {shape},
+                "data_type": "int16", "fill_value": 0,
+                "chunk_grid": {{"name": "regular", "configuration": {{"chunk_shape": {shape}}}}},
+                "chunk_key_encoding": {{"name": "default"}},
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}],
+                "dimension_names": ["t"]}}"#
+            ))
+            .expect("JSON")
+        };
+        let root = serde_json::json!({
+            "zarr_format": 3, "node_type": "group",
+            "consolidated_metadata": {
+                "kind": "inline", "must_understand": false,
+                "metadata": {"a": array("[2]"), "b": array("[4]")},
+            },
+        });
+        let store = ZarrStore::open(Reference(fieldglass_core::bytes::MemoryObjects::from_iter(
+            [("zarr.json", root.to_string().into_bytes())],
+        )))
+        .unwrap();
+        let findings = store.findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].object(), Some("zarr.json"));
+        assert_eq!(store.read_region("a", &[0..4]).unwrap().len(), 4);
+
         let store = ZarrStore::open(Reference(short_axis_objects(
             &[
                 ("a", &[2], &[2], &["t"], "null", &[1, 2]),
@@ -4594,11 +4626,14 @@ mod tests {
             ("a", &[2], &[2], &["t"], "null", &[1, 2]),
             ("b", &[5], &[5], &["t"], "null", &[]),
             ("t", &[4], &[4], &["t"], "null", &[]),
+            // After the coordinate, which then gives `t` its length.
+            ("u", &[6], &[6], &["t"], "null", &[]),
         ]);
         let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
         assert_eq!(dims("a"), ["t"]);
         assert_eq!(dims("t"), ["t"]);
         assert_eq!(dims("b"), ["phony_dim_0"]);
+        assert_eq!(dims("u"), ["phony_dim_1"]);
         let length = |name: &str| {
             store
                 .group()
