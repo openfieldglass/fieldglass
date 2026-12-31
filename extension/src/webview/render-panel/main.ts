@@ -427,9 +427,14 @@ function withoutUndefined(state: ViewRecord): ViewRecord {
 // slice's Field B is held at the indices it names.
 if (DATA.seed && !api.getState()) {
   const seed = DATA.seed as { version?: unknown };
-  api.setState(seed.version === VIEW_SPEC_VERSION
+  const record = seed.version === VIEW_SPEC_VERSION
     ? withoutUndefined(recordOfView(seed as ViewSpec, DATA.slice ? DATA.slice.variables : undefined))
-    : DATA.seed);
+    : DATA.seed;
+  // A view file keeps the Field B it names, as a pick (#2686): it says
+  // nothing of whether one was picked, and the view is what was drawn.
+  const compare = seed.version === VIEW_SPEC_VERSION ? (record as ViewRecord).compare : undefined;
+  if (compare && (compare.fieldB !== undefined || compare.indicesB !== undefined)) compare.picked = true;
+  api.setState(record);
 } else if (!api.getState()) {
   // Any other page with no view of its own starts from the user's
   // settings (#1062), restored as a saved view is.
