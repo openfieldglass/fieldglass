@@ -1,0 +1,29 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "a/.zarray": "{\"shape\":[3,2],\"chunks\":[3,1],\"dtype\":\"<f8\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "a/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "a/0.0": [
+   "{{u}}",
+   10808,
+   24
+  ],
+  "a/0.1": [
+   "{{u}}",
+   10832,
+   24
+  ],
+  "s/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "s/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_1\"]}",
+  "s/0": [
+   "{{u}}",
+   12952,
+   16
+  ]
+ },
+ "templates": {
+  "u": "phony_unlimited_long_proof.nc"
+ },
+ "version": 1
+}

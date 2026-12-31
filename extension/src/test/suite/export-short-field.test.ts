@@ -3,8 +3,8 @@
 // A 73 x 12 field (a time cross-section of `air`, Y axis time, X axis lat)
 // was exported at native size, so the bar was 12 px tall and its three 11 px
 // labels were drawn over each other. The bar's column is now laid out at least
-// as tall as three labels need; a field tall enough already exports as before.
-// The bar keeps the labels that fit apart and drops the rest (#1064).
+// as tall as three labels need, and as the ticks the screen shows and the whole
+// caption need (#2675); a field tall enough already exports as before.
 //
 // Through the real panel over a classic NetCDF file written for the test: the
 // label rows are what the page says it wrote, checked against the PNG's size.
@@ -31,7 +31,7 @@ import {
 const MARGIN = 14;
 const TITLE_H = 46; // title and subtitle
 
-/** Two variables over `lat` (73): `short` 12 rows of time, `tall` 60, with a
+/** Two variables over `lat` (73): `short` 12 rows of time, `tall` 400, with a
  *  spread of values so the color bar has three distinct labels. */
 function file(): Buffer {
   const make = (rows: number) => {
@@ -40,10 +40,10 @@ function file(): Buffer {
     return out;
   };
   return classicNetcdf(
-    [["time", 12], ["tall", 60], ["lat", 73]],
+    [["time", 12], ["tall", 400], ["lat", 73]],
     [
       { name: "short", dims: ["time", "lat"], attrs: { units: "degC" }, values: make(12) },
-      { name: "tall", dims: ["tall", "lat"], attrs: { units: "degC" }, values: make(60) },
+      { name: "tall", dims: ["tall", "lat"], attrs: { units: "degC" }, values: make(400) },
     ],
   );
 }
@@ -52,6 +52,7 @@ async function exported(name: string): Promise<{
   png: ReturnType<typeof decodePng>;
   boxes: Array<[number, number]> | null;
   labels: string[] | null;
+  column: number | null;
   height: number;
 }> {
   const p = await provider();
@@ -80,6 +81,7 @@ async function exported(name: string): Promise<{
       png: decodePng(bytes),
       boxes: state.exportedLabelBoxes,
       labels: state.exportedColorbarLabels,
+      column: state.exportedColorbar ? state.exportedColorbar.box[3] : null,
       height: drawn.height as number,
     };
   } finally {
@@ -106,7 +108,8 @@ suite("Export PNG of a very short field (#1842)", function () {
       );
     }
     assert.ok(boxes[0][0] >= MARGIN + TITLE_H && boxes[boxes.length - 1][1] <= e.png.height - MARGIN - EXPORT_FOOTER_H, "the labels are inside the PNG's column");
-    assert.strictEqual(e.png.height, MARGIN + TITLE_H + exportColumnHeight(12, true) + EXPORT_FOOTER_H + MARGIN, "the image holds the column and the footer");
+    assert.ok(e.column !== null && e.column >= exportColumnHeight(12, true), `the column is at least the three-label least: ${e.column}`);
+    assert.strictEqual(e.png.height, MARGIN + TITLE_H + e.column + EXPORT_FOOTER_H + MARGIN, "the image holds the column and the footer");
     // And the picture agrees: the label column's dark ink falls in one
     // separate band of rows per label, not one smeared run. The labels start
     // past the 14 px bar, its 3 px ticks and a 3 px gap.
@@ -126,7 +129,7 @@ suite("Export PNG of a very short field (#1842)", function () {
 
   test("a field tall enough for its labels exports at its own height", async () => {
     const e = await exported("tall");
-    assert.strictEqual(e.png.height, MARGIN + TITLE_H + 60 + EXPORT_FOOTER_H + MARGIN);
+    assert.strictEqual(e.png.height, MARGIN + TITLE_H + 400 + EXPORT_FOOTER_H + MARGIN);
   });
 
   test("the column is the raster's height once the labels fit", () => {
