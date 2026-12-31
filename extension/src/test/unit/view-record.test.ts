@@ -209,13 +209,19 @@ suite("Saved view record (#1065)", () => {
     assert.strictEqual(bounds("-10", "60", "170", "190"), "manual", "a box it draws");
     assert.strictEqual(bounds("60", "-10", "170", "190"), "auto", "south above north");
     assert.strictEqual(bounds("20", "20", "170", "190"), "auto", "no height");
-    assert.strictEqual(bounds("-10", "60", "190", "170"), "auto", "west past east");
+    assert.strictEqual(bounds("-10", "60", "190", "170"), "manual", "west past east crosses the date line (#2695)");
+    assert.strictEqual(bounds("-10", "60", "170", "-190"), "auto", "a whole turn west of the west edge");
     assert.strictEqual(bounds("-10", "60", "170", "170"), "auto", "no width");
     assert.strictEqual(bounds("-10", "", "170", "190"), "auto", "an edge left empty");
     assert.strictEqual(bounds("-10", "abc", "170", "190"), "auto", "an edge that is no number");
     // The edges typed are kept, for the page to show again.
     const spec = viewSpecOf({ version: 1, camera: { mode: "manual", latMin: "60", latMax: "-10", lonMin: "170", lonMax: "190" } }, null);
     assert.deepStrictEqual(spec.camera, { mode: "auto", latMin: 60, latMax: -10, lonMin: 170, lonMax: 190 });
+  });
+
+  test("a manual window across the date line is shared as the box drawn (#2695)", () => {
+    const spec = viewSpecOf({ version: 1, camera: { mode: "manual", latMin: "-30", latMax: "30", lonMin: "179", lonMax: "-179.5" } }, null);
+    assert.deepStrictEqual(spec.camera, { mode: "manual", latMin: -30, latMax: 30, lonMin: 179, lonMax: 180.5 });
   });
 
   test("a required field stated as null names no message, but for a template the reader does not parse (#1528)", () => {

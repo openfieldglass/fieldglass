@@ -204,10 +204,12 @@ export interface RenderOptions {
   rangeCenter?: number;
   /** Manual lat/lon extent override (degrees). Consulted for the warped
    *  lat/lon targets — "equirectangular" and "web_mercator". Pass all four to
-   *  render that window; partial/inverted boxes fall back to the computed
-   *  source bounds. lonMin/lonMax may sit outside [-180, 180] to describe an
-   *  antimeridian-crossing window — pass back the echoed values verbatim to
-   *  reproduce a view. For web_mercator the latitude extent is clamped to the
+   *  render that window; a partial box falls back to the computed source
+   *  bounds, and on those two targets one that encloses no area is refused
+   *  (the other targets ignore all four). lonMin/lonMax may sit
+   *  outside [-180, 180] to describe an antimeridian-crossing window, and a
+   *  lonMax below lonMin is read as lonMax + 360 (#2695) — pass back the
+   *  echoed values verbatim to reproduce a view. For web_mercator the latitude extent is clamped to the
    *  projection's valid band (~±85.05°). */
   boundsLatMin?: number;
   boundsLatMax?: number;

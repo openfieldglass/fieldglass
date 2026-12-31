@@ -2865,6 +2865,35 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
+## 56. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
+
+`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
+through `Session` over 179 to -179.5 and checks the raster is the 179 to
+180.5 one, bit for bit, and that a box zero wide or zero high is refused.
+`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
+the panel's Bounds fields. What no test judges is the map the panel shows.
+**Priority**: the gesture preview reads the typed window too, so zooming and
+panning from it is where a wrong reading shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
+
+- [ ] **A box typed across the date line draws the strip either side of
+      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
+      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
+      around 180°, not the whole globe. Type 180.5 as the east edge instead:
+      the map does not change. Scroll to zoom in and out on it: the map
+      stays on the strip and follows the pointer. Failure looks like the
+      whole globe drawn with no message, or a jump when zooming starts.
+- [ ] **A box with no area is refused with a message.** Type longitude 10
+      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
+      panel says the window encloses no area, and does not draw the globe.
+      Failure looks like the whole globe drawn with no message.
+- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
+      press Save View…, close the panel and the editor, and open the
+      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
+      Manual and the east edge shown as 180.5. Failure looks like the view
+      opening on Auto over the whole globe.
+
 ---
 
 ## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)

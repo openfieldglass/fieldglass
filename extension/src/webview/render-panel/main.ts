@@ -106,6 +106,7 @@ import {
   warpsLatLon,
   type UnavailableGroup,
   zoomMapWindow,
+  boundsWindow,
   BUTTON_ACTIONS,
   exportBackdrop,
   type ExportBackground,
@@ -2135,9 +2136,11 @@ function currentOptions(render?: boolean): PageOptions {
   }
   // Manual extent applies to the warped lat/lon targets
   // (equirectangular + Web Mercator), which both render a lat/lon
-  // window. Send all four edges or none; the Rust side validates and
-  // falls back to the computed bounds for a partial/inverted box.
-  const typed = warpsLatLon(shape) ? typedMapWindow() : null;
+  // window. Send all four edges or none. A box across the date line
+  // goes as the window it names (#2695); four edges that enclose no
+  // area go as typed, so Rust refuses them with a message rather than
+  // the grid's own window being drawn.
+  const typed = warpsLatLon(shape) ? typedMapWindow() ?? noAreaBounds() : null;
   if (typed) {
     options.boundsLatMin = typed.latMin;
     options.boundsLatMax = typed.latMax;
@@ -2257,22 +2260,35 @@ function readBound(id: string) {
 }
 
 // The window the Bounds fields ask for, as a render request carries
-// it: on Manual, all four edges forming a box. Null on Auto, or for a
-// box Rust would not take, when the grid's own window is drawn.
+// it: on Manual, all four edges forming a box, one across the date
+// line read as `boundsWindow` reads it (#2695). Null on Auto, or for
+// edges that enclose no area.
 function typedMapWindow() {
+  const edges = manualBoundsEdges();
+  return edges ? boundsWindow(...edges) : null;
+}
+
+// The four Bounds edges on Manual, as numbers. Null on Auto, or while
+// a field is empty: that is a box not yet typed, so all four go or
+// none does. `Number('')` is 0, so an emptied field used to be sent as
+// a 0 edge and drawn (#2695).
+function manualBoundsEdges(): [number, number, number, number] | null {
   const bmode = document.querySelector<HTMLInputElement>('input[name="bounds-mode"]:checked');
   if (!bmode || bmode.value !== 'manual') return null;
-  const laMin = Number(readBound('bounds-lat-min'));
-  const laMax = Number(readBound('bounds-lat-max'));
-  const loMin = Number(readBound('bounds-lon-min'));
-  const loMax = Number(readBound('bounds-lon-max'));
-  if (
-    Number.isFinite(laMin) && Number.isFinite(laMax) && laMax > laMin &&
-    Number.isFinite(loMin) && Number.isFinite(loMax) && loMax > loMin
-  ) {
-    return { latMin: laMin, latMax: laMax, lonMin: loMin, lonMax: loMax };
-  }
-  return null;
+  const texts = ['bounds-lat-min', 'bounds-lat-max', 'bounds-lon-min', 'bounds-lon-max'].map(readBound);
+  if (texts.some((t) => t === undefined || t.trim() === '')) return null;
+  const [latMin, latMax, lonMin, lonMax] = texts.map(Number);
+  return [latMin, latMax, lonMin, lonMax];
+}
+
+// Manual edges, all four filled, that enclose no area: sent as typed
+// for Rust to refuse with a message, which the page shows, where they
+// used to draw the grid's own window with no word (#2695).
+function noAreaBounds(): MapWindow | null {
+  const edges = manualBoundsEdges();
+  if (!edges) return null;
+  const [latMin, latMax, lonMin, lonMax] = edges;
+  return { latMin, latMax, lonMin, lonMax };
 }
 
 function requestRender(forPlayback?: boolean | Event) {
@@ -4867,9 +4883,16 @@ function applyLinkedCamera(c: Record<string, unknown>) {
     setPick('picker-world-meridian', c.centerLon);
   }
   const edges = [c.boundsLatMin, c.boundsLatMax, c.boundsLonMin, c.boundsLonMax];
-  if (edges.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-    const [latMin, latMax, lonMin, lonMax] = edges as number[];
-    applyMapWindow({ latMin, latMax, lonMin, lonMax });
+  const numbers = edges.every((v) => typeof v === 'number' && Number.isFinite(v));
+  // A box with no area, which the other map was refused, is not copied:
+  // this map keeps its own window rather than a zero span no gesture can
+  // move (#2695). One across the date line comes as the window it names.
+  const linked = numbers ? boundsWindow(...(edges as [number, number, number, number])) : null;
+  if (linked) {
+    applyMapWindow(linked);
+  } else if (numbers) {
+    snapshotState();
+    requestRender();
   } else if (document.querySelector<HTMLInputElement>('input[name="bounds-mode"][value="manual"]:checked')) {
     resetMapWindow();
   } else {
