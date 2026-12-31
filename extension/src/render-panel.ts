@@ -1472,15 +1472,23 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       border: 1px solid var(--vscode-panel-border);
       flex: 1 1 auto;
     }
-    /* A picture a failed or refused render left on screen (#1509) is faded,
-       and says over itself that it is the last one drawn. Over the image, not
-       above it, so the map does not move when it shows (#1228). */
-    .canvas-wrap.kept canvas { opacity: 0.4; }
-    .kept-note {
+    /* What is said over the image, in its top-left corner: over it, not
+       above it, so the map does not move when it shows (#1228). The note of
+       a kept picture goes across the top, and the busy box under it, so
+       neither hides the other. Before the first image, the corner is the
+       blank image's, where the map will be drawn. */
+    .map-notes {
       position: absolute;
       left: 0;
       right: 0;
       top: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    /* A picture a failed or refused render left on screen (#1509) is faded,
+       and says over itself that it is the last one drawn. */
+    .canvas-wrap.kept canvas { opacity: 0.4; }
+    .kept-note {
       padding: 0.3rem 0.5rem;
       font-size: 0.85rem;
       color: var(--vscode-editorWarning-foreground);
@@ -1806,15 +1814,19 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       ${FOCUS_RING_CSS}
     }
     button:disabled { opacity: 0.4; cursor: default; }
-    /* What the panel is drawing, with Cancel (#1060). Fixed in the corner so
-       it moves nothing on the page, and shown 80 ms after it is asked for, so
-       a quick answer does not flash it (under 100 ms reads as instant). The
-       bar runs without end: a native call reports no progress. */
+    /* What the panel is drawing, with Cancel (#1060). In the map image's
+       top-left corner (#2687), over the image, so it moves nothing on the
+       page and covers no button: the window's top-right corner, where it
+       was, holds Controls and Open in New Panel. Shown 80 ms after it is
+       asked for, so a quick answer does not flash it (under 100 ms reads as
+       instant). The bar runs without end: a native call reports no
+       progress. */
     .busy {
-      position: fixed;
-      top: 0.4rem;
-      right: 0.4rem;
-      z-index: 10;
+      align-self: flex-start;
+      margin: 0.4rem;
+      /* On an image too narrow for it on one line, it wraps rather than
+         run past the image's edge, where Cancel would be cut off. */
+      flex-wrap: wrap;
       display: flex;
       align-items: center;
       gap: 0.5rem;
@@ -1895,7 +1907,10 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
           <canvas id="canvas" width="320" height="320" role="img" aria-label="${escapeHtml(composeMapLabel(null))}" aria-describedby="map-summary"></canvas>
           <canvas id="overlay" aria-hidden="true"></canvas>
           <p id="map-summary" class="visually-hidden"></p>
-          <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
+          <div class="map-notes">
+            <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
+            <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
+          </div>
         </div>
       </div>
       <div class="axis-rail axis-x" id="axis-x" hidden></div>
@@ -1920,7 +1935,6 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
     </div>
   </div>
   <div class="status-strip" id="status-strip">
-    <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
     <div id="status">Rendering…</div>
     <!-- The status line as a screen reader hears it (#1059): only a line
          that has settled, never "Rendering…" or each frame of playback,

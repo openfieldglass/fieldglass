@@ -589,12 +589,27 @@ map takes about a second to draw, long enough to watch. Open it and click
 Render on its one message.
 
 - [ ] **The panel says it is drawing, with Cancel.** Pick Mollweide in
-      Projection. Within a moment a box in the panel's top-right corner reads
-      `Drawing…`, with a moving bar and a Cancel button, and it goes when the
-      map is drawn. A map that draws in under about a tenth of a second
-      (switch back to Source projection) shows no box at all. Failure looks
-      like no box during the Mollweide draw, a box that stays after the map
-      is drawn, or the page moving down when it appears.
+      Projection. Within a moment a box in the map's top-left corner, over
+      the map, reads `Drawing…`, with a moving bar and a Cancel button, and
+      it goes when the map is drawn. A map that draws in under about a tenth
+      of a second (switch back to Source projection) shows no box at all.
+      Failure looks like no box during the Mollweide draw, a box that stays
+      after the map is drawn, or the page moving down when it appears.
+- [ ] **The box covers no button (#2687).** Pick Robinson, and while the box
+      is up press Controls: the drawer closes. Press it again to open it.
+      Then narrow the panel under about 640 px, so the controls go under the
+      map, and do the same. In the file's own tab, which has Open in New
+      Panel beside Controls, pick Robinson: while the box is up, Open in New
+      Panel opens a panel. In none of these does the box cover the color bar.
+      Failure looks like the box over Controls, Open in New Panel or the
+      color bar, or a press on Controls that does nothing until the map is
+      drawn.
+- [ ] **The box sits under a kept picture's note.** In Mollweide, set Color
+      Range to Manual with min 300 and max 290, so the range is refused and
+      the map is faded under a note saying it is the last picture drawn. Set
+      Color Range back to Auto: while the map is drawn again, the box shows
+      under the note, not over its words. Failure looks like the box over
+      the note's text.
 - [ ] **VS Code answers while the map is drawn.** Pick Robinson, and at once
       open the Command Palette (Ctrl+Shift+P) and type in it. It opens and
       takes the typing while the map is still being drawn. Before 0.7.0 the
@@ -1722,7 +1737,7 @@ select's list, the check marks, the slider, and the icons.
 - [ ] **Reduced motion.** On `B: samples/0.6.0/ncep_air_daily_2024.nc`,
       `air`, press play, then set `workbench.reduceMotion` to `on`: playback
       pauses. Press play again: it plays. Change the colormap while it
-      draws: the busy bar in the corner is a still bar, not a moving one.
+      draws: the busy bar over the map is a still bar, not a moving one.
       Failure looks like playback running on when the setting comes on, or a
       bar that still slides.
 - [ ] **Map colors from the theme.** Open the GRIB2 file, tick Coastlines and

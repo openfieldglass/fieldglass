@@ -7656,13 +7656,19 @@ function attachControls() {
   // sits on top, so listen on the wrapper to catch the click regardless.
   const canvasWrap = document.querySelector<HTMLElement>('.canvas-wrap');
   if (canvasWrap) {
+    // Cancel sits over the image (#2687): a press of it is not a probe
+    // or the start of a drag of the map under it.
+    const onCancel = (ev: Event) => ev.target instanceof Element && ev.target.closest('#cancel-work') !== null;
     canvasWrap.addEventListener('click', (ev: Event) => {
+      if (onCancel(ev)) return;
       // The click that ends a drag is not a probe.
       if (suppressNextClick) { suppressNextClick = false; return; }
       requestProbe((ev as MouseEvent).clientX, (ev as MouseEvent).clientY);
     });
     canvasWrap.addEventListener('wheel', onWheel, { passive: false });
-    canvasWrap.addEventListener('mousedown', onMouseDown);
+    canvasWrap.addEventListener('mousedown', (ev: MouseEvent) => {
+      if (!onCancel(ev)) onMouseDown(ev);
+    });
   }
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
