@@ -6389,7 +6389,7 @@ function fillGroupSteppers() {
 
 // A slider's first line holds its name, its value and its place (owner
 // decision on #2293 question 2, #2309). Where the drawer is too narrow for
-// a value in full, the value takes the longest of its shorter forms that
+// a value in full, the value takes the first of its shorter forms that
 // keeps that line whole, as drawn with the page's own fonts, and its
 // tooltip has it in full (#2702). With no form that fits, it is shown in
 // full and wraps at its spaces, as before.

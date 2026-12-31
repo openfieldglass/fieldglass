@@ -2871,6 +2871,11 @@ pixels a rounding error off the value.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2737, a GRIB group's cells are indexed by position.** The sliders show
+  what they showed; only the time a drag step takes changed, and only on a
+  group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
+  holds every answer to a look at every cell over several group shapes, and
+  times a fill of 480 runs by 40 forecasts.
 - **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
   editor opens no kerchunk reference as a store: only the library does,
   through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
