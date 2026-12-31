@@ -270,7 +270,12 @@ impl ArrayMetadata {
         key: &str,
         json: &str,
     ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
-        Self::parse_stored_value(key, document(json)?, false)
+        // A key of no array document's name is read as an array's here.
+        let holds = match crate::json::Holds::of(key) {
+            crate::json::Holds::Nothing => crate::json::Holds::Array,
+            holds => holds,
+        };
+        Self::parse_stored_value(key, document(json, holds)?, false)
     }
 
     /// Not advertised API: shared with fieldglass-fetchplan.
@@ -320,7 +325,7 @@ impl ArrayMetadata {
     /// A document that states no `zarr_format` is refused, as in 0.6.2:
     /// nothing here says which edition it is.
     pub fn parse(json: &str) -> Result<Self, FieldglassError> {
-        Self::from_stated(&document(json)?)
+        Self::from_stated(&document(json, crate::json::Holds::Array)?)
     }
 
     /// Read a document of the edition its own `zarr_format` states.
@@ -339,7 +344,7 @@ impl ArrayMetadata {
     /// that repair; [`parse_stored`](Self::parse_stored) returns it as a
     /// finding. A `zarr_format` other than 2 is refused.
     pub fn from_v2(json: &str) -> Result<Self, FieldglassError> {
-        let mut doc = document(json)?;
+        let mut doc = document(json, crate::json::Holds::Array)?;
         fill_edition(&mut doc, 2);
         Self::from_value(&doc, 2, false)
     }
@@ -356,7 +361,7 @@ impl ArrayMetadata {
     /// (#2370). [`parse`](Self::parse) and
     /// [`parse_stored`](Self::parse_stored) refuse it the same way.
     pub fn from_v3(json: &str) -> Result<Self, FieldglassError> {
-        let mut doc = document(json)?;
+        let mut doc = document(json, crate::json::Holds::Array)?;
         fill_edition(&mut doc, 3);
         Self::from_value(&doc, 3, false)
     }
@@ -934,8 +939,8 @@ fn hex_float(text: &str, size: usize) -> Option<(f64, usize)> {
     Some((value, digits.len()))
 }
 
-fn document(json: &str) -> Result<Value, FieldglassError> {
-    crate::json::document(json.as_bytes())
+fn document(json: &str, holds: crate::json::Holds) -> Result<Value, FieldglassError> {
+    crate::json::document(json.as_bytes(), holds)
         .map_err(|e| FieldglassError::Parse(format!("Zarr metadata is not JSON: {e}")))
 }
 

@@ -9,82 +9,206 @@
 //! stored zero without a word, and `-9223372036854775809` reads as an `int64`
 //! though it is out of the type's range.
 //!
-//! So [`document`] reads the text as serde_json reads it, and then reads
-//! again, as serde_json's own raw value, the `fill_value` text of each array
-//! document whose fill is a double on an integer or `bool` type, which is
-//! compared as written and named so in a finding (`1e2`, not `100.0`,
-//! #2701), or a zero on a float type where the text may hold a number too
-//! small for a double ([`tiny_number`]). It keeps the text in place of the
-//! number on an integer or `bool` type, and on a float type where the zero
-//! was written as a nonzero number. On a float type any other double is the
-//! number as the type reads it: the fill is rounded to the type's nearest
-//! value either way.
-//! [`written`] gives the text back. Nothing else of a document changes,
-//! and a document holding no such fill is read once, as before, and walked
-//! without allocating.
+//! So [`document`] reads the text as serde_json reads it, and then looks at
+//! the array documents the file holds, and only those ([`Holds`]): the
+//! document itself for a `.zarray`, and for a `zarr.json` the document and
+//! the entries of its `consolidated_metadata`, and the `.zarray` entries of
+//! a `.zmetadata`. Nothing under an array's `attributes`, and no `.zattrs`,
+//! is looked at. Where such a document's `fill_value` is a double on an
+//! integer or `bool` type, which is compared as written and named so in a
+//! finding (`1e2`, not `100.0`, #2701), or a zero on a float type where the
+//! text may hold a number too small for a double ([`tiny_number`]), it finds
+//! the member's text in the bytes ([`members`]) and keeps it in place of the
+//! number: on an integer or `bool` type always, and on a float type where
+//! the zero was written as a nonzero number. On a float type any other
+//! double is the number as the type reads it: the fill is rounded to the
+//! type's nearest value either way. [`written`] gives the text back.
+//! Nothing else changes but a forged kept text (below), and a document
+//! holding neither is read once, as before, and looked at without
+//! allocating.
 //!
-//! The text is kept as an object of one member, [`WRITTEN`], whose name no
-//! writer produces; a document that writes such an object as its fill is
-//! read as the number its text is, or as no value when it is none. Only
-//! `metadata` reads a `fill_value`.
+//! The text is kept as an object of one member, [`WRITTEN`], whose name
+//! begins with a NUL. A document can write such an object as its own fill,
+//! so one it writes at an array document's `fill_value` is given a second
+//! member, which leaves it an object, and a fill of no value of the type,
+//! as before (it was never a number). Only `metadata` reads a `fill_value`.
 //!
-//! **Why not serde_json's `arbitrary_precision`.** It keeps every number's
+//! **No serde_json feature.** `arbitrary_precision` keeps every number's
 //! text, but it changes `serde_json::Value` in every crate of a build that
-//! turns it on, as cargo unifies features, and this crate is built beside
-//! every other reader. `raw_value` only adds a type, so turning it on here
-//! changes no other crate's reading.
+//! turns it on, as cargo unifies features. `raw_value` changes how every such
+//! crate reads an object with one member of its private name. So the text is
+//! found by [`members`], over bytes serde_json has already read as JSON.
 
-use std::collections::BTreeMap;
+use serde_json::{Map, Value};
 
-use serde_json::Value;
-use serde_json::value::RawValue;
+/// Which array documents a file holds, by its name ([`Holds::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// The document is one array's: a `.zarray`, or an array document read
+    /// without a file name.
+    Array,
+    /// A v3 `zarr.json`: an array's, or a group's whose
+    /// `consolidated_metadata` `metadata` holds an entry per node.
+    V3,
+    /// A v2 `.zmetadata`: its `metadata` entries whose key names a
+    /// `.zarray`.
+    Zmetadata,
+    /// No array document: a `.zattrs`, a `.zgroup`, anything else.
+    Nothing,
+}
+
+impl Holds {
+    /// What the file stored under `key` holds, by the key's last segment.
+    pub(crate) fn of(key: &str) -> Self {
+        match key.rsplit('/').next() {
+            Some(".zarray") => Self::Array,
+            Some("zarr.json") => Self::V3,
+            Some(".zmetadata") => Self::Zmetadata,
+            _ => Self::Nothing,
+        }
+    }
+}
 
 /// The one member of the object a `fill_value` written otherwise than its
 /// double is kept as: its text.
 pub(crate) const WRITTEN: &str = "\u{0}written";
 
-/// How many objects down from a document's root an array document is looked
-/// for: a v3 root's `consolidated_metadata` `metadata` entries are three
-/// down, and a v2 `.zmetadata`'s two. Each object on the way is read again,
-/// so a bound keeps a crafted document of many nested arrays from being read
-/// once per level, and keeps an array's own `attributes` out.
-const DEPTH: usize = 3;
+/// The member added to an object a document writes as an array's fill that
+/// would otherwise read as one [`document`] kept.
+const FORGED: &str = "\u{0}forged";
 
-/// `bytes` read as JSON, as serde_json reads it, with each array document's
-/// `fill_value` kept as written where its double is not that number (see the
-/// module doc).
+/// `bytes`, the file `holds` describes, read as JSON as serde_json reads
+/// it, with each of its array documents' `fill_value` kept as written where
+/// its double is not that number (see the module doc).
 ///
 /// # Errors
 ///
 /// serde_json's, for bytes that are no JSON document.
-pub(crate) fn document(bytes: &[u8]) -> serde_json::Result<Value> {
+pub(crate) fn document(bytes: &[u8], holds: Holds) -> serde_json::Result<Value> {
     let mut doc: Value = serde_json::from_slice(bytes)?;
-    // A zero is the number written unless the text holds a negative
-    // exponent (`1e-400`) or a long run of zeros (`0.000…01`), which nearly
-    // every document does not, so nearly every document is read once and
-    // walked without allocating. Scanned only for a document with a zero
-    // fill.
+    if holds == Holds::Nothing {
+        return Ok(doc);
+    }
+    // A zero is the number written unless the text may hold a nonzero
+    // number too small for a double, which nearly every document does not.
+    // Scanned only for a document with a zero fill.
     let scanned = std::cell::OnceCell::new();
     let tiny = || *scanned.get_or_init(|| tiny_number(bytes));
-    let mut paths: Vec<Vec<String>> = Vec::new();
-    let mut at = [""; DEPTH];
-    doubtful(&doc, &mut at, 0, &tiny, &mut |path| {
-        paths.push(path.iter().map(|name| (*name).to_string()).collect());
+    let mut paths: Vec<Vec<&str>> = Vec::new();
+    let mut forged: Vec<Vec<&str>> = Vec::new();
+    for_each_array(&doc, holds, &mut |path, members| {
+        if members.get("fill_value").and_then(written).is_some() {
+            forged.push(path.to_vec());
+        } else if doubtful(members, &tiny) {
+            paths.push(path.to_vec());
+        }
     });
-    if !paths.is_empty() {
-        let paths: Vec<&[String]> = paths.iter().map(Vec::as_slice).collect();
-        // The text was read once already, so it reads again.
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            keep(text, &mut doc, &paths);
+    if paths.is_empty() && forged.is_empty() {
+        return Ok(doc);
+    }
+    let owned = |paths: Vec<Vec<&str>>| -> Vec<Vec<String>> {
+        paths
+            .into_iter()
+            .map(|path| path.into_iter().map(str::to_string).collect())
+            .collect()
+    };
+    let (paths, forged) = (owned(paths), owned(forged));
+    for path in &forged {
+        if let Some(Value::Object(members)) = at_path(&mut doc, path).get_mut("fill_value") {
+            members.insert(FORGED.to_string(), Value::Null);
+        }
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Ok(doc);
+    };
+    let mut spans = vec![None; paths.len()];
+    let wanted: Vec<(usize, &[String])> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, p.as_slice()))
+        .collect();
+    locate(text, 0, &wanted, &mut spans);
+    for (path, span) in paths.iter().zip(spans) {
+        let Some(span) = span else {
+            continue;
+        };
+        let fill = &text[span];
+        let slot = at_path(&mut doc, path);
+        let integer = slot.as_object().is_some_and(integer_typed);
+        if let Some(slot) = slot.get_mut("fill_value")
+            && let Some(double) = slot.as_f64()
+            && (integer || (double == 0.0 && nonzero(fill)))
+        {
+            *slot = Value::Object(Map::from_iter([(
+                WRITTEN.to_string(),
+                Value::String(fill.to_string()),
+            )]));
         }
     }
     Ok(doc)
 }
 
+/// The value `path` leads to in `doc`, by object member names.
+fn at_path<'d>(doc: &'d mut Value, path: &[String]) -> &'d mut Value {
+    path.iter().fold(doc, |slot, name| &mut slot[name.as_str()])
+}
+
+/// Call `met` with the path to, and the members of, each array document
+/// position `holds` names in `doc` that is an object ([`array_like`]).
+fn for_each_array<'a>(
+    doc: &'a Value,
+    holds: Holds,
+    met: &mut impl FnMut(&[&'a str], &'a Map<String, Value>),
+) {
+    let mut at = |path: &[&'a str], value: &'a Value| {
+        if let Value::Object(members) = value
+            && array_like(members)
+        {
+            met(path, members);
+        }
+    };
+    match holds {
+        Holds::Nothing => {}
+        Holds::Array => at(&[], doc),
+        Holds::V3 => {
+            at(&[], doc);
+            if let Some(Value::Object(entries)) = doc
+                .get("consolidated_metadata")
+                .and_then(|c| c.get("metadata"))
+            {
+                for (name, entry) in entries {
+                    at(&["consolidated_metadata", "metadata", name], entry);
+                }
+            }
+        }
+        Holds::Zmetadata => {
+            if let Some(Value::Object(entries)) = doc.get("metadata") {
+                for (key, entry) in entries {
+                    if Holds::of(key) == Holds::Array {
+                        at(&["metadata", key], entry);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether an array document's `fill_value`, in `members`, is a double that
+/// may not be the number written: any on an integer or `bool` type
+/// ([`integer_typed`]), and a zero when the text may hold a nonzero number
+/// too small for a double (`tiny()`, [`tiny_number`]).
+fn doubtful(members: &Map<String, Value>, tiny: &dyn Fn() -> bool) -> bool {
+    members
+        .get("fill_value")
+        .filter(|fill| fill.is_f64())
+        .and_then(Value::as_f64)
+        .is_some_and(|v| integer_typed(members) || (v == 0.0 && tiny()))
+}
+
 /// Whether `bytes` may hold a number too small for a double that is not
-/// zero: a digit before a negative exponent, or a run of zeros as long as
-/// a double's smallest exponent, 10^-323 being the smallest power of ten it
-/// holds.
+/// zero: a digit before a negative exponent, or a run of 323 zeros, as
+/// `0.` and 323 zeros and a 1 is 10^-324, the largest power of ten a double
+/// reads as zero.
 fn tiny_number(bytes: &[u8]) -> bool {
     let mut zeros = 0;
     for (at, &b) in bytes.iter().enumerate() {
@@ -96,7 +220,7 @@ fn tiny_number(bytes: &[u8]) -> bool {
         }
         if b == b'0' {
             zeros += 1;
-            if zeros >= 300 {
+            if zeros >= 323 {
                 return true;
             }
         } else {
@@ -114,49 +238,10 @@ pub(crate) fn written(value: &Value) -> Option<&str> {
     }
 }
 
-/// Call `found` with every path, by object member names from `doc` and
-/// `depth` of them in `at`, to an array document ([`array_like`]) whose
-/// `fill_value` is a double that may not be the number written: any on an
-/// integer or `bool` type ([`integer_typed`]), and a zero when the text may
-/// hold a nonzero number too small for a double ([`tiny_number`]).
-fn doubtful<'a>(
-    doc: &'a Value,
-    at: &mut [&'a str; DEPTH],
-    depth: usize,
-    tiny: &dyn Fn() -> bool,
-    found: &mut impl FnMut(&[&'a str]),
-) {
-    let Value::Object(members) = doc else {
-        return;
-    };
-    let doubtful_fill = || {
-        members
-            .get("fill_value")
-            .filter(|fill| fill.is_f64())
-            .and_then(Value::as_f64)
-            // A zero is the number written unless the text may hold a
-            // nonzero number too small for a double.
-            .is_some_and(|v| integer_typed(members) || (v == 0.0 && tiny()))
-    };
-    if array_like(members) && doubtful_fill() {
-        found(&at[..depth]);
-    }
-    if depth >= DEPTH {
-        return;
-    }
-    for (name, member) in members {
-        if member.is_object() {
-            at[depth] = name;
-            doubtful(member, at, depth + 1, tiny, found);
-        }
-    }
-}
-
 /// Whether `members` are an array document's, as far as a `fill_value` is
 /// concerned: a `shape` that is a list, and a data type (v2 `dtype`, v3
-/// `data_type`). Nodes' attributes are rarely so, and an array's own are
-/// below [`DEPTH`] in consolidated metadata.
-fn array_like(members: &serde_json::Map<String, Value>) -> bool {
+/// `data_type`).
+fn array_like(members: &Map<String, Value>) -> bool {
     members.get("shape").is_some_and(Value::is_array)
         && (members.contains_key("dtype") || members.contains_key("data_type"))
 }
@@ -164,10 +249,9 @@ fn array_like(members: &serde_json::Map<String, Value>) -> bool {
 /// Whether `members`, an array document's, state an integer or `bool` data
 /// type, where a fill's double was written with a fraction or an exponent
 /// part, or as an integer past 64 bits or `-0`, and is compared, and named
-/// in a finding, as written (#2701):
-/// a v2 `dtype` of kind `i`, `u` or `b` (`<i2`, `|b1`), or a v3 `data_type`
-/// such as `int16`, `uint8` or `bool`.
-fn integer_typed(members: &serde_json::Map<String, Value>) -> bool {
+/// in a finding, as written (#2701): a v2 `dtype` of kind `i`, `u` or `b`
+/// (`<i2`, `|b1`), or a v3 `data_type` such as `int16`, `uint8` or `bool`.
+fn integer_typed(members: &Map<String, Value>) -> bool {
     let v2 = members
         .get("dtype")
         .and_then(Value::as_str)
@@ -179,40 +263,181 @@ fn integer_typed(members: &serde_json::Map<String, Value>) -> bool {
     v2 || v3
 }
 
-/// Read the object `text`, which `doc` was read from, for the `fill_value`
-/// text of each array document `paths` leads to, and keep it in `doc` where
-/// the type is an integer or `bool` one, or where it is a nonzero number
-/// serde_json read as zero. Each object on the way is read
-/// once, for every path through it.
-fn keep(text: &str, doc: &mut Value, paths: &[&[String]]) {
-    let Ok(members) = serde_json::from_str::<BTreeMap<String, &RawValue>>(text) else {
+/// Where, in `text`, a JSON document serde_json has read, the `fill_value`
+/// member's value is in the object each of `paths` leads to, by object
+/// member names from the object at `at`: into `spans`, by each path's
+/// index. Each object on the way is scanned once, for every path through
+/// it. Of two members of one name, the last is the one serde_json keeps, and
+/// so the one found here.
+fn locate(
+    text: &str,
+    at: usize,
+    paths: &[(usize, &[String])],
+    spans: &mut [Option<std::ops::Range<usize>>],
+) {
+    let names: std::collections::BTreeSet<&str> = paths
+        .iter()
+        .filter_map(|(_, path)| path.first().map(String::as_str))
+        .collect();
+    let fill_wanted = paths.iter().any(|(_, path)| path.is_empty());
+    let mut fill = None;
+    let mut below: std::collections::BTreeMap<String, std::ops::Range<usize>> =
+        std::collections::BTreeMap::new();
+    let scanned = members(text, at, &mut |key, span| {
+        if fill_wanted && key == "fill_value" {
+            fill = Some(span.clone());
+        }
+        if names.contains(key) {
+            below.insert(key.to_string(), span);
+        }
+    });
+    if scanned.is_none() {
         return;
-    };
-    let mut below: BTreeMap<&str, Vec<&[String]>> = BTreeMap::new();
-    for path in paths {
+    }
+    let mut next: std::collections::BTreeMap<&str, Vec<(usize, &[String])>> =
+        std::collections::BTreeMap::new();
+    for &(index, path) in paths {
         match path.split_first() {
-            None => {
-                let integer = doc.as_object().is_some_and(integer_typed);
-                if let (Some(fill), Some(slot)) =
-                    (members.get("fill_value"), doc.get_mut("fill_value"))
-                    && let Some(double) = slot.as_f64()
-                    && (integer || (double == 0.0 && nonzero(fill.get())))
-                {
-                    *slot = Value::Object(
-                        [(WRITTEN.to_string(), Value::String(fill.get().to_string()))]
-                            .into_iter()
-                            .collect(),
-                    );
+            None => spans[index] = fill.clone(),
+            Some((first, rest)) => next.entry(first.as_str()).or_default().push((index, rest)),
+        }
+    }
+    for (name, paths) in next {
+        if let Some(span) = below.get(name) {
+            locate(text, span.start, &paths, spans);
+        }
+    }
+}
+
+/// Call `met` with each member of the JSON object starting at or after `at`
+/// in `text`, its name, unescaped, and where its value is. `None` when no
+/// object starts there. `text` is JSON serde_json has read, so this only
+/// finds where things are; it checks nothing.
+fn members(text: &str, at: usize, met: &mut dyn FnMut(&str, std::ops::Range<usize>)) -> Option<()> {
+    let bytes = text.as_bytes();
+    let mut i = skip_space(bytes, at);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    loop {
+        i = skip_space(bytes, i);
+        match bytes.get(i)? {
+            b'}' => return Some(()),
+            b',' => {
+                i += 1;
+                continue;
+            }
+            b'"' => {}
+            _ => return None,
+        }
+        let key_end = value_end(bytes, i)?;
+        let literal = &text[i..key_end];
+        i = skip_space(bytes, key_end);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        let start = skip_space(bytes, i + 1);
+        let end = value_end(bytes, start)?;
+        if literal.contains('\\') {
+            let key: String = serde_json::from_str(literal).ok()?;
+            met(&key, start..end);
+        } else {
+            met(&literal[1..literal.len() - 1], start..end);
+        }
+        i = end;
+    }
+}
+
+fn skip_space(bytes: &[u8], mut i: usize) -> usize {
+    while bytes
+        .get(i)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        i += 1;
+    }
+    i
+}
+
+/// Where the JSON value starting at `i` in `bytes` ends.
+fn value_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+    match *bytes.get(i)? {
+        b'"' => {
+            i += 1;
+            loop {
+                match *bytes.get(i)? {
+                    b'\\' => i += 2,
+                    b'"' => return Some(i + 1),
+                    _ => i += 1,
                 }
             }
-            Some((first, rest)) => below.entry(first).or_default().push(rest),
+        }
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            loop {
+                match *bytes.get(i)? {
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    b'"' => {
+                        i = value_end(bytes, i)?;
+                        continue;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        _ => {
+            while bytes
+                .get(i)
+                .is_some_and(|b| !matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r'))
+            {
+                i += 1;
+            }
+            Some(i)
         }
     }
-    for (name, rest) in below {
-        if let (Some(member), Some(slot)) = (members.get(name), doc.get_mut(name)) {
-            keep(member.get(), slot, &rest);
+}
+
+/// Whether `text` is a JSON number: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
+fn json_number(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    let digits = |i: &mut usize| {
+        let from = *i;
+        while b.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - from
+    };
+    match b.get(i) {
+        Some(b'0') => i += 1,
+        Some(b'1'..=b'9') => {
+            digits(&mut i);
+        }
+        _ => return false,
+    }
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        if digits(&mut i) == 0 {
+            return false;
         }
     }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if digits(&mut i) == 0 {
+            return false;
+        }
+    }
+    i == b.len()
 }
 
 /// Whether `text` is a JSON number with no fraction and no exponent part.
@@ -232,10 +457,14 @@ pub(crate) fn nonzero(text: &str) -> bool {
 }
 
 /// The JSON number `text`, exactly, when it is a whole number: `None` for
-/// one with a fraction, such as `1e-400` or `2.5`, and a value outside every
+/// one with a fraction, such as `1e-400` or `2.5`, or for text that is no
+/// JSON number, such as `+5`, and a value outside every
 /// 64-bit range, `i128::MAX` or `i128::MIN` by its sign, for a whole number
 /// too large for 128 bits.
 pub(crate) fn exact_integer(text: &str) -> Option<i128> {
+    if !json_number(text) {
+        return None;
+    }
     let (sign, unsigned) = match text.strip_prefix('-') {
         Some(rest) => (-1, rest),
         None => (1, text),
@@ -294,13 +523,15 @@ mod tests {
     use super::*;
 
     fn fill(json: &str) -> Value {
-        document(json.as_bytes()).expect("JSON")["fill_value"].clone()
+        document(json.as_bytes(), Holds::Array).expect("JSON")["fill_value"].clone()
     }
 
     #[test]
     fn a_fill_its_double_is_not_is_kept_as_written() {
         let long = format!("0.{}1", "0".repeat(330));
-        for text in ["1e-400", "-1e-400", "0.5e-400", "10e-401", long.as_str()] {
+        // 10^-324, the largest power of ten a double reads as zero.
+        let edge = format!("0.{}1", "0".repeat(323));
+        for text in ["1e-400", "-1e-400", "0.5e-400", "10e-401", &long, &edge] {
             let doc = format!(r#"{{"shape": [1], "dtype": "<f8", "fill_value": {text}}}"#);
             assert_eq!(written(&fill(&doc)), Some(text), "{text}");
         }
@@ -340,8 +571,8 @@ mod tests {
             fill(r#"{"shape": [1], "dtype": "<i2", "fill_value": 100}"#),
             100
         );
-        // Only an array document's: no text kept without a `shape` list
-        // and a data type.
+        // Only an array document's: no text kept without a `shape` list and
+        // a data type.
         for doc in [
             r#"{"fill_value": 1e-400}"#,
             r#"{"shape": 1, "dtype": "<f8", "fill_value": 1e-400}"#,
@@ -352,29 +583,60 @@ mod tests {
     }
 
     #[test]
-    fn an_array_document_is_found_where_consolidated_metadata_holds_it() {
-        let v2 = r#"{"metadata": {"a/.zarray": {"shape": [1], "dtype": "<f8", "fill_value": 1e-400},
-            "a/.zattrs": {"shape": 1, "fill_value": 1e-400}}}"#;
-        let doc = document(v2.as_bytes()).expect("JSON");
+    fn only_array_document_positions_are_looked_at() {
+        let array = r#"{"shape": [1], "dtype": "<i2", "fill_value": 1.5}"#;
+        // A `.zattrs` shaped like an array keeps its number.
+        let zattrs = document(array.as_bytes(), Holds::of("a/.zattrs")).expect("JSON");
+        assert_eq!(zattrs["fill_value"], 1.5);
+        // In a `.zmetadata`, only a `.zarray` entry.
+        let v2 = format!(r#"{{"metadata": {{"a/.zarray": {array}, "a/.zattrs": {array}}}}}"#);
+        let doc = document(v2.as_bytes(), Holds::of(".zmetadata")).expect("JSON");
         assert_eq!(
             written(&doc["metadata"]["a/.zarray"]["fill_value"]),
-            Some("1e-400")
+            Some("1.5")
         );
-        assert_eq!(doc["metadata"]["a/.zattrs"]["fill_value"], 0.0);
-        let v3 = r#"{"consolidated_metadata": {"metadata": {"a": {"shape": [1],
-            "data_type": "float64", "fill_value": -1E-400, "attributes": {"shape": [1], "dtype": 1, "fill_value": 1e-999}}}}}"#;
-        let doc = document(v3.as_bytes()).expect("JSON");
+        assert_eq!(doc["metadata"]["a/.zattrs"]["fill_value"], 1.5);
+        // In a `zarr.json`, the document and its consolidated entries, never
+        // their attributes.
+        let v3 = format!(
+            r#"{{"shape": [1], "data_type": "int16", "fill_value": 2.5, "attributes": {{"o": {array}}},
+               "consolidated_metadata": {{"metadata": {{"a": {{"shape": [1],
+               "data_type": "float64", "fill_value": -1E-400, "attributes": {{"o": {array}}}}}}}}}}}"#
+        );
+        let doc = document(v3.as_bytes(), Holds::of("zarr.json")).expect("JSON");
+        assert_eq!(written(&doc["fill_value"]), Some("2.5"));
+        assert_eq!(doc["attributes"]["o"]["fill_value"], 1.5);
         let a = &doc["consolidated_metadata"]["metadata"]["a"];
         assert_eq!(written(&a["fill_value"]), Some("-1E-400"));
-        // Past the depth an array document is looked for at.
-        assert_eq!(a["attributes"]["fill_value"], 0.0);
+        assert_eq!(a["attributes"]["o"]["fill_value"], 1.5);
         // A key written with an escape is the key it stands for, and the
         // last of two is the one read, as serde_json reads them.
         let doc = document(
             br#"{"shape": [1], "dtype": "<f8", "fill_value": 1e-400, "fill\u005fvalue": 2e-400}"#,
+            Holds::Array,
         )
         .expect("JSON");
         assert_eq!(written(&doc["fill_value"]), Some("2e-400"));
+        // Values the scanner steps over: strings holding braces, quotes and
+        // escapes, nested lists.
+        let doc = document(
+            br#"{"a": "}\"{[", "shape": [[1], {"x": "]"}], "dtype": "<i2", "b": [1, {"c": "\\"}], "fill_value" : 7.0 }"#,
+            Holds::Array,
+        )
+        .expect("JSON");
+        assert_eq!(written(&doc["fill_value"]), Some("7.0"));
+    }
+
+    #[test]
+    fn an_object_a_document_writes_is_no_kept_text() {
+        let forged = r#"{"shape": [1], "dtype": "<i2", "fill_value": {"\u0000written": "5"}}"#;
+        let fill = fill(forged);
+        assert_eq!(written(&fill), None);
+        assert!(fill.is_object());
+        // Elsewhere, such as in attributes, it is left as written.
+        let doc = format!(r#"{{"shape": [1], "data_type": "int16", "attributes": {forged}}}"#);
+        let doc = document(doc.as_bytes(), Holds::V3).expect("JSON");
+        assert_eq!(written(&doc["attributes"]["fill_value"]), Some("5"));
     }
 
     #[test]
@@ -416,5 +678,11 @@ mod tests {
         assert_eq!(exact_integer("-1e9223372036854775807"), Some(i128::MIN));
         assert_eq!(exact_integer("1e-9223372036854775808"), None);
         assert_eq!(exact_integer("1.5e-9223372036854775808"), None);
+        // Only JSON's number grammar.
+        for text in [
+            "+5", "05", "5.", ".5", "1e", "1e+", "--1", "5 ", "0x5", "", "abc",
+        ] {
+            assert_eq!(exact_integer(text), None, "{text:?}");
+        }
     }
 }

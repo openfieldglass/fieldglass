@@ -1339,3 +1339,88 @@ fn a_fill_value_too_small_for_a_double_is_read_as_zero_and_said_on_v2() {
     assert_eq!(physical(&v3, "a"), read);
     assert!(v3.findings().is_empty(), "{:?}", v3.findings());
 }
+
+/// Only an array document's own `fill_value` is kept as written: an
+/// attribute shaped like an array document keeps its number, in a
+/// `.zattrs`, through a `.zmetadata`, and in a v3 `attributes` object.
+#[test]
+fn an_attribute_shaped_like_an_array_document_keeps_its_numbers() {
+    use fieldglass_core::array::AttributeValue;
+    let shaped = r#""shape": [1], "dtype": "<i2", "fill_value": 1.5"#;
+    let v2 = |consolidated: bool| {
+        let zattrs = format!(r#"{{"_ARRAY_DIMENSIONS": ["x"], {shaped}}}"#);
+        let mut objects = vec![
+            (".zgroup", br#"{"zarr_format": 2}"#.to_vec()),
+            ("a/.zarray", zarray("<i2", "1")),
+            ("a/.zattrs", zattrs.clone().into_bytes()),
+        ];
+        if consolidated {
+            let zarray = String::from_utf8(zarray("<i2", "1")).expect("UTF-8");
+            objects.push((
+                ".zmetadata",
+                format!(
+                    r#"{{"zarr_consolidated_format": 1, "metadata": {{
+                        ".zgroup": {{"zarr_format": 2}},
+                        "a/.zarray": {zarray}, "a/.zattrs": {zattrs}}}}}"#
+                )
+                .into_bytes(),
+            ));
+        }
+        open(&objects)
+    };
+    for consolidated in [false, true] {
+        let store = v2(consolidated);
+        let attributes = &store.array("a").expect("listed").attributes;
+        let fill = attributes
+            .iter()
+            .find(|a| a.name == "fill_value")
+            .expect("the attribute");
+        assert_eq!(
+            fill.value,
+            AttributeValue::Numbers(vec![1.5]),
+            "{consolidated}"
+        );
+    }
+
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        (
+            "a/zarr.json",
+            zarr_json("int16", "1", &format!(r#""orig": {{{shaped}}}"#)),
+        ),
+    ]);
+    let attributes = &store.array("a").expect("listed").attributes;
+    let orig = attributes
+        .iter()
+        .find(|a| a.name == "orig")
+        .expect("the attribute");
+    let AttributeValue::Opaque(text) = &orig.value else {
+        panic!("an object attribute: {:?}", orig.value);
+    };
+    assert!(text.contains("1.5") && !text.contains("written"), "{text}");
+}
+
+/// A fill written as an object of the shape a fill kept as written takes
+/// is an object still, and no value of the type, as any object is.
+#[test]
+fn a_fill_value_shaped_like_a_kept_text_is_no_value() {
+    let store = open(&[
+        (
+            "zarr.json",
+            br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+        ),
+        (
+            "a/zarr.json",
+            zarr_json("int16", r#"{"\u0000written": "5"}"#, ""),
+        ),
+        ("a/c/0", shorts(&[5, 2])),
+    ]);
+    assert_eq!(raw(&store, "a"), [Some(5.0), Some(2.0), None, None]);
+    assert_eq!(
+        found(&store, FILL),
+        [row("a", "a/zarr.json", "an object", "int16")]
+    );
+}

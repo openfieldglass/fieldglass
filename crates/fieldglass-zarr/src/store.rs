@@ -363,23 +363,26 @@ enum Node {
 /// A metadata document the store holds, parsed, or why it is not JSON.
 type Doc = Result<Value, String>;
 
-/// `bytes` read as a JSON document, or why they are not one: serde's words,
-/// which both readers give for the same bytes. An array's `fill_value` the
-/// parser's double is not is kept as written (#2693).
-fn parse_doc(bytes: &[u8]) -> Doc {
-    crate::json::document(bytes).map_err(|e| e.to_string())
+/// `bytes`, the document stored under `key`, read as JSON, or why they are
+/// not: serde's words, which both readers give for the same bytes. An
+/// array document's `fill_value` the parser's double is not is kept as
+/// written (#2693).
+fn parse_doc(key: &str, bytes: &[u8]) -> Doc {
+    crate::json::document(bytes, crate::json::Holds::of(key)).map_err(|e| e.to_string())
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan, so its walk reads a
 /// document as a store's walk does.
 ///
-/// `bytes` read as a Zarr metadata document, or why they are not JSON, in
-/// the words a store's walk gives. An array's `fill_value` that the
+/// `bytes`, the Zarr metadata document stored under `key`, read as JSON, or
+/// why they are not, in the words a store's walk gives. The `fill_value` of
+/// an array document the key names (a `.zarray`, a `zarr.json` and its
+/// consolidated entries, a `.zmetadata`'s `.zarray` entries) that the
 /// parser's double is not, such as 1e-400, is kept as written, for the
 /// array's metadata to read it so (#2693).
 #[doc(hidden)]
-pub fn read_document(bytes: &[u8]) -> Result<Value, String> {
-    parse_doc(bytes)
+pub fn read_document(key: &str, bytes: &[u8]) -> Result<Value, String> {
+    parse_doc(key, bytes)
 }
 
 /// What [`open_named`](ZarrStore::open_named) read before building the tree.
@@ -729,7 +732,11 @@ pub fn node_findings_past(
 /// (#2511). Empty for v2.
 #[doc(hidden)]
 pub fn consolidated_documents(zarr_format: u8, root: &[u8]) -> Option<ConsolidatedDocuments> {
-    let root: Value = crate::json::document(root).ok()?;
+    let holds = match zarr_format {
+        2 => crate::json::Holds::Zmetadata,
+        _ => crate::json::Holds::V3,
+    };
+    let root: Value = crate::json::document(root, holds).ok()?;
     let mut found = Found::default();
     let (documents, written) = match zarr_format {
         2 => (
@@ -961,7 +968,7 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
 /// key. One that is not JSON is the node's to answer for, not the store's
 /// (#2415): only a failure of the source is an error.
 fn node_document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Doc>, FieldglassError> {
-    Ok(objects.get(key)?.map(|bytes| parse_doc(&bytes)))
+    Ok(objects.get(key)?.map(|bytes| parse_doc(key, &bytes)))
 }
 
 /// The reason a node whose `file` is not JSON, `why`, is left out.
@@ -980,7 +987,7 @@ fn document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Value>, Fi
     objects
         .get(key)?
         .map(|bytes| {
-            crate::json::document(&bytes).map_err(|e| {
+            crate::json::document(&bytes, crate::json::Holds::of(key)).map_err(|e| {
                 FieldglassError::Parse(format!("{key} is not JSON: {e}", key = quoted(key)))
             })
         })

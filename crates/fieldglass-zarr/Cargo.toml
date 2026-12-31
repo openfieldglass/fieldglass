@@ -37,13 +37,7 @@ fieldglass-core = { path = "../fieldglass-core", version = "=0.6.2", default-fea
 # `fill_value` a number or a string or null, a v3 codec's `configuration` is
 # absent as often as present), so the derives would be `Value` fields with a
 # struct wrapped round them.
-#
-# `raw_value` to read again, as written, an array's `fill_value` whose
-# double is not the number written, such as 1e-400 (#2693; `json.rs`). It
-# only adds a type, so unified into another crate's build it changes nothing
-# there, which `arbitrary_precision`, the other way to keep a number's text,
-# would: it changes `serde_json::Value` for every crate in the build.
-serde_json = { workspace = true, features = ["raw_value"] }
+serde_json = { workspace = true }
 
 # DEFLATE for the `zlib` and `gzip` codecs, for blosc's zlib-compressed
 # blocks, and for a deflated entry of a zipped store (`zip`). Already in the
