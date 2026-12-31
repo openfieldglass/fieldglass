@@ -100,7 +100,7 @@ jobs:
       # in each. No path filter: this workflow has none, and a change anywhere
       # (a new test, a moved fixture) can break it.
       - name: Test each published crate from its .crate
-        run: python3 tools/check_packaged_crate_tests.py
+        run: python3 -I tools/check_packaged_crate_tests.py
 
   msrv:
     name: Published crates build on the declared minimum Rust
@@ -330,7 +330,7 @@ jobs:
       # addon shares (#1073); the extension job checks the addon's.
       - name: The browser module's declarations keep the shared JavaScript API
         run: |
-          python3 tools/check_js_api.py \
+          python3 -I tools/check_js_api.py \
             --wasm crates/fieldglass-wasm/pkg/nodejs/fieldglass_wasm.d.ts \
             --wasm-full crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr/fieldglass_wasm.d.ts
 
@@ -340,7 +340,7 @@ jobs:
       # `@fieldglass/wasm/full` entry (#1158).
       - name: Bundle-size gate
         run: |
-          python3 tools/check_wasm_bundle_size.py \
+          python3 -I tools/check_wasm_bundle_size.py \
             --build baseline=crates/fieldglass-wasm/pkg/web/fieldglass_wasm_bg.wasm \
             --build '+simd128=crates/fieldglass-wasm/pkg/web-simd/fieldglass_wasm_bg.wasm' \
             --build full=crates/fieldglass-wasm/pkg/web-fetchplan-zarr-bufr/fieldglass_wasm_bg.wasm
@@ -546,7 +546,7 @@ jobs:
       # is worse than no gate — so it could not live at the commit stage without
       # failing open (#574).
       - name: native.ts matches the generated declarations
-        run: python3 tools/check_native_declarations.py
+        run: python3 -I tools/check_native_declarations.py
 
       # The addon's generated declarations against the JavaScript API both hosts
       # share (#1073): the shared methods' signatures, nothing else shared by
@@ -554,7 +554,7 @@ jobs:
       # left free for #1085. The browser builds are held to the same contract in
       # the wasm job.
       - name: The addon's declarations keep the shared JavaScript API
-        run: python3 tools/check_js_api.py --napi extension/bin/index.d.ts
+        run: python3 -I tools/check_js_api.py --napi extension/bin/index.d.ts
 
       # Xvfb alone has no window manager, so no window gets the focus and the
       # page's clipboard writes are refused (#2343). xvfb is on the runner

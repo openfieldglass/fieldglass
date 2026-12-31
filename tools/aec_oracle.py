@@ -52,7 +52,7 @@ import tarfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 import build_aec_fixtures as builder  # noqa: E402
 
 REPO = builder.REPO
@@ -155,7 +155,7 @@ def run(cmd: list[str], **kw) -> None:
 
 
 def generate(tarball: Path, *args: str) -> None:
-    run([sys.executable, str(REPO / "tools" / "build_aec_fixtures.py"), "--tarball", str(tarball), *args])
+    run([sys.executable, "-I", str(REPO / "tools" / "build_aec_fixtures.py"), "--tarball", str(tarball), *args])
 
 
 def extract_samples(source: bytes, dest: Path) -> None:
