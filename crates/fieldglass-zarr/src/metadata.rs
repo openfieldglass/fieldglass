@@ -588,14 +588,18 @@ impl ArrayMetadata {
         self.dtype
     }
 
-    /// The fill value an absent chunk reads as, when the document states one
-    /// this crate can express as a value of the data type.
+    /// The fill value the document states, when it is one this crate can
+    /// express as a value of the data type: what an absent chunk reads as,
+    /// but on a v2 `bool` array (below).
     ///
     /// A `float32` fill is the nearest `float32` to the number stated, as
     /// v3 rounds it and zarr-python reads it in both editions, so 0.1 is
     /// 0.10000000149011612, the value a stored 0.1 holds (#2620), and 1e-46,
     /// which rounds to zero, is 0, which a store lists as a finding where
-    /// it is a v2 array's `_FillValue` (#2663). A `bool` fill of `false` or `true`, or 0 or 1, is 0 or 1.
+    /// it is a v2 array's `_FillValue` (#2663). A `bool` fill of `false` or
+    /// `true`, or 0 or 1, is 0 or 1. On a v2 `bool` array it masks no
+    /// stored value, and a store reads a chunk it never wrote as missing in
+    /// its place (#2699).
     /// `None` for a fill that is no value of the data type, such as 40000
     /// on an `int16`, 0.5 on any integer type or 2 on a `bool`: an absent
     /// chunk then reads as missing, and a store lists the fill as a finding
