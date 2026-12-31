@@ -2923,6 +2923,12 @@ whose one message is refused for local tables Fieldglass doesn't have.
   long and missing past its 2 records. The store's unit tests in
   `crates/fieldglass-zarr/src/store.rs` hold a store that is not a
   reference to the #2459 lengths, which §50 checks in the editor.
+- **#2746, kerchunk's `phony_dim_N` and a short coordinate through a
+  reference.** The editor opens no kerchunk reference as a store, as for
+  #2694. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `no_dimension_scales.h5` and `short_time_coordinate.nc` directly and
+  through their references, and holds the two to the same dimensions, axes,
+  shapes and values.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
