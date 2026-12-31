@@ -759,8 +759,9 @@ suite("Compare With… another open map (#1070)", function () {
     const a = await map("a18.nc", oneField(A), vscode.ViewColumn.One);
     const copy = await map("b18.nc", oneField(B), vscode.ViewColumn.Two);
     const c = await map("c18.nc", oneField(B), vscode.ViewColumn.Two);
+    const hiddenB = await focused(b);
     await focused(c);
-    await focused(a);
+    const panelA = await focused(a);
     let gone = false;
     const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
       if (e.closed.some((t) => t.input instanceof vscode.TabInputCustom && t.input.uri.toString().endsWith("/b18.nc"))) gone = true;
@@ -783,6 +784,11 @@ suite("Compare With… another open map (#1070)", function () {
       const shown = shownBeside(a, [b, copy]);
       assert.strictEqual(shown.column(), 2, layout());
       await projectionReaches(a, shown);
+      // The copy picked is no longer linked with A, so its camera can't
+      // drive A, nor can its Compare stop A's.
+      const views = (await provider()).compareViews;
+      assert.ok(!views.comparing(hiddenB), "the hidden copy of B is compared with nothing");
+      assert.ok(views.comparing(panelA), "A still side by side, with the copy on screen");
     } finally {
       watching.dispose();
     }

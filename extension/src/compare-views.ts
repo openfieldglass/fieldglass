@@ -294,7 +294,9 @@ export class CompareViews {
     if (this.partners.get(own.panel) !== other.panel) return;
     const copy = this.copies(own, other).find((c) => c.panel.viewColumn === column);
     if (!copy) {
-      console.error("[Fieldglass] Side by Side brought forward another editor of the file, which can't be linked, so the map picked stays hidden.");
+      void vscode.window.showInformationMessage(
+        `Fieldglass: ${other.name()} is open twice, and the copy on screen beside ${own.name()} can't be compared with it, so Side by Side links the hidden copy you picked.`,
+      );
       return;
     }
     this.unlink(own.panel);
