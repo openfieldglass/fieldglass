@@ -270,6 +270,9 @@ function fitText(text: string, room: number, measure: MeasureText): string {
   return lo > 0 ? text.slice(0, lo).trimEnd() + "…" : "";
 }
 
+/** The least gap between two of the bar's labels, in pixels. */
+const LABEL_GAP = 2;
+
 /** The separator between the caption's units and the colormap's name. */
 export const CAPTION_SEPARATOR = "  ·  ";
 
@@ -324,7 +327,7 @@ export function layoutColorbar(
     const minAt = order.findIndex((t) => t.end === "min");
     order.push(order.splice(minAt, 1)[0]);
   }
-  const starts = layoutAxisLabels(order.map((t) => ({ center: yOf(t.at), size: m.lineH })), 0, barBottom, 2);
+  const starts = layoutAxisLabels(order.map((t) => ({ center: yOf(t.at), size: m.lineH })), 0, barBottom, LABEL_GAP);
   // `starts` has one entry per label of `order`, in its order.
   // eslint-disable-next-line security/detect-object-injection
   let kept = order.map((t, i) => ({ t, top: starts[i] as number | null }));
@@ -384,45 +387,76 @@ export function layoutColorbar(
  *  export draws on a side (as `exportMapScale` holds it). */
 export const COLORBAR_EXPORT_MOST_HEIGHT = 4096;
 
-/** The least height an exported PNG lays its bar out at (#2675): tall enough
- *  for the range's two ends and every value in `only` between them (Export
- *  PNG passes the ticks the bar on screen kept; every candidate when `only`
- *  is not given), and for the whole caption, the units and the colormap's
- *  name, uncut. Never under {@link colorbarLeastHeight}.
+/** How far from either end of the ramp, as a share of it, a round value an
+ *  exported bar is sized for sits at least (#2675). */
+export const COLORBAR_EXPORT_END_GAP = 0.15;
+
+/** How far apart, as a share of the ramp, the round values an exported bar is
+ *  sized for are at least (#2675). Round values a fifth of the range apart,
+ *  give or take a factor of two (`niceTicks`), are 0.1 to 0.4 apart, so what
+ *  this and {@link COLORBAR_EXPORT_END_GAP} leave out is a value by an end
+ *  (310 on a bar to 311.1) or a diverging center beside a round value. */
+export const COLORBAR_EXPORT_TICK_GAP = 0.1;
+
+/** The values an exported bar always has room for (#2675), top first: the
+ *  range's two ends, then, in the order {@link layoutColorbar} places them
+ *  (a diverging map's center first, then the rest top down), each candidate
+ *  of {@link colorbarTicks} at least {@link COLORBAR_EXPORT_END_GAP} of the
+ *  ramp from both ends and {@link COLORBAR_EXPORT_TICK_GAP} from every value
+ *  already chosen. A bar {@link colorbarExportHeight} tall keeps every one
+ *  that it is asked to tick. */
+export function colorbarExportTicks(scale: ColorbarScale): number[] {
+  const all = colorbarTicks(scale);
+  const eps = 1e-9;
+  const chosen = all.filter((t) => t.end);
+  const rest = all.filter((t) => !t.end && t.at >= COLORBAR_EXPORT_END_GAP - eps && t.at <= 1 - COLORBAR_EXPORT_END_GAP + eps);
+  const order = [...rest.filter((t) => t.center), ...rest.filter((t) => !t.center)];
+  for (const t of order) {
+    if (chosen.every((c) => c.end || Math.abs(c.at - t.at) >= COLORBAR_EXPORT_TICK_GAP - eps)) chosen.push(t);
+  }
+  return chosen.sort((a, b) => b.at - a.at).map((t) => t.value);
+}
+
+/** The least height an exported PNG lays its bar out at (#2675). It depends
+ *  on the font, the caption, and whether the bar has triangles or a no-data
+ *  swatch, never on the field's values or on the bar on screen, so a field
+ *  exports at one height whatever the panel's size, and its steps share it
+ *  unless one has triangles or a swatch another lacks. It is the more of:
+ *
+ *  - the whole caption, the units and the colormap's name, uncut;
+ *  - a ramp long enough that a label {@link COLORBAR_EXPORT_END_GAP} of it
+ *    from an end clears the end's label, pushed in half a line to stay in
+ *    the column, and labels {@link COLORBAR_EXPORT_TICK_GAP} of it apart
+ *    clear each other, with the triangles and the swatch's row besides. So
+ *    every value of {@link colorbarExportTicks} the bar is asked to tick is
+ *    kept: 150 px of ramp at 11 px. That is always more than
+ *    {@link colorbarLeastHeight}, the three labels #1842 holds a column to.
  *
  *  An export draws the raster at its own size, and a bar laid out at a small
  *  grid's height (a 16 x 31 grid gave a 39 px column) kept only the range's
  *  two ends and cut the colormap's name off the caption. The column grows to
- *  this height instead, as it does for three labels (#1842), and the raster
- *  stays at one PNG pixel per cell.
+ *  this height instead, as it does for three labels, and the raster stays at
+ *  one PNG pixel per cell. The PNG then ticks what the screen kept, less any
+ *  that do not fit (`layoutColorbar`'s `only`).
  *
- *  A caption that would need more than {@link COLORBAR_EXPORT_MOST_HEIGHT}
- *  is cut there, as the bar always cuts one. Ticks that no height up to it
- *  keeps apart (a value a hair from an end) do not grow the column: it is
- *  what the caption and {@link colorbarLeastHeight} need, and the bar drops
- *  what does not fit. */
-export function colorbarExportHeight(
-  spec: ColorbarSpec,
-  fontPx: number,
-  measure: MeasureText,
-  only?: ReadonlyArray<number>,
-): number {
-  const most = COLORBAR_EXPORT_MOST_HEIGHT;
-  let h = colorbarLeastHeight(fontPx, spec.noData);
+ *  Held to {@link COLORBAR_EXPORT_MOST_HEIGHT}: a caption longer than that is
+ *  cut, as the bar always cuts one. */
+export function colorbarExportHeight(spec: ColorbarSpec, fontPx: number, measure: MeasureText): number {
+  const m = metrics(fontPx);
+  let h = 0;
   // The caption's room is the bar's height: the units, then the separator,
   // then the name, as layoutColorbar fits them.
   if (spec.units && spec.name) h = Math.max(h, Math.ceil(measure(spec.units + CAPTION_SEPARATOR) + measure(spec.name)));
   else if (spec.units || spec.name) h = Math.max(h, Math.ceil(measure(spec.units || spec.name)));
-  h = Math.min(h, most);
-  // Every tick a bar this tall may keep: the ends, and `only` between them.
-  const wanted = colorbarTicks(spec.scale).filter((t) => t.end || !only || only.includes(t.value)).length;
-  // The least height from `h` that keeps them all: how many labels a bar
-  // keeps does not follow its height in a straight line (a triangle past an
-  // end grows with the bar), so each height is laid out in turn.
-  for (let at = h; at <= most; at++) {
-    if (layoutColorbar(spec, at, fontPx, measure, only).ticks.length >= wanted) return at;
-  }
-  return h;
+  // Labels a tick gap apart clear each other. A label an end gap from an
+  // end clears the end's label, which is pushed in half a line to stay in
+  // the column, once the ramp is (1.5 lines + gap) / end gap long; at 0.15
+  // and 0.1 that is always the shorter of the two.
+  const ramp = Math.ceil((m.lineH + LABEL_GAP) / COLORBAR_EXPORT_TICK_GAP);
+  // A triangle is this tall on a bar at least four of it tall, as this is.
+  const tri = Math.round(m.barW * 0.8);
+  const bar = ramp + (spec.above ? tri : 0) + (spec.below ? tri : 0) + (spec.noData ? m.lineH + m.swatchGap : 0);
+  return Math.min(Math.max(h, bar), COLORBAR_EXPORT_MOST_HEIGHT);
 }
 
 /** The colors and font a bar is drawn in: on screen the theme's, in a PNG

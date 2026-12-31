@@ -40,9 +40,9 @@ const BAR_WIDTH = 18;
 type Image = ReturnType<typeof decodePng>;
 
 /** Click Export PNG with the save dialog answered "cancel": the PNG the page
- *  made, and what the page says it wrote in the bar's place. */
-/** The exported PNG, the contour key it wrote, and the row its map starts at
- *  as the page says it drew it (the column beside the map can be taller, #2675). */
+ *  made, what the page says it wrote in the bar's place, and the row its map
+ *  starts at as the page says it drew it (the column beside the map can be
+ *  taller, #2675). */
 async function exportedPng(panel: RealPanel): Promise<{ png: Image; key: string; lines: string[]; top: number }> {
   const saved = vscode.window.showSaveDialog;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

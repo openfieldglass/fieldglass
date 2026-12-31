@@ -5917,16 +5917,17 @@ function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'c
   // The ticks the bar on screen kept, so the PNG ticks what it does.
   const onScreen = shownColorbar ? shownColorbar.ticks.filter((t) => !t.end).map((t) => t.value) : undefined;
   // The bar's column, at least tall enough for its labels (#1842), and for
-  // the ticks the screen shows and its whole caption (#2675): with no bar
-  // on screen, for the ends and the caption. The contour key's column is
-  // sized by the bar the field would have, so the picture's height does
+  // the field's round values and its whole caption (#2675): from the field
+  // alone, so its height does not follow the panel's. The bar then ticks
+  // what the screen does, less what does not fit. The contour key's column
+  // is sized by the bar the field would have, so the picture's height does
   // not depend on which of the two is drawn.
   const sizedBy = cbSpec || (keyLines.length ? colorbarSpec() : null);
   let least = sizedBy ? colorbarLeastHeight(11, sizedBy.noData) : undefined;
   if (sizedBy && measure) {
     try {
       measure.font = '11px sans-serif';
-      least = colorbarExportHeight(sizedBy, 11, (t) => measure.measureText(t).width, onScreen || []);
+      least = colorbarExportHeight(sizedBy, 11, (t) => measure.measureText(t).width);
     } catch {
       // Best-effort, as the bar is: the least the labels need.
     }

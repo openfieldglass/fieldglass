@@ -723,8 +723,8 @@ export function exportMapScale(
  *  each, so a raster under 39px tall (a 73 x 12 time cross-section) printed
  *  its labels over each other. A column is laid out at least `least` tall
  *  (39 px, or what the bar asks for, `colorbarExportHeight`: room for a
- *  no-data swatch, #1064, and for the ticks the bar on screen shows and its
- *  whole caption, #2675) and the image grows to hold it; one
+ *  no-data swatch, #1064, and for the field's round values and its whole
+ *  caption, #2675) and the image grows to hold it; one
  *  with neither a bar nor a key, and a raster at least that tall, are
  *  unchanged. Laying the column out larger was chosen over scaling the raster
  *  up: it leaves the field at one PNG pixel per cell, as an export without

@@ -26,9 +26,8 @@ const FIXTURE = path.join(FIXTURES, "regular_latlon_surface.grib2");
 type Image = ReturnType<typeof decodePng>;
 
 /** Click Export PNG with the save dialog answered "cancel", and read back the
- *  PNG the page made. */
-/** The exported PNG, with the row its map starts at, as the page says it
- *  drew it: the color bar's column beside the map can be taller (#2675). */
+ *  PNG the page made, with the row its map starts at as the page says it drew
+ *  it: the color bar's column beside the map can be taller (#2675). */
 async function exportedPng(panel: RealPanel): Promise<Image & { top: number }> {
   const saved = vscode.window.showSaveDialog;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
