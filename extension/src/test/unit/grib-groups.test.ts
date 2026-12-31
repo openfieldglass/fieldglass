@@ -245,3 +245,126 @@ suite("A GRIB group's sliders (#2293)", () => {
     assert.strictEqual(read("g1"), undefined);
   });
 });
+
+/** The cell at `at` found by looking at every one, as the page did before it
+ *  indexed them (#2737): the answer `cellAt` still has to give. */
+function scanned(g: PageGroup, at: readonly number[]): PageGroup["cells"][number] | undefined {
+  return g.cells.find((c) => c.at.length === at.length && c.at.join(",") === at.join(","));
+}
+
+/** A group of `sizes` cells along its dimensions, the ones `keep` leaves out
+ *  missing. A run or forecast is a time or lead, so it has shorter forms;
+ *  runs are `runDays` apart. */
+function grid(sizes: readonly number[], keep: (at: number[], n: number) => boolean = () => true, runDays = 1): PageGroup {
+  const value = [
+    (i: number) => {
+      const t = `${new Date(Date.UTC(2025, 11, 1) + i * runDays * 86_400_000).toISOString().slice(0, 10)} 00:00 UTC`;
+      return { label: t, number: null, time: t };
+    },
+    forecast,
+    level,
+  ];
+  const all = sizes.reduce<number[][]>((ats, n) => ats.flatMap((at) => Array.from({ length: n }, (_, i) => [...at, i])), [[]]);
+  return {
+    id: "g",
+    label: "g",
+    dimensions: sizes.map((n, d) => ({
+      kind: ["reference_time", "forecast", "level"][d],
+      values: Array.from({ length: n }, (_, i) => value[d](i)),
+    })),
+    fixed: [],
+    cells: all.filter(keep).map((at, message) => ({ message, at, validTime: new Date(Date.UTC(2026, 11, 18, message)).toISOString() })),
+  };
+}
+
+/** What one slider fill asks of a group, as the page's `fillGroupSteppers`
+ *  asks it. */
+function fill(g: PageGroup, at: readonly number[]) {
+  g.dimensions.forEach((_, i) => {
+    groupStepText(g, i, at[i], at);
+    groupStepForms(g, i, at[i], at);
+    groupPresence(g, i, at);
+  });
+  cellAt(g, at);
+}
+
+suite("A GRIB group's cell index (#2737)", () => {
+  test("every answer is the one a look at every cell gives", () => {
+    const twice = grid([3, 2]);
+    // A second cell where one already sits: the first is still the answer.
+    twice.cells.push({ message: 99, at: [1, 1], validTime: "2027-01-01T00:00:00Z" });
+    const shapes = [
+      grid([3, 4]),
+      grid([4, 3, 2], (_, n) => n % 3 !== 1),
+      grid([5, 12], ([run, lead]) => lead < 12 - 2 * run),
+      twice,
+      grid([1]),
+      grid([1, 1]),
+      grid([]),
+      grid([2, 2], () => false),
+      // Runs a year apart, one missing: without the year they read apart
+      // only by the "missing", which each step has to get from its own cell.
+      grid([2], ([run]) => run === 0, 365),
+    ];
+    for (const g of shapes) {
+      // Every position, and one past each end of every dimension.
+      const ats = g.dimensions.reduce<number[][]>(
+        (all, d) => all.flatMap((at) => Array.from({ length: d.values.length + 2 }, (_, i) => [...at, i - 1])),
+        [[]],
+      );
+      for (const at of [...ats, [0, 0, 0, 0]]) {
+        assert.strictEqual(cellAt(g, at), scanned(g, at), `cellAt ${JSON.stringify(at)}`);
+      }
+      for (const at of ats) {
+        g.dimensions.forEach((d, dim) => {
+          const steps = d.values.map((v, p) => {
+            const cell = scanned(g, at.map((x, i) => (i === dim ? p : x)));
+            const valid = d.kind === "forecast" && cell?.validTime ? ` · ${validTimeText(cell.validTime)}` : "";
+            return { text: cell ? v.label + valid : `${v.label} · missing`, missing: !cell, label: v.label };
+          });
+          assert.deepStrictEqual(groupPresence(g, dim, at), steps.map((s) => !s.missing));
+          for (const [pos, own] of [-1, ...steps.keys(), steps.length].map((p) => [p, steps.find((_, i) => i === p)] as const)) {
+            const text = own ? { text: own.text, missing: own.missing } : { text: "", missing: true };
+            assert.deepStrictEqual(groupStepText(g, dim, pos, at), text);
+            let forms = [text.text];
+            if (own) {
+              const shortened = [0, 1, 2].map((n) => steps.map((s) => shorterTimeForms(s.text)[n] ?? s.text));
+              shortened.push(steps.map((s) => (s.missing ? s.text : s.label)));
+              forms.push(...shortened.filter((all) => new Set(all).size === all.length).map((all) => all[pos]));
+              forms = [...new Set(forms)];
+            }
+            assert.deepStrictEqual(groupStepForms(g, dim, pos, at), forms);
+          }
+        });
+      }
+    }
+  });
+
+  // 480 runs by 40 forecasts: 316 ms a fill when each step looked at every
+  // cell.
+  test("a fill looks at each cell once, the first time, and takes under 20 ms", () => {
+    const at = [240, 20];
+    const counted = grid([480, 40]);
+    let reads = 0;
+    for (const c of counted.cells) {
+      const own = c.at;
+      Object.defineProperty(c, "at", { get: () => (reads++, own) });
+    }
+    fill(counted, at);
+    assert.ok(reads <= counted.cells.length, `${reads} reads of ${counted.cells.length} cells' positions`);
+    reads = 0;
+    fill(counted, [0, 0]);
+    assert.strictEqual(reads, 0, "a later fill reads none");
+
+    // The best of several, so a busy machine does not fail it; each on a
+    // group not filled before, so the index is in the time.
+    let best = Infinity;
+    for (let i = 0; i < 5 && best >= 20; i++) {
+      const g = grid([480, 40]);
+      const start = performance.now();
+      fill(g, at);
+      best = Math.min(best, performance.now() - start);
+    }
+    assert.ok(best < 20, `a fill took ${best.toFixed(1)} ms`);
+  });
+});
