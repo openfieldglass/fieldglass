@@ -110,8 +110,13 @@
 //! its position, `phony_dim_0` for the first, and keeps nothing that says
 //! the axis has no scale. So over a reference, axis `N` named
 //! `phony_dim_N` is read as unnamed, and named by extent as the other
-//! anonymous axes are, which is how netCDF-C names it in the file: two
-//! such axes share a dimension only when they have one length (#2746).
+//! anonymous axes are, as a direct read of the file names it in the root
+//! group: two such axes share a dimension only when they have one length
+//! (#2746). A file may name a real dimension so, as netCDF-C, nccopy and
+//! xarray do when they convert such a file. Its group proves the name real
+//! at a length when an array of it states the name on another axis than
+//! `N`, which kerchunk never writes, or is named after it, as a dimension
+//! scale is; an axis `N` of that length keeps the name.
 //!
 //! The tree is at most 128 groups deep, a reader limit, as Zarr sets none
 //! (#2473). Each walk of it, here and in a host, goes one call deeper per
@@ -2804,27 +2809,69 @@ fn clash_of(
 /// (`kerchunk/hdf.py`, `_get_array_dims`), and copies none of the
 /// attributes that say whether a scale is attached (`DIMENSION_LIST`,
 /// `REFERENCE_LIST`, `CLASS`, `NAME`, `_Netcdf4Dimid`,
-/// `_Netcdf4Coordinates`). So the name is the
-/// only trace left, and it gives the axis's position and nothing else: the
-/// first axis of every such dataset of a group is `phony_dim_0`, whatever
-/// its length. In HDF5 an axis with no scale attached shares a dimension
-/// with nothing, and netCDF-C gives each extent of the group an anonymous
-/// dimension of its own. Read as unnamed, such an axis is named here by
-/// that rule ([`named`]), as a direct read of the file names it. An axis
-/// whose file does name its dimension `phony_dim_N`, on axis `N`, is read
-/// as unnamed too, and keeps its name unless its group's extents number
-/// it otherwise.
-fn unname_kerchunk_placeholders(stated: &mut [Option<String>]) {
-    for (axis, name) in stated.iter_mut().enumerate() {
-        // `phony_dim_01` and `phony_dim_+1` are not names kerchunk writes.
-        let placeholder = name
-            .as_deref()
-            .and_then(|n| n.strip_prefix("phony_dim_"))
-            .is_some_and(|n| n.parse::<usize>() == Ok(axis) && n.len() == decimal_digits(axis));
-        if placeholder {
-            *name = None;
+/// `_Netcdf4Coordinates`). So the name is the only trace left, and it gives
+/// the axis's position and nothing else: the first axis of every such
+/// dataset of a group is `phony_dim_0`, whatever its length. In HDF5 an
+/// axis with no scale attached shares a dimension with nothing.
+///
+/// A file can also name a real dimension `phony_dim_N`: netCDF-C, nccopy
+/// and xarray do when they convert an HDF5 file with no dimension scales.
+/// So a group proves such a name real, at a length, when an array of it
+/// states the name on an axis other than `N`, which kerchunk never does,
+/// or is itself named after it, as a dimension scale is. An axis `N` named
+/// `phony_dim_N` keeps its name when the group proves that name real at the
+/// axis's length, and is read as unnamed otherwise, to be named by extent
+/// ([`named`]) as the anonymous axes of a direct read are. Allocates
+/// nothing for a reference that states no `phony_dim_` name.
+fn unname_kerchunk_placeholders(described: &mut [Described]) {
+    // The names each group proves real, by group, with the lengths.
+    let mut real: BTreeMap<&str, BTreeMap<&str, BTreeSet<u64>>> = BTreeMap::new();
+    for d in described.iter() {
+        let shape = d.meta.grid().shape();
+        for (axis, (name, &length)) in d.stated.iter().zip(shape).enumerate() {
+            let Some(name) = name.as_deref() else {
+                continue;
+            };
+            if name.starts_with("phony_dim_")
+                && (!is_kerchunk_placeholder(name, axis) || leaf(&d.path) == name)
+            {
+                real.entry(parent(&d.path))
+                    .or_default()
+                    .entry(name)
+                    .or_default()
+                    .insert(length);
+            }
         }
     }
+    // Which axes to unname, found first, as `real` borrows the names.
+    let mut unnamed: Vec<(usize, usize)> = Vec::new();
+    for (index, d) in described.iter().enumerate() {
+        let shape = d.meta.grid().shape();
+        for (axis, (name, length)) in d.stated.iter().zip(shape).enumerate() {
+            let Some(name) = name.as_deref() else {
+                continue;
+            };
+            let proven = || {
+                real.get(parent(&d.path))
+                    .and_then(|names| names.get(name))
+                    .is_some_and(|lengths| lengths.contains(length))
+            };
+            if is_kerchunk_placeholder(name, axis) && !proven() {
+                unnamed.push((index, axis));
+            }
+        }
+    }
+    for (index, axis) in unnamed {
+        described[index].stated[axis] = None;
+    }
+}
+
+/// Whether `name` is the one kerchunk gives axis `axis` of a dataset with
+/// no dimension scale: `phony_dim_{axis}`, the number as `format!` writes
+/// it, so not `phony_dim_01` or `phony_dim_+1`.
+fn is_kerchunk_placeholder(name: &str, axis: usize) -> bool {
+    name.strip_prefix("phony_dim_")
+        .is_some_and(|n| n.parse::<usize>() == Ok(axis) && n.len() == decimal_digits(axis))
 }
 
 /// How many digits `n` has, written in decimal.
@@ -3231,7 +3278,7 @@ fn build(
         // for the path it had.
         let home = parent(&path);
         ensure_groups(&mut groups, home);
-        let (description, mut stated, meta, presented_fill) =
+        let (description, stated, meta, presented_fill) =
             match describe(&path, &document, &attributes, edition, entry) {
                 Ok(described) => described,
                 Err(why) => {
@@ -3244,16 +3291,6 @@ fn build(
                     continue;
                 }
             };
-        if unlimited {
-            unname_kerchunk_placeholders(&mut stated);
-        }
-        // No anonymous axis of the group may take a name an array of it
-        // states: noted before any is named.
-        for name in stated.iter().flatten() {
-            if name.starts_with("phony_dim_") {
-                phony_of(&mut phony, home).reserve(name);
-            }
-        }
         described.push(Described {
             path,
             description,
@@ -3265,6 +3302,21 @@ fn build(
             consolidated,
             edition,
         });
+    }
+
+    // Over a reference, kerchunk's placeholders are read as unnamed, which
+    // takes every array of a group to tell (#2746).
+    if unlimited {
+        unname_kerchunk_placeholders(&mut described);
+    }
+    // No anonymous axis of a group may take a name an array of it states:
+    // noted before any is named.
+    for d in &described {
+        for name in d.stated.iter().flatten() {
+            if name.starts_with("phony_dim_") {
+                phony_of(&mut phony, parent(&d.path)).reserve(name);
+            }
+        }
     }
 
     // Then each array's axes are named, in path order, which is byte order
@@ -3287,7 +3339,7 @@ fn build(
     // NetCDF-4 variable's own extent, which netCDF-C reads to the length of
     // its unlimited dimension. Only one dimension given two lengths in one
     // array is a clash there. kerchunk's `phony_dim_N` placeholders were
-    // unnamed above, so they are named by extent, as netCDF-C names them.
+    // unnamed above, so they are named by extent.
     let mut uneven = false;
     let mut deferred: Vec<(String, usize)> = Vec::new();
     let mut rest = described.into_iter();
@@ -4527,6 +4579,59 @@ mod tests {
         }
     }
 
+    /// A `phony_dim_N` stated on an axis other than `N` is a name the file
+    /// gave, which kerchunk never writes, and proves the name real: `b`'s
+    /// placeholder of that length then shares it, and `c`'s of another
+    /// length is unnamed (#2746).
+    #[test]
+    fn a_name_off_its_own_axis_proves_a_phony_dim_real() {
+        let store = short_axis_store(&[
+            ("a", &[2, 5], &[2, 5], &["x", "phony_dim_0"], "null", &[]),
+            ("b", &[5], &[5], &["phony_dim_0"], "null", &[]),
+            ("c", &[7], &[7], &["phony_dim_0"], "null", &[]),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("a"), ["x", "phony_dim_0"]);
+        assert_eq!(dims("b"), ["phony_dim_0"]);
+        assert_eq!(dims("c"), ["phony_dim_1"]);
+        let mut lengths: Vec<_> = store
+            .group()
+            .dimensions
+            .iter()
+            .map(|d| (d.name.as_str(), d.length))
+            .collect();
+        lengths.sort_unstable();
+        assert_eq!(lengths, [("phony_dim_0", 5), ("phony_dim_1", 7), ("x", 2)]);
+        assert!(store.findings().is_empty(), "{:?}", store.findings());
+    }
+
+    /// `phony_dim_1` on axis 2 is no placeholder of kerchunk's, which would
+    /// be `phony_dim_2`, so it is kept, though nothing else in the group
+    /// names it. `phony_dim_10` on axis 10, which nothing else names, is
+    /// one, and is named by extent.
+    #[test]
+    fn only_an_axis_s_own_number_is_its_placeholder() {
+        let store = short_axis_store(&[(
+            "a",
+            &[2, 3, 5],
+            &[2, 3, 5],
+            &["x", "y", "phony_dim_1"],
+            "null",
+            &[],
+        )]);
+        assert_eq!(
+            store.array("a").expect("listed").dimensions,
+            ["x", "y", "phony_dim_1"]
+        );
+        let mut names: Vec<String> = (0..10).map(|n| format!("d{n}")).collect();
+        names.push("phony_dim_10".to_string());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let store = short_axis_store(&[("a", &[1; 11], &[1; 11], &names, "null", &[])]);
+        let mut expected = names[..10].to_vec();
+        expected.push("phony_dim_0");
+        assert_eq!(store.array("a").expect("listed").dimensions, expected);
+    }
+
     /// A store that is not a reference reads a `phony_dim_N` it states as
     /// the name it is, kerchunk's spelling or not (#2746): `b` gives
     /// `phony_dim_0` another length than `a`, so it is on anonymous axes
@@ -4722,7 +4827,8 @@ mod tests {
     /// Only the name kerchunk gives axis `N`, `phony_dim_N` with `N` as
     /// `format!` writes it, is its placeholder. Another axis's number, or
     /// `N` written otherwise, is a name the file gave, kept and shared,
-    /// and no axis named by extent takes it.
+    /// and no axis named by extent takes it. A placeholder whose name the
+    /// group proves real at its length keeps it (#2746).
     #[test]
     fn only_kerchunks_own_spelling_on_its_own_axis_is_a_placeholder() {
         let store = short_axis_store(&[
@@ -4756,16 +4862,16 @@ mod tests {
         let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
         // On axis 0, `phony_dim_1` is a name: it is not kerchunk's.
         assert_eq!(dims("a"), ["phony_dim_1"]);
-        // Both of `b`'s are placeholders, named by extent, passing over
-        // the 1 that `a` states.
-        assert_eq!(dims("b"), ["phony_dim_0", "phony_dim_2"]);
+        // `a` proves `phony_dim_1` real at 3, so `b`'s axis 1, 3 long,
+        // keeps it; its axis 0 is a placeholder, named by extent.
+        assert_eq!(dims("b"), ["phony_dim_0", "phony_dim_1"]);
         assert_eq!(dims("c"), ["phony_dim_00", "phony_dim_01"]);
-        assert_eq!(dims("d"), ["phony_dim_+0", "phony_dim_3"]);
-        // Only axis 10's `phony_dim_10` is a placeholder; on the other ten
-        // it is one dimension, 8 long.
-        let mut e = vec!["phony_dim_10"; 10];
-        e.push("phony_dim_4");
-        assert_eq!(dims("e"), e);
+        // `d`'s axis 1 is 7 long, which `phony_dim_1` is not, so it is a
+        // placeholder, named by extent, passing over the 1 `a` states.
+        assert_eq!(dims("d"), ["phony_dim_+0", "phony_dim_2"]);
+        // Axis 10's `phony_dim_10` is a placeholder, but the other ten
+        // prove the name real at 8, so all eleven are on one dimension.
+        assert_eq!(dims("e"), ["phony_dim_10"; 11]);
         let mut lengths: Vec<_> = store
             .group()
             .dimensions
@@ -4782,9 +4888,7 @@ mod tests {
                 ("phony_dim_01", 5),
                 ("phony_dim_1", 3),
                 ("phony_dim_10", 8),
-                ("phony_dim_2", 3),
-                ("phony_dim_3", 7),
-                ("phony_dim_4", 8),
+                ("phony_dim_2", 7),
             ]
         );
         assert!(store.findings().is_empty(), "{:?}", store.findings());

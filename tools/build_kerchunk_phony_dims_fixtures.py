@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build two files and kerchunk's references to them, for #2746.
+"""Build five files and kerchunk's references to them, for #2746.
 
 kerchunk 0.2.10's `SingleHdf5ToZarr` names an axis of an HDF5 dataset that
 has no dimension scale attached `phony_dim_{axis index}` (`kerchunk/hdf.py`,
@@ -9,9 +9,24 @@ one (`DIMENSION_LIST`, `CLASS`, `NAME`, `REFERENCE_LIST`, `_Netcdf4Dimid`,
 extent of its own dataset. This writes:
 
   * `no_dimension_scales.h5`, plain HDF5 from h5py with no dimension scales:
-    `a` (3 x 4, float64), `b` (6, int32) and `c` (2 x 5, float32). kerchunk
-    names `a`'s and `c`'s axes `phony_dim_0`, `phony_dim_1` and `b`'s
-    `phony_dim_0`, though no axis of one is an axis of another;
+    `a` (3 x 4, float64, 1 to 12), `b` (6, int32, 10 to 60) and `c` (2 x 5,
+    float32, 100 to 109). No value is 0, h5py's default fill, which kerchunk
+    writes as each array's `fill_value`. kerchunk names `a`'s and `c`'s axes
+    `phony_dim_0`, `phony_dim_1` and `b`'s `phony_dim_0`, though no axis of
+    one is an axis of another;
+  * `fixed_scale_shorter.h5`, plain HDF5 from h5py: a dimension scale `x`
+    (3, float64, 1 to 3) attached to `d` (5, float32, 1 to 5). Not valid
+    netCDF, as a fixed dimension has one length; kerchunk gives `x` and `d`
+    `[x]` at their own shapes, and records no maximum extent;
+  * `phony_named_dims.nc`, NetCDF-4 from netCDF4-python whose dimensions are
+    really named `phony_dim_0` (3), `phony_dim_1` (4) and `phony_dim_2` (6),
+    as netCDF-C, nccopy and xarray name them when they convert an HDF5 file
+    with no dimension scales: `a` (phony_dim_0, phony_dim_1), `s`
+    (phony_dim_1) and `b` (phony_dim_2). kerchunk passes the names through,
+    so `a`'s look like its placeholders;
+  * `scale_named_phony.h5`, plain HDF5 from h5py: a dimension scale named
+    `phony_dim_0` (4, 10 to 40) attached to `v` (4), and `a` (6) with no
+    scale, which sorts first. kerchunk names `a`'s axis `phony_dim_0` too;
   * `short_time_coordinate.nc`, NetCDF-4 from netCDF4-python: `time`
     unlimited, the `time` coordinate written for 2 records (10, 20) and `v`
     on `time` for 4 (1, 2, 3, 4). kerchunk gives `time` shape `[2]` and `v`
@@ -53,6 +68,8 @@ OUT = ROOT / "crates/fieldglass/tests/fixtures/kerchunk_netcdf"
 H5 = OUT / "no_dimension_scales.h5"
 FIXED = OUT / "fixed_scale_shorter.h5"
 NC = OUT / "short_time_coordinate.nc"
+PHONY_NAMED = OUT / "phony_named_dims.nc"
+SCALE_NAMED = OUT / "scale_named_phony.h5"
 
 EXPECTED_KERCHUNK = "0.2.10"
 
@@ -70,6 +87,27 @@ def write_fixed(path: Path) -> None:
         x.make_scale("x")
         d = f.create_dataset("d", data=np.arange(1, 6, dtype="<f4"))
         d.dims[0].attach_scale(x)
+
+
+def write_phony_named(path: Path) -> None:
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as f:
+        for name, length in (("phony_dim_0", 3), ("phony_dim_1", 4), ("phony_dim_2", 6)):
+            f.createDimension(name, length)
+        a = f.createVariable("a", "f8", ("phony_dim_0", "phony_dim_1"))
+        a[:] = (np.arange(12, dtype="f8") + 1).reshape(3, 4)
+        s = f.createVariable("s", "f4", ("phony_dim_1",))
+        s[:] = np.array([5, 6, 7, 8], dtype="f4")
+        b = f.createVariable("b", "i4", ("phony_dim_2",))
+        b[:] = (np.arange(6, dtype="i4") + 1) * 10
+
+
+def write_scale_named(path: Path) -> None:
+    with h5py.File(path, "w") as f:
+        f.create_dataset("a", data=np.arange(1, 7, dtype="<f4"))
+        scale = f.create_dataset("phony_dim_0", data=np.arange(1, 5, dtype="<f8") * 10)
+        scale.make_scale("phony_dim_0")
+        v = f.create_dataset("v", data=np.arange(1, 5, dtype="<f4") + 100)
+        v.dims[0].attach_scale(scale)
 
 
 def write_nc(path: Path) -> None:
@@ -150,7 +188,9 @@ def main() -> int:
     write_h5(H5)
     write_fixed(FIXED)
     write_nc(NC)
-    for path in (H5, FIXED, NC):
+    write_phony_named(PHONY_NAMED)
+    write_scale_named(SCALE_NAMED)
+    for path in (H5, FIXED, NC, PHONY_NAMED, SCALE_NAMED):
         refs = translate(path)
         (OUT / f"{path.name}.kerchunk.json").write_text(
             json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"

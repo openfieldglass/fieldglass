@@ -222,7 +222,7 @@ fn a_reference_reads_a_short_coordinate_at_its_unlimited_dimensions_length() {
 /// A host's dimension list and each variable's axes agree too.
 #[test]
 fn a_session_over_either_reference_lists_the_files_dimensions() {
-    for case in [&NO_SCALES, &SHORT_COORDINATE] {
+    for case in [&NO_SCALES, &SHORT_COORDINATE, &PHONY_NAMED, &SCALE_NAMED] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
         let dims = |session: &Session| {
@@ -290,5 +290,62 @@ fn a_reference_reads_a_short_fixed_scale_as_an_unlimited_one() {
     assert_eq!(
         findings(&store),
         [("zarr.dimension.length".to_string(), Some("x".to_string()))]
+    );
+}
+
+const PHONY_NAMED: Case = Case {
+    name: "phony_named_dims.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/phony_named_dims.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/phony_named_dims.nc.kerchunk.json"),
+};
+
+const SCALE_NAMED: Case = Case {
+    name: "scale_named_phony.h5",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_named_phony.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_named_phony.h5.kerchunk.json"),
+};
+
+/// A file can name a real dimension `phony_dim_N`, as netCDF-C, nccopy and
+/// xarray do when they convert an HDF5 file with no dimension scales.
+/// `s` names `phony_dim_1` on its axis 0, which kerchunk never writes, so
+/// `a`'s `phony_dim_1` is that dimension and the two share it, as in the
+/// file.
+#[test]
+fn a_reference_keeps_a_real_dimension_named_phony_dim() {
+    let (file, store) = reads_as_the_file(&PHONY_NAMED, &["a", "b", "s"]);
+    let phony = |n: u64, length: u64| (format!("phony_dim_{n}"), length);
+    assert_eq!(
+        dimensions(file.group()),
+        [phony(0, 3), phony(1, 4), phony(2, 6)]
+    );
+    assert_eq!(findings(&store), findings(&file));
+}
+
+/// A dimension scale named `phony_dim_0` is a real dimension, and keeps its
+/// name and its coordinate values on `v`. `a`, with no scale, is named
+/// `phony_dim_0` by kerchunk too, but at a length the scale does not have,
+/// so it is a placeholder, read on an anonymous axis of its own, as in the
+/// file.
+#[test]
+fn a_reference_keeps_a_dimension_scale_named_phony_dim() {
+    let (file, store) = reads_as_the_file(&SCALE_NAMED, &["a", "phony_dim_0", "v"]);
+    assert_eq!(
+        axes(file.group()),
+        [
+            ("a".to_string(), vec!["phony_dim_1".to_string()]),
+            ("phony_dim_0".to_string(), vec!["phony_dim_0".to_string()]),
+            ("v".to_string(), vec!["phony_dim_0".to_string()]),
+        ]
+    );
+    assert_eq!(findings(&store), findings(&file));
+    // `v`'s axis is the coordinate's, whose values both read.
+    let values = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
+    assert_eq!(
+        file.read_region("phony_dim_0", &[0..4]).expect("reads"),
+        values
+    );
+    assert_eq!(
+        store.read_region("phony_dim_0", &[0..4]).expect("reads"),
+        values
     );
 }

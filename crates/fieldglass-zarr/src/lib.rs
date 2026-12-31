@@ -93,7 +93,11 @@
 //! axis of every such dataset of a group has one name whatever its length,
 //! and keeps nothing else that says the axis has no scale. Over a
 //! reference, axis `N` named `phony_dim_N` is read as unnamed, and named by
-//! extent as netCDF-C and the file read name it.
+//! extent as the file read names it in the root group, unless its group
+//! proves the name real at that axis's length: an array of the group
+//! states it on another axis, or is named after it, as a dimension scale
+//! is. netCDF-C, nccopy and xarray name real dimensions so when they
+//! convert an HDF5 file with no dimension scales.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
