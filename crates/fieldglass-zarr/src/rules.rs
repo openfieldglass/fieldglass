@@ -230,8 +230,10 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
 /// is read at the dimension's length, and past its own shape as a chunk the
 /// store never wrote. That is how netCDF-C reads a NetCDF-4 variable written
 /// to fewer records than its unlimited dimension, which kerchunk's
-/// reference states at its own length. An axis longer than its dimension
-/// is not a finding: the array is listed on anonymous axes with a note
+/// reference states at its own length, a coordinate's as any other's
+/// (#2746). Only a store opened over a reference is read so. In another
+/// store an axis of another length than its dimension is not a finding:
+/// the array is listed on anonymous axes with a note
 /// ([`ArraySource::attributes_not_read`](fieldglass_core::array::ArraySource::attributes_not_read), #2459).
 pub(crate) static DIMENSION_LENGTH: Rule = Rule::new(
     "zarr.dimension.length",

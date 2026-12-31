@@ -1,0 +1,294 @@
+//! A kerchunk reference names the dimensions a direct read of its file
+//! names, and gives them the same lengths (#2746).
+//!
+//! kerchunk 0.2.10 names an axis with no HDF5 dimension scale
+//! `phony_dim_{axis index}` and drops every attribute that says whether an
+//! axis has one. So in `no_dimension_scales.h5`, `a` (3 x 4), `b` (6) and
+//! `c` (2 x 5) all name `phony_dim_0`, though no axis of one is an axis of
+//! another. netCDF-C, and the direct read here, give each extent of the
+//! group its own anonymous dimension, five of them. Over a reference, such
+//! a name is read as no name, so the same five are invented the same way.
+//!
+//! In `short_time_coordinate.nc` the `time` coordinate is written for two
+//! records of its unlimited dimension and `v` for four. kerchunk states
+//! each at its own length. netCDF-C gives `time` four records, the last two
+//! the fill, and keeps `v` on it. Over a reference a coordinate is as
+//! free to be short as any other array on its dimension, so `time` reads
+//! `[10, 20, missing, missing]`.
+//!
+//! Both references are kerchunk's own output
+//! (`tools/build_kerchunk_phony_dims_fixtures.py`, provenance in
+//! `tests/fixtures/NOTICE.md`), embedded with `include_bytes!` so the
+//! `wasm32-wasip1` run reads no file.
+#![cfg(all(feature = "zarr", feature = "netcdf", feature = "fetchplan"))]
+// A region over a one-dimensional array is a slice of one range.
+#![allow(clippy::single_range_in_vec_init)]
+
+use std::ops::Range;
+
+use fieldglass::Session;
+use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
+use fieldglass_core::array::{ArraySource, Group};
+use fieldglass_fetchplan::{KerchunkObjects, KerchunkRefs};
+use fieldglass_zarr::ZarrStore;
+
+struct Case {
+    name: &'static str,
+    file: &'static [u8],
+    refs: &'static str,
+}
+
+const NO_SCALES: Case = Case {
+    name: "no_dimension_scales.h5",
+    file: include_bytes!("fixtures/kerchunk_netcdf/no_dimension_scales.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/no_dimension_scales.h5.kerchunk.json"),
+};
+
+const SHORT_COORDINATE: Case = Case {
+    name: "short_time_coordinate.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/short_time_coordinate.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/short_time_coordinate.nc.kerchunk.json"),
+};
+
+fn objects(case: &Case) -> KerchunkObjects<Vec<u8>> {
+    let refs = KerchunkRefs::parse(case.refs).expect("the committed reference parses");
+    let mut objects = KerchunkObjects::new(refs);
+    objects.insert(case.name, case.file.to_vec());
+    objects
+}
+
+fn direct(case: &Case) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(case.file.to_vec()).expect("opens")).expect("lists")
+}
+
+/// The root group's dimensions, by name, with their lengths.
+fn dimensions(group: &Group) -> Vec<(String, u64)> {
+    let mut dims: Vec<_> = group
+        .dimensions
+        .iter()
+        .map(|d| (d.name.clone(), d.length))
+        .collect();
+    dims.sort();
+    dims
+}
+
+/// Each array's axes, by name.
+fn axes(group: &Group) -> Vec<(String, Vec<String>)> {
+    let mut axes: Vec<_> = group
+        .arrays
+        .iter()
+        .map(|a| (a.name.clone(), a.dimensions.clone()))
+        .collect();
+    axes.sort();
+    axes
+}
+
+/// `array`'s whole extent, from its dimensions' lengths.
+fn whole(group: &Group, array: &str) -> Vec<Range<u64>> {
+    let description = group
+        .arrays
+        .iter()
+        .find(|a| a.name == array)
+        .unwrap_or_else(|| panic!("{array} is listed"));
+    description
+        .dimensions
+        .iter()
+        .map(|name| {
+            let dim = group
+                .dimensions
+                .iter()
+                .find(|d| &d.name == name)
+                .unwrap_or_else(|| panic!("{name} is a dimension"));
+            0..dim.length
+        })
+        .collect()
+}
+
+/// Every finding, as its rule and the variable it is about.
+fn findings(source: &dyn ArraySource) -> Vec<(String, Option<String>)> {
+    let mut found: Vec<_> = source
+        .findings()
+        .into_iter()
+        .map(|f| (f.rule().id().to_string(), f.location().variable.clone()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The reference lists the file's dimensions, axes, shapes and values, raw
+/// and physical, and no array's names are left unread.
+fn reads_as_the_file(
+    case: &Case,
+    arrays: &[&str],
+) -> (NetcdfArrays, ZarrStore<KerchunkObjects<Vec<u8>>>) {
+    let file = direct(case);
+    let store = ZarrStore::open(objects(case)).expect("the reference opens");
+    let name = case.name;
+    assert_eq!(
+        dimensions(store.group()),
+        dimensions(file.group()),
+        "{name}"
+    );
+    assert_eq!(axes(store.group()), axes(file.group()), "{name}");
+    let mut listed: Vec<_> = store.group().arrays.iter().map(|a| &a.name).collect();
+    listed.sort();
+    assert_eq!(listed, arrays, "{name}");
+    for &array in arrays {
+        let region = whole(file.group(), array);
+        assert_eq!(whole(store.group(), array), region, "{name} {array}");
+        assert_eq!(
+            store.read_region(array, &region).expect("reads"),
+            file.read_region(array, &region).expect("reads"),
+            "{name} {array} raw"
+        );
+        assert_eq!(
+            store.read_region_physical(array, &region).expect("reads"),
+            file.read_region_physical(array, &region).expect("reads"),
+            "{name} {array} physical"
+        );
+        assert_eq!(store.attributes_not_read(array), None, "{name} {array}");
+    }
+    (file, store)
+}
+
+#[test]
+fn a_reference_without_dimension_scales_keeps_each_extent_its_own_axis() {
+    let (file, store) = reads_as_the_file(&NO_SCALES, &["a", "b", "c"]);
+    // The file's own answer, as netCDF-C names it: one anonymous dimension
+    // per extent of the group.
+    let phony = |n: u64, length: u64| (format!("phony_dim_{n}"), length);
+    assert_eq!(
+        dimensions(file.group()),
+        [
+            phony(0, 3),
+            phony(1, 4),
+            phony(2, 6),
+            phony(3, 2),
+            phony(4, 5)
+        ]
+    );
+    // Nothing was repaired, so nothing is reported either way.
+    assert_eq!(findings(&store), findings(&file));
+    assert!(
+        findings(&store)
+            .iter()
+            .all(|(rule, _)| rule != "zarr.dimension.length"),
+        "{:?}",
+        findings(&store)
+    );
+    // `a` is read at its own 3 x 4, not padded to `b`'s 6.
+    assert_eq!(
+        store.read_region("a", &[0..3, 0..4]).expect("reads"),
+        (1..=12).map(|v| Some(f64::from(v))).collect::<Vec<_>>()
+    );
+    assert!(store.read_region("a", &[0..6, 0..5]).is_err());
+}
+
+#[test]
+fn a_reference_reads_a_short_coordinate_at_its_unlimited_dimensions_length() {
+    let (file, store) = reads_as_the_file(&SHORT_COORDINATE, &["time", "v"]);
+    assert_eq!(dimensions(file.group()), [("time".to_string(), 4)]);
+    assert_eq!(
+        axes(store.group()),
+        [
+            ("time".to_string(), vec!["time".to_string()]),
+            ("v".to_string(), vec!["time".to_string()])
+        ]
+    );
+    // The two records `time` was never written read as missing.
+    assert_eq!(
+        store.read_region_physical("time", &[0..4]).expect("reads"),
+        [Some(10.0), Some(20.0), None, None]
+    );
+    // The reference names the one repair the file read does not need: the
+    // reference states `time` two long.
+    let mut expected = findings(&file);
+    expected.push((
+        "zarr.dimension.length".to_string(),
+        Some("time".to_string()),
+    ));
+    expected.sort();
+    assert_eq!(findings(&store), expected);
+    // Only the chunk the reference holds is fetched.
+    let keys: Vec<String> = store
+        .chunk_keys("time", &[0..4])
+        .expect("plans")
+        .into_iter()
+        .map(|(_, key)| key)
+        .collect();
+    assert_eq!(keys, ["time/0"]);
+}
+
+/// A host's dimension list and each variable's axes agree too.
+#[test]
+fn a_session_over_either_reference_lists_the_files_dimensions() {
+    for case in [&NO_SCALES, &SHORT_COORDINATE] {
+        let file = Session::open(case.file.to_vec()).expect("opens");
+        let reference = Session::open_store(objects(case)).expect("the reference opens");
+        let dims = |session: &Session| {
+            let mut dims: Vec<_> = session
+                .dimensions()
+                .into_iter()
+                .map(|d| (d.name, d.length))
+                .collect();
+            dims.sort();
+            dims
+        };
+        let variables = |session: &Session| {
+            let mut vars: Vec<_> = session
+                .variables()
+                .into_iter()
+                .map(|v| {
+                    (
+                        v.name,
+                        v.dims
+                            .into_iter()
+                            .map(|d| (d.name, d.length))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            vars.sort();
+            vars
+        };
+        assert_eq!(dims(&reference), dims(&file), "{}", case.name);
+        assert_eq!(variables(&reference), variables(&file), "{}", case.name);
+    }
+}
+
+const FIXED_SCALE: Case = Case {
+    name: "fixed_scale_shorter.h5",
+    file: include_bytes!("fixtures/kerchunk_netcdf/fixed_scale_shorter.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/fixed_scale_shorter.h5.kerchunk.json"),
+};
+
+/// The known difference: a dimension scale shorter than a variable on a
+/// fixed dimension, which is not valid netCDF. The file read puts `d` on
+/// an anonymous axis of its own length, with the #2412 note. kerchunk
+/// records no maximum extent, so the reference reads `x` as an unlimited
+/// dimension would be read: 5 long, the scale missing past its 3 values,
+/// with a finding. Both read every value `d` holds.
+#[test]
+fn a_reference_reads_a_short_fixed_scale_as_an_unlimited_one() {
+    let file = direct(&FIXED_SCALE);
+    let store = ZarrStore::open(objects(&FIXED_SCALE)).expect("the reference opens");
+    assert_eq!(
+        dimensions(file.group()),
+        [("phony_dim_0".to_string(), 5), ("x".to_string(), 3)]
+    );
+    assert!(file.attributes_not_read("d").is_some());
+    assert_eq!(dimensions(store.group()), [("x".to_string(), 5)]);
+    assert_eq!(store.attributes_not_read("d"), None);
+    let values = |v: &[f64]| v.iter().map(|&v| Some(v)).collect::<Vec<_>>();
+    let d = values(&[1.0, 2.0, 3.0, 4.0, 5.0]);
+    assert_eq!(file.read_region("d", &[0..5]).expect("reads"), d);
+    assert_eq!(store.read_region("d", &[0..5]).expect("reads"), d);
+    assert_eq!(
+        store.read_region("x", &[0..5]).expect("reads"),
+        [Some(1.0), Some(2.0), Some(3.0), None, None]
+    );
+    assert_eq!(
+        findings(&store),
+        [("zarr.dimension.length".to_string(), Some("x".to_string()))]
+    );
+}

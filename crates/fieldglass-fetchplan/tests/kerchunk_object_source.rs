@@ -2301,10 +2301,11 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
 }
 
 /// A reference document goes through the store's own walk, read as a
-/// reference: an array longer than its dimension's coordinate is listed on
-/// anonymous axes of its own lengths with the note (#2459), and one shorter
-/// than its dimension on it at the dimension's length (#2694), where a
-/// directory lists it on anonymous axes too. Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
+/// reference: a dimension is as long as its longest axis, a coordinate's
+/// included, and an array shorter than it is on it at its length (#2694,
+/// #2746), where a directory lists the longer arrays on anonymous axes
+/// (#2459). Only `twice`, which names `z` for axes of two lengths, is on
+/// anonymous axes. Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
 /// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
 /// object is fetched.
@@ -2321,26 +2322,45 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
     };
     // (array, axes, note, base of its values)
     let cases = [
-        (
-            "a",
-            vec!["phony_dim_1"],
-            Some(note(
-                r#"its dimension "x" has 3 values but this axis has 5"#,
-            )),
-            10,
-        ),
+        ("a", vec!["x"], None, 10),
         ("x", vec!["x"], None, 0),
+        (
+            "twice",
+            vec!["phony_dim_1", "phony_dim_2"],
+            Some(note(
+                r#"it names its dimension "z" for axes of 2 and 3 values"#,
+            )),
+            300,
+        ),
         ("wide", vec!["x", "y"], None, 400),
         ("g/q", vec!["t"], None, 600),
         ("grid", vec!["x", "y"], None, 100),
         ("g/p", vec!["t"], None, 500),
+        ("phony_named", vec!["phony_dim_0"], None, 200),
     ];
+    let mut dims: Vec<_> = store
+        .group()
+        .dimensions
+        .iter()
+        .map(|d| (d.name.as_str(), d.length))
+        .collect();
+    dims.sort_unstable();
+    assert_eq!(
+        dims,
+        [
+            ("phony_dim_0", 7),
+            ("phony_dim_1", 2),
+            ("phony_dim_2", 3),
+            ("x", 5),
+            ("y", 6)
+        ]
+    );
     for (name, axes, want, base) in cases {
         let array = store.array(name).expect("listed");
         assert_eq!(array.dimensions, axes, "{name}");
         assert_eq!(store.attributes_not_read(name), want, "{name}");
         // Its own shape, which a short one's chunk grid keeps: `grid` is
-        // 3 x 4 there, listed 3 x 6, and `g/p` 2, listed 4.
+        // 3 x 4 there, listed 5 x 6, `x` 3, listed 5, and `g/p` 2, listed 4.
         let shape = array.chunk_grid.as_ref().expect("chunked").shape().to_vec();
         let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
         let count: u64 = shape.iter().product();

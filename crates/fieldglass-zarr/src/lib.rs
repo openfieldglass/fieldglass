@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Two known differences from reading a netCDF file directly. A classic or
+//! Three known differences from reading a netCDF file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -67,18 +67,38 @@
 //! `float`, such as 0.1, is no difference: both read it as the nearest
 //! `float` (#2620, #2700).
 //!
-//! Nor is a NetCDF-4 variable written to fewer records than its unlimited
-//! dimension (#2694). kerchunk 0.2.10 gives it the length of its own HDF5
-//! dataset and writes no length for the dimension, so the reference states
-//! a shorter axis than another variable's on the same dimension. Here the
-//! dimension takes the longest of them, as netCDF-C gives it, and the
-//! shorter variable reads its records past its own as missing, as the file
-//! does, with a `zarr.dimension.length` finding that the file read does not
-//! list. xarray 2026.7.0 refuses such a reference, for conflicting sizes of
-//! the dimension, and zarr-python reads the shorter array at its own
-//! length. Only a store opened over a kerchunk reference is read so: a
-//! store of its own whose arrays give a dimension two lengths keeps the
-//! first, with the others on anonymous axes (#2459).
+//! A variable on a fixed dimension whose HDF5 dimension scale is shorter
+//! than the variable is not valid netCDF, as a fixed dimension has one
+//! length. Opened with `fieldglass-netcdf`, the variable is listed on
+//! anonymous axes of its own lengths, with a note (#2412). kerchunk 0.2.10 records
+//! no maximum extent, so a reference cannot tell that dimension from an
+//! unlimited one, and is read as one would be (#2746): the dimension takes
+//! the variable's length, and the scale reads as missing past its own
+//! values, with a `zarr.dimension.length` finding. netCDF-C reads such a
+//! variable cut to the scale's length.
+//!
+//! A NetCDF-4 variable written to fewer records than its unlimited
+//! dimension is no difference (#2694), a coordinate among them (#2746).
+//! kerchunk 0.2.10 gives it the length of its own HDF5 dataset and writes no
+//! length for the dimension, so the reference states a shorter axis than
+//! another variable's on the same dimension. Here the dimension takes the
+//! longest of them, as netCDF-C gives it, and each shorter variable reads
+//! its records past its own as missing, as the file does, with a
+//! `zarr.dimension.length` finding that the file read does not list.
+//! xarray 2026.7.0 refuses such a reference, for conflicting sizes of the
+//! dimension, and zarr-python reads the shorter array at its own length.
+//!
+//! Nor is an HDF5 dataset with no dimension scale (#2746). kerchunk 0.2.10
+//! names such an axis `phony_dim_N` after its position `N`, so the first
+//! axis of every such dataset of a group has one name whatever its length,
+//! and keeps nothing else that says the axis has no scale. Over a
+//! reference, axis `N` named `phony_dim_N` is read as unnamed, and named by
+//! extent as netCDF-C and the file read name it.
+//!
+//! Only a store opened over a kerchunk reference is read so: a store of
+//! its own whose arrays give a dimension two lengths keeps the first, with
+//! the others on anonymous axes (#2459), and its `phony_dim_N` names are
+//! names.
 //!
 //! # Where a read differs from xarray
 //!
