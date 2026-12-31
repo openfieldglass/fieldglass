@@ -116,7 +116,9 @@
 //! xarray do when they convert such a file. Its group proves the name real
 //! at a length when an array of it states the name on another axis than
 //! `N`, which kerchunk never writes, or is named after it, as a dimension
-//! scale is; an axis `N` of that length keeps the name.
+//! scale is; an axis `N` of that length keeps the name, and one of any
+//! length when a proving axis's chunk is longer than it, which libhdf5
+//! allows only on an unlimited dimension.
 //!
 //! The tree is at most 128 groups deep, a reader limit, as Zarr sets none
 //! (#2473). Each walk of it, here and in a host, goes one call deeper per
@@ -2818,28 +2820,39 @@ fn clash_of(
 /// and xarray do when they convert an HDF5 file with no dimension scales.
 /// So a group proves such a name real, at a length, when an array of it
 /// states the name on an axis other than `N`, which kerchunk never does,
-/// or is itself named after it, as a dimension scale is. An axis `N` named
-/// `phony_dim_N` keeps its name when the group proves that name real at the
-/// axis's length, and is read as unnamed otherwise, to be named by extent
-/// ([`named`]) as the anonymous axes of a direct read are. Allocates
-/// nothing for a reference that states no `phony_dim_` name.
+/// or is itself named after it, as a dimension scale is. A proof in
+/// another group proves nothing here, as a dimension is its group's. An
+/// axis `N` named `phony_dim_N` keeps its name when its group proves that
+/// name real at the axis's length, and is read as unnamed otherwise, to be
+/// named by extent ([`named`]) as the anonymous axes of a direct read are.
+///
+/// The length is not asked when a proving axis is extensible, which a
+/// chunk longer than the axis shows: libhdf5 refuses a chunk longer than a
+/// fixed dimension, so the dimension is unlimited, and its arrays may have
+/// any number of records ([`raise_dimensions`] then gives it the
+/// longest). A proving axis that is extensible but holds at least one
+/// chunk's worth of records shows nothing, and is asked its length.
+/// Allocates nothing for a reference that states no `phony_dim_` name.
 fn unname_kerchunk_placeholders(described: &mut [Described]) {
-    // The names each group proves real, by group, with the lengths.
-    let mut real: BTreeMap<&str, BTreeMap<&str, BTreeSet<u64>>> = BTreeMap::new();
+    // The names each group proves real, by group.
+    let mut real: BTreeMap<&str, BTreeMap<&str, Proof>> = BTreeMap::new();
     for d in described.iter() {
-        let shape = d.meta.grid().shape();
-        for (axis, (name, &length)) in d.stated.iter().zip(shape).enumerate() {
+        let grid = d.meta.grid();
+        let axes = grid.shape().iter().zip(grid.chunk_shape());
+        for (axis, (name, (&length, &chunk))) in d.stated.iter().zip(axes).enumerate() {
             let Some(name) = name.as_deref() else {
                 continue;
             };
             if name.starts_with("phony_dim_")
                 && (!is_kerchunk_placeholder(name, axis) || leaf(&d.path) == name)
             {
-                real.entry(parent(&d.path))
+                let proof = real
+                    .entry(parent(&d.path))
                     .or_default()
                     .entry(name)
-                    .or_default()
-                    .insert(length);
+                    .or_default();
+                proof.lengths.insert(length);
+                proof.extensible |= chunk > length;
             }
         }
     }
@@ -2854,7 +2867,7 @@ fn unname_kerchunk_placeholders(described: &mut [Described]) {
             let proven = || {
                 real.get(parent(&d.path))
                     .and_then(|names| names.get(name))
-                    .is_some_and(|lengths| lengths.contains(length))
+                    .is_some_and(|proof| proof.extensible || proof.lengths.contains(length))
             };
             if is_kerchunk_placeholder(name, axis) && !proven() {
                 unnamed.push((index, axis));
@@ -2864,6 +2877,16 @@ fn unname_kerchunk_placeholders(described: &mut [Described]) {
     for (index, axis) in unnamed {
         described[index].stated[axis] = None;
     }
+}
+
+/// What a group's arrays prove of a `phony_dim_N` they name as a real
+/// dimension ([`unname_kerchunk_placeholders`]).
+#[derive(Default)]
+struct Proof {
+    /// The lengths of the axes that prove it.
+    lengths: BTreeSet<u64>,
+    /// Whether a chunk of one of them is longer than the axis.
+    extensible: bool,
 }
 
 /// Whether `name` is the one kerchunk gives axis `axis` of a dataset with
@@ -4630,6 +4653,78 @@ mod tests {
         let mut expected = names[..10].to_vec();
         expected.push("phony_dim_0");
         assert_eq!(store.array("a").expect("listed").dimensions, expected);
+    }
+
+    /// A proof is its group's: `g/s` proves `phony_dim_1` real in `g`, and
+    /// not in `h`, whose placeholders are named by extent, so `h/b` shares
+    /// `h/a`'s second axis (#2746).
+    #[test]
+    fn a_phony_dim_proven_in_one_group_is_not_proven_in_another() {
+        let store = short_axis_store(&[
+            ("g/s", &[4], &[4], &["phony_dim_1"], "null", &[]),
+            (
+                "h/a",
+                &[3, 4],
+                &[3, 4],
+                &["phony_dim_0", "phony_dim_1"],
+                "null",
+                &[],
+            ),
+            ("h/b", &[4], &[4], &["phony_dim_0"], "null", &[]),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("g/s"), ["phony_dim_1"]);
+        assert_eq!(dims("h/a"), ["phony_dim_0", "phony_dim_1"]);
+        assert_eq!(dims("h/b"), ["phony_dim_1"]);
+    }
+
+    /// A proving axis whose chunk is longer than it is extensible, so a
+    /// placeholder of any length keeps the name, a longer one as a shorter
+    /// one: here `s` is 2 of an unlimited dimension and `a` 6 on it, which
+    /// is then 6 long, `s` read missing past its 2. A proof whose chunk is
+    /// its length asks the length, and `c`'s placeholder of 5 is unnamed.
+    #[test]
+    // A region over a one-dimensional array is a slice of one range.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn an_extensible_proof_proves_a_phony_dim_at_any_length() {
+        let store = short_axis_store(&[
+            (
+                "a",
+                &[3, 6],
+                &[3, 6],
+                &["phony_dim_0", "phony_dim_1"],
+                "null",
+                &[],
+            ),
+            (
+                "s",
+                &[2],
+                &[8],
+                &["phony_dim_1"],
+                "null",
+                &[1, 2, 0, 0, 0, 0, 0, 0],
+            ),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("a"), ["phony_dim_0", "phony_dim_1"]);
+        assert_eq!(dims("s"), ["phony_dim_1"]);
+        assert_eq!(
+            store.read_region("s", &[0..6]).unwrap(),
+            [Some(1.0), Some(2.0), None, None, None, None]
+        );
+        let store = short_axis_store(&[
+            (
+                "c",
+                &[3, 5],
+                &[3, 5],
+                &["phony_dim_0", "phony_dim_1"],
+                "null",
+                &[],
+            ),
+            ("s", &[2], &[2], &["phony_dim_1"], "null", &[]),
+        ]);
+        let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(dims("c"), ["phony_dim_0", "phony_dim_2"]);
     }
 
     /// A store that is not a reference reads a `phony_dim_N` it states as

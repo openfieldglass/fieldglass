@@ -97,7 +97,11 @@
 //! proves the name real at that axis's length: an array of the group
 //! states it on another axis, or is named after it, as a dimension scale
 //! is. netCDF-C, nccopy and xarray name real dimensions so when they
-//! convert an HDF5 file with no dimension scales.
+//! convert an HDF5 file with no dimension scales. A proving axis whose
+//! chunk is longer than it is extensible, as libhdf5 allows no chunk longer
+//! than a fixed dimension, and proves the name at any length. An
+//! extensible one holding at least a chunk's worth of records shows
+//! nothing of the kind, and proves the name at its own length only.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with

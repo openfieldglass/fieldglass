@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build five files and kerchunk's references to them, for #2746.
+"""Build six files and kerchunk's references to them, for #2746.
 
 kerchunk 0.2.10's `SingleHdf5ToZarr` names an axis of an HDF5 dataset that
 has no dimension scale attached `phony_dim_{axis index}` (`kerchunk/hdf.py`,
@@ -27,6 +27,11 @@ extent of its own dataset. This writes:
   * `scale_named_phony.h5`, plain HDF5 from h5py: a dimension scale named
     `phony_dim_0` (4, 10 to 40) attached to `v` (4), and `a` (6) with no
     scale, which sorts first. kerchunk names `a`'s axis `phony_dim_0` too;
+  * `phony_named_unlimited.nc`, NetCDF-4 from netCDF4-python whose real
+    dimensions are `phony_dim_0` (3) and `phony_dim_1`, unlimited: `a`
+    (phony_dim_0, phony_dim_1) written for 4 records (1 to 12) and `s`
+    (phony_dim_1) for 2 (1, 2). kerchunk gives `s` shape `[2]` with chunks
+    `[1024]`, longer than its shape, and `a` shape `[3, 4]`;
   * `short_time_coordinate.nc`, NetCDF-4 from netCDF4-python: `time`
     unlimited, the `time` coordinate written for 2 records (10, 20) and `v`
     on `time` for 4 (1, 2, 3, 4). kerchunk gives `time` shape `[2]` and `v`
@@ -70,6 +75,7 @@ FIXED = OUT / "fixed_scale_shorter.h5"
 NC = OUT / "short_time_coordinate.nc"
 PHONY_NAMED = OUT / "phony_named_dims.nc"
 SCALE_NAMED = OUT / "scale_named_phony.h5"
+PHONY_UNLIMITED = OUT / "phony_named_unlimited.nc"
 
 EXPECTED_KERCHUNK = "0.2.10"
 
@@ -108,6 +114,16 @@ def write_scale_named(path: Path) -> None:
         scale.make_scale("phony_dim_0")
         v = f.create_dataset("v", data=np.arange(1, 5, dtype="<f4") + 100)
         v.dims[0].attach_scale(scale)
+
+
+def write_phony_unlimited(path: Path) -> None:
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as f:
+        f.createDimension("phony_dim_0", 3)
+        f.createDimension("phony_dim_1", None)
+        a = f.createVariable("a", "f8", ("phony_dim_0", "phony_dim_1"))
+        a[:, 0:4] = (np.arange(12, dtype="f8") + 1).reshape(3, 4)
+        s = f.createVariable("s", "f4", ("phony_dim_1",))
+        s[0:2] = np.array([1, 2], dtype="f4")
 
 
 def write_nc(path: Path) -> None:
@@ -190,7 +206,8 @@ def main() -> int:
     write_nc(NC)
     write_phony_named(PHONY_NAMED)
     write_scale_named(SCALE_NAMED)
-    for path in (H5, FIXED, NC, PHONY_NAMED, SCALE_NAMED):
+    write_phony_unlimited(PHONY_UNLIMITED)
+    for path in (H5, FIXED, NC, PHONY_NAMED, SCALE_NAMED, PHONY_UNLIMITED):
         refs = translate(path)
         (OUT / f"{path.name}.kerchunk.json").write_text(
             json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"

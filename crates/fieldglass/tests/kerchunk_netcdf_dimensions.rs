@@ -222,7 +222,13 @@ fn a_reference_reads_a_short_coordinate_at_its_unlimited_dimensions_length() {
 /// A host's dimension list and each variable's axes agree too.
 #[test]
 fn a_session_over_either_reference_lists_the_files_dimensions() {
-    for case in [&NO_SCALES, &SHORT_COORDINATE, &PHONY_NAMED, &SCALE_NAMED] {
+    for case in [
+        &NO_SCALES,
+        &SHORT_COORDINATE,
+        &PHONY_NAMED,
+        &SCALE_NAMED,
+        &PHONY_UNLIMITED,
+    ] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
         let dims = |session: &Session| {
@@ -348,4 +354,29 @@ fn a_reference_keeps_a_dimension_scale_named_phony_dim() {
         store.read_region("phony_dim_0", &[0..4]).expect("reads"),
         values
     );
+}
+
+const PHONY_UNLIMITED: Case = Case {
+    name: "phony_named_unlimited.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/phony_named_unlimited.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/phony_named_unlimited.nc.kerchunk.json"),
+};
+
+/// A real `phony_dim_1` that is unlimited: `s` proves the name real, at 2
+/// records, and its chunk of 1024 records shows the axis is extensible, so
+/// `a`'s axis of 4 records keeps the name whatever its length. The
+/// dimension is 4, as in the file, and `s` reads missing past its 2.
+#[test]
+fn a_reference_keeps_an_unlimited_dimension_named_phony_dim() {
+    let (file, store) = reads_as_the_file(&PHONY_UNLIMITED, &["a", "s"]);
+    let phony = |n: u64, length: u64| (format!("phony_dim_{n}"), length);
+    assert_eq!(dimensions(file.group()), [phony(0, 3), phony(1, 4)]);
+    assert_eq!(
+        store.read_region_physical("s", &[0..4]).expect("reads"),
+        [Some(1.0), Some(2.0), None, None]
+    );
+    let mut expected = findings(&file);
+    expected.push(("zarr.dimension.length".to_string(), Some("s".to_string())));
+    expected.sort();
+    assert_eq!(findings(&store), expected);
 }

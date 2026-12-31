@@ -1092,8 +1092,8 @@ for `ur`, which the file read does not.
 ## kerchunk's `phony_dim_N` and a short coordinate (#2746)
 
 `kerchunk_netcdf/no_dimension_scales.h5`, `fixed_scale_shorter.h5`,
-`short_time_coordinate.nc`, `phony_named_dims.nc` and
-`scale_named_phony.h5`, and kerchunk 0.2.10's `SingleHdf5ToZarr` references to them, are built by
+`short_time_coordinate.nc`, `phony_named_dims.nc`, `scale_named_phony.h5`
+and `phony_named_unlimited.nc`, and kerchunk 0.2.10's `SingleHdf5ToZarr` references to them, are built by
 `tools/build_kerchunk_phony_dims_fixtures.py` in the venv above (kerchunk
 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.6 with netCDF-C 4.10.1
 and libhdf5 2.2.0, plus xarray 2026.12.0), reproducible byte for byte, with
@@ -1119,6 +1119,10 @@ them.
 - `scale_named_phony.h5` is plain HDF5 from h5py: a dimension scale named
   `phony_dim_0` (4, float64, 10 to 40) attached to `v` (4, float32, 101 to
   104), and `a` (6, float32, 1 to 6) with no scale, which sorts first.
+- `phony_named_unlimited.nc` is NetCDF-4 whose real dimensions are
+  `phony_dim_0` (3) and `phony_dim_1`, unlimited: `a` (phony_dim_0,
+  phony_dim_1) written for 4 records (1 to 12) and `s` (phony_dim_1) for 2
+  (1, 2).
 
 kerchunk names an axis with no dimension scale `phony_dim_{axis index}`
 (`kerchunk/hdf.py`, `_get_array_dims`) and drops `DIMENSION_LIST`,
@@ -1164,6 +1168,14 @@ scale_named_phony.h5
   kerchunk _ARRAY_DIMENSIONS       a, phony_dim_0 and v all [phony_dim_0]
   xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_0'
   Fieldglass, file and reference   as netCDF4-python, no finding
+phony_named_unlimited.nc
+  netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
+                                   a on both; s on phony_dim_1 [1, 2, _, _]
+  kerchunk                         a [phony_dim_0, phony_dim_1] shape [3, 4] chunks [3, 1];
+                                   s [phony_dim_1] shape [2] chunks [1024]
+  xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_1'
+  Fieldglass, file and reference   as netCDF4-python; the reference lists a
+                                   zarr.dimension.length finding for s
 ```
 
 Over a reference, Fieldglass reads axis `N` named `phony_dim_N` as unnamed
@@ -1171,7 +1183,10 @@ and names it by extent, as the file read names it in the root group, unless
 the group proves the name real at that axis's length: in
 `phony_named_dims.nc`, `s` states `phony_dim_1` on its axis 0, which
 kerchunk never writes, and in `scale_named_phony.h5` the array
-`phony_dim_0` is named after its dimension. It gives a dimension the length
+`phony_dim_0` is named after its dimension. The length is not asked when a
+proving axis's chunk is longer than the axis, which libhdf5 allows only on
+an extensible one: `s`'s chunk of 1024 in `phony_named_unlimited.nc`. It
+Fieldglass gives a dimension the length
 of its longest axis, a coordinate's included. zarr-python and xarray are
 not followed. kerchunk records no maximum extent, so the reference cannot
 tell `fixed_scale_shorter.h5`'s fixed `x` from an unlimited one, and reads
@@ -1190,6 +1205,8 @@ the file read here, listed in the `fieldglass-zarr` crate docs.
 | `kerchunk_netcdf/phony_named_dims.nc.kerchunk.json` | 1031 | `a77abb40842a731416a709d2e33064250c9008a300625c16f73732926a51621b` |
 | `kerchunk_netcdf/scale_named_phony.h5` | 6408 | `b7de451f431da0644de5ab28fc9604b5d5a53ecdc8b82cd821070bde7ac7299e` |
 | `kerchunk_netcdf/scale_named_phony.h5.kerchunk.json` | 1037 | `109c6372290e0b6bdf9bdf551d2ef1ab68da63f0cde87bf90a2786e53aabf1ee` |
+| `kerchunk_netcdf/phony_named_unlimited.nc` | 17096 | `1777de87818f89ba5798b7ac46373d8ac4193750fb569953e0a2fb00a96a0d8d` |
+| `kerchunk_netcdf/phony_named_unlimited.nc.kerchunk.json` | 890 | `e651c17bbd17101ae242a86530ea34c9943347de1e42e6031484e6b2fa5ba89c` |
 
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
