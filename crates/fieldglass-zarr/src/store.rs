@@ -589,8 +589,11 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// An array this store does not hold
     /// ([`FieldglassError::NoSuchArray`], or
     /// [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal) for one
-    /// it left out), a region of the wrong rank or past the array's shape,
-    /// and a region touching more chunks than one plan may hold.
+    /// it left out), a region with a range that starts after it ends, on any
+    /// axis ([`FieldglassError::InvalidRequest`], #2748), a region of the
+    /// wrong rank or past the array's shape, and a region touching more
+    /// chunks than one plan may hold. A range that starts where it ends is
+    /// empty, and so is the list.
     pub fn chunk_keys(
         &self,
         array: &str,
@@ -651,6 +654,10 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// the array's own (axis by axis, up to the first empty one), and cut
     /// to the array's own, which may leave it empty. An empty axis stays
     /// empty when cut, so the grid then plans nothing, as for any array.
+    ///
+    /// Every read and plan of a region comes through here, so this is where
+    /// a range that starts after it ends, on any axis, is refused as the
+    /// caller's request (#2748), before the rank or the bounds are looked at.
     fn held<'r>(
         &self,
         array: &str,
@@ -658,6 +665,7 @@ impl<O: ObjectSource> ZarrStore<O> {
     ) -> Result<(&StoredArray, HeldRegion<'r>), FieldglassError> {
         use fieldglass_core::array::ArrayError;
         let stored = self.stored(array)?;
+        fieldglass_core::array::check_region_runs_forward(region)?;
         let Some(presented) = self.presented(array) else {
             return Ok((stored, std::borrow::Cow::Borrowed(region)));
         };
