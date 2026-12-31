@@ -114,7 +114,7 @@ cp "$std_notice" "$OUT_DIR/COPYRIGHT-library.html"
 # The committed manifest carries `0.0.0`; the workspace version goes in here.
 # `npm version` would rewrite the committed file and wants a git tree, so the
 # substitution is done on the copy.
-python3 - "$CRATE_DIR/npm/package.json" "$OUT_DIR/package.json" "$version" \
+python3 -I - "$CRATE_DIR/npm/package.json" "$OUT_DIR/package.json" "$version" \
   "$rustc_release" "$rustc_commit" "$rustc_date" <<'PY'
 import json
 import sys
