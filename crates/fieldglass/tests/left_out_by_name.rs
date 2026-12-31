@@ -163,11 +163,14 @@ fn the_name_keyed_reads_refuse_as_variable_does() {
             .read_region("station_info", &[0..1])
             .expect_err("left out"),
     );
-    let cases: [(&dyn ArraySource, &str, Error); 4] = [
+    let cases: [(&dyn ArraySource, &str, Error); 5] = [
         (&arrays, "station_info", netcdf_want),
         (&store, "wide", read_refusal(&store, "wide")),
         (&store, "notjson", read_refusal(&store, "notjson")),
         (&store, "nothing", Error::no_such_variable("nothing")),
+        // Matched by whole name only: `deep` is the end of the left-out
+        // `g/deep`, and these calls do not take the end of a name.
+        (&store, "deep", Error::no_such_variable("deep")),
     ];
     for (source, name, want) in cases {
         for (via, got) in [
@@ -187,4 +190,28 @@ fn the_name_keyed_reads_refuse_as_variable_does() {
             .code(),
         "no_such_variable"
     );
+}
+
+/// A left-out array's whole name is that array, even when it is also the end
+/// of a readable one's path: a root `t` this build does not read, beside a
+/// readable `g/t`, is refused for its cause, and `g/t` is not picked for it.
+#[test]
+fn a_whole_left_out_name_wins_over_the_end_of_a_readable_one() {
+    let objects = || {
+        let group = br#"{"zarr_format":2}"#.to_vec();
+        MemoryObjects::from_iter([
+            (".zgroup".to_string(), group.clone()),
+            ("t/.zarray".to_string(), zarray("<c16", "[2,2]")),
+            ("g/.zgroup".to_string(), group),
+            ("g/t/.zarray".to_string(), zarray("<f4", "[2,2]")),
+        ])
+    };
+    let session = Session::open_store(objects()).expect("opens");
+    let store = fieldglass_zarr::ZarrStore::open(objects()).expect("opens");
+    let want = read_refusal(&store, "t");
+    assert_eq!(want.code(), "unsupported", "{want:?}");
+    for asked in ["t", "/t"] {
+        assert_same(asked, &session.variable(asked).expect_err(asked), &want);
+    }
+    assert_eq!(session.variable("g/t").expect("listed").name, "g/t");
 }

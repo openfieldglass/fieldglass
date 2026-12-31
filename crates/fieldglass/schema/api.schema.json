@@ -1137,10 +1137,10 @@
           "type": "object"
         },
         {
-          "description": "A variable name that could mean more than one variable (#1071): it is\nthe end of several variables' paths, such as `t2m` for both\n`analysis/t2m` and `forecast/t2m`, and the whole name of none.\n\nRefused rather than picked, since either answer could be the wrong\nfield. A host shows the candidates and asks for one by its whole name,\nwhich always finds it.",
+          "description": "A variable name that could mean more than one array (#1071): it is\nthe end of several paths, such as `t2m` for both `analysis/t2m` and\n`forecast/t2m`, and the whole name of none. The paths are those of\nthe variables [`crate::Session::variables`] lists and of the arrays\n[`crate::Session::left_out`] lists (#2729).\n\nRefused rather than picked, since either answer could be the wrong\nfield. A host shows the candidates and asks for one by its whole name.\nThat finds a variable, and for a left-out array gives the refusal a\nread of it gives.",
           "properties": {
             "candidates": {
-              "description": "The whole name of every variable it could mean, in the order\n[`crate::Session::variables`] lists them.",
+              "description": "The whole name of every array it could mean: the variables first,\nin the order [`crate::Session::variables`] lists them, then the\nleft-out arrays, in the order [`crate::Session::left_out`] lists\nthem.",
               "items": {
                 "type": "string"
               },
