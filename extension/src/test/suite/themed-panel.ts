@@ -224,10 +224,24 @@ export async function openFilePage(): Promise<{ theme: (spec: ThemeSpec) => Prom
  *  sooner, VS Code can drop the focus it is giving. The page must be in the
  *  first editor group. The Panel is closed again after. */
 export async function awayAndBackByCtrl1(hasFocus: () => Promise<boolean>, what: string): Promise<void> {
-  await vscode.commands.executeCommand("workbench.action.focusPanel");
+  // The Panel is asked for again each second the page keeps the focus: on
+  // VS Code 1.85 one ask, after an earlier test closed the Panel, once
+  // left the focus in the page.
+  let last = 0;
   try {
-    await waitForRead(async () => ({ themeKind: "", away: !(await hasFocus()) }), (s) => s.away, `${what} to lose the focus`);
-    let last = 0;
+    await waitForRead(
+      async () => {
+        const away = !(await hasFocus());
+        if (!away && Date.now() - last >= 1000) {
+          last = Date.now();
+          await vscode.commands.executeCommand("workbench.action.focusPanel");
+        }
+        return { themeKind: "", away };
+      },
+      (s) => s.away,
+      `${what} to lose the focus`,
+    );
+    last = 0;
     await waitForRead(
       async () => {
         const has = await hasFocus();
