@@ -788,6 +788,39 @@ suite("Compare With… another open map (#1070)", function () {
     }
   });
 
+  test("a map brought forward in its own column, beside A, closes nothing when its file is opened just after (#2732)", async () => {
+    // A in column 1; B behind C in column 2, the column beside, where the
+    // reveal brings B's own tab forward and opens none.
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+    await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}, {}, {}] });
+    const a = await map("a21.nc", oneField(A), vscode.ViewColumn.One);
+    const b = await map("b21.nc", oneField(B), vscode.ViewColumn.Two);
+    const c = await map("c21.nc", oneField(B), vscode.ViewColumn.Two);
+    await focused(c);
+    await focused(a);
+    let gone = false;
+    const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
+      if (e.closed.some((t) => t.input instanceof vscode.TabInputCustom && t.input.uri.toString().endsWith("/b21.nc"))) gone = true;
+    });
+    try {
+      assert.deepStrictEqual([b.column(), b.visible()], [2, false], layout());
+      assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
+      await waitUntil(() => (b.visible() ? true : undefined), `B on screen: ${layout()}`);
+      assert.strictEqual(b.column(), 2, layout());
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(path.join(dir, nameOf(b))), FieldglassEditorProvider.viewType, vscode.ViewColumn.Three);
+      await waitUntil(() => (tabsOf(nameOf(b)).length >= 2 || gone ? true : undefined), `B in column 3: ${layout()}`);
+      await pause(1000);
+      assert.ok(!gone, `no tab of B closed: ${layout()}`);
+      assert.deepStrictEqual(tabsOf(nameOf(b)).sort(), [2, 3], layout());
+      await vscode.commands.executeCommand("workbench.action.focusThirdEditorGroup");
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      await focused(a);
+      await projectionReaches(a, b);
+    } finally {
+      watching.dispose();
+    }
+  });
+
   test("a render panel moved beside an editor of its own file is the one linked (#2723)", async () => {
     // B: a render panel behind A in column 1; an editor of B's file on
     // screen in column 2. The render panel is no copy of that editor.

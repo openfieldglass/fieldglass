@@ -2107,6 +2107,9 @@ it saved as `ersst-copy.nc` in the same folder, and
       projection on A: that editor follows. Then, within five seconds, open
       B's file in a third column: no editor of B closes. Failure looks like
       the B on screen not following A, or an editor of B closing.
+      Then the same with B's file open once, behind another file in the
+      column beside A: after Side by Side, open B's file in a third column
+      within five seconds, and B beside A stays open.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.

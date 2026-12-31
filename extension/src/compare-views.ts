@@ -245,7 +245,7 @@ export class CompareViews {
       return null;
     }
     this.link(own, other);
-    revealBeside(other.panel, other.editor?.(), other.panel.viewColumn, (column) => this.broughtForward(own, other, column));
+    revealBeside(other.panel, other.editor?.(), other.panel.viewColumn, panel.viewColumn, (column) => this.broughtForward(own, other, column));
     return null;
   }
 
@@ -537,7 +537,7 @@ function sentence(text: string): string {
 const BESIDE_MS = 5_000;
 
 /** Show `moved`, now in `column`, in the column beside the active one,
- *  keeping the focus where it is.
+ *  `asking`, keeping the focus where it is.
  *
  *  `reveal` moves a webview panel, but an editor's panel (a custom editor)
  *  is opened in the other column as a second tab of the same editor, and
@@ -547,14 +547,16 @@ const BESIDE_MS = 5_000;
  *  is closed once its new one opens. A panel of its own has no `editor`:
  *  `reveal` moves it, and nothing is watched or closed.
  *
- *  The editor can be open twice. When the column beside holds a second
- *  editor of the file behind another tab, `reveal` brings that one forward
- *  and opens no tab: `broughtForward` is told its column, and nothing is
- *  closed then, nor later (#2723, #2732). */
+ *  When `column` is the one beside, `reveal` brings `moved` forward there
+ *  and opens no tab. The editor can be open twice, and when the column
+ *  beside holds a second editor of the file behind another tab, `reveal`
+ *  brings that one forward instead: `broughtForward` is told its column.
+ *  Either way nothing is closed then, nor later (#2723, #2732). */
 function revealBeside(
   moved: vscode.WebviewPanel,
   editor: EditorTab | undefined,
   column: vscode.ViewColumn | undefined,
+  asking: vscode.ViewColumn | undefined,
   broughtForward: (column: vscode.ViewColumn | undefined) => void,
 ): void {
   const key = editor ? tabKey(editor) : undefined;
@@ -576,15 +578,18 @@ function revealBeside(
   const watching = vscode.window.tabGroups.onDidChangeTabs((e) => {
     const opened = e.opened.find((t) => editorKey(t) === key);
     if (!opened) {
-      // Another editor of the file, in another group, brought forward
-      // instead of a tab opened: `moved` stays where it was, and its tab is
-      // not left behind. A tab of the file opened later is someone else's
+      // A tab of the editor brought forward instead of one opened: `moved`
+      // in its own column, when that is the one beside, or a second editor
+      // of the file in another. `moved` stays where it was, and leaves no
+      // tab behind. A tab of the file opened later is someone else's
       // (#2732). The group is told by the tab: `moved.viewColumn` still
-      // names the old one here.
-      const forward = e.changed.find((t) => editorKey(t) === key && t.isActive && t.group.viewColumn !== column);
+      // names the old one here. A tab in `asking`'s column is not one
+      // brought forward, as `reveal` shows nothing there; VS Code 1.85 can
+      // report an unsaved tab there in front while it is hidden.
+      const forward = e.changed.find((t) => editorKey(t) === key && t.isActive && t.group.viewColumn !== asking);
       if (!forward) return;
       done();
-      broughtForward(forward.group.viewColumn);
+      if (forward.group.viewColumn !== column) broughtForward(forward.group.viewColumn);
       return;
     }
     done();
