@@ -2800,6 +2800,37 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
       866 × 310, and the field spans 0 to 180°E. Failure looks like a PNG of
       372 × 720, taller than wide.
 
+## 55. A field with one value everywhere is drawn in the bar's middle color (#2669)
+
+`crates/fieldglass/tests/color_range_rules.rs`
+(`a_constant_field_paints_the_middle_of_the_ramp`) renders A − A and A ÷ A
+through `Session` and checks every pixel is lookup-table entry 128, the
+ramp's middle, and that the shader's arithmetic picks the same entry.
+`fieldglass-napi`'s `a_constant_field_paints_the_middle_and_nothing_past_an_end`
+does the same through the addon's warp, nearest and bilinear, and checks no
+cell is counted below or above the range. What no test judges is the picture
+the panel and the exported PNG show. **Priority**: a bilinear warp puts some
+pixels a rounding error off the value.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2`**
+
+- [ ] **A field compared with itself is the bar's middle color.** Turn on
+      Compare with Field B the same field, as A − B. The map is one color,
+      the color at the middle of the bar, where the bar writes 0. Export
+      PNG and check the same in the file. Failure looks like a map in the
+      bar's bottom color (navy on a diverging map) with the bar's middle
+      white.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2`**
+
+- [ ] **A constant 273.15 K field is the bar's middle color, with no
+      triangles.** The field is 273.15 K at every point. Draw it in the
+      source view, then in Mollweide with Bilinear resampling. Both times the
+      map is one color, the bar's middle color, and the bar shows no
+      triangle above or below the ramp. Failure looks like the bar's bottom
+      color, or, under Bilinear, triangles for values below and above the
+      range.
+
 ---
 
 ## No manual check
