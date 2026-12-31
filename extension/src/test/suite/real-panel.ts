@@ -2144,6 +2144,15 @@ const DRIVER = `
           }
           // A button pressed as a user presses it.
           if ('click' in a) { el.click(); continue; }
+          // A press of the left button at its middle, with the release and
+          // the click a user's press makes, for a page that listens for the
+          // press as well (#2731): el.click() fires the click alone.
+          if ('press' in a) {
+            const r = el.getBoundingClientRect();
+            const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, at));
+            continue;
+          }
           // The page scrolled until the element is at the top of the window.
           if ('scroll' in a) { el.scrollIntoView({ block: 'start' }); continue; }
           // A wheel turned over the element, at its middle. Whether the page
@@ -2157,6 +2166,9 @@ const DRIVER = `
             }));
             continue;
           }
+          // An element the page hid shown again (#2731), for a state the
+          // page reaches only on another file.
+          if ('unhide' in a) { el.hidden = false; continue; }
           // A narrower or wider panel, as a user drags its edge.
           if ('width' in a) { el.style.width = a.width; resized = true; continue; }
           // An element taken out of the layout and put back. Not
@@ -2303,6 +2315,11 @@ export interface RealPanel {
       focus?: boolean;
       /** Click it, as a user presses a button. */
       click?: boolean;
+      /** Press and release the left button at its middle, firing the press,
+       *  the release and the click. */
+      press?: boolean;
+      /** Clear its `hidden` attribute. */
+      unhide?: boolean;
       /** Scroll the page until it is at the top of the window. */
       scroll?: boolean;
       /** Turn the mouse wheel this far over it, with Ctrl held if `ctrlKey`. */

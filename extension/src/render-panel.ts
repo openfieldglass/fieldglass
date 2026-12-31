@@ -1304,6 +1304,8 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
       border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
     }
+    /* The opened note repeats its line, which holds the whole note and is
+       only cut short on screen, so screen readers skip it (#2731). */
     #grid-turned-full { box-sizing: border-box; padding-left: 0.6rem; overflow-wrap: anywhere; }
     .picker-note { display: block; color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin-top: 0.25rem; }
     /* A color range Rust refused (#1155): the field it names, and why. */
@@ -1879,9 +1881,9 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
 <div class="panel-grid">
 <main class="map-pane" id="map-pane">
   <header class="panel-header" id="panel-header">
-    <div class="breadcrumb" id="breadcrumb" role="group" aria-label="Where the field comes from"><span class="format-badge" id="format-badge"${badge ? "" : " hidden"}>${escapeHtml(badge)}</span> <span class="crumbs" id="crumbs">${keepSeparatorsHtml(crumbs)}</span></div>
-    <h1 id="title-line">${escapeHtml(titleLine)}</h1>
-    <details class="grid-note" id="grid-turned-note"${turnedNote ? "" : " hidden"}><summary id="grid-turned-line" aria-expanded="false" title="${escapeHtml(turnedNote)}">${escapeHtml(turnedNote)}</summary><p id="grid-turned-full" role="note">${escapeHtml(turnedNote)}</p></details>
+    <div class="breadcrumb" id="breadcrumb" role="group" aria-label="Where the field comes from" aria-description=""><span class="format-badge" id="format-badge"${badge ? "" : " hidden"}>${escapeHtml(badge)}</span> <span class="crumbs" id="crumbs">${keepSeparatorsHtml(crumbs)}</span></div>
+    <h1 id="title-line" aria-description="">${escapeHtml(titleLine)}</h1>
+    <details class="grid-note" id="grid-turned-note"${turnedNote ? "" : " hidden"}><summary id="grid-turned-line" aria-expanded="false" aria-description="" title="${escapeHtml(turnedNote)}">${escapeHtml(turnedNote)}</summary><p id="grid-turned-full" aria-hidden="true">${escapeHtml(turnedNote)}</p></details>
     <div class="projection" id="projection-summary">${pickMessages ? "" : escapeHtml(projectionSummary)}</div>
     <details class="unavailable" id="unavailable"${unavailable.length === 0 ? " hidden" : ""}>${unavailableHtml(unavailable)}</details>
   </header>

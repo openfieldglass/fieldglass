@@ -317,8 +317,9 @@ small, and it is *not* a substitute for the per-feature sections below it.
       Resampling, Zonal average`, starts closed, and opens (click, or Tab to
       it and press Enter) to `Resampling: this grid places each cell by
       its own coordinates, so the map always shows the nearest cell.` and
-      `Zonal average: this grid's rows aren't circles of latitude.` Nothing
-      is grayed out.
+      `Zonal average: this grid's rows aren't circles of latitude.` Escape
+      closes it with the focus on its line, and so does a click elsewhere
+      (#2731). Nothing is grayed out.
 - [ ] **Resampling shows only when the projection warps** (#1091). On
       `gfs.grib2` with Projection on Source projection there is no
       Resampling picker. Choose Equirectangular: it appears. Set it to
@@ -1286,10 +1287,13 @@ to south and eastward along each ring.
       dragged narrow too (#2672): the line is cut short, with the whole note
       as its tooltip; a click opens the note over the map, and so do Tab to
       the line and Enter or Space; the same closes it, and the map does not
-      move. `crates/fieldglass/tests/synthesized_grids.rs` and
-      `extension/src/test/suite/healpix-turned.test.ts` hold the text and
-      the layout; what they don't see is a real key press and how it reads
-      on the page.
+      move. Escape closes it too, with the focus on the line, and so does a
+      click elsewhere (#2731); a click on the map that closes it reads no
+      value. Picking another message in the editor shows its note closed.
+      `crates/fieldglass/tests/synthesized_grids.rs`,
+      `extension/src/test/suite/healpix-turned.test.ts` and
+      `header-disclosures.test.ts` hold the text and the layout; what they
+      don't see is a real key press and how it reads on the page.
 - [ ] **A HEALPix message Fieldglass won't place says why in its row
       (#2119).** Open `healpix_n4_ring_refused.grib2`, three messages. Each
       row has no Render button, and in its place a line gives the reason:
