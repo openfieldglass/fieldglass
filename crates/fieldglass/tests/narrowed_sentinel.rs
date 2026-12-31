@@ -219,6 +219,145 @@ fn a_netcdf4_double_sentinel_on_a_float_masks_its_nearest_float() {
     check("netcdf4", NETCDF4);
 }
 
+/// -3.40282346638529e38, `-FLT_MAX` printed to 15 significant digits.
+const NEG_MAX: f64 = -3.402_823_466_385_29e38;
+
+/// `base` with each `(at, old, new)` applied, `old` checked first so a
+/// changed fixture fails here rather than patching the wrong bytes. Each
+/// `(start, end)` in `rechecksum` is an HDF5 version-2 header chunk whose
+/// checksum, stored at `end`, is checked before and recomputed after.
+fn patched(base: &[u8], edits: &[(usize, &[u8], &[u8])], rechecksum: &[(usize, usize)]) -> Vec<u8> {
+    let mut file = base.to_vec();
+    let stored =
+        |file: &[u8], end: usize| u32::from_le_bytes(file[end..end + 4].try_into().unwrap());
+    for &(start, end) in rechecksum {
+        assert_eq!(
+            lookup3(&file[start..end]),
+            stored(&file, end),
+            "the chunk at {start}"
+        );
+    }
+    for &(at, old, new) in edits {
+        assert_eq!(&file[at..at + old.len()], old, "the bytes at {at}");
+        file[at..at + new.len()].copy_from_slice(new);
+    }
+    for &(start, end) in rechecksum {
+        let sum = lookup3(&file[start..end]);
+        file[end..end + 4].copy_from_slice(&sum.to_le_bytes());
+    }
+    file
+}
+
+/// The Jenkins lookup3 hash HDF5 checksums metadata with
+/// (`H5_checksum_lookup3`, initial value 0).
+fn lookup3(data: &[u8]) -> u32 {
+    let word = |s: &[u8]| {
+        let mut w = [0u8; 4];
+        w[..s.len()].copy_from_slice(s);
+        u32::from_le_bytes(w)
+    };
+    let mut a = 0xdead_beef_u32.wrapping_add(u32::try_from(data.len()).unwrap());
+    let (mut b, mut c) = (a, a);
+    let mut k = data;
+    while k.len() > 12 {
+        a = a.wrapping_add(word(&k[0..4]));
+        b = b.wrapping_add(word(&k[4..8]));
+        c = c.wrapping_add(word(&k[8..12]));
+        a = a.wrapping_sub(c) ^ c.rotate_left(4);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(6);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(8);
+        b = b.wrapping_add(a);
+        a = a.wrapping_sub(c) ^ c.rotate_left(16);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(19);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(4);
+        b = b.wrapping_add(a);
+        k = &k[12..];
+    }
+    if k.is_empty() {
+        return c;
+    }
+    let mut tail = [0u8; 12];
+    tail[..k.len()].copy_from_slice(k);
+    a = a.wrapping_add(word(&tail[0..4]));
+    b = b.wrapping_add(word(&tail[4..8]));
+    c = c.wrapping_add(word(&tail[8..12]));
+    c = (c ^ b).wrapping_sub(b.rotate_left(14));
+    a = (a ^ c).wrapping_sub(c.rotate_left(11));
+    b = (b ^ a).wrapping_sub(a.rotate_left(25));
+    c = (c ^ b).wrapping_sub(b.rotate_left(16));
+    a = (a ^ c).wrapping_sub(c.rotate_left(4));
+    b = (b ^ a).wrapping_sub(a.rotate_left(14));
+    (c ^ b).wrapping_sub(b.rotate_left(24))
+}
+
+/// `fz` with its first `missing_value`, 1e-46, patched to
+/// -3.40282346638529e38 and its stored `f32::MAX` to `-f32::MAX`, so it
+/// states `[-3.40282346638529e38, 1e40]` over `[0, -f32::MAX, 1, 2]`.
+fn check_neg_max(name: &str, file: &[u8]) {
+    let (some, none) = (Some, None);
+    let session = Session::open(file.to_vec()).expect("opens");
+    // The first entry rounds to `-f32::MAX` and masks it, in the decode
+    // and the CF rule alike (#2717); 1e40 rounds to an infinity and masks
+    // nothing.
+    let want = [some(0.0), none, some(1.0), some(2.0)];
+    assert_eq!(plane(&session, "fz"), want, "{name}: fz");
+    assert_eq!(raw(&arrays(file), "fz"), want, "{name}: fz raw");
+    let fz: Vec<_> = findings(&session)
+        .into_iter()
+        .filter(|f| f.0 == "fz")
+        .collect();
+    assert_eq!(
+        fz,
+        [
+            repaired(
+                "fz",
+                "missing_value",
+                "-3.40282346638529e38",
+                -f64::from(f32::MAX)
+            ),
+            ignored("fz", "missing_value", "1e40", ""),
+        ],
+        "{name}: findings"
+    );
+}
+
+/// A sentinel just past the `float` range as stated that rounds to the
+/// largest `float` is that `float`, as the CF conventions give a sentinel
+/// the type of its variable (#2717). xarray 2026.12.0 checks the value as
+/// stated against the range, keeps it as a `double` and masks nothing, a
+/// known divergence (the fixtures' NOTICE.md).
+#[test]
+fn a_classic_sentinel_that_rounds_to_the_largest_float_masks_it() {
+    let file = patched(
+        CLASSIC,
+        &[
+            (196, &1e-46_f64.to_be_bytes(), &NEG_MAX.to_be_bytes()),
+            (496, &f32::MAX.to_be_bytes(), &(-f32::MAX).to_be_bytes()),
+        ],
+        &[],
+    );
+    check_neg_max("classic", &file);
+}
+
+/// [`a_classic_sentinel_that_rounds_to_the_largest_float_masks_it`] on the
+/// NetCDF-4 file, its attribute's header chunk re-checksummed.
+#[test]
+fn a_netcdf4_sentinel_that_rounds_to_the_largest_float_masks_it() {
+    let file = patched(
+        NETCDF4,
+        &[
+            (2068, &1e-46_f64.to_le_bytes(), &NEG_MAX.to_le_bytes()),
+            (8212, &f32::MAX.to_le_bytes(), &(-f32::MAX).to_le_bytes()),
+        ],
+        &[(1995, 2182)],
+    );
+    check_neg_max("netcdf4", &file);
+}
+
 /// A kerchunk reference to each file reads the same cells as missing as the
 /// file opened directly, but where the reference's writer changed what the
 /// file states.
