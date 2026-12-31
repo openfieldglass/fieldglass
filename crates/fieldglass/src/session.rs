@@ -2444,7 +2444,7 @@ fn cell_through(
     let var = vars
         .iter()
         .find(|v| v.name == array)
-        .ok_or_else(|| no_such_array(array, vars.len()))?;
+        .ok_or_else(|| no_such_array(source, array))?;
     let region = line_selection_region(source, var, along_dim as usize, selection, false)?;
     let mut physical = read_physical(source, &var.name, &region)?;
     // A non-finite value is not a value, as `pack_values` treats it on a line.
@@ -2463,10 +2463,13 @@ fn cell_through(
 /// thing both have is what stops a line from having two definitions.
 ///
 /// See [`Session::decode_line`] for the meaning of every argument and the
-/// errors, with one difference: an array this source does not list as renderable
-/// is [`Error::InvalidOption`] naming it, as an axis it does not have is. It is
-/// not [`Error::NoSuchMessage`], which is about a position, and a name has none
-/// to report (#872).
+/// errors, with one difference: `array` is a name, so one this source does
+/// not list as renderable is refused as [`Session::variable`] refuses it
+/// (#2729). An array the source left out is refused for its cause, as a read
+/// of it is: [`Error::Unsupported`] for what this build does not read, or
+/// [`Error::Decode`] for damaged metadata. Any other name is
+/// [`Error::NoSuchVariable`]. It is not [`Error::NoSuchMessage`], which is
+/// about a position, and a name has none to report (#872).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn line_through(
     source: &dyn ArraySource,
@@ -2479,7 +2482,7 @@ pub fn line_through(
     let var = vars
         .iter()
         .find(|v| v.name == array)
-        .ok_or_else(|| no_such_array(array, vars.len()))?;
+        .ok_or_else(|| no_such_array(source, array))?;
     let along = along_dim as usize;
     let region = line_selection_region(source, var, along, selection, true)?;
     // A region with every axis but one a single index comes back as
@@ -2629,11 +2632,13 @@ pub fn line_through_combined(
 ///
 /// # Errors
 ///
-/// [`Error::InvalidOption`] for an array this source does not list as
-/// renderable, named as [`line_through`] names it, or for a `dim` outside its
-/// axes. A coordinate array that does not decode is not an error — the axis
-/// comes back without coordinates, which is the same answer as having none,
-/// because an axis a host cannot label is still an axis it can draw. A
+/// An array this source does not list as renderable is refused as
+/// [`line_through`] refuses it: for its cause when the source left it out,
+/// and otherwise [`Error::NoSuchVariable`] (#2729). [`Error::InvalidOption`]
+/// for a `dim` outside its axes. A coordinate array that does not decode is
+/// not an error — the axis comes back without coordinates, which is the same
+/// answer as having none, because an axis a host cannot label is still an
+/// axis it can draw. A
 /// failure of the source reading it says nothing about the array, and is the
 /// call's error (#2337, #2522): [`Error::Canceled`] under a set cancel flag,
 /// [`Error::ShortRead`], [`Error::NotFetched`] for keys a store's source was
@@ -2645,7 +2650,7 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
     let var = vars
         .iter()
         .find(|v| v.name == array)
-        .ok_or_else(|| no_such_array(array, vars.len()))?;
+        .ok_or_else(|| no_such_array(source, array))?;
     let axis = var
         .dims
         .get(dim as usize)
@@ -2726,15 +2731,16 @@ fn with_gaps(
 }
 
 /// The refusal for an array name `line_through` and `axis_values` do not find
-/// among the renderable ones. The name is the caller's own argument, so it is
-/// reported back, beside how many arrays there were to choose from.
+/// among the renderable ones (#2729): the refusal a read of it gives for an
+/// array the source left out, and otherwise [`Error::NoSuchVariable`], as
+/// [`Session::variable`] refuses a name. Matched by whole name, as those
+/// calls match one.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn no_such_array(array: &str, renderable: usize) -> Error {
-    Error::invalid_option(format!(
-        "no renderable array is named {array}; the source lists {}",
-        counted(renderable, "renderable array"),
-        array = fieldglass_core::quoted(array)
-    ))
+fn no_such_array(source: &dyn ArraySource, array: &str) -> Error {
+    match source.left_out().into_iter().find(|l| l.name == array) {
+        Some(left_out) => Error::from(left_out.refusal()),
+        None => Error::no_such_variable(array),
+    }
 }
 
 /// The coordinate values of an axis, from the 1-D array CF names after it

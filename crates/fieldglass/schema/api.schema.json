@@ -1119,7 +1119,7 @@
           "type": "object"
         },
         {
-          "description": "A variable name that names no variable (#1071): no variable listed by\n[`crate::Session::variables`] is called that, or ends in it.",
+          "description": "A variable name that names no variable (#1071): no variable listed by\n[`crate::Session::variables`] is called that, or ends in it. Nor does\nany array [`crate::Session::left_out`] lists, which is refused for\nits cause instead (#2729).",
           "properties": {
             "code": {
               "const": "no_such_variable",

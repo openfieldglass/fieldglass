@@ -1170,7 +1170,9 @@ export type ApiError =
   }
   /**
    * A variable name that names no variable (#1071): no variable listed by
-   * `Session::variables` is called that, or ends in it.
+   * `Session::variables` is called that, or ends in it. Nor does
+   * any array `Session::left_out` lists, which is refused for
+   * its cause instead (#2729).
    */
   | {
     code: "no_such_variable";

@@ -224,7 +224,9 @@ pub enum Error {
         location: ErrorLocation,
     },
     /// A variable name that names no variable (#1071): no variable listed by
-    /// [`crate::Session::variables`] is called that, or ends in it.
+    /// [`crate::Session::variables`] is called that, or ends in it. Nor does
+    /// any array [`crate::Session::left_out`] lists, which is refused for
+    /// its cause instead (#2729).
     #[non_exhaustive]
     NoSuchVariable {
         /// The name that was asked for, as given. Not `name`, which a
