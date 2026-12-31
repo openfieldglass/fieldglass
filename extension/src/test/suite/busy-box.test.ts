@@ -70,8 +70,10 @@ function assertPlaced(state: PageState, what: string): void {
   assert.ok(within(box, image), `${what}: the box ${JSON.stringify(box)} lies in the image ${JSON.stringify(image)}`);
   // Clear of the image's border, not on it.
   assert.ok(box.left - image.left >= 2 && box.top - image.top >= 2, `${what}: the box ${JSON.stringify(box)} is inset in the image ${JSON.stringify(image)}`);
-  // In its top-left corner, a margin in from the image's left and top.
-  assert.ok(box.left - image.left < 12 && box.top - image.top < 12,
+  // In its top-left corner, a margin in from the image's left and top, or
+  // from the bottom of a kept picture's note across the top.
+  const top = place.keptNote ? place.keptNote.bottom : image.top;
+  assert.ok(box.left - image.left < 12 && box.top - top >= 0 && box.top - top < 12,
     `${what}: the box ${JSON.stringify(box)} is in the image's top-left corner ${JSON.stringify(image)}`);
   // On one line it is as wide as what it holds, Cancel last: it does not
   // stretch across the image.

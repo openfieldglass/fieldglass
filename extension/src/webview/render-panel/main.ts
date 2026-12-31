@@ -4736,7 +4736,14 @@ function onWheel(ev: WheelEvent) {
   }, 250);
 }
 
+// Cancel sits over the image (#2687): a press of it is not a probe or
+// the start of a drag of the map under it.
+function onCancel(ev: Event): boolean {
+  return ev.target instanceof Element && ev.target.closest('#cancel-work') !== null;
+}
+
 function onMouseDown(ev: MouseEvent) {
+  if (onCancel(ev)) return;
   // A press starts a new click. A drag released outside the image
   // fires no click to use up the suppression its release set, which
   // would otherwise swallow this press's click and its probe.
@@ -7656,9 +7663,6 @@ function attachControls() {
   // sits on top, so listen on the wrapper to catch the click regardless.
   const canvasWrap = document.querySelector<HTMLElement>('.canvas-wrap');
   if (canvasWrap) {
-    // Cancel sits over the image (#2687): a press of it is not a probe
-    // or the start of a drag of the map under it.
-    const onCancel = (ev: Event) => ev.target instanceof Element && ev.target.closest('#cancel-work') !== null;
     canvasWrap.addEventListener('click', (ev: Event) => {
       if (onCancel(ev)) return;
       // The click that ends a drag is not a probe.
@@ -7666,9 +7670,7 @@ function attachControls() {
       requestProbe((ev as MouseEvent).clientX, (ev as MouseEvent).clientY);
     });
     canvasWrap.addEventListener('wheel', onWheel, { passive: false });
-    canvasWrap.addEventListener('mousedown', (ev: MouseEvent) => {
-      if (!onCancel(ev)) onMouseDown(ev);
-    });
+    canvasWrap.addEventListener('mousedown', onMouseDown);
   }
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
