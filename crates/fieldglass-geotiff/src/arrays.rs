@@ -2,7 +2,6 @@
 //! (#1980): the seam NetCDF and Zarr already present, so a host lists, reads,
 //! places and unpacks a GeoTIFF the way it does those.
 
-use fieldglass_core::quoted;
 use std::ops::Range;
 
 use fieldglass_core::array::{
@@ -440,12 +439,25 @@ impl<S> GeoTiffArrays<S> {
         Ok(())
     }
 
+    /// An array the caller named and the file does not hold: the caller's
+    /// request, not damage (#2697).
     fn no_such_array(array: &str) -> FieldglassError {
-        FieldglassError::Parse(format!(
-            "this GeoTIFF holds no array {array}",
-            array = quoted(array)
-        ))
+        FieldglassError::no_such_array(array)
     }
+}
+
+/// A read of `array`, which `arrays` does not list: an image it left out is
+/// refused as [`LeftOut::refusal`](fieldglass_core::array::LeftOut::refusal)
+/// says, and any other name is the caller's request (#2697).
+fn absent(arrays: &dyn ArraySource, array: &str) -> FieldglassError {
+    arrays
+        .left_out()
+        .into_iter()
+        .find(|l| l.name == array)
+        .map_or_else(
+            || GeoTiffArrays::<()>::no_such_array(array),
+            |left_out| left_out.refusal(),
+        )
 }
 
 /// The no-data attributes: `_FillValue`, the value an unwritten block reads
@@ -688,9 +700,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        let image = self
-            .image(array)
-            .ok_or_else(|| Self::no_such_array(array))?;
+        let image = self.image(array).ok_or_else(|| absent(self, array))?;
         let ifd = self
             .tiff
             .ifds()
@@ -747,9 +757,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        let image = self
-            .image(array)
-            .ok_or_else(|| Self::no_such_array(array))?;
+        let image = self.image(array).ok_or_else(|| absent(self, array))?;
         let mut values = self.read_region(array, region)?;
         // `read_region` checked the region: three ranges, inside the image.
         let (Some(bands), Some(rows), Some(columns)) =

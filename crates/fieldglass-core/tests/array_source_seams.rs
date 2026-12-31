@@ -209,7 +209,7 @@ fn axes_are_checked_before_the_stated_placement_is_asked() {
     let source = Source::new(Some(Ok(stated_geometry())), false);
     assert!(matches!(
         slice_placement(&source, "data", 1, 1),
-        Err(FieldglassError::WrongLayout(_))
+        Err(FieldglassError::InvalidRequest { .. })
     ));
     assert!(slice_placement(&source, "data", 1, 7).is_err());
     assert!(slice_placement(&source, "nothing", 1, 2).is_err());

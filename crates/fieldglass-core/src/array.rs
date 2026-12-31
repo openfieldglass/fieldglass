@@ -1358,6 +1358,37 @@ pub struct LeftOut {
     pub cause: LeftOutCause,
 }
 
+impl LeftOut {
+    /// What a read of this item by name refuses with (#2697), for an entry
+    /// of [`ArraySource::left_out`]: the container holds it and could not
+    /// read it, so this is no request of the caller's but the file's. It is
+    /// not for the readable entries other listings build, such as the CF
+    /// renderable listing's (a coordinate, or too few dimensions), which
+    /// name arrays a read takes. A damaged document or metadata
+    /// ([`LeftOutCause::UnreadableMetadata`],
+    /// [`LeftOutCause::UnreadableDocument`]) is
+    /// [`FieldglassError::Parse`](crate::FieldglassError::Parse), and any other
+    /// cause, something this build does not read,
+    /// [`FieldglassError::UnsupportedSection`](crate::FieldglassError::UnsupportedSection).
+    /// The text names the item and gives [`reason`](Self::reason), without
+    /// the lead (`parse error: `, `unsupported: `) a reason taken from an
+    /// error's text carries, since the refusal states its own.
+    #[must_use]
+    pub fn refusal(&self) -> crate::FieldglassError {
+        let reason = ["parse error: ", "unsupported: "]
+            .iter()
+            .find_map(|lead| self.reason.strip_prefix(lead))
+            .unwrap_or(&self.reason);
+        let said = format!("{} was left out: {reason}", quoted(&self.name));
+        match self.cause {
+            LeftOutCause::UnreadableMetadata | LeftOutCause::UnreadableDocument { .. } => {
+                crate::FieldglassError::Parse(said)
+            }
+            _ => crate::FieldglassError::UnsupportedSection(said),
+        }
+    }
+}
+
 /// Which of one array's attributes a container could not read, by name
 /// (#1687): what [`ArraySource::unread_attribute_names`] returns.
 ///
@@ -1747,9 +1778,11 @@ pub trait ArraySource {
     ///
     /// # Errors
     ///
-    /// An array this container does not hold, a region of the wrong rank or
-    /// past the array's shape, and any failure reading or decoding the
-    /// storage behind it. A failure is the one array's: the rest of the
+    /// An array this container does not hold
+    /// ([`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray),
+    /// or [`LeftOut::refusal`] for one it left out), a region of the wrong
+    /// rank or past the array's shape, and any failure reading or decoding
+    /// the storage behind it. A failure is the one array's: the rest of the
     /// container stays readable.
     fn read_region(
         &self,
@@ -1962,7 +1995,7 @@ pub trait ArraySource {
     ///
     /// # Errors
     ///
-    /// What `read_region` returns, and [`FieldglassError::Parse`](crate::FieldglassError::Parse)
+    /// What `read_region` returns, and [`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray)
     /// for an array the container does not hold when `read_region` has not
     /// already refused it. The default also refuses,
     /// as [`FieldglassError::UnsupportedSection`](crate::FieldglassError::UnsupportedSection),
@@ -1975,10 +2008,7 @@ pub trait ArraySource {
     ) -> Result<Vec<Option<f64>>, crate::FieldglassError> {
         let raw = self.read_region(array, region)?;
         if self.array(array).is_none() {
-            return Err(crate::FieldglassError::Parse(format!(
-                "this container holds no array {array}",
-                array = quoted(array)
-            )));
+            return Err(crate::FieldglassError::no_such_array(array));
         }
         let rule = self.unpacking(array, region).ok_or_else(|| {
             crate::FieldglassError::UnsupportedSection(format!(

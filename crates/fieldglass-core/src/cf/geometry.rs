@@ -1040,6 +1040,42 @@ pub fn corner_and_regularity(coord: &[f64]) -> Option<(f64, f64, bool)> {
     Some((first, last, regular))
 }
 
+/// The axis assignment and held-index count of a plane of a `rank`-axis
+/// array, refused as [`extract_plane`]'s `# Errors` says.
+fn check_plane_axes(
+    rank: usize,
+    y_dim: usize,
+    x_dim: usize,
+    fixed: &[usize],
+) -> Result<(), FieldglassError> {
+    if y_dim >= rank || x_dim >= rank {
+        return Err(FieldglassError::out_of_range(y_dim.max(x_dim), rank));
+    }
+    if y_dim == x_dim {
+        return Err(FieldglassError::invalid_request(format!(
+            "Y and X are both dimension {y_dim}; a plane draws two different dimensions"
+        )));
+    }
+    if fixed.len() != rank {
+        return Err(crate::array::ArrayError::WrongRank {
+            expected: rank,
+            found: fixed.len(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// A held index past the end of axis `axis`, which has `extent` elements.
+fn held_index_past(axis: usize, index: usize, extent: u64) -> FieldglassError {
+    crate::array::ArrayError::PointOutOfRange {
+        axis,
+        index: index as u64,
+        extent,
+    }
+    .into()
+}
+
 /// Extract one 2-D plane (`y_dim × x_dim`) from a row-major (C-order) N-D
 /// array. `shape` is the array's axis lengths in declared order; `fixed` gives
 /// the held index for every non-horizontal axis (its entry for `x_dim` /
@@ -1047,6 +1083,19 @@ pub fn corner_and_regularity(coord: &[f64]) -> Option<(f64, f64, bool)> {
 /// `nj` rows (one per `y_dim` index) of `ni` values (one per `x_dim` index) —
 /// matching how the warp reads a `"latlon"` field. Works for any axis
 /// positions, so an X-before-Y assignment transposes correctly.
+///
+/// # Errors
+///
+/// The caller's arguments, each as the kind its sibling calls use (#2697):
+/// an axis at or past the rank is [`FieldglassError::OutOfRange`], naming
+/// the larger of the two; the same axis twice is
+/// [`FieldglassError::InvalidRequest`], as
+/// [`slice_placement`](crate::cf::slice_placement) refuses it; a `fixed` of
+/// other than one entry per axis is
+/// [`ArrayError::WrongRank`](crate::array::ArrayError::WrongRank); and a held
+/// index past its axis is
+/// [`ArrayError::PointOutOfRange`](crate::array::ArrayError::PointOutOfRange).
+/// Then a shape too large to address, as [`FieldglassError::Parse`].
 pub fn extract_plane(
     values: &[Option<f64>],
     shape: &[u64],
@@ -1055,17 +1104,7 @@ pub fn extract_plane(
     fixed: &[usize],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let rank = shape.len();
-    if y_dim >= rank || x_dim >= rank || y_dim == x_dim {
-        return Err(FieldglassError::Parse(format!(
-            "invalid axis assignment y_dim={y_dim} x_dim={x_dim} for rank {rank}"
-        )));
-    }
-    if fixed.len() != rank {
-        return Err(FieldglassError::Parse(format!(
-            "fixed index vector length {} does not match rank {rank}",
-            fixed.len()
-        )));
-    }
+    check_plane_axes(rank, y_dim, x_dim, fixed)?;
     // C-order strides: stride[d] = product of shape[d+1..].
     let mut strides = vec![1usize; rank];
     for d in (0..rank.saturating_sub(1)).rev() {
@@ -1080,10 +1119,7 @@ pub fn extract_plane(
             continue;
         }
         if fixed[d] >= checked_usize(shape[d], "NetCDF dimension length")? {
-            return Err(FieldglassError::Parse(format!(
-                "slice index {} out of range for dimension {d} (length {})",
-                fixed[d], shape[d]
-            )));
+            return Err(held_index_past(d, fixed[d], shape[d]));
         }
         base += fixed[d] * strides[d];
     }
@@ -1120,8 +1156,8 @@ pub fn extract_plane(
 /// # Errors
 ///
 /// The axis assignment and the held indices are checked before `read` is
-/// called, in the words [`extract_plane`] uses; then whatever `read` returns,
-/// and a region read that comes back the wrong length.
+/// called, and refused as [`extract_plane`] refuses them; then whatever
+/// `read` returns, and a region read that comes back the wrong length.
 pub fn read_plane(
     shape: &[u64],
     y_dim: usize,
@@ -1130,17 +1166,7 @@ pub fn read_plane(
     read: impl FnOnce(&[std::ops::Range<u64>]) -> Result<Vec<Option<f64>>, FieldglassError>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let rank = shape.len();
-    if y_dim >= rank || x_dim >= rank || y_dim == x_dim {
-        return Err(FieldglassError::Parse(format!(
-            "invalid axis assignment y_dim={y_dim} x_dim={x_dim} for rank {rank}"
-        )));
-    }
-    if fixed.len() != rank {
-        return Err(FieldglassError::Parse(format!(
-            "fixed index vector length {} does not match rank {rank}",
-            fixed.len()
-        )));
-    }
+    check_plane_axes(rank, y_dim, x_dim, fixed)?;
     let mut region = Vec::with_capacity(rank);
     for (d, &extent) in shape.iter().enumerate() {
         if d == y_dim || d == x_dim {
@@ -1149,10 +1175,7 @@ pub fn read_plane(
         }
         let at = fixed[d] as u64;
         if at >= extent {
-            return Err(FieldglassError::Parse(format!(
-                "slice index {} out of range for dimension {d} (length {extent})",
-                fixed[d]
-            )));
+            return Err(held_index_past(d, fixed[d], extent));
         }
         region.push(at..at + 1);
     }
