@@ -2369,8 +2369,13 @@ impl PhonyDimensions {
 /// sentinels are compared with the stored value, and the bounds in unsigned
 /// order on it, so the compare is as exact as the stored value is, a 64-bit
 /// one included. Only the value that survives is taken as unsigned, then
-/// scaled. A sentinel or bound that is no value of the stored type, such as
-/// 65534 on a `short`, is read as it is for any integer array (below). The
+/// scaled. A sentinel stated as the unsigned value of a stored one, such as
+/// 65534 on a `short`, is read as that stored value, -2, up to 32 bits
+/// ([`unsigned_sentinel_stored`], #2718), and listed by
+/// [`unsigned_sentinels`](Self::unsigned_sentinels) as a repair; a netCDF
+/// file and a Zarr store are read so alike. Any other sentinel or bound
+/// that is no value of the stored type, such as a `valid_max` of 65534, is
+/// read as it is for any integer array (below). The
 /// flag is read as netCDF4-python reads it,
 /// the text `true` or `True`; any other value, or the attribute on an
 /// unsigned or a float array, changes nothing. A container that masks an
@@ -2516,6 +2521,22 @@ impl UnsignedView {
         } else {
             b < 0.0
         }
+    }
+
+    /// The stored value a `_FillValue` or `missing_value` entry stands for
+    /// when it is stated as a value of the unsigned type past the signed
+    /// range, such as 65535 on an `_Unsigned` `short` or 255 on a byte read
+    /// as unsigned by its range: that range's two's complement, -1. `None`
+    /// for every other entry, and for a view of more than 32 bits, past
+    /// which such an entry is no exact `f64` (see
+    /// [`unsigned_sentinel_stored`]).
+    fn stored_sentinel(self, value: f64) -> Option<f64> {
+        (self.modulus != 0.0
+            && self.modulus <= 4_294_967_296.0
+            && value.fract() == 0.0
+            && value >= self.modulus / 2.0
+            && value < self.modulus)
+            .then_some(value - self.modulus)
     }
 }
 
@@ -2667,6 +2688,39 @@ pub fn narrowed_sentinel(element_type: &ElementType, value: f64) -> Option<f64> 
     (narrowed != 0.0 || value == 0.0).then(|| f64::from(narrowed))
 }
 
+/// The stored value a `_FillValue` or `missing_value` entry on a signed
+/// integer array of `element_type` read as unsigned stands for, when the
+/// entry is stated as the unsigned value rather than in the stored type:
+/// 65535 on an `_Unsigned` `short` is the stored -1, and 255 on a `byte` is
+/// -1 (#2550, #2596, #2718). `None` when the entry needs no such reading:
+/// it is a value of the stored type, it is past the unsigned type, or it is
+/// not a whole number. `None` too for a type of more than 32 bits, past
+/// which such an entry is no exact `f64`, and for any type but a signed
+/// integer.
+///
+/// Every [`CfUnpacking`] rule whose view is unsigned reads its sentinels so
+/// ([`CfUnpacking::unsigned_sentinels`]). The attribute is no value of its
+/// array's type, which the conventions give a sentinel, so it is a repair:
+/// netCDF4-python 1.7.4 does not use such an entry ("cannot be safely
+/// cast"); xarray 2026.7.0 masks a Zarr `missing_value` so stated, and
+/// refuses a `_FillValue` so stated with `OverflowError`.
+///
+/// It is for a reader that compares a variable's values with its sentinels
+/// itself before the rule runs, such as a netCDF decode masking a
+/// `_FillValue`, so that it reads them as the rule does. The caller says
+/// the array is read as unsigned: this does not read `_Unsigned`.
+#[must_use]
+pub fn unsigned_sentinel_stored(element_type: &ElementType, value: f64) -> Option<f64> {
+    let ElementType::Int(width @ (8 | 16 | 32 | 64)) = *element_type else {
+        return None;
+    };
+    UnsignedView {
+        modulus: 2f64.powi(i32::from(width)),
+        bounds_unsigned: false,
+    }
+    .stored_sentinel(value)
+}
+
 /// How a `valid_min`, `valid_max` or `valid_range` entry is read on an
 /// array of `element_type` read through `view` (#2570).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2806,8 +2860,126 @@ pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
     &[CF_MISSING_DATA, NUG_ATTRIBUTE_CONVENTIONS],
 );
 
+const NUG_SENTINEL_CONVENTIONS: crate::Reference = crate::Reference::new(
+    "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue and missing_value",
+    "netCDF-C 4.9.3 documentation",
+    "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html",
+);
+
+const NUG_UNSIGNED_DATA: crate::Reference = crate::Reference::new(
+    "NetCDF Users Guide, Writing NetCDF Files: Best Practices, Unsigned Data",
+    "NetCDF Users Guide, current as of 2026-12-26",
+    "https://docs.unidata.ucar.edu/nug/current/best_practices.html#bp_Unsigned-Data",
+);
+
+/// An array's `_FillValue` and `missing_value` are values of its own
+/// type: the conventions give the `_FillValue` "the same type as the
+/// variable", and a `missing_value` of packed data the packed type.
+///
+/// Repaired, for a signed integer array of up to 32 bits that states
+/// `_Unsigned = "true"`, when an entry is past the signed range but a value
+/// of the unsigned type, such as 65535 on a `short` (#2550): it is read as
+/// the stored value whose bits are that unsigned value, -1, and masked
+/// ([`unsigned_sentinel_stored`]). netCDF4-python 1.7.4 does not use such
+/// an entry ("cannot be safely cast"). A netCDF file and a Zarr store,
+/// kerchunk references included, are read so alike (#2718), each
+/// reporting it as a [`UnsignedSentinelEntry`] finding.
+///
+/// Repaired the same way, by a netCDF reader's rule
+/// ([`CfUnpacking::from_nug_attributes`]), on a `byte` with no `_Unsigned`
+/// that is read as unsigned because its valid range is one of unsigned
+/// bytes, such as 0 to 255 (#2570): a `_FillValue` or `missing_value` from
+/// 128 to 255 is the stored byte whose bits it is, so 255 is -1 (#2596).
+/// netCDF4-python 1.7.4 reads such a byte as signed and uses neither.
+///
+/// The id names netCDF because `_Unsigned` and the byte exception are the
+/// netCDF attribute conventions, which a Zarr array follows when it states
+/// them; it is the one `fieldglass-netcdf` reported it under before the
+/// rule moved here.
+pub static UNSIGNED_SENTINEL: crate::Rule = crate::Rule::new(
+    "netcdf.attribute.unsigned-sentinel",
+    "An _Unsigned variable's _FillValue and missing_value are stated in its stored type",
+    &[NUG_SENTINEL_CONVENTIONS, NUG_UNSIGNED_DATA],
+);
+
 /// Every rule a CF attribute's finding can cite, from any reader.
-pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE];
+pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE, &UNSIGNED_SENTINEL];
+
+/// One `_FillValue` or `missing_value` entry of a signed integer array read
+/// as unsigned that is stated as the unsigned value rather than in the
+/// stored type, such as 65535 on an `_Unsigned` `short`, as
+/// [`CfUnpacking::unsigned_sentinels`] lists it. The rule reads it as the
+/// stored value it stands for ([`stored`](Self::stored), -1) and masks
+/// that, and its [`finding`](Self::finding) is the [`UNSIGNED_SENTINEL`]
+/// repair (#2550, #2596, #2718).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnsignedSentinelEntry {
+    attribute: &'static str,
+    stated: f64,
+    stored: f64,
+    /// Whether the array is read as unsigned by its valid range, a byte's
+    /// (#2570), rather than by `_Unsigned`.
+    by_range: bool,
+}
+
+impl UnsignedSentinelEntry {
+    /// The attribute's name: `_FillValue` or `missing_value`.
+    #[must_use]
+    pub fn attribute(&self) -> &'static str {
+        self.attribute
+    }
+
+    /// The entry as stated: 65535.
+    #[must_use]
+    pub fn stated(&self) -> f64 {
+        self.stated
+    }
+
+    /// The stored value it is read as: -1.
+    #[must_use]
+    pub fn stored(&self) -> f64 {
+        self.stored
+    }
+
+    /// The [`UNSIGNED_SENTINEL`] finding, a repair, located at `variable`,
+    /// with the attribute as its object, naming the stored type as
+    /// `type_name` (`short`, `int16`). An empty `variable`, such as a Zarr
+    /// array at a store's root, which has no name there, is at no variable.
+    /// Its `found` is the entry as stated, and its `used` the stored value.
+    #[must_use]
+    pub fn finding(&self, variable: &str, type_name: &str) -> crate::Finding {
+        let named = if variable.is_empty() {
+            "array".to_string()
+        } else {
+            quoted(variable)
+        };
+        let on = if self.by_range {
+            format!("the {type_name} {named}, read as unsigned by its valid range,")
+        } else {
+            format!("the _Unsigned {type_name} {named},")
+        };
+        let (stated, stored) = (self.stated, self.stored);
+        crate::Finding::new(
+            &UNSIGNED_SENTINEL,
+            crate::ReaderAction::Repaired,
+            if variable.is_empty() {
+                crate::FieldglassErrorLocation::default()
+            } else {
+                crate::FieldglassErrorLocation::variable(variable.to_string())
+            },
+            format!(
+                "{attribute} {stated} is stated as an unsigned value on {on} which is no value of \
+                 its stored type; read as the stored value {stored}",
+                attribute = self.attribute,
+            ),
+        )
+        .with_found(format!("{stated}"))
+        .with_expected(format!("a value of {type_name}"))
+        .with_used(format!("{stored}"))
+        .with_object(format!("attribute {}", quoted(self.attribute)))
+    }
+}
 
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 /// `valid_range` entry that is no value of its array's stored type, as
@@ -3046,12 +3218,18 @@ impl CfUnpacking {
     /// own, and the NUG's byte exception holds.
     fn typed(element_type: &ElementType, attributes: &[Attribute], nug: bool) -> Self {
         let mut rule = Self::from_attributes(attributes);
+        let view = UnsignedView::of_nug(element_type, attributes, nug);
+        // A `float` sentinel that is no `float` is the nearest one (#2700),
+        // and one stated as the unsigned value of a stored one is that
+        // stored value (#2718). The two never meet: one is a `float`'s, the
+        // other a signed integer's.
         for fill in &mut rule.fill {
-            if let Some(narrowed) = narrowed_sentinel(element_type, *fill) {
-                *fill = narrowed;
+            if let Some(read) =
+                narrowed_sentinel(element_type, *fill).or_else(|| view.stored_sentinel(*fill))
+            {
+                *fill = read;
             }
         }
-        let view = UnsignedView::of_nug(element_type, attributes, nug);
         // A bound that is no value of the stored type is not used (#2570),
         // as netCDF4-python does not use it: taken as stated, a `valid_min`
         // of 40000 on a `short` would mask every value.
@@ -3076,9 +3254,11 @@ impl CfUnpacking {
     /// is on [`OutOfTypeEntry`]. Empty for an array that states none.
     ///
     /// The type is the stored one, so for an `_Unsigned` array it is the
-    /// signed type its bits are stored in: 65535 is no value of a `short`.
-    /// A container that reads such a sentinel as the stored value it stands
-    /// for gives this the attributes it repaired. An integer type takes a
+    /// signed type its bits are stored in: a `valid_max` of 65535 is no
+    /// value of a `short`. A sentinel the rule reads as the stored value it
+    /// stands for, such as a `_FillValue` of 65535 there, is not listed: it
+    /// is a repair, listed by [`unsigned_sentinels`](Self::unsigned_sentinels)
+    /// (#2718). An integer type takes a
     /// whole number in its range, as a sentinel or a bound; a `float` takes
     /// a sentinel that is the same once narrowed to 32 bits, and a bound
     /// that is a `float` or `NaN`. A sentinel that rounds inside a `float`'s range but
@@ -3123,9 +3303,12 @@ impl CfUnpacking {
         let mut out = Vec::new();
         let numbers =
             |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
+        let view = UnsignedView::of_nug(element_type, attributes, nug);
         for name in ["_FillValue", "missing_value"] {
             for &stated in numbers(name) {
-                if holds_sentinel(element_type, stated) {
+                // One the view reads as a stored value is a value, repaired
+                // ([`Self::unsigned_sentinels`]).
+                if holds_sentinel(element_type, stated) || view.stored_sentinel(stated).is_some() {
                     continue;
                 }
                 let kind = match narrowed_sentinel(element_type, stated) {
@@ -3135,8 +3318,63 @@ impl CfUnpacking {
                 out.push(OutOfTypeEntry::new(name, stated, kind));
             }
         }
-        let view = UnsignedView::of_nug(element_type, attributes, nug);
         out.append(&mut typed_bounds(element_type, view, attributes).2);
+        out
+    }
+
+    /// Every `_FillValue` and `missing_value` entry stated on a signed
+    /// integer array of `element_type` that the rule
+    /// [`from_typed_attributes`](Self::from_typed_attributes) reads as the
+    /// stored value it stands for, in that order, the `_FillValue`'s first:
+    /// for an array of up to 32 bits that states `_Unsigned = "true"`, each
+    /// entry past the signed range that is a value of the unsigned type,
+    /// such as 65535 on a `short`, read as -1 (#2550, #2718). What a
+    /// container reports as [`UNSIGNED_SENTINEL`] repairs. Empty for an
+    /// array read as signed, and for one that states none.
+    #[must_use]
+    pub fn unsigned_sentinels(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<UnsignedSentinelEntry> {
+        Self::repairs(element_type, attributes, false)
+    }
+
+    /// [`unsigned_sentinels`](Self::unsigned_sentinels) for the rule
+    /// [`from_nug_attributes`](Self::from_nug_attributes) reads: also a
+    /// `byte` with no `_Unsigned` read as unsigned because its valid range
+    /// is one of unsigned bytes, whose entries from 128 to 255 are read as
+    /// the stored bytes they stand for, 255 as -1 (#2596).
+    #[must_use]
+    pub fn unsigned_sentinels_nug(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<UnsignedSentinelEntry> {
+        Self::repairs(element_type, attributes, true)
+    }
+
+    fn repairs(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        nug: bool,
+    ) -> Vec<UnsignedSentinelEntry> {
+        let view = UnsignedView::of_nug(element_type, attributes, nug);
+        if !view.is_unsigned() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for name in ["_FillValue", "missing_value"] {
+            let stated = attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
+            for &stated in stated {
+                if let Some(stored) = view.stored_sentinel(stated) {
+                    out.push(UnsignedSentinelEntry {
+                        attribute: name,
+                        stated,
+                        stored,
+                        by_range: view.bounds_unsigned,
+                    });
+                }
+            }
+        }
         out
     }
 
@@ -3189,7 +3427,9 @@ impl CfUnpacking {
     /// The declared fill sentinels, in packed units, every one as stated,
     /// but for one the rule reads as the nearest `float`
     /// ([`narrowed_sentinel`], #2620, #2700). For an `_Unsigned` array, in
-    /// the stored type.
+    /// the stored type, one stated as the unsigned value of a stored one
+    /// read as that stored value: 65535 on a `short` is -1
+    /// ([`unsigned_sentinel_stored`], #2718).
     pub fn fill_values(&self) -> &[f64] {
         &self.fill
     }
@@ -4050,7 +4290,9 @@ mod tests {
         assert_eq!(plain.value(32767.0), Some(32767.0));
         // A bound that is no value of the stored type is not used, as
         // netCDF4-python does not use it: 65534 and -40000 on a `short`. A
-        // sentinel is kept as stated, and matches no stored value (#2570).
+        // sentinel stated as the unsigned value of a stored one, 65534, is
+        // that stored value, -2 (#2718); any other is kept as stated, and
+        // matches no stored value (#2570).
         let wide = CfUnpacking::from_typed_attributes(
             &short,
             &[
@@ -4060,8 +4302,9 @@ mod tests {
                 Attribute::number("valid_max", -40000.0),
             ],
         );
-        assert_eq!(wide.fill_values(), [65534.0, -40000.0, -0.5]);
-        assert_eq!(wide.value(-2.0), Some(65534.0));
+        assert_eq!(wide.fill_values(), [-2.0, -40000.0, -0.5]);
+        assert_eq!(wide.value(-2.0), None);
+        assert_eq!(wide.value(-3.0), Some(65533.0));
         assert_eq!(wide.value(0.0), Some(0.0));
         assert_eq!(wide.valid_range(), None);
         // 32768 is the first value past a `short`, so a `valid_max` of it is
@@ -4629,16 +4872,164 @@ mod tests {
         );
         assert!(listed(&ElementType::Text, &[Attribute::number("_FillValue", 0.5)]).is_empty());
         assert!(listed(&short, &[Attribute::text("_FillValue", "x")]).is_empty());
-        // `_Unsigned` reads the stored type: 65535 is no `short`.
+        // `_Unsigned` reads the stored type: 65535 is no `short`, but as a
+        // sentinel it is the stored -1, a repair and not listed (#2718).
+        // 65536 is no value of either type.
         assert_eq!(
             listed(
                 &short,
                 &[
                     Attribute::text("_Unsigned", "true"),
-                    Attribute::number("_FillValue", 65535.0)
+                    Attribute::numbers("_FillValue", vec![65535.0, 65536.0]),
+                    Attribute::number("valid_max", 65535.0),
                 ]
             ),
-            [("_FillValue", 65535.0, true)]
+            [("_FillValue", 65536.0, true), ("valid_max", 65535.0, false)]
+        );
+    }
+
+    /// A sentinel stated as the unsigned value of a stored one, on a signed
+    /// integer of up to 32 bits read as unsigned, is that stored value:
+    /// the rule masks it, and lists it as a repair (#2718). Every other
+    /// entry is read as before.
+    #[test]
+    fn an_unsigned_sentinel_is_read_as_the_stored_value_it_stands_for() {
+        let flag = Attribute::text("_Unsigned", "true");
+        let short = ElementType::Int(16);
+        // The ends of the unsigned values past the signed range, per width.
+        for (width, low, high) in [
+            (8, 128.0, 255.0),
+            (16, 32768.0, 65535.0),
+            (32, 2_147_483_648.0, 4_294_967_295.0),
+        ] {
+            let ty = ElementType::Int(width);
+            let modulus = 2f64.powi(i32::from(width));
+            for v in [low, high] {
+                assert_eq!(
+                    unsigned_sentinel_stored(&ty, v),
+                    Some(v - modulus),
+                    "{width} {v}"
+                );
+            }
+            // In the stored type, past the unsigned one, or a fraction.
+            for v in [low - 1.0, -1.0, modulus, high + 0.5, low + 0.5, f64::NAN] {
+                assert_eq!(unsigned_sentinel_stored(&ty, v), None, "{width} {v}");
+            }
+        }
+        // Past 32 bits, and for any type but a signed integer, none.
+        for (ty, v) in [
+            (ElementType::Int(64), 18_446_744_073_709_551_615_f64),
+            (ElementType::Int(64), 9_223_372_036_854_775_808_f64),
+            (ElementType::Uint(16), 65535.0),
+            (ElementType::Float(32), 65535.0),
+        ] {
+            assert_eq!(unsigned_sentinel_stored(&ty, v), None, "{ty:?}");
+        }
+
+        let attributes = [
+            flag.clone(),
+            Attribute::numbers("_FillValue", vec![65535.0, 70000.0]),
+            Attribute::numbers("missing_value", vec![65534.0, -3.0]),
+        ];
+        let rule = CfUnpacking::from_typed_attributes(&short, &attributes);
+        assert_eq!(rule.fill_values(), [-1.0, 70000.0, -2.0, -3.0]);
+        assert_eq!(rule.value(-1.0), None);
+        assert_eq!(rule.value(-2.0), None);
+        assert_eq!(rule.value(-4.0), Some(65532.0));
+        let repairs: Vec<_> = CfUnpacking::unsigned_sentinels(&short, &attributes)
+            .iter()
+            .map(|e| (e.attribute(), e.stated(), e.stored()))
+            .collect();
+        assert_eq!(
+            repairs,
+            [
+                ("_FillValue", 65535.0, -1.0),
+                ("missing_value", 65534.0, -2.0)
+            ]
+        );
+        // The one entry no value of either type is the one listed so.
+        let listed: Vec<_> = CfUnpacking::out_of_type(&short, &attributes)
+            .iter()
+            .map(|e| (e.attribute(), e.stated()))
+            .collect();
+        assert_eq!(listed, [("_FillValue", 70000.0)]);
+
+        // Read as signed, nothing is repaired: no flag, `false`, a number.
+        for unflagged in [
+            vec![],
+            vec![Attribute::text("_Unsigned", "false")],
+            vec![Attribute::number("_Unsigned", 1.0)],
+        ] {
+            let mut attributes = unflagged;
+            attributes.push(Attribute::number("missing_value", 65535.0));
+            assert!(CfUnpacking::unsigned_sentinels(&short, &attributes).is_empty());
+            let rule = CfUnpacking::from_typed_attributes(&short, &attributes);
+            assert_eq!(rule.fill_values(), [65535.0]);
+            assert_eq!(rule.value(-1.0), Some(-1.0));
+        }
+        // A byte read as unsigned by its range is repaired only by a netCDF
+        // reader's rule, which reads it so.
+        let byte = ElementType::Int(8);
+        let nug = [
+            Attribute::numbers("valid_range", vec![0.0, 255.0]),
+            Attribute::number("missing_value", 255.0),
+        ];
+        assert!(CfUnpacking::unsigned_sentinels(&byte, &nug).is_empty());
+        let by_range = CfUnpacking::unsigned_sentinels_nug(&byte, &nug);
+        assert_eq!(by_range.len(), 1);
+        assert_eq!(by_range[0].stored(), -1.0);
+        assert_eq!(
+            CfUnpacking::from_nug_attributes(&byte, &nug).fill_values(),
+            [-1.0]
+        );
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&byte, &nug).fill_values(),
+            [255.0]
+        );
+    }
+
+    #[test]
+    fn an_unsigned_sentinel_s_finding_is_a_repair_naming_both_values() {
+        let short = ElementType::Int(16);
+        let attributes = [
+            Attribute::text("_Unsigned", "true"),
+            Attribute::number("missing_value", 65535.0),
+        ];
+        let entry = &CfUnpacking::unsigned_sentinels(&short, &attributes)[0];
+        let finding = entry.finding("v", "int16");
+        assert_eq!(finding.rule().id(), "netcdf.attribute.unsigned-sentinel");
+        assert_eq!(finding.action(), crate::ReaderAction::Repaired);
+        assert_eq!(finding.location().variable.as_deref(), Some("v"));
+        assert_eq!(finding.object(), Some("attribute \"missing_value\""));
+        assert_eq!(finding.found(), Some("65535"));
+        assert_eq!(finding.expected(), Some("a value of int16"));
+        assert_eq!(finding.used(), Some("-1"));
+        assert_eq!(
+            finding.message(),
+            "missing_value 65535 is stated as an unsigned value on the _Unsigned int16 \"v\", \
+             which is no value of its stored type; read as the stored value -1"
+        );
+        let root = entry.finding("", "int16");
+        assert_eq!(root.location().variable, None);
+        assert!(
+            root.message()
+                .contains("on the _Unsigned int16 array, which")
+        );
+        let byte = [
+            Attribute::numbers("valid_range", vec![0.0, 255.0]),
+            Attribute::number("_FillValue", 200.0),
+        ];
+        let entry = &CfUnpacking::unsigned_sentinels_nug(&ElementType::Int(8), &byte)[0];
+        assert_eq!(
+            entry.finding("b", "byte").message(),
+            "_FillValue 200 is stated as an unsigned value on the byte \"b\", read as \
+             unsigned by its valid range, which is no value of its stored type; read as the \
+             stored value -56"
+        );
+        assert!(
+            CF_RULES
+                .iter()
+                .any(|r| std::ptr::eq(*r, &UNSIGNED_SENTINEL))
         );
     }
 

@@ -347,10 +347,12 @@ fn shown_number(value: f64) -> String {
 }
 
 /// Every rule this crate's findings can cite, each once: its own, and
-/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
+/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+/// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL), which
 /// another reader may cite too.
 pub static RULES: &[&Rule] = &[
     &fieldglass_core::array::VALUE_OF_TYPE,
+    &fieldglass_core::array::UNSIGNED_SENTINEL,
     &ZARR_FORMAT,
     &EDITION_LIMIT,
     &DEPTH_LIMIT,
@@ -751,9 +753,10 @@ mod tests {
         );
     }
 
-    /// Ids are unique, lowercase and start with the format, or with `cf.`
-    /// for core's CF rule (#2570); every rule cites a document, with an
-    /// edition and an https link.
+    /// Ids are unique, lowercase and start with the format, unless the rule
+    /// is one of core's CF attribute rules, which an array's attributes
+    /// follow in any container (#2570, #2718); every rule cites a document,
+    /// with an edition and an https link.
     #[test]
     fn every_rule_is_cited_and_named_once() {
         let mut ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
@@ -767,7 +770,9 @@ mod tests {
                 limit
                     || rule.id().starts_with("zarr.")
                     || rule.id().starts_with("zip.")
-                    || rule.id().starts_with("cf."),
+                    || fieldglass_core::array::CF_RULES
+                        .iter()
+                        .any(|cf| std::ptr::eq(*cf, *rule)),
                 "{}",
                 rule.id()
             );
