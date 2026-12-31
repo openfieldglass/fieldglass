@@ -2909,6 +2909,15 @@ whose one message is refused for local tables Fieldglass doesn't have.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2703, a window narrower than one column is held to the rows the grid
+  has in it.** It takes a typed Bounds box far narrower than a grid column;
+  the wheel zoom keeps the box's shape and never reaches one. The sizes are
+  pinned through `render::project` on both box targets and through
+  `Session::warp` in `crates/fieldglass/tests/narrow_window_height.rs` (a
+  box 60° tall and 0.001° wide on a global 0.25° grid is 1 × 720 on the map
+  and 1 × 240 from a warp, where both were 1 × 60,083), with a window taller
+  than the grid keeping every column, HRRR zoomed out on Web Mercator
+  included, in the same file and in `web_mercator_aspect.rs`.
 - **#2615, a decode reads only the attributes its mask uses.** Nothing the
   editor shows on a sample changes: every variable a committed NetCDF
   fixture lists decodes to the same values, and the change is in what is
