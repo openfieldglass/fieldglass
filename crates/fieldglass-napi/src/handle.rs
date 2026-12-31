@@ -1492,8 +1492,10 @@ impl Handle {
     ///
     /// A name whose end could mean several variables, such as `t2m` for both
     /// `analysis/t2m` and `forecast/t2m`, throws `ambiguous_variable` with the
-    /// `candidates`; a name no variable has throws `no_such_variable`; a
-    /// message stream throws `wrong_addressing`.
+    /// `candidates`; the name of an array `leftOut()` lists throws for its
+    /// cause, `unsupported` or `decode`, as a read of it does (#2729); a
+    /// name no variable has throws `no_such_variable`; a message stream
+    /// throws `wrong_addressing`.
     #[napi(js_name = "variable", ts_return_type = "VariableInfo")]
     pub fn variable_for_js(&self, env: Env, name: String) -> napi::Result<serde_json::Value> {
         self.variable(&name).map_err(|e| e.throw(&env))
@@ -2220,7 +2222,7 @@ impl Handle {
             // does.
             Inner::Netcdf(f) => match f.listed() {
                 Some(h) => h.session.variable(name)?,
-                None => fieldglass::variable_named(&[], name)?,
+                None => fieldglass::variable_named(&[], &[], name)?,
             },
         };
         to_js(serde_json::to_value(variable))
@@ -3713,6 +3715,37 @@ mod tests {
         // And in the wire form the addon throws, field by field.
         let wire = serde_json::to_value(api).expect("serializes");
         assert_eq!(wire["location"]["variable"], "deflate_f8_bomb", "{wire}");
+    }
+
+    /// `variable(name)` of an array `leftOut()` lists throws for its cause,
+    /// as the reader refuses a read of it, not `no_such_variable` (#2729).
+    /// Through the handle's NetCDF arm, which builds its own store.
+    #[test]
+    fn a_left_out_variable_is_refused_for_its_cause() {
+        let handle = Handle::from_vec(
+            include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unsupported_type.nc")
+                .to_vec(),
+        )
+        .expect("opens");
+        let left = handle.left_out().expect("serializes");
+        for name in ["station_info", "visits"] {
+            assert!(
+                left.as_array()
+                    .expect("a list")
+                    .iter()
+                    .any(|l| l["name"] == name),
+                "{left}"
+            );
+            let e = handle.variable(name).expect_err(name);
+            assert_eq!(code(&e), Some("unsupported"), "{name}: {e}");
+            let message = e.api().map(Error::message).unwrap_or_default();
+            assert!(
+                message.contains(&format!("\"{name}\" was left out")),
+                "{message}"
+            );
+        }
+        let e = handle.variable("nothing").expect_err("absent");
+        assert_eq!(code(&e), Some("no_such_variable"), "{e}");
     }
 
     #[test]

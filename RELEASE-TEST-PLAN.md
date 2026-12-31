@@ -2893,6 +2893,13 @@ pixels a rounding error off the value.
   `crates/fieldglass-geotiff/tests/unknown_array.rs` and
   `crates/fieldglass-zarr/tests/unknown_array.rs`.
 
+- **#2729, a name lookup of a left-out array is refused for its cause.**
+  The editor never looks a variable up by name, and its axis and line
+  reads go by index. `variable(name)` in the npm package and the addon is
+  pinned by the conformance cases `error/variable/left_out_unsupported_type`
+  and `zarr/left_out_v3/variable_*`, and the Rust calls in
+  `crates/fieldglass/tests/left_out_by_name.rs`.
+
 - **#2653, a GeoTIFF `GDAL_METADATA` `sample` with a comma is listed.**
   Findings are added, which the editor does not show, and no value read
   changes. `crates/fieldglass-geotiff/tests/arrays.rs` holds the findings and

@@ -3734,6 +3734,27 @@ fn find_cases() -> Vec<Case> {
         ),
         variable("ersst/variable/root", &ersst, "sst"),
         variable("error/variable/no_such_variable", &ersst, "SST"),
+        // A name of an array the file holds and left out is refused for its
+        // cause, as a read of it is, not as a name no array has (#2729): a
+        // compound dataset is `unsupported`, and in a zipped v3 store
+        // (`tools/build_zarr_left_out_fixture.py`) an array in a rectilinear
+        // chunk grid is `unsupported` and one whose `zarr.json` is not JSON
+        // is `decode`. `zarr/` ids, which a host without Zarr skips.
+        variable(
+            "error/variable/left_out_unsupported_type",
+            &format!("{NC}netcdf4_unsupported_type.nc"),
+            "station_info",
+        ),
+        variable(
+            "zarr/left_out_v3/variable_chunk_grid",
+            &format!("{ZIPS}left_out_v3.zarr.zip"),
+            "ragged",
+        ),
+        variable(
+            "zarr/left_out_v3/variable_damaged",
+            &format!("{ZIPS}left_out_v3.zarr.zip"),
+            "broken",
+        ),
         variable("error/variable/wrong_addressing", uv1, "10v"),
     ]
 }

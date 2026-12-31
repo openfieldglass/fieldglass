@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use super::{Session, wrong_addressing};
 use crate::api::{Addressing, MessageFingerprint, MessageInfo, VariableInfo};
 use crate::error::Error;
+use fieldglass_core::LeftOut;
 
 // The names of both editions are read whatever the build, since a filter
 // refuses a name neither gives; the rules of an edition the build leaves out
@@ -874,47 +875,91 @@ fn grib2_unit_seconds(unit: u8) -> Option<i64> {
 }
 
 /// The variable `name` names among `variables`, as [`Session::variable`]
-/// finds it (#1071).
+/// finds it (#1071), or the refusal of the array of `left_out` it names
+/// (#2729).
 ///
 /// Not advertised API: it exists for a host that lists variables without a
 /// `Session`, as the Node addon lists a NetCDF file's, so that it finds one
 /// by the same rule over the same [`VariableInfo`] list.
 ///
+/// `left_out` is the container's [`ArraySource::left_out`] list. A name is
+/// looked up among the variables and those arrays together, by the one rule,
+/// so a name the file holds is never called absent because this build could
+/// not read it.
+///
 /// # Errors
 ///
-/// [`Error::NoSuchVariable`] when no variable is named `name`, and
+/// The entry's [`LeftOut::refusal`], converted as every reader error is
+/// (`unsupported`, or `decode` for an array whose metadata is damaged), when
+/// `name` names an array of `left_out`; [`Error::NoSuchVariable`] when it
+/// names neither a variable nor such an array; and
 /// [`Error::AmbiguousVariable`] when `name` is the last part of more than one
-/// variable's path and the whole of none.
+/// of their paths and the whole of none.
+///
+/// [`ArraySource::left_out`]: fieldglass_core::ArraySource::left_out
 #[doc(hidden)]
-pub fn variable_named(variables: &[VariableInfo], name: &str) -> Result<VariableInfo, Error> {
+pub fn variable_named(
+    variables: &[VariableInfo],
+    left_out: &[LeftOut],
+    name: &str,
+) -> Result<VariableInfo, Error> {
+    /// One name the lookup can land on: a variable, or an array the
+    /// container left out, which is refused for its cause.
+    enum Named<'a> {
+        Listed(&'a VariableInfo),
+        LeftOut(&'a LeftOut),
+    }
+    impl Named<'_> {
+        fn name(&self) -> &str {
+            match self {
+                Named::Listed(v) => &v.name,
+                Named::LeftOut(l) => &l.name,
+            }
+        }
+        fn found(&self) -> Result<VariableInfo, Error> {
+            match self {
+                Named::Listed(v) => Ok((*v).clone()),
+                Named::LeftOut(l) => Err(Error::from(l.refusal())),
+            }
+        }
+    }
+    // The variables first, so a candidate list names them in the order
+    // `Session::variables` does, and then what was left out, in its order.
+    let named: Vec<Named<'_>> = variables
+        .iter()
+        .map(Named::Listed)
+        .chain(left_out.iter().map(Named::LeftOut))
+        .collect();
     // A leading `/` is the root: `/t2m` is a `t2m` at the root and nothing
     // else, as a path from the root names one array in HDF5 and Zarr.
     let (wanted, anchored) = match name.strip_prefix('/') {
         Some(rest) => (rest, true),
         None => (name, false),
     };
-    let path =
-        |v: &VariableInfo| -> String { v.name.strip_prefix('/').unwrap_or(&v.name).to_string() };
+    let path = |n: &Named<'_>| -> String {
+        let whole = n.name();
+        whole.strip_prefix('/').unwrap_or(whole).to_string()
+    };
     // A variable's whole name is that variable, whatever else ends in it: the
     // names a list holds are unique, so `variable(v.name)` is always `v`.
-    if let Some(exact) = variables.iter().find(|v| path(v) == wanted) {
-        return Ok(exact.clone());
+    if let Some(exact) = named.iter().find(|n| path(n) == wanted) {
+        return exact.found();
     }
     if anchored {
         return Err(Error::no_such_variable(name));
     }
     let suffix = format!("/{wanted}");
-    let mut matches = variables
+    let mut matches = named
         .iter()
-        .filter(|v| !wanted.is_empty() && path(v).ends_with(&suffix));
+        .filter(|n| !wanted.is_empty() && path(n).ends_with(&suffix));
     match (matches.next(), matches.next()) {
         (None, _) => Err(Error::no_such_variable(name)),
-        (Some(one), None) => Ok(one.clone()),
+        (Some(one), None) => one.found(),
         (Some(first), Some(second)) => {
             let candidates = [first, second]
                 .into_iter()
                 .chain(matches)
-                .map(|v| v.name.clone())
+                .map(|n| n.name().to_string())
                 .collect();
             Err(Error::ambiguous_variable(name, candidates))
         }
@@ -1009,11 +1054,18 @@ impl Session {
     /// compared exactly, case and all.
     ///
     /// Only the variables [`Session::variables`] lists are found: a
-    /// coordinate, or an array of fewer than two dimensions, is not one.
+    /// coordinate, or an array of fewer than two dimensions, is not one. An
+    /// array the file holds and this build left out, one
+    /// [`Session::left_out`] lists, is named by the same rule and refused
+    /// for its cause, as a read of it is (#2729).
     ///
     /// # Errors
     ///
-    /// [`Error::NoSuchVariable`] when no variable is called `name`,
+    /// For a name of an array [`Session::left_out`] lists, the refusal a
+    /// read of that array gives: [`Error::Unsupported`] for what this build
+    /// does not read, or [`Error::Decode`] for an array whose metadata is
+    /// damaged, with the reader's reason. [`Error::NoSuchVariable`] when no
+    /// variable and no such array is called `name`,
     /// [`Error::AmbiguousVariable`] when its end names several and its whole
     /// names none, and [`Error::WrongAddressing`] for a message stream: call
     /// [`Session::find_messages`]. A BUFR file's refusal names
@@ -1037,7 +1089,20 @@ impl Session {
             }
             _ => {}
         }
-        variable_named(&self.variables(), name)
+        variable_named(&self.variables(), &self.left_out_entries(), name)
+    }
+
+    /// The container's [`ArraySource::left_out`] entries, which a name lookup
+    /// refuses for their cause: empty for a message stream.
+    ///
+    /// [`ArraySource::left_out`]: fieldglass_core::ArraySource::left_out
+    fn left_out_entries(&self) -> Vec<LeftOut> {
+        match &self.reader {
+            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+            super::Reader::Arrays(a) => a.source.left_out(),
+            #[allow(unreachable_patterns)]
+            _ => Vec::new(),
+        }
     }
 }
 
