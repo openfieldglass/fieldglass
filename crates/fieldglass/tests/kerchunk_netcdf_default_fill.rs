@@ -110,7 +110,18 @@ fn check(case: &Case, variable: &str, written: [f64; 3], fill: f64) {
         through_reference,
         "{name}: the reference"
     );
-    let findings = store.findings();
+    // None, but the NetCDF-4 `ur`'s, read at the length of its unlimited
+    // dimension (`kerchunk_netcdf_unlimited.rs`, #2694).
+    let unlimited = |rule: &str, variable: Option<&str>| {
+        rule == "zarr.dimension.length" && variable == Some("ur")
+    };
+    let about_the_fill = |findings: Vec<fieldglass_core::Finding>| {
+        findings
+            .into_iter()
+            .filter(|f| !unlimited(f.rule().id(), f.location().variable.as_deref()))
+            .collect::<Vec<_>>()
+    };
+    let findings = about_the_fill(store.findings());
     assert!(
         findings.is_empty(),
         "{name}: the store's findings {findings:?}"
@@ -118,7 +129,11 @@ fn check(case: &Case, variable: &str, written: [f64; 3], fill: f64) {
 
     // A host reads findings from a `Session`; it has none to show either.
     let session = Session::open_store(objects).expect("the reference opens");
-    let findings = session.findings();
+    let findings: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| !unlimited(f.rule(), f.location().variable.as_deref()))
+        .collect();
     assert!(
         findings.is_empty(),
         "{name}: the session's findings {findings:?}"
