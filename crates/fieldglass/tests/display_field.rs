@@ -203,6 +203,69 @@ fn a_coarse_field_renders_and_warps_where_the_full_field_does() {
         .warp_display(&coarse, &WarpOptions::new(fieldglass::Resampling::Bilinear))
         .expect("warps onto its own extent");
     assert_eq!((own.width, own.height), (coarse.ni, coarse.nj));
+    // Its own window named is sized from the coarse grid, as `warp` sizes a
+    // Lambert grid under a window (#2688): about its cells, in the window's
+    // shape in degrees, where its `ni × nj` is not that shape.
+    let mut named = WarpOptions::new(fieldglass::Resampling::Bilinear);
+    named.bounds = Some(own.bounds);
+    let again = session.warp_display(&coarse, &named).expect("warps");
+    let pixels = f64::from(again.width) * f64::from(again.height);
+    let cells = f64::from(coarse.ni) * f64::from(coarse.nj);
+    assert!(
+        (pixels / cells - 1.0).abs() < 0.01,
+        "{} × {} for {} × {} cells",
+        again.width,
+        again.height,
+        coarse.ni,
+        coarse.nj
+    );
+    let [lat_min, lat_max, lon_min, lon_max] = own.bounds;
+    let degrees = (lon_max - lon_min) / (lat_max - lat_min);
+    let drawn = f64::from(again.width) / f64::from(again.height);
+    assert!(
+        (drawn / degrees - 1.0).abs() < 0.01,
+        "{drawn} against {degrees}"
+    );
+}
+
+/// A display field on a lat/lon grid warps over a window, with no size
+/// named, at the coarse grid's columns that window covers (#2688), as `warp`
+/// sizes the full field at the full grid's: half the grid's longitude span
+/// is half its coarse columns.
+#[cfg(feature = "grib2")]
+#[test]
+fn a_display_field_warps_over_a_window_at_the_columns_it_covers() {
+    let session = open(J2K_LATLON);
+    let full = full(&session);
+    let coarse = session
+        .decode_display(0, &DisplayDecodeOptions::new(1))
+        .expect("decodes at reduction 1");
+    let own = session
+        .warp_display(&coarse, &WarpOptions::new(fieldglass::Resampling::Nearest))
+        .expect("warps onto its own extent");
+    assert_eq!((own.width, own.height), (coarse.ni, coarse.nj));
+    // Half its own longitude span: half its columns, 4 of 8 here, at its
+    // rows. The full field's own window is its own, 2° wider than the coarse
+    // grid's, whose last kept column is one fine column short of it.
+    let half_of = |bounds: [f64; 4]| {
+        let [lat_min, lat_max, lon_min, lon_max] = bounds;
+        let mut half = WarpOptions::new(fieldglass::Resampling::Nearest);
+        half.bounds = Some([lat_min, lat_max, lon_min, (lon_min + lon_max) / 2.0]);
+        half
+    };
+    let coarse_half = session
+        .warp_display(&coarse, &half_of(own.bounds))
+        .expect("warps");
+    assert_eq!((coarse.ni, coarse.nj), (8, 16));
+    assert_eq!(coarse_half.width, 4);
+    let full_own = session
+        .warp(&full, &WarpOptions::new(fieldglass::Resampling::Nearest))
+        .expect("warps")
+        .bounds;
+    let full_half = session.warp(&full, &half_of(full_own)).expect("warps");
+    assert_eq!((full.ni, full.nj), (16, 31));
+    assert_eq!((full_half.width, full_half.height), (8, 31));
+    assert_eq!(coarse_half.height, 16, "the grid's whole latitude span");
 }
 
 /// The automatic range of a display field is the full field's, which the

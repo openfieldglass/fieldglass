@@ -6167,8 +6167,7 @@ export interface WarpOptions {
   bounds?: [number, number, number, number] | null;
   /**
    * Output raster rows — the other half of `width`. `None`
-   * keeps the source grid's `nj`, except on a lookup grid with a single row
-   * or column, where it takes the height of the raster `width` describes.
+   * takes the height of the raster `width` describes.
    *
    * Together with `bounds` this is the whole of what a map
    * view asks for: *this window at W × H pixels*. Send both or neither; one
@@ -6188,11 +6187,14 @@ export interface WarpOptions {
    */
   resampling?: Resampling | null;
   /**
-   * Output raster columns. `None` keeps the source grid's `ni` (#465),
-   * except on a lookup grid with a single row or column, such as an ICON
+   * Output raster columns. `None` takes the width of the raster
+   * `Session::warp` derives: the source grid's `ni` with no
+   * `bounds`, and otherwise the columns the window covers,
+   * in its shape (#2688). A lookup grid keeps
+   * its `ni`, except one with a single row or column, such as an ICON
    * field placed by its CLAT and CLON: there `None` takes the width of a
    * raster of about one pixel a cell, in the window's proportions (#2083).
-   * See `Session::warp`.
+   * Name `ni` and `nj` to keep the source grid's shape over any window.
    */
   width?: number | null;
 }
