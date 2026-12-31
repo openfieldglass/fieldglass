@@ -5154,7 +5154,7 @@
           ]
         },
         "boundsLatMin": {
-          "description": "South edge of a manual render window (degrees). All four must be `Some`\nand form a non-degenerate box, or the window falls back to the grid's\nown extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a\nwindow that crosses the antimeridian.",
+          "description": "South edge of a manual render window (degrees). With all four `Some`\nthe box is drawn; with any of them `None` the window is the grid's own\nextent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a\nwindow that crosses the antimeridian, and a `lon_max` below `lon_min`\nis read the same way, as `lon_max + 360`: `179` to `-179.5` is the\nwindow `179` to `180.5` (#2695). A box that encloses no area (a\nlatitude edge not below the other, the two longitudes equal, or an\nedge that is not finite) is refused as [`Error::InvalidOption`] rather\nthan drawn as the grid's own window.",
           "format": "double",
           "type": [
             "number",
@@ -7762,7 +7762,7 @@
       "properties": {
         "bounds": {
           "default": null,
-          "description": "Output window `[lat_min, lat_max, lon_min, lon_max]`. `None` uses the\nsource grid's own extent, widened to enclose an area for a lookup grid\nwith a single row or column whose cells do not (#2083).",
+          "description": "Output window `[lat_min, lat_max, lon_min, lon_max]`. `None` uses the\nsource grid's own extent, widened to enclose an area for a lookup grid\nwith a single row or column whose cells do not (#2083). A `lon_max`\nbelow `lon_min` names a box across the antimeridian and is read as\n`lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which\n[`Warped::bounds`] echoes (#2695). A box that encloses no area is\nrefused as [`Error::InvalidOption`].",
           "items": {
             "format": "double",
             "type": "number"

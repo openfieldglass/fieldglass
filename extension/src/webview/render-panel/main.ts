@@ -106,6 +106,7 @@ import {
   warpsLatLon,
   type UnavailableGroup,
   zoomMapWindow,
+  boundsWindow,
   BUTTON_ACTIONS,
   exportBackdrop,
   type ExportBackground,
@@ -2134,9 +2135,11 @@ function currentOptions(render?: boolean): PageOptions {
   }
   // Manual extent applies to the warped lat/lon targets
   // (equirectangular + Web Mercator), which both render a lat/lon
-  // window. Send all four edges or none; the Rust side validates and
-  // falls back to the computed bounds for a partial/inverted box.
-  const typed = warpsLatLon(shape) ? typedMapWindow() : null;
+  // window. Send all four edges or none. A box across the date line
+  // goes as the window it names (#2695); four edges that enclose no
+  // area go as typed, so Rust refuses them with a message rather than
+  // the grid's own window being drawn.
+  const typed = warpsLatLon(shape) ? typedMapWindow() ?? noAreaBounds() : null;
   if (typed) {
     options.boundsLatMin = typed.latMin;
     options.boundsLatMax = typed.latMax;
@@ -2256,22 +2259,37 @@ function readBound(id: string) {
 }
 
 // The window the Bounds fields ask for, as a render request carries
-// it: on Manual, all four edges forming a box. Null on Auto, or for a
-// box Rust would not take, when the grid's own window is drawn.
+// it: on Manual, all four edges forming a box, one across the date
+// line read as `boundsWindow` reads it (#2695). Null on Auto, or for
+// edges that enclose no area.
 function typedMapWindow() {
+  const edges = manualBoundsEdges();
+  return edges ? boundsWindow(...edges) : null;
+}
+
+// The four Bounds edges on Manual, as numbers; null on Auto.
+function manualBoundsEdges(): [number, number, number, number] | null {
   const bmode = document.querySelector<HTMLInputElement>('input[name="bounds-mode"]:checked');
   if (!bmode || bmode.value !== 'manual') return null;
-  const laMin = Number(readBound('bounds-lat-min'));
-  const laMax = Number(readBound('bounds-lat-max'));
-  const loMin = Number(readBound('bounds-lon-min'));
-  const loMax = Number(readBound('bounds-lon-max'));
-  if (
-    Number.isFinite(laMin) && Number.isFinite(laMax) && laMax > laMin &&
-    Number.isFinite(loMin) && Number.isFinite(loMax) && loMax > loMin
-  ) {
-    return { latMin: laMin, latMax: laMax, lonMin: loMin, lonMax: loMax };
-  }
-  return null;
+  return [
+    Number(readBound('bounds-lat-min')),
+    Number(readBound('bounds-lat-max')),
+    Number(readBound('bounds-lon-min')),
+    Number(readBound('bounds-lon-max')),
+  ];
+}
+
+// Manual edges, every field filled, that enclose no area: sent as
+// typed for Rust to refuse with a message, which the page shows,
+// where they used to draw the grid's own window with no word (#2695).
+// Null while a field is empty, which is a box not yet typed.
+function noAreaBounds(): MapWindow | null {
+  const edges = manualBoundsEdges();
+  const filled = ['bounds-lat-min', 'bounds-lat-max', 'bounds-lon-min', 'bounds-lon-max']
+    .every((id) => (readBound(id) ?? '').trim() !== '');
+  if (!edges || !filled) return null;
+  const [latMin, latMax, lonMin, lonMax] = edges;
+  return { latMin, latMax, lonMin, lonMax };
 }
 
 function requestRender(forPlayback?: boolean | Event) {

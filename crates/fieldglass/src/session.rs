@@ -313,7 +313,11 @@ pub struct WarpOptions {
     pub resampling: Resampling,
     /// Output window `[lat_min, lat_max, lon_min, lon_max]`. `None` uses the
     /// source grid's own extent, widened to enclose an area for a lookup grid
-    /// with a single row or column whose cells do not (#2083).
+    /// with a single row or column whose cells do not (#2083). A `lon_max`
+    /// below `lon_min` names a box across the antimeridian and is read as
+    /// `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
+    /// [`Warped::bounds`] echoes (#2695). A box that encloses no area is
+    /// refused as [`Error::InvalidOption`].
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Output raster columns. `None` takes the width of the raster
@@ -7070,7 +7074,9 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // The host hands the window over positionally, which is the one place
         // the order is not the type's statement; read it back through the
         // type so it is stated once rather than at the destructure below.
-        Some(b) => LonLatBox::from_array(b),
+        // A box across the antimeridian written `179` to `-179.5` is read as
+        // the render path reads it (#2695).
+        Some(b) => crate::render::asked_window(LonLatBox::from_array(b))?,
         // `lonlat_bbox` reports where the data is, which is the right answer
         // to a different question; `render_window` is the window question, and
         // states once — in `core`, for both hosts — that a periodic grid's
