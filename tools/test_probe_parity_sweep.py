@@ -17,6 +17,7 @@ and the native addon; they are described in RELEASE-TEST-PLAN.md section 0.
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import sys
 import unittest
@@ -30,6 +31,9 @@ assert _spec and _spec.loader
 sweep = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = sweep  # dataclasses look the module up by name
 _spec.loader.exec_module(sweep)
+
+
+SCHEMA = Path(__file__).resolve().parent.parent / "crates" / "fieldglass" / "schema" / "api.schema.json"
 
 
 def probe(j, i, value, lat=10.0, lon=20.0):
@@ -207,6 +211,30 @@ class Skips(unittest.TestCase):
     def test_an_oracle_limit_skips(self):
         for why in ("spectral field, no grid to probe", "grid mapping 'x' has no independent oracle in the sweep"):
             self.assertEqual(sweep.Result("f", "i").skip(why).status, "SKIP", why)
+
+    def test_an_icon_field_with_no_coordinates_beside_it_skips(self):
+        # samples/icon.grib2 is one section 3.101 message with no CLAT/CLON
+        # (ADR-0019 D7). Its earlier answer, "unsupported", would be a regression.
+        res = sweep.Result("icon.grib2", "msg#0")
+        sweep.apply_item_status(res, {"status": "skipped", "reason": "grid is not reprojectable (grid_unresolved)"})
+        self.assertEqual(res.status, "SKIP", res.reason)
+        old = sweep.Result("icon.grib2", "msg#0").skip("grid is not reprojectable (unsupported)")
+        self.assertEqual(old.status, "FAIL")
+        self.assertIn("PINNED_SKIPS", old.reason)
+
+    def test_every_placement_the_api_states_is_known_and_fails_unless_pinned(self):
+        # Read here as well as in the sweep, so an empty or short read cannot pass.
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+        values = [v["const"] for v in schema["$defs"]["Placement"]["oneOf"]]
+        self.assertLessEqual({"unsupported", "grid_unresolved", "predefined_unresolved", "refused"}, set(values))
+        for value in values:
+            res = sweep.Result("other.grib2", "msg#0").skip(f"grid is not reprojectable ({value})")
+            self.assertEqual(res.status, "FAIL", value)
+            self.assertIn("PINNED_SKIPS", res.reason, value)
+
+    def test_every_pinned_pair_names_a_known_reason(self):
+        for pair in sorted(sweep.PINNED_SKIPS):
+            self.assertIn(pair[2], sweep.PINNED_REASONS, pair)
 
     def test_a_reason_fieldglass_reports_skips_only_where_pinned(self):
         for file, label, why in sorted(sweep.PINNED_SKIPS):
