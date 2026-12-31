@@ -2114,6 +2114,18 @@ it saved as `ersst-copy.nc` in the same folder, and
       Then the same with B's file open once, behind another file in the
       column beside A: after Side by Side, open B's file in a third column
       within five seconds, and B beside A stays open.
+      Last, with **`F: crates/fieldglass-netcdf/tests/fixtures/cf_projected_mappings.nc`**
+      (its variables sit on grids of their own) and a copy of it saved as
+      `cf-copy.nc`: open `cf_projected_mappings.nc` and then `cf-copy.nc` in
+      one column, and draw `lcc` on both. Open `cf_projected_mappings.nc`
+      again in a second column and draw `polar` there (Compare With… on
+      `cf-copy.nc` lists it with the reason it can't be compared). Click
+      `cf-copy.nc`, run Side by Side and pick the first
+      `cf_projected_mappings.nc`: no tab of it opens. Within five seconds,
+      open `cf_projected_mappings.nc` in a third column: no editor of it
+      closes, and Compare With… on `cf-copy.nc` still offers Stop Comparing
+      (#2732). Failure looks like the first column's
+      `cf_projected_mappings.nc` tab closing.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
