@@ -745,6 +745,8 @@ function syncControls() {
   const to = focusTo ? document.getElementById(focusTo) : null;
   if (to) lastFocused = to;
   if (to && active) to.focus();
+  // Compare shown or put away changes whether the colormap note keeps room.
+  syncPaletteRoom();
   syncMapText();
   // A hidden control the page would give the focus back to is forgotten
   // when the page next gets it (forgetLastFocusedIfGone); only one holding
@@ -765,10 +767,32 @@ function isDimmed(el: HTMLElement) {
   if (el.getAttribute('role') === 'group') return el.getAttribute('aria-disabled') === 'true';
   return el.hasAttribute('data-blank');
 }
+// A dimmed group shows no hover titles (#2685): a tooltip is unreliable
+// over a disabled control, and the switch before the group says why. Its
+// controls' own titles (the interval's, the arrow spacing's, the frame
+// picker's) are kept aside while it is dimmed and put back when it is
+// usable. A reason a control states of its own (a single-length Field B
+// stepper, #1058) is the page's, kept in data-own-title, and left alone.
+function muteGroupTitles(group: HTMLElement, on: boolean) {
+  if (on) {
+    group.querySelectorAll<HTMLElement>('[title]:not([data-own-title])').forEach((t) => {
+      if (t.closest('.dep-trigger')) return;
+      t.setAttribute('data-dimmed-title', t.getAttribute('title') || '');
+      t.removeAttribute('title');
+    });
+  } else {
+    group.querySelectorAll<HTMLElement>('[data-dimmed-title]').forEach((t) => {
+      t.setAttribute('title', t.getAttribute('data-dimmed-title') || '');
+      t.removeAttribute('data-dimmed-title');
+    });
+  }
+}
 function setDimmed(el: HTMLElement, on: boolean) {
   if (/^(INPUT|BUTTON|SELECT|FIELDSET)$/.test(el.tagName)) {
     const c = el as FormControl | HTMLFieldSetElement;
     if (c.disabled !== on) c.disabled = on;
+    // Every pass, not only on a flip: the groups are written dimmed.
+    if (el.tagName === 'FIELDSET') muteGroupTitles(el, on);
     return;
   }
   if (isDimmed(el) === on) return;
@@ -2085,9 +2109,9 @@ function setContourStatus(text: string) { setLine('contour-status', text); }
 // that clears it, or clears it and says it again when the reply
 // lands, does not move the map under a pointer held still (#1255).
 // The room is given back by a render of a new picture, when the
-// drawn image goes, or, beside the drawer, when the feature is turned
-// off, since no answer is coming to say anything there
-// (releaseFeatureLine). Under the map in the narrow layout the lines
+// drawn image goes, on a resize (#2685), or, beside the drawer, when
+// the feature is turned off, since no answer is coming to say
+// anything there (releaseFeatureLine). Under the map in the narrow layout the lines
 // sit above the drawer, so there a line keeps its room through its
 // feature's switch, as the drawer itself does (#2685), and holds at
 // least one line while its feature is available (the CSS).
@@ -5849,6 +5873,18 @@ function followDefaultPalette(msg: GridReadyMessage) {
   showPaletteNote(msg.paletteNote ?? null);
 }
 
+// Whether the empty colormap note keeps its room: only until a colormap
+// is chosen, and only where Compare can be used (not ruled out for the
+// field, not put away while a pick is awaited).
+function syncPaletteRoom() {
+  const el = document.getElementById('palette-note');
+  if (!el) return;
+  const compare = document.getElementById('compare-fieldset');
+  const keepsRoom = !colormapChosen && el.hasAttribute('data-room') && !!compare && !compare.hidden;
+  const hidden = !el.textContent && !keepsRoom;
+  if (el.hidden !== hidden) el.hidden = hidden;
+}
+
 // The note beside the colormap picker: "Balance (diverging, centered on
 // 0: difference)". Empty and hidden when the colors are the user's. Until
 // the user chooses a colormap, a page with Compare keeps the room a
@@ -5860,8 +5896,7 @@ function showPaletteNote(note: string | null) {
   const name = (document.getElementById('picker-colormap') || {} as { value?: string }).value;
   const entry = COLORMAPS.find((c) => c.name === name);
   el.textContent = note && entry ? entry.label + ' (' + note + ')' : '';
-  const keepsRoom = !colormapChosen && el.hasAttribute('data-room') && !!document.getElementById('compare-op');
-  el.hidden = !el.textContent && !keepsRoom;
+  syncPaletteRoom();
   if (el.textContent) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
   // The bar's caption says it too (#1064).
   paletteNoteShown = el.textContent ? note : null;
@@ -7699,6 +7734,18 @@ function attachControls() {
     });
     observer.observe(vectorRow);
     observer.observe(vectorRow.parentNode as Element);
+  }
+  // A status line's kept room is for the width it was taken at: a resize
+  // gives it back (#2685), as a new file or variable does. Watched on the
+  // strip's width only, which the room, a height, cannot change.
+  const strip = document.getElementById('status-strip');
+  if (strip && typeof ResizeObserver === 'function') {
+    let stripWidth = -1;
+    new ResizeObserver(() => {
+      const w = Math.round(strip.getBoundingClientRect().width);
+      if (stripWidth >= 0 && w !== stripWidth) releaseLineRoom();
+      stripWidth = w;
+    }).observe(strip);
   }
   // The axis labels are fitted to the room they have (#1043), so a
   // narrower panel drops the ones that no longer fit and a wider one

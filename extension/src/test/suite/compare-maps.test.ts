@@ -16,7 +16,7 @@ import * as vscode from "vscode";
 import { COMPARE_MODES, OWN_FIELDS } from "../../panel-commands";
 import { FieldglassEditorProvider } from "../../provider";
 import { loadNative } from "../../native";
-import { answerToRender, marked, classicNetcdf, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import { answerToRender, marked, classicNetcdf, extensionPath, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const NI = 4;
 const NJ = 5;
@@ -40,6 +40,27 @@ function oneField(values: (k: number) => number, nj = NJ, units = "K", u?: (k: n
       ...(u ? [{ name: "u", dims: ["lat", "lon"], attrs: { units }, values: cells(u) }] : []),
     ],
   );
+}
+
+/** `oneField`'s grid with a `time` axis of two steps in front, so Field B
+ *  has a stepper to hold. */
+function steppedField(values: (k: number) => number): Buffer {
+  return classicNetcdf(
+    [["time", 2], ["lat", NJ], ["lon", NI]],
+    [
+      { name: "time", dims: ["time"], attrs: { units: "hours since 2024-01-01 00:00:00" }, values: [0, 6] },
+      { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: Array.from({ length: NJ }, (_, k) => 10 + 10 * k) },
+      { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: Array.from({ length: NI }, (_, k) => 10 * k) },
+      { name: "t", dims: ["time", "lat", "lon"], attrs: { units: "K" }, values: Array.from({ length: 2 * NJ * NI }, (_, k) => values(k)) },
+    ],
+  );
+}
+
+/** A GRIB2 file of two messages on one grid, so its Compare row has a
+ *  Field B picker. */
+function twoMessages(): Buffer {
+  const gfs = fs.readFileSync(path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures", "gfs_c255_latlon.grib2"));
+  return Buffer.concat([gfs, gfs]);
 }
 
 const DRAWN = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
@@ -553,4 +574,46 @@ suite("Compare With… another open map (#1070)", function () {
     assert.ok(!state.text.includes("Compare With\u2026 sets the difference now"));
     assert.strictEqual(state.dependents["compare-dims"]?.dimmed, true, "Field B dimmed: no operation picked");
   });
+
+  // Field B itself focused when a difference with another map begins: its
+  // switch, Operation, is dimmed in the same pass, so the focus goes to the
+  // Compare header, not to Operation, where it would be dropped (#2685).
+  for (const [kind, focus] of [
+    ["GRIB Field B picker", { id: "compare-field-b", focus: true }],
+    ["NetCDF Field B stepper", { selector: '#compare-dims input.slice-number[data-dim="0"]', focus: true }],
+  ] as const) {
+    test(`the focus on the ${kind} goes to the Compare header when Compare With… dims it (#2685)`, async () => {
+      const grib = kind.startsWith("GRIB");
+      const openMap = async (name: string, bytes: Buffer) => {
+        if (!grib) return map(name, bytes);
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, bytes);
+        const p = await provider();
+        const panel = await openReal(p, () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), FieldglassEditorProvider.viewType), "editor");
+        open.push(panel);
+        names.set(panel, name);
+        // Drawn on its first message, or on its list: then draw the first.
+        const first = await panel.waitSent(DRAWN, 0, `${name} answered`);
+        if (first.type !== "gridReady") {
+          const from = panel.sent.length;
+          await panel.drive([{ selector: "button.inv-draw", click: true }]);
+          await panel.waitSent(isType("gridReady"), from, `${name} drawn`);
+        }
+        return panel;
+      };
+      const a = await openMap(grib ? "ga.grib2" : "sa.nc", grib ? twoMessages() : steppedField(A));
+      const b = await openMap(grib ? "gb.grib2" : "sb.nc", grib ? twoMessages() : steppedField(B));
+      await focused(a);
+      let from = a.sent.length;
+      await a.drive([{ id: "compare-op", value: "a_minus_b" }]);
+      await a.waitSent(isType("gridReady"), from, "A's own difference");
+      const held = await a.drive([focus]);
+      assert.ok(held.focused && /compare-field-b|slice-number/.test(held.focused), `Field B has the focus: ${held.focused}`);
+      from = a.sent.length;
+      assert.strictEqual((await compare(a, b, "difference")).result, true);
+      await a.waitSent((m) => isType("gridReady")(m) && !!m.compare && typeof m.compare.view === "string", from, "the difference drawn");
+      const state = await refocused(a);
+      assert.strictEqual(state.focused, "summary#section-compare-summary", "the focus is on the Compare header, not dropped");
+    });
+  }
 });

@@ -494,11 +494,12 @@ suite("The focus leaves a group dimmed around it for the group's switch (#2685)"
   });
 
   test("a Compare With… difference begun from another map sends it to the Compare header", () => {
-    // Field B's switch is dimmed with it, so the header is next.
-    const usable = (id: string) => ({ shown: true, disabled: id === "compare-op" });
+    // Field B's switch is dimmed in the same pass, so the header is next.
+    // The page is as it was before the pass: Operation still usable there,
+    // as syncControls reads it.
     const after = controlStates(facts({ crossCompare: true }));
     for (const holder of ["compare-field-b-group", "compare-dims", "compare-op"]) {
-      assert.deepStrictEqual(focusAfterStates(after, page(facts(), holder), usable), { focusTo: "section-compare-summary", focusLost: false }, holder);
+      assert.deepStrictEqual(focusAfterStates(after, page(facts(), holder), everyUsable), { focusTo: "section-compare-summary", focusLost: false }, holder);
     }
   });
 

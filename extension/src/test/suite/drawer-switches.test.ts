@@ -19,6 +19,7 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
 import {
@@ -170,6 +171,36 @@ async function settled(panel: RealPanel): Promise<PageState> {
 }
 
 /** Every drawer section open, so every switch is on screen. */
+/** Make the editor holding `panel` `px` tall, as the page sees it
+ *  (`innerHeight`), by splitting the editor area into two groups, one
+ *  above the other, and sizing the first. Returns the height reached;
+ *  `restore` puts the single group back. */
+async function editorHeight(panel: RealPanel, px: number): Promise<{ height: number; restore: () => Thenable<unknown> }> {
+  const layout = (a: number) => vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 1, groups: [{ size: a }, { size: 1000 - a }] });
+  const restore = () => vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+  const heightAt = async (a: number) => {
+    await layout(a);
+    let last = -1;
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      const h = (await panel.drive([])).viewportHeight;
+      if (h === last) return h;
+      last = h;
+    }
+    return last;
+  };
+  // The height is a straight line in the first group's share, less its
+  // tab bar: two points give it, and a step or two more lands on it.
+  let [a0, h0] = [400, await heightAt(400)];
+  let [a1, h1] = [700, await heightAt(700)];
+  for (let i = 0; i < 6 && h1 !== px; i++) {
+    const a = Math.min(990, Math.max(10, a1 + (px - h1) * (a1 - a0) / Math.max(1, h1 - h0)));
+    [a0, h0] = [a1, h1];
+    [a1, h1] = [a, await heightAt(a)];
+  }
+  return { height: h1, restore };
+}
+
 async function openSections(panel: RealPanel): Promise<void> {
   const ids = (await panel.drive([])).layout.drawer?.sections.map((s) => s.id) ?? [];
   await panel.drive(ids.map((id) => ({ id: `section-${id}`, open: true })));
@@ -275,9 +306,9 @@ suite("No on/off switch moves the drawer (#2685)", function () {
   // In the narrow layout a feature's status line sits between the map and
   // the drawer, so it holds a line while the feature is offered, even empty,
   // and keeps a taller room it took until a new file, variable or resize:
-  // turning Contours off does not give it back (#2685). A message longer
-  // than the room may grow it once, which the issue allows.
-  test("narrow: a feature's status line holds its room under the map through its switch", async () => {
+  // turning Contours off does not give it back, a resize does (#2685). A
+  // message longer than the room may grow it once, which the issue allows.
+  test("narrow: a feature's status line holds its room under the map through its switch, until a resize", async () => {
     const { panel, close } = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
     const held = panel.hold((m) => (m.type === "contourReady" || m.type === "contourError") && !m.byTest);
     try {
@@ -308,6 +339,14 @@ suite("No on/off switch moves the drawer (#2685)", function () {
       await panel.drive([{ id: "overlay-contours", checked: true }]);
       await refuse("not on this grid");
       assert.strictEqual(await length(), tall, "on again, in the same room");
+      // A resize gives the room back: off, and the panel resized and back,
+      // the line holds one line again.
+      await panel.drive([{ id: "overlay-contours", checked: false }]);
+      assert.strictEqual(await length(), tall, "off again, the room kept");
+      await panel.drive([pageWidth(330)]);
+      await settled(panel);
+      await panel.drive([pageWidth(320)]);
+      assert.strictEqual(await length(), start, "a resize gave the room back");
     } finally {
       await held.release();
       close();
@@ -316,8 +355,9 @@ suite("No on/off switch moves the drawer (#2685)", function () {
 
   // The tripwire the owner set (#2685): the drawer's length with every switch
   // off and every section open, at the 18rem drawer and in the bottom sheet
-  // (the page's length there), on the four-dimensional NetCDF file. Recorded,
-  // not asserted: the PR compares it with master's.
+  // (the page's length there), on the four-dimensional NetCDF file, in a
+  // 600 px editor (the map's width, so the page's length, follows the
+  // height). Recorded, not asserted: the PR compares it with master's.
   test("the drawer's length with every switch off is recorded", async () => {
     const file = fourDimFile(dir);
     const native = loadNative();
@@ -325,8 +365,10 @@ suite("No on/off switch moves the drawer (#2685)", function () {
     const air = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "air");
     assert.ok(air, "air is renderable");
     const { panel, close } = await openPanel(file, { type: "renderVariable", variableIndex: air.index });
+    const tall = await editorHeight(panel, 600);
     try {
-      const lengths: Record<string, number> = {};
+      assert.ok(Math.abs(tall.height - 600) <= 1, `the editor is 600 px tall: ${tall.height}`);
+      const lengths: Record<string, number> = { "editor height": tall.height };
       for (const w of WIDTHS) {
         await panel.drive([pageWidth(w.px)]);
         const g = (await settled(panel)).geometry;
@@ -336,6 +378,7 @@ suite("No on/off switch moves the drawer (#2685)", function () {
       console.log(`#2685 drawer length, every switch off: ${JSON.stringify(lengths)}`);
       assert.ok(lengths.wide > 0 && lengths.narrow > 0);
     } finally {
+      await tall.restore();
       close();
     }
   });
@@ -370,6 +413,15 @@ suite("Dimmed groups: names, focus and the arrow key's place (#2685, #2674)", fu
       const html = panel.html();
       assert.ok(/<select id="compare-field-b" aria-labelledby="compare-field-b-legend">/.test(html), "the picker is named by the legend");
       assert.ok(/<legend id="compare-field-b-legend">Field B \(used by the operation\)<\/legend>/.test(html));
+      // No hover titles on a dimmed group; its controls' own come back
+      // with the switch.
+      for (const id of ["graticule-dep", "contour-dep", "vector-dep", "compare-field-b-group"] as const) {
+        assert.deepStrictEqual(state.dependents[id]?.titles, [], `${id}: no hover titles while dimmed`);
+      }
+      const titled = await panel.drive([{ id: "overlay-contours", checked: true }, { id: "overlay-vectors", checked: true }]);
+      assert.deepStrictEqual(titled.dependents["contour-dep"]?.titles, ["contour-interval"], "the interval's title is back");
+      assert.ok(titled.dependents["vector-dep"]?.titles.includes("vector-spacing"), "the arrow spacing's title is back");
+      await panel.drive([{ id: "overlay-contours", checked: false }, { id: "overlay-vectors", checked: false }]);
       // The Arrows box is the group's first legend, so it stays usable.
       const on = await panel.drive([{ id: "overlay-vectors", checked: true }]);
       assert.strictEqual(on.dependents["vector-dep"]?.dimmed, false, "ticked through the dimmed group's legend");
@@ -430,6 +482,59 @@ suite("Dimmed groups: names, focus and the arrow key's place (#2685, #2674)", fu
       }
     } finally {
       close();
+    }
+  });
+
+  test("the colormap note keeps a difference's room only where Compare can be used", async () => {
+    let opened = await openPanel(windFile(dir), { type: "decodeGrid", messageIndex: 0 });
+    const held = opened.panel.hold((m) => (m.type === "gridReady" || m.type === "gridError") && !m.byTest);
+    try {
+      const panel = opened.panel;
+      assert.strictEqual((await settled(panel)).paletteRoomKept, true, "two messages: Compare, and the room");
+      // Nothing drawn: Compare is put away (#1426), and its room with it.
+      const asked = panel.received.length;
+      await panel.drive([{ id: "reverse-colormap", checked: true }]);
+      const render = await waitUntil(() => panel.received.slice(asked).find(isType("rerenderRequest")), "the render Reverse asks for");
+      await panel.post({ type: "gridError", seq: render.seq, nothingToDraw: true, error: "nothing to draw: test", byTest: true });
+      const state = await settled(panel);
+      assert.strictEqual(state.paletteRoomKept, false, "Compare put away, no room");
+    } finally {
+      await held.release();
+      opened.close();
+    }
+    // A variable to pick: Compare is put away while the pick is awaited
+    // (#1237), and the room with it, the colormap row staying.
+    const file = fourDimFile(dir);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const air = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "air");
+    assert.ok(air, "air is renderable");
+    opened = await openPanel(file, { type: "renderVariable", variableIndex: air.index });
+    const slice = opened.panel.hold((m) => (m.type === "gridReady" || m.type === "gridError") && !m.byTest);
+    try {
+      const panel = opened.panel;
+      assert.strictEqual((await settled(panel)).paletteRoomKept, true, "a slice panel: Compare, and the room");
+      const asked = panel.received.length;
+      await panel.drive([{ id: "reverse-colormap", checked: true }]);
+      const render = await waitUntil(() => panel.received.slice(asked).find(isType("rerenderRequest")), "the render Reverse asks for");
+      await panel.post({ type: "gridError", seq: render.seq, pickVariable: true, error: "air is no longer in the file", byTest: true });
+      const state = await settled(panel);
+      console.log(`#2685 palette room, pick awaited: ${JSON.stringify({ room: state.paletteRoomKept, ids: state.layout.drawer?.sections.map((x) => x.id) })}`);
+      assert.strictEqual(state.paletteRoomKept, false, "a pick awaited: Compare put away, no room");
+    } finally {
+      await slice.release();
+      opened.close();
+    }
+    // One message: no Field B, so no Compare row and no room for its note.
+    const one = path.join(dir, "one.grib2");
+    fs.writeFileSync(one, gfsAs(2, 2));
+    opened = await openPanel(one, { type: "decodeGrid", messageIndex: 0 });
+    try {
+      const state = await settled(opened.panel);
+      assert.strictEqual(state.paletteRoomKept, false, "no Compare, no room");
+      assert.strictEqual(state.paletteNote, null);
+    } finally {
+      opened.close();
     }
   });
 

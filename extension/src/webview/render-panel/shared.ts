@@ -530,7 +530,8 @@ export interface ControlOnPage {
 /** What putting `states` on the page does to the focus (#1426, #2685):
  *  `focusTo` is the control the focus moves to, because the group or
  *  control holding it is dimmed now (its trigger, from
- *  {@link DIMMED_FOCUS}, the first one `usable`), and `focusLost` says a
+ *  {@link DIMMED_FOCUS}, the first one `usable` on the page and not
+ *  dimmed or hidden by `states` itself), and `focusLost` says a
  *  control holding it was hidden, which the caller hands on as before.
  *  Enabling a group never moves the focus. */
 export function focusAfterStates(
@@ -540,13 +541,22 @@ export function focusAfterStates(
 ): { focusTo: string | null; focusLost: boolean } {
   let focusTo: string | null = null;
   let focusLost = false;
-  for (const [id, s] of Object.entries(states)) {
+  // A trigger is judged as it will be once `states` is on the page, not as
+  // it is now: Compare With… dims Operation in the same pass as Field B, and
+  // the focus moved to it would be dropped on the page.
+  const next = new Map(Object.entries(states));
+  const usableNext = (id: string) => {
+    const now = usable(id);
+    const s = next.get(id);
+    return now && { shown: now.shown && !(s?.hidden ?? false), disabled: now.disabled || (s?.disabled ?? false) };
+  };
+  for (const [id, s] of next) {
     const el = onPage(id);
     if (!el || !el.holdsFocus) continue;
     const triggers = DIMMED_FOCUS.get(id);
     if (s.hidden && !el.hidden) focusLost = true;
     else if (!s.hidden && s.disabled && !el.dimmed && triggers && focusTo === null) {
-      focusTo = focusFallback(triggers, usable);
+      focusTo = focusFallback(triggers, usableNext);
     }
   }
   return { focusTo, focusLost };

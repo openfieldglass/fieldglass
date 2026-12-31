@@ -149,6 +149,9 @@ export interface PageState {
    *  (#1972), `null` while it says nothing (hidden, or keeping its room,
    *  #2685). */
   paletteNote: string | null;
+  /** Whether the colormap note is on screen with no text, keeping the room a
+   *  difference's note takes (#2685). */
+  paletteRoomKept: boolean;
   /** The Vectors row's drawn height and the height of one control in it
    *  (#1309), `null` for a panel with no Vectors row on screen. */
   vectorRow: { height: number; control: number } | null;
@@ -737,6 +740,10 @@ export interface DependentState {
    *  legend's, else `aria-label`. */
   name: string;
   role: string | null;
+  /** What in it has a hover title of its own, by id (tag when it has
+   *  none): none while dimmed (#2685). A reason the page states for a
+   *  control (#1058) is not counted. */
+  titles: string[];
 }
 
 /** What the on/off invariant reads (#2685): the drawer's and the page's
@@ -1076,6 +1083,7 @@ const DRIVER = `
         tabbable: tabbable,
         name: plain(named || (legend ? legend.textContent.trim() : '') || el.getAttribute('aria-label') || ''),
         role: el.getAttribute('role'),
+        titles: Array.from(el.querySelectorAll('[title]')).filter((t) => !t.closest('.dep-trigger') && !t.hasAttribute('data-own-title')).map((t) => t.id || t.tagName.toLowerCase()),
       };
     }
     function drawerGeometry() {
@@ -1420,6 +1428,7 @@ const DRIVER = `
         vectorFrameShown: vectors && byId('vector-frame-label') ? seen(byId('vector-frame-label')) === 'visible' : null,
         // Shown with no text, it only keeps its room (#2685): no note.
         paletteNote: byId('palette-note') && !byId('palette-note').hidden && byId('palette-note').textContent ? byId('palette-note').textContent : null,
+        paletteRoomKept: !!byId('palette-note') && byId('palette-note').getClientRects().length > 0 && !byId('palette-note').textContent,
         pageErrors: pageErrors.slice(),
         vectorRow: vectors && byId('vector-fieldset').getClientRects().length > 0
           ? {
