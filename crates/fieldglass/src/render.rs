@@ -47,8 +47,6 @@ use fieldglass_core::LonLatBox;
 #[cfg(feature = "analysis")]
 use fieldglass_core::csv::{field_to_csv_long, field_to_csv_matrix};
 #[cfg(feature = "render")]
-use fieldglass_core::projection::eastward_lon_span;
-#[cfg(feature = "render")]
 use fieldglass_core::{
     DEFAULT_EARTH_RADIUS_M, EqualEarth, GridIndex, Mollweide, Orthographic, PolarStereographic,
     ProjectedPolylines, Resampling, Robinson, SourceGrid, SourceOverlayTarget, TargetRaster,
@@ -437,10 +435,10 @@ pub struct RenderOptions {
     /// extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
     /// window that crosses the antimeridian, and a `lon_max` below `lon_min`
     /// is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
-    /// window `179` to `180.5` (#2695). A box that encloses no area (a
-    /// latitude edge not below the other, the two longitudes equal, or an
-    /// edge that is not finite) is refused as [`Error::InvalidOption`] rather
-    /// than drawn as the grid's own window.
+    /// window `179` to `180.5` (#2695). A box that encloses no area (a south
+    /// edge not below the north one, a `lon_max` still not above `lon_min`
+    /// after that turn, or an edge that is not finite) is refused as
+    /// [`Error::InvalidOption`] rather than drawn as the grid's own window.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -800,15 +798,20 @@ fn manual_render_window(o: &RenderOptions) -> Result<Option<LonLatBox>, Error> {
 /// [`RenderOptions`] `bounds_*` fields and [`crate::WarpOptions::bounds`].
 ///
 /// Longitude runs east from `lon_min`, so a `lon_max` below it names a box
-/// across the antimeridian and is moved one turn east, by the rule
-/// [`eastward_lon_span`] states for a grid's corners: `179` to `-179.5` is
+/// across the antimeridian and is moved one turn east, the rule
+/// [`eastward_lon_span`](fieldglass_core::projection::eastward_lon_span)
+/// states for a grid's corners: `179` to `-179.5` is
 /// `179` to `180.5`, the [`LonLatBox`] convention (#2695). It was dropped
-/// before, and the grid's own window drawn with no word.
+/// before, and the grid's own window drawn with no word. The turn is added
+/// to `lon_max` itself rather than through that function's span, so the box
+/// is exactly the `lon_max + 360` one and a span too wide for an `f64` cannot
+/// overflow to infinity.
 ///
 /// A box that encloses no area is refused as [`Error::InvalidOption`], naming
 /// it: an edge that is not finite, a south edge not below the north one, or
-/// an east longitude equal to the west one or a turn or more below it. A
-/// zero-width or zero-height box was dropped the same way.
+/// a `lon_max` still not above `lon_min` after the turn, which is one equal
+/// to it or a whole turn or more below it. A zero-width or zero-height box
+/// was dropped the same way.
 #[cfg(feature = "render")]
 pub(crate) fn asked_window(asked: LonLatBox) -> Result<LonLatBox, Error> {
     let LonLatBox {
@@ -820,12 +823,12 @@ pub(crate) fn asked_window(asked: LonLatBox) -> Result<LonLatBox, Error> {
     let finite = [lat_min, lat_max, lon_min, lon_max]
         .iter()
         .all(|v| v.is_finite());
-    let window = LonLatBox::new(
-        lat_min,
-        lat_max,
-        lon_min,
-        lon_min + eastward_lon_span(lon_min, lon_max),
-    );
+    let east = if lon_max < lon_min {
+        lon_max + 360.0
+    } else {
+        lon_max
+    };
+    let window = LonLatBox::new(lat_min, lat_max, lon_min, east);
     if !finite || window.lat_max <= window.lat_min || window.lon_max <= window.lon_min {
         return Err(Error::invalid_option(format!(
             "the window (latitude {lat_min} to {lat_max}, longitude {lon_min} to {lon_max}) \
