@@ -139,13 +139,25 @@ suite("Compare With… another open map (#1070)", function () {
    *  for its page, loaded again if it was hidden, to be drawn. */
   async function focused(panel: RealPanel): Promise<vscode.WebviewPanel> {
     const p = await provider();
-    panel.takeFocus();
-    const active = await waitUntil(() => {
-      const now = p.panelCommands.active();
-      return now && now.title === panel.title() && now.active ? now : undefined;
-    }, `${panel.title()} to be the active map`);
-    await settled(panel);
-    return active;
+    // VS Code 1.85 can give the focus back to the group focused before, a
+    // moment after this panel takes it: measured, its map active 7 ms after
+    // the reveal and the map in the group before active again 10 ms later,
+    // with nothing asked in between. So the focus is asked for again each
+    // time another group takes it, until this page is drawn.
+    const again = vscode.window.tabGroups.onDidChangeTabGroups(() => {
+      if (vscode.window.tabGroups.activeTabGroup.viewColumn !== panel.column()) panel.takeFocus();
+    });
+    try {
+      panel.takeFocus();
+      const active = await waitUntil(() => {
+        const now = p.panelCommands.active();
+        return now && now.title === panel.title() && now.active ? now : undefined;
+      }, `${panel.title()} to be the active map`);
+      await settled(panel);
+      return active;
+    } finally {
+      again.dispose();
+    }
   }
 
   /** Wait until the page has asked for nothing for a moment, and the last

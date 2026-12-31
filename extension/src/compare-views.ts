@@ -295,7 +295,7 @@ export class CompareViews {
     const copy = this.copies(own, other).find((c) => c.panel.viewColumn === column);
     if (!copy) {
       void vscode.window.showInformationMessage(
-        `Fieldglass: ${other.name()} is open twice, and the copy on screen beside ${own.name()} can't be compared with it, so Side by Side links the hidden copy you picked.`,
+        `Fieldglass: ${other.name()} is open twice. The copy on screen can't be compared with ${own.name()}, so Side by Side links the hidden copy you picked.`,
       );
       return;
     }
