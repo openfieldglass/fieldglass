@@ -2924,7 +2924,7 @@ column reads well beside a 16 × 31 map.
 
 ---
 
-## 60. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
+## 61. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
 
 `extension/src/test/suite/bufr-page.test.ts` checks that in High Contrast
 and High Contrast Light the subset shown has a border in the theme's contrast
