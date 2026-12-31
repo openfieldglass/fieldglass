@@ -354,6 +354,10 @@ name = "dimension_lists_in_many_collections"
 required-features = ["netcdf"]
 
 [[test]]
+name = "disc_overlay_horizon"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
 name = "dimensionless_dataspace_rank"
 required-features = ["netcdf"]
 
