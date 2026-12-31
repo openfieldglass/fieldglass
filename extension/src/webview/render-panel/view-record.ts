@@ -696,8 +696,9 @@ function drawnWindow(camera: NonNullable<ViewRecord["camera"]>): MapWindow | nul
  *  - The page's `coastline` layer is `coastlines` and its `vectors` are
  *    `arrows`, as the theme colors name them (#2149).
  *  - A manual window whose Bounds fields form no box the renderer draws
- *    ({@link drawnWindow}) is `auto`, which is what the page draws, so the
- *    view is one a reader takes (#2153).
+ *    ({@link drawnWindow}) is `auto`, as the page draws no window for it,
+ *    so the view is one a reader takes (#2153). One across the date line
+ *    is written with its east edge past 180 (#2695).
  *  - Field B and the arrows' U and V are named by index and identity; on
  *    a slice panel, Field B is the same variable at its held indices, and
  *    U and V are their variables at the map's, by dimension name.
