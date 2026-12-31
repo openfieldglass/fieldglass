@@ -21,7 +21,7 @@ use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 use std::ops::Range;
 
-use fieldglass_core::array::ArrayError;
+use fieldglass_core::array::{ArrayError, ElementType, unsigned_sentinel_stored};
 use fieldglass_core::bits::{f64_to_half, half_to_f32, half_to_f64};
 use fieldglass_core::bytes::{
     FIRST_WINDOW_BYTES, FileCursor, checked_usize, read_exact, read_head,
@@ -579,16 +579,6 @@ impl UnsignedRead {
     }
 }
 
-/// [`as_stored`] for a sentinel widened to `f64`, as the CF rule and the
-/// finding read it: the stored value it is repaired to, or `None` when it
-/// needs no repair, or is not repaired.
-pub(crate) fn repaired_sentinel(width: u32, value: f64) -> Option<f64> {
-    let whole = (value.is_finite() && value.fract() == 0.0 && value.abs() < 1.7e38)
-        .then_some(value as i128);
-    let (stored, _) = as_stored(Some(width), (value, whole));
-    (stored != value).then_some(stored)
-}
-
 /// A sentinel of a variable of `width` bits read as unsigned
 /// ([`UnsignedRead`]) as the signed value its bits are stored as: a value of
 /// the unsigned type past the signed range, such as 65535 on a `short` or
@@ -597,19 +587,19 @@ pub(crate) fn repaired_sentinel(width: u32, value: f64) -> Option<f64> {
 ///
 /// This is a repair: the attribute is no value of the variable's type, and
 /// netCDF4-python does not use it. Each one is reported as a finding
-/// ([`crate::rules::UNSIGNED_SENTINEL`]). Only up to 32 bits, where every
-/// such value is an exact `f64`, as the CF rule and the finding read it; a
-/// 64-bit one is not used, as netCDF4-python does not use it.
+/// ([`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)). The
+/// rule is core's ([`unsigned_sentinel_stored`]), so the CF rule and the
+/// finding read each entry as this does: only up to 32 bits, where every
+/// such value is an exact `f64`, and so is the integer it is, so the two
+/// agree; a 64-bit one is not used, as netCDF4-python does not use it.
 fn as_stored(width: Option<u32>, (value, whole): (f64, Option<i128>)) -> (f64, Option<i128>) {
-    let Some(width) = width.filter(|&w| w <= 32) else {
-        return (value, whole);
-    };
-    match whole {
-        Some(w) if w >= 1 << (width - 1) && w < 1 << width => {
-            let signed = w - (1 << width);
-            (signed as f64, Some(signed))
-        }
-        _ => (value, whole),
+    let stored = width
+        .and_then(|w| u8::try_from(w).ok())
+        .and_then(|w| unsigned_sentinel_stored(&ElementType::Int(w), value));
+    match stored {
+        // A whole number below 2^32 in magnitude, so exact as an integer.
+        Some(stored) => (stored, Some(stored as i128)),
+        None => (value, whole),
     }
 }
 

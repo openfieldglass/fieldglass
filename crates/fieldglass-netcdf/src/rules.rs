@@ -13,8 +13,10 @@
 //! `missing_value` entry of an `_Unsigned` variable, or of a byte read as
 //! unsigned by its valid range, that is stated as the unsigned value rather
 //! than in the variable's own type, and is read as the stored value it
-//! stands for (#2550, #2596). That rule cites the netCDF attribute
-//! conventions.
+//! stands for (#2550, #2596). That rule,
+//! [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL), cites
+//! the netCDF attribute conventions, and is core's since a Zarr store reads
+//! `_Unsigned` too (#2718).
 //!
 //! And one for each `_FillValue`, `missing_value`, `valid_min`, `valid_max`
 //! or `valid_range` entry that is no value of the variable's stored type,
@@ -22,11 +24,10 @@
 //! `float` (#2700). That rule is core's, since it is CF's, and a Zarr
 //! store's findings cite it too.
 
-use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, attribute};
+use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, UnsignedSentinelEntry, attribute};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
 use crate::VarView;
-use crate::classic::{UnsignedRead, repaired_sentinel};
 use crate::hdf5::datatype::{ByteOrder, Datatype, FloatRepairs};
 
 /// The edition of the HDF5 file format specification the rules cite.
@@ -67,92 +68,44 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
     &[DATATYPE_FLOAT],
 );
 
-const ATTRIBUTE_CONVENTIONS: Reference = Reference::new(
-    "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue and missing_value",
-    "netCDF-C 4.9.3 documentation",
-    "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html",
-);
-
-const UNSIGNED_DATA: Reference = Reference::new(
-    "NetCDF Users Guide, Writing NetCDF Files: Best Practices, Unsigned Data",
-    "NetCDF Users Guide, current as of 2026-12-26",
-    "https://docs.unidata.ucar.edu/nug/current/best_practices.html#bp_Unsigned-Data",
-);
-
-/// A variable's `_FillValue` and `missing_value` are values of its own
-/// type: the conventions give the `_FillValue` "the same type as the
-/// variable", and a `missing_value` of packed data the packed type.
-///
-/// Repaired, for a signed integer variable of up to 32 bits that states
-/// `_Unsigned = "true"`, when an entry is past the signed range but a value
-/// of the unsigned type, such as 65535 on a `short` (#2550): it is read as
-/// the stored value whose bits are that unsigned value, -1, and masked.
-/// netCDF4-python 1.7.4 does not use such an entry ("cannot be safely
-/// cast").
-///
-/// Repaired the same way on a `byte` with no `_Unsigned` that is read as
-/// unsigned because its valid range is one of unsigned bytes, such as 0 to
-/// 255 (#2570): a `_FillValue` or `missing_value` from 128 to 255 is the
-/// stored byte whose bits it is, so 255 is -1 (#2596). netCDF4-python
-/// 1.7.4 reads such a byte as signed and uses neither.
-pub(crate) static UNSIGNED_SENTINEL: Rule = Rule::new(
-    "netcdf.attribute.unsigned-sentinel",
-    "An _Unsigned variable's _FillValue and missing_value are stated in its stored type",
-    &[ATTRIBUTE_CONVENTIONS, UNSIGNED_DATA],
-);
-
 /// Every rule this crate's findings can cite, each once: its own, and
-/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
+/// core's [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
+/// and [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
 /// another reader may cite too.
 pub static RULES: &[&Rule] = &[
     &FLOAT_BITS,
     &FLOAT_BYTE_ORDER,
-    &UNSIGNED_SENTINEL,
+    &fieldglass_core::array::UNSIGNED_SENTINEL,
     &fieldglass_core::array::VALUE_OF_TYPE,
 ];
 
-/// One [`UNSIGNED_SENTINEL`] repair: the variable, the attribute, the value
-/// as stated and the stored value it was read as.
+/// One [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
+/// repair: the variable, its type's name and the entry core's rule repairs.
 pub(crate) struct UnsignedSentinel {
     variable: String,
-    attribute: &'static str,
     type_name: &'static str,
-    /// Why the variable is read as unsigned.
-    read: UnsignedRead,
-    stated: f64,
-    stored: f64,
+    entry: UnsignedSentinelEntry,
 }
 
 impl UnsignedSentinel {
     /// Every repair the variables of `vars` call for, in the view's order,
-    /// the `_FillValue`'s entries before the `missing_value`'s. Read from the
-    /// view alone, so it reads nothing from the file.
+    /// the `_FillValue`'s entries before the `missing_value`'s, as
+    /// [`CfUnpacking::unsigned_sentinels_nug`] lists a variable's. Read from
+    /// the view alone, so it reads nothing from the file.
     pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
         let mut repairs = Vec::new();
         for var in vars {
             let Some(nc_type) = var.nc_type() else {
                 continue;
             };
-            let attributes = &var.array.attributes;
-            let Some(read) = crate::geometry::unsigned_read(nc_type, attributes) else {
-                continue;
-            };
-            for name in ["_FillValue", "missing_value"] {
-                let Some(value) = attribute(attributes, name) else {
-                    continue;
-                };
-                for &stated in value.numbers() {
-                    if let Some(stored) = repaired_sentinel(read.width(), stated) {
-                        repairs.push(Self {
-                            variable: crate::presented_name(var.name()).to_string(),
-                            attribute: name,
-                            type_name: nc_type.name(),
-                            read,
-                            stated,
-                            stored,
-                        });
-                    }
-                }
+            for entry in
+                CfUnpacking::unsigned_sentinels_nug(&var.array.element_type, &var.array.attributes)
+            {
+                repairs.push(Self {
+                    variable: crate::presented_name(var.name()).to_string(),
+                    type_name: nc_type.name(),
+                    entry,
+                });
             }
         }
         repairs
@@ -161,38 +114,15 @@ impl UnsignedSentinel {
     /// The finding, located at the variable, with the attribute as its
     /// object.
     pub(crate) fn finding(&self) -> Finding {
-        let (stated, stored) = (self.stated, self.stored);
-        let var = quoted(&self.variable);
-        let on = match self.read {
-            UnsignedRead::Flag(_) => format!("the _Unsigned {} {var},", self.type_name),
-            UnsignedRead::ByteRange => {
-                format!(
-                    "the {} {var}, read as unsigned by its valid range,",
-                    self.type_name
-                )
-            }
-        };
-        Finding::new(
-            &UNSIGNED_SENTINEL,
-            ReaderAction::Repaired,
-            FieldglassErrorLocation::variable(self.variable.clone()),
-            format!(
-                "{attribute} {stated} is stated as an unsigned value on {on} which is no value of \
-                 its stored type; read as the stored value {stored}",
-                attribute = self.attribute,
-            ),
-        )
-        .with_found(format!("{stated}"))
-        .with_expected(format!("a value of {}", self.type_name))
-        .with_used(format!("{stored}"))
-        .with_object(format!("attribute {}", quoted(self.attribute)))
+        self.entry.finding(&self.variable, self.type_name)
     }
 }
 
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 /// `valid_range` entry of a variable that is no value of its stored type,
-/// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). Read after
-/// the [`UNSIGNED_SENTINEL`] repair, so an entry that is repaired is not one.
+/// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). An entry the
+/// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL) repair
+/// reads as a stored value is not one.
 pub(crate) struct OutOfType {
     variable: String,
     type_name: &'static str,
@@ -216,9 +146,7 @@ impl OutOfType {
             let Some(nc_type) = var.nc_type() else {
                 continue;
             };
-            let stated = &var.array.attributes;
-            let repaired = crate::geometry::repaired_sentinels(nc_type, stated);
-            let attributes = repaired.as_deref().unwrap_or(stated);
+            let attributes = &var.array.attributes;
             let entries = CfUnpacking::out_of_type_nug(&var.array.element_type, attributes);
             if entries.is_empty() {
                 continue;
@@ -493,7 +421,10 @@ mod unsigned_tests {
         ];
         let found: Vec<_> = UnsignedSentinel::each(&vars)
             .iter()
-            .map(|r| (r.variable.clone(), r.attribute, r.stated, r.stored))
+            .map(|r| {
+                let e = &r.entry;
+                (r.variable.clone(), e.attribute(), e.stated(), e.stored())
+            })
             .collect();
         assert_eq!(
             found,
@@ -572,7 +503,10 @@ mod unsigned_tests {
         let repairs = UnsignedSentinel::each(&vars);
         let found: Vec<_> = repairs
             .iter()
-            .map(|r| (r.variable.clone(), r.attribute, r.stated, r.stored))
+            .map(|r| {
+                let e = &r.entry;
+                (r.variable.clone(), e.attribute(), e.stated(), e.stored())
+            })
             .collect();
         assert_eq!(
             found,

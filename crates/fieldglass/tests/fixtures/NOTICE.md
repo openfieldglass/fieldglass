@@ -1131,6 +1131,48 @@ kerchunk 0.2.10 cannot translate the classic
 |---|---|---|
 | `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` | 1792 | `1052630d7d95d9760e5bbe7a7a73c8a0fd2cdd3cc84607cedd7d0cf0008dc32c` |
 
+## A kerchunk reference to an `_Unsigned` sentinel (#2718)
+
+`kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` is kerchunk 0.2.10's
+`SingleHdf5ToZarr` output for
+`fieldglass-netcdf/tests/fixtures/netcdf4_unsigned.nc` (its `NOTICE.md`),
+which is not copied here. Built by
+`tools/build_kerchunk_netcdf_unsigned_sentinel_fixture.py` with kerchunk
+0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 and xarray 2026.7.0,
+reproducible byte for byte, with the same two settings as the references
+above: inline threshold 0, and the URL moved to a template `u` holding the
+bare file name. `tests/kerchunk_unsigned_sentinel.rs` reads it.
+
+kerchunk keeps `mvu`'s `int` `missing_value` of 65534, the unsigned value
+of its stored -2, in `.zattrs` as stated, with `fill_value: null`, and
+moves `hf`'s `int` `_FillValue` of 65535 into the array's `fill_value`,
+cast to `<i2`, so -1. Read from the file by netCDF4-python 1.7.4, through
+the reference by zarr-python (kerchunk's own read) and xarray 2026.7.0, and
+by Fieldglass both ways (`_` is missing):
+
+```
+var  netCDF4-python        zarr-python (raw)    xarray                  Fieldglass, file and reference
+mvu  [65534, 1, 2, 3]      [-2, 1, 2, 3]        [nan, 1, 2, 3]          [_, 1, 2, 3]
+hf   [65535, 32769, 1, 2]  [-1, -32767, 1, 2]   [nan, 32769, 1, 2]      [_, 32769, 1, 2]
+```
+
+netCDF4-python does not use either sentinel ("cannot be safely cast"), the
+divergence the `fieldglass-netcdf` fixtures' NOTICE.md records. Fieldglass
+reads each as the stored value it stands for, as xarray reads the
+reference. From the file, both are repairs under
+`netcdf.attribute.unsigned-sentinel`. Through the reference only `mvu`'s
+is: kerchunk has already cast `hf`'s `_FillValue` to the `fill_value` -1,
+a value of the type, so there is nothing left to repair.
+
+kerchunk 0.2.10 cannot translate the classic `netcdf_unsigned_classic.nc`:
+`NetCDF3ToZarr` takes `mvu`'s `missing_value` as the array's `fill_value`,
+and zarr-python 3.3.0 refuses 65534 for an `int16` (`OverflowError`). The
+test builds that reference by hand.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` | 9663 | `f0955ad4b5ad3a72d19cb9574d220e8bd4b6b9253b897d3ef0286d1d4acfe4ce` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so

@@ -2900,6 +2900,11 @@ panning from it is where a wrong reading shows.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2737, a GRIB group's cells are indexed by position.** The sliders show
+  what they showed; only the time a drag step takes changed, and only on a
+  group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
+  holds every answer to a look at every cell over several group shapes, and
+  times a fill of 480 runs by 40 forecasts.
 - **#2694, a short NetCDF-4 variable through a kerchunk reference.** The
   editor opens no kerchunk reference as a store: only the library does,
   through `fieldglass-fetchplan`'s `KerchunkObjects`. `crates/fieldglass/tests/kerchunk_netcdf_unlimited.rs` reads
@@ -4556,6 +4561,14 @@ panning from it is where a wrong reading shows.
   reads -3.40282346638529e38 as `-FLT_MAX` in both NetCDF fixtures,
   patched, and `crates/fieldglass/tests/out_of_type_attributes.rs` in a
   classic file and a Zarr v2 store, each through a `Session`.
+- **#2718, an `_Unsigned` fill or missing value stated past the signed
+  range in a Zarr store or a kerchunk reference.** No manual check: no
+  sample has one, and the editor does not show findings.
+  `crates/fieldglass-zarr/tests/unsigned_sentinel.rs` reads the values,
+  findings and placement of v2 and v3 stores, and
+  `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
+  kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
+  file, read `mvu` as the file does.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and
