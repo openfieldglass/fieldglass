@@ -564,6 +564,22 @@ pub trait ObjectSource {
         let _ = key;
         None
     }
+
+    /// Not advertised API: shared with fieldglass-fetchplan and
+    /// fieldglass-zarr.
+    ///
+    /// Whether the objects are a kerchunk reference document's, which
+    /// `fieldglass-fetchplan`'s `KerchunkObjects` answers `true`. Such a
+    /// store is most often a netCDF or HDF5 file's, whose variable on an
+    /// unlimited dimension has the length of its own records, so a Zarr
+    /// store over it reads an array shorter than its dimension at the
+    /// dimension's length, as netCDF-C does (#2694). `false` by default.
+    ///
+    /// **A wrapper must forward this.**
+    #[doc(hidden)]
+    fn is_kerchunk_reference(&self) -> bool {
+        false
+    }
 }
 
 /// Where a source reads the bytes of a key from, when they are another
@@ -711,6 +727,10 @@ impl<O: ObjectSource + ?Sized> ObjectSource for &O {
 
     fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         (**self).range_origin(key)
+    }
+
+    fn is_kerchunk_reference(&self) -> bool {
+        (**self).is_kerchunk_reference()
     }
 }
 

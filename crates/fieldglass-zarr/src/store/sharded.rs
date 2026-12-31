@@ -94,11 +94,11 @@ impl<O: ObjectSource> ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Option<Vec<ShardIndexRange>>, FieldglassError> {
-        let stored = self.stored(array)?;
+        let (stored, region) = self.held(array, region)?;
         let Some(sharded) = Sharded::of(stored)? else {
             return Ok(None);
         };
-        let covering = stored.meta.grid().chunks_covering(region)?;
+        let covering = stored.meta.grid().chunks_covering(&region)?;
         let keys = keys_of(stored, &covering)?;
         let len = sharded.layout.index_len(&sharded.shard_shape)?;
         let location = sharded.layout.index_location();
@@ -141,12 +141,12 @@ impl<O: ObjectSource> ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Option<Vec<InnerChunkRange>>, FieldglassError> {
-        let stored = self.stored(array)?;
+        let (stored, region) = self.held(array, region)?;
         let Some(sharded) = Sharded::of(stored)? else {
             return Ok(None);
         };
         let mut out = Vec::new();
-        for (shard, inners) in sharded.touched(stored, region)? {
+        for (shard, inners) in sharded.touched(stored, &region)? {
             let key = shard_key(stored, &shard)?;
             let index = match sharded.index_of(&self.objects, &key)? {
                 Held::Absent => continue,
@@ -180,7 +180,8 @@ impl<O: ObjectSource> ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<String>, FieldglassError> {
-        Ok(owed(&self.objects, self.stored(array)?, region)?
+        let (stored, region) = self.held(array, region)?;
+        Ok(owed(&self.objects, stored, &region)?
             .iter()
             .map(Owed::describe)
             .collect())
@@ -203,11 +204,8 @@ impl<O: ObjectSource> ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<String>, FieldglassError> {
-        Ok(Owed::keys(&owed(
-            &self.objects,
-            self.stored(array)?,
-            region,
-        )?))
+        let (stored, region) = self.held(array, region)?;
+        Ok(Owed::keys(&owed(&self.objects, stored, &region)?))
     }
 }
 
