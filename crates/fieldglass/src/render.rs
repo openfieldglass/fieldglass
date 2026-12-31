@@ -1703,6 +1703,41 @@ pub(crate) fn equirect_array_dims(
     array_raster_dims(ni, nj, columns, degree_aspect(window), floor)
 }
 
+/// The raster `Session::warp` makes of a source grid `ni × nj` over
+/// `window` when no size is named, `bounded` saying whether `window` is the
+/// caller's rather than the grid's own.
+///
+/// An array grid takes [`equirect_array_dims`] with the display floor off
+/// (#2688), held to [`MAX_DERIVED_RASTER_PIXELS`] unless it is the grid's
+/// own `ni × nj`, the raster the field already holds a value for each cell
+/// of. A list of cells ([`lists_cells`]) takes [`list_raster_dims`] over the
+/// window, held to the same budget (#2083), and any other lookup grid its
+/// `ni × nj`.
+#[cfg(feature = "render")]
+pub(crate) fn warp_default_dims(
+    geometry: &GridGeometry,
+    ni: u32,
+    nj: u32,
+    window: LonLatBox,
+    bounded: bool,
+) -> (u32, u32) {
+    if lists_cells(geometry, ni, nj) {
+        return fit_derived_raster(list_raster_dims(
+            u64::from(ni) * u64::from(nj),
+            degree_aspect(window),
+        ));
+    }
+    if matches!(geometry, GridGeometry::Lookup(_)) {
+        return (ni, nj);
+    }
+    let dims = equirect_array_dims(geometry, ni, nj, window, bounded, DisplayFloor::Off);
+    if dims == (ni, nj) {
+        dims
+    } else {
+        fit_derived_raster(dims)
+    }
+}
+
 /// Raster dims for an array grid drawn in a window's shape (#2664): on Web
 /// Mercator always, and on Equirectangular for a lat/lon or Gaussian grid
 /// over a Bounds window and for any other array grid with or without one
@@ -7421,6 +7456,57 @@ mod list_raster_tests {
         let tall = LonLatBox::new(0.0, 100.0, 0.0, 0.001);
         assert_eq!(list_raster_dims(5_000, degree_aspect(tall)), (1, 5_000));
         assert_eq!(list_raster_dims(0, degree_aspect(sliver)), (1, 1));
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod warp_default_tests {
+    use super::*;
+    use fieldglass_core::LatLonParams;
+
+    /// A global 0.25° grid, 1440 × 721, west to east from 0°E and north to
+    /// south.
+    fn global() -> GridGeometry {
+        GridGeometry::LatLon(LatLonParams {
+            ni: 1440,
+            nj: 721,
+            lat_first: 90.0,
+            lon_first: 0.0,
+            lat_last: -90.0,
+            lon_last: 359.75,
+        })
+    }
+
+    fn dims(window: Option<LonLatBox>) -> (u32, u32) {
+        let geometry = global();
+        let own = geometry_render_window(&geometry);
+        warp_default_dims(
+            &geometry,
+            1440,
+            721,
+            window.unwrap_or(own),
+            window.is_some(),
+        )
+    }
+
+    /// The issue's case (#2688): the cells a window covers, with no floor.
+    #[test]
+    fn a_window_takes_the_cells_it_covers() {
+        assert_eq!(dims(None), (1440, 721));
+        assert_eq!(dims(Some(LonLatBox::new(10.0, 11.0, 20.0, 21.0))), (4, 4));
+        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1.0))), (4, 200));
+        assert_eq!(dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 0.01))), (1, 5007));
+    }
+
+    /// A window far narrower than a column asks for a column of more rows
+    /// than the budget holds, and is held to it rather than allocated: at
+    /// 1e-12° the rows would saturate `u32` (#2703 is to cap the long edge
+    /// well before this).
+    #[test]
+    fn a_hairline_window_is_held_to_the_budget() {
+        let (w, h) = dims(Some(LonLatBox::new(0.0, 50.0, 0.0, 1e-12)));
+        assert_eq!(w, 1);
+        assert_eq!(u64::from(h), MAX_DERIVED_RASTER_PIXELS);
     }
 }
 

@@ -7139,31 +7139,13 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // sizes it, and is held to the same budget. Any other lookup grid keeps
     // its `ni × nj`.
     let default = || {
-        let own = (field.ni, field.nj);
-        if crate::render::lists_cells(geometry, field.ni, field.nj) {
-            crate::render::fit_derived_raster(crate::render::list_raster_dims(
-                u64::from(field.ni) * u64::from(field.nj),
-                crate::render::degree_aspect(window),
-            ))
-        } else if matches!(geometry, GridGeometry::Lookup(_)) {
-            own
-        } else {
-            let dims = crate::render::equirect_array_dims(
-                geometry,
-                field.ni,
-                field.nj,
-                window,
-                options.bounds.is_some(),
-                crate::render::DisplayFloor::Off,
-            );
-            // The field's own shape is the raster it already holds a value
-            // for each cell of, and is not the engine's to scale.
-            if dims == own {
-                own
-            } else {
-                crate::render::fit_derived_raster(dims)
-            }
-        }
+        crate::render::warp_default_dims(
+            geometry,
+            field.ni,
+            field.nj,
+            window,
+            options.bounds.is_some(),
+        )
     };
     let (width, height) = match size {
         Some(named) => named,
