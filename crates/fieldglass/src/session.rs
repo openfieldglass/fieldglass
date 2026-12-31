@@ -6144,12 +6144,12 @@ impl Session {
     ///   least one and at most `ni`, with the rows the window's shape gives
     ///   them, scaled as `ni × nj` is to the grid's own window. A 1° square on
     ///   a global 0.25° grid is 4 × 4, where it used to be 1440 × 721. The
-    ///   grid's own window named as a window is its `ni × nj`. The long edge
-    ///   is held to the grid's, `max(ni, nj)`, both edges scaled down
+    ///   grid's own window named as a window is its `ni × nj`. The height is
+    ///   held to the rows the grid has in the window, both edges scaled down
     ///   together, each keeping at least one value: a window narrower than
     ///   one column would otherwise be that column at the rows its shape
-    ///   gives it, and 0.01° by 50° is 1 × 1440 on that grid, not 1 × 5007
-    ///   (#2703).
+    ///   gives it, and 0.01° by 50° is 1 × 200 on that grid, not 1 × 5007
+    ///   (#2703). A grid with a single row is held to its `max(ni, nj)`.
     /// - Any other array grid, rotated or projected, with no window is its
     ///   `ni × nj` too. Its `ni × nj` is not its shape in degrees, so over a
     ///   window it takes the window's shape in degrees, as the render path
@@ -6157,9 +6157,9 @@ impl Session {
     ///   the share of those columns a window covers. HRRR's 1799 × 1059 is
     ///   1799 × 1059 with no window, 2105 × 905 with its own window named, and
     ///   1697 × 748 over 24°N to 50°N by 125°W to 66°W. Its own window named
-    ///   as a window is therefore not the raster it has with none. Its long
-    ///   edge is held to `max(ni, nj)` or to its raster's over its own window,
-    ///   whichever is longer (#2703).
+    ///   as a window is therefore not the raster it has with none. Its height
+    ///   is held to the rows its raster over its own window has in the
+    ///   window, at most one a cell (#2703).
     /// - A lookup grid with two rows and columns or more keeps its `ni × nj`.
     ///
     /// A default other than the field's own `ni × nj` is held to
