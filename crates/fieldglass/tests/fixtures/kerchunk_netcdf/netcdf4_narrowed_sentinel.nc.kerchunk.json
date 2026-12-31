@@ -1,0 +1,45 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "fm/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "fm/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"],\"missing_value\":[1e+20,-999.9]}",
+  "fm/0.0": [
+   "{{u}}",
+   8192,
+   16
+  ],
+  "fp/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "fp/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"],\"scale_factor\":2.0,\"missing_value\":0.1}",
+  "fp/0.0": [
+   "{{u}}",
+   8224,
+   16
+  ],
+  "fz/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "fz/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"],\"missing_value\":[1e-46,1e+40]}",
+  "fz/0.0": [
+   "{{u}}",
+   8208,
+   16
+  ],
+  "sf/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":1.0000000200408773e+20,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "sf/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "sf/0.0": [
+   "{{u}}",
+   10288,
+   16
+  ],
+  "sz/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "sz/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "sz/0.0": [
+   "{{u}}",
+   10304,
+   16
+  ]
+ },
+ "templates": {
+  "u": "netcdf4_narrowed_sentinel.nc"
+ },
+ "version": 1
+}

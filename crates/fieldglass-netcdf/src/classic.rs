@@ -358,10 +358,13 @@ impl ClassicVariable {
     /// unsigned, by `_Unsigned = "true"` or as a `byte` whose valid range is
     /// one of unsigned bytes, a value stated past the signed range, such as
     /// 65535 on a `short` or 255 on a byte, masks the stored value whose
-    /// bits it is, -1, instead (#2550, #2596). Returns `None` when no
+    /// bits it is, -1, instead (#2550, #2596). On a `float`, a value that is
+    /// no `float`, such as a `double` 1e20, masks the nearest `float`
+    /// (#2700). Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
     /// netCDF default fill in its place, except for a one-byte type, and
-    /// does so too when the `_FillValue` is no value of the type (#2496). A
+    /// does so too when the `_FillValue` is no value of the type and not
+    /// one a `float` takes as its nearest (#2496). A
     /// variable that states `_Unsigned = "true"` has its stored type's
     /// masked, -32767 in a `short`, which reads as 32769 (#2612).
     pub fn fill_value(&self) -> Option<f64> {
@@ -381,7 +384,9 @@ impl ClassicVariable {
     /// values as stated: one
     /// that an `_Unsigned` variable, or a byte read as unsigned by its
     /// valid range, states past the signed range masks the stored value it
-    /// stands for (#2550, #2596). A multi-valued
+    /// stands for (#2550, #2596), and one on a `float` that is no `float`
+    /// masks the nearest `float`, which a `_FillValue` so read is used as
+    /// rather than the default fill (#2700). A multi-valued
     /// `missing_value` masks only its first entry in the decode, except in a
     /// 64-bit integer variable, where every entry is masked; the CF unpack
     /// that follows masks the rest. Empty when the variable declares
@@ -471,6 +476,22 @@ fn fits(nc_type: NcType, value: f64, whole: Option<i128>) -> bool {
         NcType::Float => value.is_nan() || f64::from(value as f32) == value,
         NcType::Double | NcType::Float16 => true,
     }
+}
+
+/// A sentinel, `value` and the integer it is exactly, as a value of
+/// `nc_type`: itself when it [`fits`], and on a `float` one that does not,
+/// the nearest `float`, as the CF rule reads it
+/// ([`fieldglass_core::array::narrowed_sentinel`], #2700). `None` for any
+/// other, such as a `double` 1e-46 or 1e40 on a `float`, which rounds to
+/// zero or past the type's range, or 0.5 on an integer.
+fn in_type(nc_type: NcType, (value, whole): (f64, Option<i128>)) -> Option<(f64, Option<i128>)> {
+    if fits(nc_type, value, whole) {
+        return Some((value, whole));
+    }
+    // Only a `float` narrows, and a `float` is no 64-bit integer, whose
+    // integer alone is read.
+    fieldglass_core::array::narrowed_sentinel(&nc_type.element_type(), value)
+        .map(|narrowed| (narrowed, None))
 }
 
 /// The default fill a variable of type `nc_type` with no usable
@@ -648,6 +669,13 @@ impl Masked {
     /// what netCDF4-python and `ncdump` mask. A `_FillValue` of another
     /// type that is a value of this one, such as an `int` fill on an
     /// `int64`, is used. The first `missing_value` is masked whatever it is.
+    /// On a `float`, a `_FillValue` or `missing_value` that is no `float`,
+    /// such as a `double` 1e20, is the nearest `float` ([`in_type`], #2700),
+    /// as the conventions give a sentinel the type of its variable; one
+    /// that rounds to zero or past the `float` range is not, so such a
+    /// `_FillValue` gives way to the default fill. netCDF4-python 1.7.4
+    /// uses neither ("cannot be safely cast"), and xarray 2026.12.0 masks
+    /// the nearest `float`.
     ///
     /// A signed integer variable that states `_Unsigned = "true"` holds
     /// unsigned values in its bits (#2550). Its default fill is the stored
@@ -691,7 +719,7 @@ impl Masked {
         let declared = fill
             .and_then(|a| a.entries().next())
             .map(stored)
-            .filter(|&(value, whole)| fits(nc_type, value, whole));
+            .and_then(|entry| in_type(nc_type, entry));
         // The stored type's default fill, `_Unsigned` or not; a byte has
         // none.
         let fill_value = declared.or_else(|| assumed(nc_type));
@@ -702,6 +730,7 @@ impl Masked {
                     missing
                         .and_then(|a| a.entries().next())
                         .map(stored)
+                        .map(|entry| in_type(nc_type, entry).unwrap_or(entry))
                         .map_or(f64::NAN, |(value, _)| value),
                 ],
                 bits: Vec::new(),
