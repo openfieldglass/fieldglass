@@ -2100,6 +2100,16 @@ it saved as `ersst-copy.nc` in the same folder, and
       beside: the copy still shows its map. Failure looks like a second tab
       for the copy in the first column, or the column beside going blank
       after a click there.
+- [ ] **A file open twice (#2723, #2732).** Open B and then A in one
+      column, and B's file again in a second column with another file in
+      front of it. Click A, run Compare With…, pick the first B and Side by
+      Side. B's editor in the second column comes forward. Change the
+      projection on A: that editor follows. Then, within five seconds, open
+      B's file in a third column: no editor of B closes. Failure looks like
+      the B on screen not following A, or an editor of B closing.
+      Then the same with B's file open once, behind another file in the
+      column beside A: after Side by Side, open B's file in a third column
+      within five seconds, and B beside A stays open.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
@@ -2904,6 +2914,15 @@ Tab presses in a real window, which the tests stand in for.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2703, a window narrower than one column is held to the rows the grid
+  has in it.** It takes a typed Bounds box far narrower than a grid column;
+  the wheel zoom keeps the box's shape and never reaches one. The sizes are
+  pinned through `render::project` on both box targets and through
+  `Session::warp` in `crates/fieldglass/tests/narrow_window_height.rs` (a
+  box 60° tall and 0.001° wide on a global 0.25° grid is 1 × 720 on the map
+  and 1 × 240 from a warp, where both were 1 × 60,083), with a window taller
+  than the grid keeping every column, HRRR zoomed out on Web Mercator
+  included, in the same file and in `web_mercator_aspect.rs`.
 - **#2615, a decode reads only the attributes its mask uses.** Nothing the
   editor shows on a sample changes: every variable a committed NetCDF
   fixture lists decodes to the same values, and the change is in what is
