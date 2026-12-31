@@ -6144,7 +6144,12 @@ impl Session {
     ///   least one and at most `ni`, with the rows the window's shape gives
     ///   them, scaled as `ni × nj` is to the grid's own window. A 1° square on
     ///   a global 0.25° grid is 4 × 4, where it used to be 1440 × 721. The
-    ///   grid's own window named as a window is its `ni × nj`.
+    ///   grid's own window named as a window is its `ni × nj`. The long edge
+    ///   is held to the grid's, `max(ni, nj)`, both edges scaled down
+    ///   together, each keeping at least one value: a window narrower than
+    ///   one column would otherwise be that column at the rows its shape
+    ///   gives it, and 0.01° by 50° is 1 × 1440 on that grid, not 1 × 5007
+    ///   (#2703).
     /// - Any other array grid, rotated or projected, with no window is its
     ///   `ni × nj` too. Its `ni × nj` is not its shape in degrees, so over a
     ///   window it takes the window's shape in degrees, as the render path

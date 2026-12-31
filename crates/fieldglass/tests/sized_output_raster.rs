@@ -430,11 +430,12 @@ fn a_warp_over_a_window_takes_the_cells_it_covers() {
     assert_eq!((named.width, named.height), (1440, 721));
     assert_eq!(named.values, own.values);
 
-    // Narrower than a column: one column, at the rows the window's shape gives
-    // it. 0.01° by 50° is 1 × 5007, as the render path sizes it before its
-    // floor (#2703 is to cap that long edge).
+    // Narrower than a column: one column, held to the grid's long edge
+    // (#2703). 0.01° by 50° is 1 × 5007 from its shape alone,
+    // `50 / 0.01 / 0.998613`, where 0.998613 is `(1440 / 721) / (360 /
+    // 180)` over the grid's whole turn, so it is 1 × 1440, `max(ni, nj)`.
     let sliver = warp(Some([0.0, 50.0, 0.0, 0.01]));
-    assert_eq!((sliver.width, sliver.height), (1, 5007));
+    assert_eq!((sliver.width, sliver.height), (1, 1440));
 }
 
 /// The warp sizes a window by the render path's rule, without the display
