@@ -40,7 +40,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --clean)
-      python3 "$REPO_ROOT/tools/fetch_perf_data.py" --clean
+      python3 -I "$REPO_ROOT/tools/fetch_perf_data.py" --clean
       rm -rf "$OUT" "$CRATE_DIR/target/gungraun"
       echo "removed $OUT and the Gungraun summaries"
       exit 0
@@ -119,13 +119,13 @@ trap 'rm -rf "$CORPUS"' EXIT
 mkdir -p "$OUT"
 
 echo "── corpus"
-python3 "$CRATE_DIR/corpus/generate.py" "$CORPUS/inputs"
+python3 -I "$CRATE_DIR/corpus/generate.py" "$CORPUS/inputs"
 export FIELDGLASS_PERF_CORPUS="$CORPUS/inputs"
 
 echo "── io + heap"
 cargo run --manifest-path "$CRATE_DIR/Cargo.toml" --locked --release -q --bin measure >"$OUT/measured.json"
 
-gate=(python3 "$REPO_ROOT/tools/check_perf_gate.py" --measured "$OUT/measured.json")
+gate=(python3 -I "$REPO_ROOT/tools/check_perf_gate.py" --measured "$OUT/measured.json")
 
 if has_tier instructions; then
   echo "── instructions (Callgrind)"
@@ -212,15 +212,15 @@ if [ "$REPORT" -eq 1 ]; then
   has_tier wasm || fail "--report prints wasm beside native, so it needs the wasm tier"
   echo "── report: real data"
   MANIFEST="$CRATE_DIR/manifests/era5.json"
-  CACHE="$(python3 "$REPO_ROOT/tools/fetch_perf_data.py" --print-dir)"
+  CACHE="$(python3 -I "$REPO_ROOT/tools/fetch_perf_data.py" --print-dir)"
   # Fetch what is missing, then prove the cache is whole without the network:
   # the report reads only what the second call verified.
-  python3 "$REPO_ROOT/tools/fetch_perf_data.py" --manifest "$MANIFEST" --cache "$CACHE"
-  python3 "$REPO_ROOT/tools/fetch_perf_data.py" --manifest "$MANIFEST" --cache "$CACHE" --offline
+  python3 -I "$REPO_ROOT/tools/fetch_perf_data.py" --manifest "$MANIFEST" --cache "$CACHE"
+  python3 -I "$REPO_ROOT/tools/fetch_perf_data.py" --manifest "$MANIFEST" --cache "$CACHE" --offline
   echo "── report: wall time"
   FIELDGLASS_PERF_MANIFEST="$MANIFEST" FIELDGLASS_PERF_CACHE="$CACHE" \
     cargo run --manifest-path "$CRATE_DIR/Cargo.toml" --locked --release -q --bin report >"$OUT/native.json"
-  python3 "$CRATE_DIR/report.py" --corpus "$CORPUS/inputs" --native "$OUT/native.json" \
+  python3 -I "$CRATE_DIR/report.py" --corpus "$CORPUS/inputs" --native "$OUT/native.json" \
     --wasm "$OUT/wasm.json" --wasm-simd "$OUT/wasm-simd.json" \
     --manifest "$MANIFEST" --cache "$CACHE" | tee "$OUT/report.md"
 fi

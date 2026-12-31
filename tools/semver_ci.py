@@ -22,6 +22,11 @@ event's count, required) and `LABELS` (a JSON list) from the environment, and li
 PR's files through the API, every page. The API lists at most 3,000 files; a
 PR with more than it returned fails closed.
 
+A path counts as guarded, too, when it could change what a guarded script
+runs without editing it (#2657, `import_shadow`): a file or directory beside
+a guarded Python script named after a standard-library module or a guarded
+sibling, compiled Python there, and a cargo configuration file anywhere.
+
 The guard also reads every workflow file the PR adds or changes (#1825), as
 the blob the API lists for it, and fails when a job in one of them takes the
 name of a required check (`REQUIRED_CHECKS`). Branch protection matches a
@@ -183,7 +188,8 @@ GUARDED = (
     # Absent today; the guard matches the PR's paths, so adding it counts. A
     # root cargo config can set a `runner` for the host target, which
     # replaces what `cargo run --bin measure` in run.sh prints, and that is
-    # what check_perf_gate.py judges.
+    # what check_perf_gate.py judges. `import_shadow` takes in every other
+    # cargo configuration file, at any depth.
     ".cargo/config.toml",
 )
 
@@ -258,13 +264,69 @@ def fetch_pr_files(repo: str, number: str, runner: Runner = run) -> list[dict]:
     return files
 
 
+def guarded_python_dirs() -> list[str]:
+    """Every directory that holds a guarded Python script, as `dir/`."""
+    return sorted({path.rpartition("/")[0] + "/" for path in GUARDED if path.endswith(".py")})
+
+
+GUARDED_PYTHON_DIRS = guarded_python_dirs()
+# The module names a guarded script imports from beside itself: the stems of
+# the guarded Python scripts, by directory.
+GUARDED_MODULES = {
+    d: {p[len(d) : -len(".py")].lower() for p in GUARDED if p.endswith(".py") and p.rpartition("/")[0] + "/" == d}
+    for d in GUARDED_PYTHON_DIRS
+}
+STDLIB_MODULES = frozenset(name.lower() for name in sys.stdlib_module_names)
+CARGO_CONFIG = re.compile(r"(?:.*/)?\.cargo/config(?:\.toml)?", re.IGNORECASE)
+
+
+def import_shadow(path: object) -> str | None:
+    """Why `path` could change what a guarded Python script runs without
+    editing it (#2657), or None.
+
+    Python looks in a script's own directory first unless it runs with
+    `-I`, and a guarded script that imports a sibling adds that directory to
+    its path. So a file or directory beside a guarded Python script counts
+    when the name before its first dot is a standard-library module
+    (`tools/gettext.py`, `tools/json/__init__.py`, `tools/shutil.so`), when it
+    is compiled code (`tools/__pycache__/…`, `tools/x.pyc`), or when it takes
+    the name of a guarded sibling in another form (`tools/release_notes.so`,
+    `tools/release_notes/`), which Python would load first. Names compare
+    without case. A cargo configuration file anywhere in the repository
+    counts too: cargo reads `.cargo/config.toml`, or the older
+    `.cargo/config`, from the directory it runs in and every parent, and one
+    can set a `runner` or a `rustc` wrapper that replaces what a required
+    check builds or runs.
+    """
+    if not isinstance(path, str):
+        return None
+    if CARGO_CONFIG.fullmatch(path):
+        return "a cargo configuration file can change what cargo builds and runs"
+    for directory in GUARDED_PYTHON_DIRS:
+        if not path.startswith(directory):
+            continue
+        rest = path[len(directory) :]
+        top = rest.split("/", 1)[0]
+        name = top.split(".", 1)[0].lower()
+        if top.lower() == "__pycache__" or top.lower().endswith((".pyc", ".pyo")):
+            return f"compiled Python beside a guarded script in {directory} can run in its place"
+        if name in STDLIB_MODULES:
+            return f"it would take the place of the standard-library module '{name}' for a guarded script in {directory}"
+        if name in GUARDED_MODULES[directory]:
+            return f"Python would load it in place of the guarded module '{name}' in {directory}"
+    return None
+
+
 def guarded_paths(files: Iterable[dict]) -> list[str]:
-    """The guarded paths a PR touches, sorted. A rename counts from either end."""
+    """The guarded paths a PR touches, sorted. A rename counts from either end.
+
+    A path counts when it is in `GUARDED` or `import_shadow` names it.
+    """
     touched = set()
     for entry in files:
         for key in ("filename", "previous_filename"):
             path = entry.get(key)
-            if path in GUARDED:
+            if path in GUARDED or import_shadow(path) is not None:
                 touched.add(path)
     return sorted(touched)
 
@@ -740,6 +802,10 @@ def guard(
         )
     if touched:
         lines.append("Guarded files it touches: " + ", ".join(touched))
+        for path in touched:
+            why = import_shadow(path)
+            if why is not None and path not in GUARDED:
+                lines.append(f"{path} counts as guarded: {why}.")
     for path, why in unreadable:
         lines.append(
             f"The guard could not read the workflow {path}: {why}. A job in it "

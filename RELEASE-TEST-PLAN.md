@@ -2743,7 +2743,8 @@ of cells, over their own windows and over a named one, under the display
 floor and past it, on Web Mercator and on Equirectangular with Bounds, and
 checks that the probe reads every pixel the map draws.
 `crates/fieldglass/tests/sized_output_raster.rs` checks that a rotated or
-Lambert grid draws what it drew before, with Bounds or without. What no test judges
+Lambert grid takes its window's shape in degrees on Equirectangular, with
+Bounds or without (§54). What no test judges
 is the picture the panel shows. **Priority**: every pixel's row is placed
 by the Mercator formula.
 
@@ -2772,6 +2773,32 @@ by the Mercator formula.
       screen and the place under the pointer stays put. Failure looks like
       the Bounds window drawn twice as wide as tall, or the map jumping a
       few pixels on the first tick.
+
+## 54. A rotated or projected grid is drawn on Equirectangular in its true shape (#2683)
+
+`crates/fieldglass/tests/projected_degree_shape.rs` checks, through
+`render::project`, that every committed rotated or projected fixture is drawn
+within 1% of its window's shape in degrees, that HRRR has about one pixel a
+cell, that a grid under the floor keeps its copy's pixels, and that Bounds
+over a grid's own window draws the same raster. What no
+test judges is the picture the panel shows. **Priority**: the first zoom tick.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/hrrr_complex_spd_lambert.grib2`**
+
+- [ ] **The United States has its shape.** Draw the field in
+      Equirectangular with Coastlines on. Export PNG writes 2105 × 905, and
+      the coastlines sit on the field's land and sea edges. Failure looks
+      like a PNG of 1799 × 1059, with the country squeezed from east to west.
+- [ ] **The first zoom tick keeps the map.** Zoom in with the wheel from the
+      whole grid. The first tick turns Bounds to Manual, and the image keeps
+      its size on screen and the place under the pointer stays put. Failure
+      looks like the map jumping or changing shape on the first tick.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/rotated_latlon_surface.grib2`**
+
+- [ ] **A rotated grid is wide.** In Equirectangular, Export PNG writes
+      866 × 310, and the field spans 0 to 180°E. Failure looks like a PNG of
+      372 × 720, taller than wide.
 
 ---
 

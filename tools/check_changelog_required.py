@@ -57,7 +57,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 from release_notes import UNRELEASED, section  # noqa: E402
 
 LABEL = "no-changelog"

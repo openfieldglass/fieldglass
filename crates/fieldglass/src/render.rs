@@ -1187,7 +1187,9 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// for planar sources — and report no box extent. Output dims size to the source
 /// grid for the box targets. An array grid on Web Mercator, or on
 /// Equirectangular over a Bounds window, takes the window's shape as that
-/// target draws it at its own width ([`array_raster_dims`], #2664); the
+/// target draws it at its own width ([`array_raster_dims`], #2664), and so
+/// does a rotated or projected grid on Equirectangular without one, at the
+/// width [`reshaped_columns`] gives it (#2683); the
 /// azimuthal discs use a square raster
 /// (`side = max(ni, nj)`) so the globe stays circular rather than elliptical.
 /// Every one of them is then floored by [`raise_to_min_raster`], so a coarse
@@ -1304,13 +1306,11 @@ fn build_warp_target(
                 lon_min,
                 lon_max,
             } = window;
-            // An array grid over its own extent is a 1:1 copy at `ni × nj`
-            // (#515). Over a Bounds window of another shape a lat/lon or
-            // Gaussian grid's copy is stretched: a global 1440 × 721 grid over
-            // 0 to 60°N by 0 to 10°E was drawn 2:1, so it takes the window's
-            // shape instead, at the columns the window covers (#2664). A
-            // projected grid's `ni × nj` is not its shape in degrees even over
-            // its own extent, so it keeps `ni × nj` here as it always has.
+            // A lat/lon or Gaussian grid over its own extent is a 1:1 copy at
+            // `ni × nj` (#515). Over a Bounds window of another shape that copy
+            // is stretched: a global 1440 × 721 grid over 0 to 60°N by 0 to
+            // 10°E was drawn 2:1, so it takes the window's shape instead, at
+            // the columns the window covers (#2664).
             let bounds_shape = || {
                 let own = window_of_source();
                 (
@@ -1318,9 +1318,33 @@ fn build_warp_target(
                     bounds_array_aspect(ni, nj, window, own),
                 )
             };
-            let array_shape: Option<&dyn Fn() -> (f64, Option<f64>)> = (bounds_override.is_some()
-                && array_is_its_degree_shape(geometry))
-            .then_some(&bounds_shape);
+            // Any other array grid's `ni × nj` is not its shape in degrees even
+            // over its own extent: HRRR's 1799 × 1059 is 1.70:1, its window
+            // 2.32:1. So it takes the window's shape with or without Bounds,
+            // at the columns its own window is drawn at
+            // ([`reshaped_columns`]) and the share of them the window covers,
+            // so a Bounds box over its own window draws its Auto raster
+            // (#2683).
+            let reshaped = || {
+                let own = if bounds_override.is_some() {
+                    window_of_source()
+                } else {
+                    window
+                };
+                (
+                    covered_columns(reshaped_columns(ni, nj, own), window, own),
+                    degree_aspect(window),
+                )
+            };
+            // A lookup grid's axes carry no shape to reshape: `box_dims` sizes
+            // it from the window alone, so it is given no array shape here.
+            let array_shape: Option<&dyn Fn() -> (f64, Option<f64>)> = if shapeless_axes {
+                None
+            } else if array_is_its_degree_shape(geometry) {
+                bounds_override.is_some().then_some(&bounds_shape)
+            } else {
+                Some(&reshaped)
+            };
             let (width, height) = box_dims(degree_aspect(window), array_shape);
             let target = TargetRaster {
                 width,
@@ -1580,6 +1604,11 @@ fn bounds_array_aspect(ni: u32, nj: u32, window: LonLatBox, own: LonLatBox) -> O
 /// at most, as before. Against an `own` with no longitude span, a single
 /// column, the share is infinite or NaN and the window covers `ni`: `min`
 /// takes the number over a NaN.
+///
+/// For a grid drawn at [`reshaped_columns`] on Equirectangular, `ni` is those
+/// columns rather than the grid's own (#2683). They are evenly spaced in
+/// longitude over `own` whatever the grid's meridians do, so the share is
+/// the raster's pixel density in degrees, kept as the window changes.
 #[cfg(feature = "render")]
 fn covered_columns(ni: u32, window: LonLatBox, own: LonLatBox) -> f64 {
     let share = (window.lon_max - window.lon_min) / (own.lon_max - own.lon_min);
@@ -1587,9 +1616,33 @@ fn covered_columns(ni: u32, window: LonLatBox, own: LonLatBox) -> f64 {
     (ni * share).min(ni).max(1.0)
 }
 
+/// The columns an array grid whose `ni × nj` is not its shape in degrees
+/// ([`array_is_its_degree_shape`]) is drawn at on Equirectangular over its own
+/// window `own` (#2683): the pixel count its `ni × nj` copy was drawn at, in
+/// `own`'s shape in degrees ([`list_raster_dims`]).
+///
+/// That count is the copy's after the display floor ([`raise_to_min_raster`]),
+/// so the raster costs what it did and only its shape changes. Past the floor
+/// it is about one pixel a cell. Under it the copy was raised to a 720 long
+/// edge, and a budget of one pixel a cell would draw a grid in a band of about
+/// 225,000 to 518,000 cells with fewer pixels than master did, and no floor
+/// left to raise it: NAM 218's 614 × 428 would be 744 × 353 and show 70% of
+/// its cells, where its 720 × 502 copy showed 91% and this, 873 × 414, shows
+/// 87%. Its columns follow the window, not the grid's `i` axis, which on a
+/// rotated or projected grid need not run east. Kept at `ni`, HRRR's
+/// 1799 × 1059 over its 2.32:1 window was 1799 × 774, 27% fewer pixels, and
+/// showed 55% of its cells to the 72% this does (and the 75% its stretched
+/// copy did).
+#[cfg(feature = "render")]
+fn reshaped_columns(ni: u32, nj: u32, own: LonLatBox) -> u32 {
+    let (w, h) = raise_to_min_raster((ni, nj));
+    list_raster_dims(u64::from(w) * u64::from(h), degree_aspect(own)).0
+}
+
 /// Raster dims for an array grid drawn in a window's shape (#2664): on Web
 /// Mercator always, and on Equirectangular for a lat/lon or Gaussian grid
-/// over a Bounds window.
+/// over a Bounds window and for any other array grid with or without one
+/// (#2683).
 ///
 /// The width is `columns`, the grid columns the window covers
 /// ([`covered_columns`]), so no column of longitude in view is dropped and
@@ -6152,6 +6205,31 @@ mod resolved_options_tests {
         assert_eq!(covered_columns(360, own, line), 360.0);
     }
 
+    /// A rotated or projected grid's own window is drawn with the pixels its
+    /// floored copy had, past the floor about one pixel a cell, in its shape
+    /// in degrees, whatever its `ni × nj` (#2683):
+    /// HRRR's 1,905,141 cells over a 73.18° by 31.48° window are 2105
+    /// columns, where its `ni` is 1799. The same cells across the other way
+    /// are as many columns over a window as tall as that one is wide, so the
+    /// grid's `i` axis plays no part.
+    #[test]
+    fn a_reshaped_grid_keeps_its_copys_pixels_in_its_windows_shape() {
+        // HRRR's window to 0.01°, so 2104 here where the whole window gives 2105.
+        let hrrr = LonLatBox::new(21.14, 52.62, -134.10, -60.92);
+        assert_eq!(reshaped_columns(1799, 1059, hrrr), 2104);
+        assert_eq!(reshaped_columns(1059, 1799, hrrr), 2104);
+        let upright = LonLatBox::new(0.0, 73.18, 0.0, 31.48);
+        assert_eq!(reshaped_columns(1799, 1059, upright), 905);
+        // A window with no proportions is taken as square, and a grid under
+        // the floor has the pixels of its copy raised to it: 720 × 720.
+        let line = LonLatBox::new(10.0, 10.0, 0.0, 5.0);
+        assert_eq!(reshaped_columns(30, 30, line), 720);
+        // NAM 218's 614 × 428 copy was raised to 720 × 502, so over its
+        // 2.11:1 window it is 873 columns, not the 744 its cells would give.
+        let nam = LonLatBox::new(12.19, 61.31, -152.88, -49.42);
+        assert_eq!(reshaped_columns(614, 428, nam), 873);
+    }
+
     #[test]
     fn a_bounds_window_scales_by_the_grids_own_shape() {
         // 16 × 31 cells of 2°, whose centers span 30° by 60°.
@@ -7273,6 +7351,34 @@ mod warp_target_tests {
         );
     }
 
+    /// Assert an Equirectangular raster of a rotated or projected `ni × nj`
+    /// grid is in the shape of the window it reports, in degrees, since its
+    /// `ni × nj` is not that shape, with at least the pixels its copy had once
+    /// raised to the floor: `ni × nj` scaled until its long edge is 720 (#2683).
+    #[track_caller]
+    fn assert_floored_in_its_window(out: &Projected, (ni, nj): (u32, u32)) {
+        let [lat_min, lat_max, lon_min, lon_max] = out.bounds.expect("a lat/lon box");
+        let (w, h) = (out.width, out.height);
+        let floor = f64::from(super::MIN_REPROJECTED_LONG_EDGE);
+        assert!(f64::from(w.max(h)) >= floor, "{w}x{h} is under the floor");
+        let scale = floor / f64::from(ni.max(nj));
+        let copy = f64::from(ni) * scale * f64::from(nj) * scale;
+        let pixels = f64::from(w) * f64::from(h);
+        // At least the copy's pixels; more only when that many in the
+        // window's shape still fall short of the floor, which then raises them.
+        let on_the_floor = w.max(h) == super::MIN_REPROJECTED_LONG_EDGE;
+        assert!(
+            pixels >= copy * 0.99 && (on_the_floor || pixels <= copy * 1.01),
+            "{w}x{h} is {pixels} pixels, its floored copy {copy}"
+        );
+        let want = (lon_max - lon_min) / (lat_max - lat_min);
+        let aspect = f64::from(w) / f64::from(h);
+        assert!(
+            (aspect - want).abs() / want < 0.01,
+            "raster {w}x{h} has aspect {aspect}, the window {want} in degrees"
+        );
+    }
+
     /// A [`Source`] over one geometry, with the raster shape read back off it
     /// and the north-down scan every synthetic here declares.
     fn source<'a>(geometry: &'a GridGeometry, family: &'a str) -> Source<'a> {
@@ -7356,7 +7462,7 @@ mod warp_target_tests {
         )
         .expect("warp");
 
-        assert_floored_raster((out.width, out.height), (135, 95));
+        assert_floored_in_its_window(&out, (135, 95));
         let present_count = out.mask.iter().filter(|&&m| m == 1).count();
         assert!(
             present_count > 0,
@@ -7510,7 +7616,7 @@ mod warp_target_tests {
         )
         .expect("south-polar warp");
 
-        assert_floored_raster((out.width, out.height), (135, 95));
+        assert_floored_in_its_window(&out, (135, 95));
         let present_count = out.mask.iter().filter(|&&m| m == 1).count();
         assert!(
             present_count > 0,
@@ -7556,7 +7662,7 @@ mod warp_target_tests {
         )
         .expect("hemispheric warp");
 
-        assert_floored_raster((out.width, out.height), (4, 4));
+        assert_floored_in_its_window(&out, (4, 4));
         // With the pole inside the grid the target spans the full hemisphere,
         // so a clear majority of the output pixels resolve to a source sample
         // rather than the handful a four-corner bbox would cover. Stated as a
@@ -7595,7 +7701,7 @@ mod warp_target_tests {
             &resolved("nearest", None),
         )
         .expect("pole-on-origin warp");
-        assert_floored_raster((out.width, out.height), (4, 4));
+        assert_floored_in_its_window(&out, (4, 4));
         assert!(
             out.mask.contains(&1),
             "pole-on-origin grid should still resolve some pixels"
@@ -7818,7 +7924,7 @@ mod warp_target_tests {
         )
         .expect("mercator warp");
 
-        assert_floored_raster((out.width, out.height), (100, 100));
+        assert_floored_in_its_window(&out, (100, 100));
         let present = out.mask.iter().filter(|&&m| m == 1).count();
         assert!(present > 0, "mercator warp produced an empty mask");
         for (i, &m) in out.mask.iter().enumerate() {
@@ -7881,7 +7987,7 @@ mod warp_target_tests {
         )
         .expect("lambert warp");
 
-        assert_floored_raster((out.width, out.height), (100, 100));
+        assert_floored_in_its_window(&out, (100, 100));
         let present = out.mask.iter().filter(|&&m| m == 1).count();
         assert!(present > 0, "lambert warp produced an empty mask");
         for (i, &m) in out.mask.iter().enumerate() {
