@@ -38,6 +38,13 @@ export interface ThemeSpec {
    *  disclosure is opened first, so the controls inside are on the walk. */
   walk?: boolean;
   openAll?: boolean;
+  /** On a walk, only the stops inside this element; the rest of the page
+   *  is still read for `pointerOnly`. */
+  within?: string;
+  /** On a walk, where things are once each stop has the focus: the page's
+   *  scroll, the stop's box, and these elements' boxes, by a name for each
+   *  (#2673). */
+  watch?: Record<string, string>;
   /** Set the page's width first, as a user narrowing the editor does, and
    *  wait two frames for the page to fit itself to it. */
   bodyWidth?: string;
@@ -65,6 +72,32 @@ export interface TabStop {
   landed: boolean;
   /** Its computed outline while focused. */
   ring: { style: string; width: string; offset: string; color: string };
+  /** With {@link ThemeSpec.watch}: the page's scroll and the boxes, read
+   *  while it has the focus. */
+  seen?: WalkSeen;
+}
+
+/** A client box, as `getBoundingClientRect` gives it. */
+export interface WalkBox {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/** Where things are while a stop of a walk has the focus (#2673). */
+export interface WalkSeen {
+  /** `window.scrollY`, and the scroll of the root and the body, which are
+   *  each a box the page could scroll in. */
+  scrollY: number;
+  rootScrollTop: number;
+  bodyScrollTop: number;
+  /** The stop's own box. */
+  box: WalkBox;
+  /** Each watched element's box, `null` when the page has none. */
+  watched: Record<string, WalkBox | null>;
+  /** How far each watched element is scrolled down, `null` for none. */
+  scrolled: Record<string, number | null>;
 }
 
 export interface ThemeState {
@@ -243,13 +276,15 @@ export const THEME_PROBE_SCRIPT = `
           return true;
         };
         const stop0 = (el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && shown(el);
+        const within = spec.within ? document.querySelector(spec.within) : null;
+        if (spec.within && !within) throw new Error('no ' + spec.within);
         const stops = all.filter(stop);
         // Positive tabindex first, in its order; then the rest in the page's.
         const order = stops.map((el, k) => [el, k]).sort((x, y) => {
           const a = x[0].tabIndex > 0 ? x[0].tabIndex : Infinity;
           const b = y[0].tabIndex > 0 ? y[0].tabIndex : Infinity;
           return a === b ? x[1] - y[1] : a - b;
-        }).map((x) => x[0]);
+        }).map((x) => x[0]).filter((el) => !within || within.contains(el));
         const text = (node) => {
           if (node.nodeType === 3) return node.textContent;
           if (node.nodeType !== 1) return '';
@@ -283,6 +318,27 @@ export const THEME_PROBE_SCRIPT = `
             landed: document.activeElement === el,
             ring: { style: st.outlineStyle, width: st.outlineWidth, offset: st.outlineOffset, color: st.outlineColor },
           };
+          if (spec.watch) {
+            const boxOf = (e) => {
+              const r = e.getBoundingClientRect();
+              return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+            };
+            const watched = {};
+            const scrolled = {};
+            for (const [name, sel] of Object.entries(spec.watch)) {
+              const w = document.querySelector(sel);
+              watched[name] = w ? boxOf(w) : null;
+              scrolled[name] = w ? w.scrollTop : null;
+            }
+            at.seen = {
+              scrollY: window.scrollY,
+              rootScrollTop: document.documentElement.scrollTop,
+              bodyScrollTop: document.body.scrollTop,
+              box: boxOf(el),
+              watched,
+              scrolled,
+            };
+          }
           el.blur();
           return at;
         });

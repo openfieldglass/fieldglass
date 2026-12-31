@@ -614,8 +614,19 @@ window.addEventListener("message", (ev: MessageEvent) => {
   else if (m.type === "drawn") showDrawn(m as unknown as Drawn);
 });
 
+// Where the message list starts on the page, as --messages-start, which
+// its height is held under so it fits the window from there (#2673). Kept
+// as the window and the status line above it change.
+function setMessagesStart(): void {
+  const start = `${Math.ceil(nav.getBoundingClientRect().top + window.scrollY)}px`;
+  if (nav.style.getPropertyValue("--messages-start") !== start) nav.style.setProperty("--messages-start", start);
+}
+window.addEventListener("resize", setMessagesStart);
+if (typeof ResizeObserver === "function") new ResizeObserver(setMessagesStart).observe(document.body);
+
 buildList();
 buildPickers();
+setMessagesStart();
 post({ type: "ready" });
 if (!DATA.listError) {
   const first = DATA.messages.find((m) => !m.refusal && (m.subsetCount ?? 0) > 0);

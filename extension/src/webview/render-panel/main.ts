@@ -6620,6 +6620,33 @@ function applyDrawer() {
   }
 }
 
+// Where the drawer starts on the page before it scrolls, as
+// --drawer-start, which its height is held under so it fits the window
+// from there (#2673): the file's list above the map pushes it down. Kept
+// as what is above it changes: the window, the list opened or closed or
+// filled, or the list moving above the map or beside it.
+function setDrawerStart() {
+  const drawer = document.getElementById('drawer');
+  const grid = drawer?.parentElement;
+  if (!drawer || !grid) return;
+  // The grid's top, not the drawer's: a stuck drawer is moved off it.
+  const start = Math.ceil(grid.getBoundingClientRect().top + window.scrollY) + 'px';
+  if (drawer.style.getPropertyValue('--drawer-start') !== start) drawer.style.setProperty('--drawer-start', start);
+}
+
+function fitDrawerStart() {
+  setDrawerStart();
+  window.addEventListener('resize', setDrawerStart);
+  if (typeof ResizeObserver === 'function') {
+    // Only what is above the drawer moves its start, and nothing moves
+    // with it: the start does not depend on the drawer's own height.
+    const watch = new ResizeObserver(setDrawerStart);
+    watch.observe(document.body);
+    const list = document.getElementById('inventory');
+    if (list) watch.observe(list);
+  }
+}
+
 function setupDrawer() {
   const toggle = document.getElementById('drawer-toggle');
   if (toggle) {
@@ -6671,6 +6698,7 @@ function setupDrawer() {
     body.addEventListener('change', used, true);
     body.addEventListener('input', used, true);
   }
+  fitDrawerStart();
   applyDrawer();
   // The turned grid's note is a disclosure (#2672), which opens and closes
   // as "Not available" does; its summary says which.

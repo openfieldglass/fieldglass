@@ -449,7 +449,11 @@ export function bufrPageHtml(webview: vscode.Webview, data: BufrPageData): strin
     .badge { display: inline-block; font-size: 0.8em; padding: 0 0.5em; border-radius: 3px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); margin-right: 0.5em; }
     .layout { display: grid; grid-template-columns: minmax(14em, 22em) 1fr; gap: 1em; align-items: start; }
     @media (max-width: 640px) { .layout { grid-template-columns: 1fr; } }
-    nav#messages { max-height: 85vh; overflow: auto; }
+    /* The list fits the window under where it starts, above the body's
+       bottom padding, so Tab down it scrolls the list and not the page
+       and the map beside it (#2673). The page sets --messages-start to
+       that start, under the heading and the status line. */
+    nav#messages { max-height: min(85vh, calc(100vh - var(--messages-start, 0px) - 0.75em)); overflow: auto; }
     nav#messages details { margin: 0 0 0.35em; }
     nav#messages summary { cursor: pointer; }
     .refusal { color: var(--vscode-errorForeground); margin: 0.2em 0 0.4em 1em; }
