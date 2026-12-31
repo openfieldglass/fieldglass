@@ -746,3 +746,34 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
     assert_eq!(elsewhere, BTreeSet::from([1033, 2011, 2014]));
     assert!(checked > 1500, "{checked}");
 }
+
+/// A flag table's 0 gives the entries whose text says what a cleared flag
+/// means (#2677): 0 31 031's one entry is "0 = Data present, 1 = Data not
+/// present", so 0 reads as data present rather than as no meaning. Its 1
+/// sets the flag, and gives the same entry. `compressed.bufr`'s fourth
+/// message has a 0 31 031 of 0 in subset 0 and of 1 in subset 1.
+#[cfg(feature = "code-tables")]
+#[test]
+fn a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means() {
+    let reader = reader("compressed");
+    let indicator = |s: usize| {
+        let subset = reader.subset(3, s).unwrap();
+        let mut flat = Vec::new();
+        flatten(subset.entries(), &mut flat);
+        let entry = flat
+            .into_iter()
+            .find(|e| e.descriptor().to_string() == "0 31 031")
+            .expect("a 0 31 031");
+        let names: Vec<&str> = entry.meanings().iter().map(|m| m.name()).collect();
+        (entry.value().clone(), names)
+    };
+    for (s, value) in [(0, 0.0), (1, 1.0)] {
+        let (got, names) = indicator(s);
+        assert_eq!(got, Value::Number(value), "subset {s}");
+        assert_eq!(
+            names,
+            ["0 = Data present, 1 = Data not present"],
+            "subset {s}"
+        );
+    }
+}
