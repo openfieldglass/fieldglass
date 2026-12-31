@@ -466,6 +466,14 @@ export function bufrPageHtml(webview: vscode.Webview, data: BufrPageData): strin
     }
     button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
     button[aria-current="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    /* A high-contrast theme has no fill for the subset shown: it is marked
+       with a line in the contrast color, as VS Code marks the item picked,
+       doubled inside the border so it does not rest on the outline the focus
+       ring and the hover line use (#2678). */
+    body.vscode-high-contrast button[aria-current="true"] {
+      border-color: var(--vscode-contrastActiveBorder);
+      box-shadow: inset 0 0 0 1px var(--vscode-contrastActiveBorder);
+    }
     button:focus-visible { ${FOCUS_RING_CSS} }
     .controls { display: flex; flex-wrap: wrap; gap: 0.5em 1em; align-items: center; margin-bottom: 0.5em; }
     .controls label { display: inline-flex; gap: 0.35em; align-items: center; }

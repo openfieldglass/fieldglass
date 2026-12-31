@@ -11,6 +11,7 @@
 // object-injection rule is off for the file.
 /* eslint-disable security/detect-object-injection */
 
+import { keepFocusAcrossVisits } from "../focus-return";
 import { readPageData } from "../page-data";
 import { type EditorPageData, refreshedP1Value } from "./shared";
 
@@ -209,5 +210,8 @@ window.addEventListener('message', (event) => {
   }
 });
 
+// Ctrl+1 and a click on the page's tab give the focus back to what had
+// it, with its ring (#2678).
+keepFocusAcrossVisits();
 attach();
 post({ type: 'ready' });

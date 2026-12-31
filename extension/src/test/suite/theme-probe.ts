@@ -25,6 +25,9 @@ export interface ThemeSpec {
   vars?: string[];
   /** Focus this element first, as the Tab key would. */
   focus?: string;
+  /** Focus this element first as a click of the mouse leaves it: with no
+   *  ring, where the browser reads `focusVisible` (#2678). */
+  pointerFocus?: string;
   /** Read the most opaque pixel of this canvas. */
   pixel?: string;
   /** Elements whose `value` to report, by id. */
@@ -79,6 +82,9 @@ export interface ThemeState {
   /** The focused element, as `tag#id`. */
   focused: string | null;
   docHasFocus: boolean;
+  /** The focused element's ring: whether it matches `:focus-visible`, and
+   *  its computed outline. `null` with the focus on the page (#2678). */
+  focusRing: { focusVisible: boolean; outlineStyle: string; outlineWidth: string } | null;
   codicons: {
     /** Whether the page loads no style sheet from a file, which would hold
      *  back its script until it loaded (codicons.ts). */
@@ -138,6 +144,12 @@ export const THEME_PROBE_SCRIPT = `
         if (!el) throw new Error('no ' + spec.focus);
         window.focus();
         el.focus({ focusVisible: true });
+      }
+      if (spec.pointerFocus) {
+        const el = document.querySelector(spec.pointerFocus);
+        if (!el) throw new Error('no ' + spec.pointerFocus);
+        window.focus();
+        el.focus({ focusVisible: false });
       }
       const read = {};
       for (const r of spec.read || []) {
@@ -315,6 +327,9 @@ export const THEME_PROBE_SCRIPT = `
         vars,
         focused: a && a !== document.body ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : null,
         docHasFocus: document.hasFocus(),
+        focusRing: a && a !== document.body
+          ? { focusVisible: a.matches(':focus-visible'), outlineStyle: getComputedStyle(a).outlineStyle, outlineWidth: getComputedStyle(a).outlineWidth }
+          : null,
         codicons: { sheet, faces: faces.length, loaded: faces.filter((f) => f.status === 'loaded').length },
         cspViolations: cspViolations.slice(),
         styleColors,

@@ -216,3 +216,27 @@ export async function openFilePage(): Promise<{ theme: (spec: ThemeSpec) => Prom
     },
   };
 }
+
+/** Take the focus out of a page, to the Panel, and give it back from the
+ *  keyboard with Ctrl+1 (View: Focus First Editor Group), as a keyboard user
+ *  does (#2678). `hasFocus` says whether the page has it. Ctrl+1 is pressed
+ *  again each second the page is still without the focus: asked again
+ *  sooner, VS Code can drop the focus it is giving. The page must be in the
+ *  first editor group. */
+export async function awayAndBackByCtrl1(hasFocus: () => Promise<boolean>, what: string): Promise<void> {
+  await vscode.commands.executeCommand("workbench.action.focusPanel");
+  await waitForRead(async () => ({ themeKind: "", away: !(await hasFocus()) }), (s) => s.away, `${what} to lose the focus`);
+  let last = 0;
+  await waitForRead(
+    async () => {
+      const has = await hasFocus();
+      if (!has && Date.now() - last >= 1000) {
+        last = Date.now();
+        await vscode.commands.executeCommand("workbench.action.focusFirstEditorGroup");
+      }
+      return { themeKind: "", has };
+    },
+    (s) => s.has,
+    `${what} to take the focus back by Ctrl+1`,
+  );
+}
