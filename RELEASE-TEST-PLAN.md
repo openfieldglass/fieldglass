@@ -2857,6 +2857,11 @@ pixels a rounding error off the value.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2679, the ICON grid note keeps its addresses and file names in the
+  sentence.** Its layout is measured in a real webview by
+  `extension/src/test/suite/inline-code.test.ts`, in a dark and a high
+  contrast theme, with the addresses, long file names in a narrow page, and
+  the header dump that keeps its two lines.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
