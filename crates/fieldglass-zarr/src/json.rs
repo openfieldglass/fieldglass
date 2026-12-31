@@ -218,31 +218,42 @@ fn for_each_array<'a>(
 /// An exponent written with leading zeros, `1e-005`, is looked for too.
 /// `1e-5` and `0.001` are neither, so an attribute such as a
 /// `scale_factor` of `1e-05` does not make every zero fill be looked for.
+///
+/// Both are looked for a stride at a time rather than byte by byte, as this
+/// runs on every document with a zero float fill, which is most of them: a
+/// run of [`ZERO_RUN`] zeros holds a byte at a multiple of [`ZERO_RUN`], and
+/// an exponent (a digit, `e`, `-`, three digits) holds a digit or the `-` at
+/// a multiple of four, as only its `e` is neither.
 fn tiny_number(bytes: &[u8]) -> bool {
-    let mut zeros = 0;
-    for (at, &b) in bytes.iter().enumerate() {
-        if b.is_ascii_digit()
-            && matches!(bytes.get(at + 1), Some(b'e' | b'E'))
-            && bytes.get(at + 2) == Some(&b'-')
-        {
-            let digits = bytes[at + 3..]
-                .iter()
-                .take_while(|d| d.is_ascii_digit())
-                .count();
-            if digits >= 3 {
-                return true;
-            }
-        }
-        if b == b'0' {
-            zeros += 1;
-            if zeros >= 224 {
-                return true;
-            }
-        } else {
-            zeros = 0;
-        }
-    }
-    false
+    let zero_run = (0..bytes.len())
+        .step_by(ZERO_RUN)
+        .any(|at| bytes[at] == b'0' && zeros_around(bytes, at) >= ZERO_RUN);
+    zero_run
+        || (0..bytes.len()).step_by(4).any(|at| {
+            matches!(bytes[at], b'0'..=b'9' | b'-')
+                && (at.saturating_sub(5)..=at).any(|start| exponent_at(bytes, start))
+        })
+}
+
+/// The shortest run of zeros [`tiny_number`] looks for.
+const ZERO_RUN: usize = 224;
+
+/// How many zeros the run holding `bytes[at]` has.
+fn zeros_around(bytes: &[u8], at: usize) -> usize {
+    let before = bytes[..at].iter().rev().take_while(|&&b| b == b'0').count();
+    let after = bytes[at..].iter().take_while(|&&b| b == b'0').count();
+    before + after
+}
+
+/// Whether a digit, `e` or `E`, `-` and three digits start at `start`.
+fn exponent_at(bytes: &[u8], start: usize) -> bool {
+    let Some(text) = bytes.get(start..start + 6) else {
+        return false;
+    };
+    text[0].is_ascii_digit()
+        && matches!(text[1], b'e' | b'E')
+        && text[2] == b'-'
+        && text[3..].iter().all(u8::is_ascii_digit)
 }
 
 /// The text of a `fill_value` that [`document`] kept as written, `1e-400`.
@@ -685,6 +696,27 @@ mod tests {
             written(&documents["a/.zarray"]["fill_value"]),
             Some("1e-400")
         );
+    }
+
+    #[test]
+    fn a_number_too_small_is_found_at_every_offset() {
+        let run = "0".repeat(ZERO_RUN);
+        let short = "0".repeat(ZERO_RUN - 1);
+        for (text, tiny) in [
+            ("1e-100", true),
+            ("1E-400", true),
+            ("1e-005", true),
+            ("1e-99", false),
+            ("1e+100", false),
+            ("e-100", false),
+            (run.as_str(), true),
+            (short.as_str(), false),
+        ] {
+            for pad in 0..=ZERO_RUN + 8 {
+                let doc = format!("{}{text},", " ".repeat(pad));
+                assert_eq!(tiny_number(doc.as_bytes()), tiny, "{text} after {pad}");
+            }
+        }
     }
 
     #[test]
