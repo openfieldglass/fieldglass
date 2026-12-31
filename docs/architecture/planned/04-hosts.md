@@ -336,9 +336,14 @@ These notes shape the two hosts:
 - Failure. The wasm crate builds with `panic = "abort"`, so a decoder panic
   ends the Worker. The app treats the Worker as disposable and restarts it, and
   the fuzz targets keep that rare.
-- Sizing. `warp` outputs the source `ni × nj` unless the caller names a `width`
-  × `height`, which is what a map view needs (#465). A lookup grid with a
-  single row or column is the exception: it is a list of cells, so its default
+- Sizing. `warp` outputs the caller's `width` × `height` when it names one,
+  which is what a map view needs (#465). Otherwise it sizes the raster as the
+  Equirectangular render target does, without the 720-pixel display floor
+  (#2688): a lat/lon or Gaussian grid is its `ni × nj` over its own extent and
+  the columns a window covers, in the window's shape; a rotated or projected
+  grid takes the window's shape in degrees at about its `ni × nj` cells over
+  its own extent. A lookup grid with a
+  single row or column is a list of cells, so its default
   is about one pixel a cell in the window's proportions, and `render` refuses
   it (#2083). The render options carry
   the same pair for the two latitude-and-longitude box targets. There, the

@@ -22,6 +22,8 @@ use fieldglass::{DecodeOptions, RenderOptions, Session};
 
 const GFS: &str = "../fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2";
 const HRRR: &str = "../fieldglass-grib2/tests/fixtures/hrrr_complex_spd_lambert.grib2";
+/// A global 0.25° grid, 1440 × 721.
+const ECMWF: &str = "../fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2";
 
 /// The CONUS window the issue names, and a size that is neither grid's own.
 const CONUS: (f64, f64, f64, f64) = (24.0, 50.0, -125.0, -66.0);
@@ -354,8 +356,8 @@ fn the_values_only_warp_takes_a_named_size() {
         .expect("warps");
     assert_eq!(
         (plain.width, plain.height),
-        (gfs.field.ni, gfs.field.nj),
-        "no size named keeps the source grid's shape"
+        (24, 11),
+        "no size named takes the window's cells, 59° by 26° at 2.5° (#2688)"
     );
 
     options.width = Some(SIZE.0);
@@ -375,6 +377,147 @@ fn the_values_only_warp_takes_a_named_size() {
         sized.bounds,
         [lat_min, lat_max, lon_min, lon_max],
         "the window is still the caller's"
+    );
+}
+
+/// A warp over the grid's own window or a part of it, with no size named,
+/// through `Session::warp`.
+fn warp_of(path: &str, field: &fieldglass::Field, bounds: Option<[f64; 4]>) -> fieldglass::Warped {
+    let mut options = fieldglass::WarpOptions::new(fieldglass::Resampling::Nearest);
+    options.bounds = bounds;
+    Session::open(std::fs::read(path).expect("reads"))
+        .expect("opens")
+        .warp(field, &options)
+        .unwrap_or_else(|e| panic!("{path} {bounds:?}: {e}"))
+}
+
+/// The issue's case (#2688): a window on a global 0.25° grid with no size
+/// named is warped at the cells it covers, the columns of longitude in view
+/// and the rows its shape gives them, not the whole grid's 1440 × 721, which
+/// master returned for any window. The render path's Equirectangular target
+/// sizes a Bounds raster by the same rule, then raises it to its display
+/// floor; the warp returns values and takes no floor.
+#[test]
+fn a_warp_over_a_window_takes_the_cells_it_covers() {
+    let global = subject(ECMWF);
+    let warp = |bounds| warp_of(ECMWF, &global.field, bounds);
+
+    // One degree square: 4 columns, and 4 rows.
+    let one = warp(Some([10.0, 11.0, 20.0, 21.0]));
+    assert_eq!((one.width, one.height), (4, 4));
+    assert_eq!(
+        one.values.len(),
+        16,
+        "the buffer is the raster it says it is"
+    );
+    assert_eq!(one.mask.len(), 16);
+    assert!(
+        one.mask.iter().all(|&m| m == 1),
+        "a global grid has a value under every pixel of the degree"
+    );
+    assert_eq!(one.bounds, [10.0, 11.0, 20.0, 21.0]);
+
+    // A tall degree, 0 to 50°N: 4 columns by 200 rows, as many as it holds.
+    let tall = warp(Some([0.0, 50.0, 0.0, 1.0]));
+    assert_eq!((tall.width, tall.height), (4, 200));
+
+    // No window: the grid's own `ni × nj`, as before.
+    let own = warp(None);
+    assert_eq!((own.width, own.height), (1440, 721));
+    // Its own window named as a window: the same raster, so a host that
+    // starts from no window and then names the one it got back sees no jump.
+    let named = warp(Some(own.bounds));
+    assert_eq!((named.width, named.height), (1440, 721));
+    assert_eq!(named.values, own.values);
+
+    // Narrower than a column: one column, at the rows the window's shape gives
+    // it. 0.01° by 50° is 1 × 5007, as the render path sizes it before its
+    // floor (#2703 is to cap that long edge).
+    let sliver = warp(Some([0.0, 50.0, 0.0, 0.01]));
+    assert_eq!((sliver.width, sliver.height), (1, 5007));
+}
+
+/// The warp sizes a window by the render path's rule, without the display
+/// floor (#2688): where the render's raster is past the floor the two are
+/// the same raster, and where it is not the render's is the warp's raised to
+/// a 720 long edge, in the same shape.
+#[test]
+fn a_warp_over_a_window_is_the_render_rule_without_its_floor() {
+    let global = subject(ECMWF);
+    let render = |o: &RenderOptions| {
+        let map =
+            fieldglass::render::project(&global.source(), &global.cells, o).expect("projects");
+        (map.width, map.height)
+    };
+    let (lat_min, lat_max, lon_min, lon_max) = CONUS;
+    let warped = warp_of(
+        ECMWF,
+        &global.field,
+        Some([lat_min, lat_max, lon_min, lon_max]),
+    );
+    let drawn = render(&conus(None));
+    // Under the floor here: the render raises 236 × 104 to 720 × 318.
+    assert_eq!((warped.width, warped.height), (236, 104));
+    assert_eq!(drawn, (720, 318));
+    let ratio = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+    assert!((ratio((warped.width, warped.height)) - ratio(drawn)).abs() < 0.02);
+
+    // 0 to 90°N by -180 to 0 is 720 columns, at the floor already: the same.
+    let mut half = conus(None);
+    half.bounds_lat_min = Some(0.0);
+    half.bounds_lat_max = Some(90.0);
+    half.bounds_lon_min = Some(-180.0);
+    half.bounds_lon_max = Some(0.0);
+    let warped = warp_of(ECMWF, &global.field, Some([0.0, 90.0, -180.0, 0.0]));
+    assert_eq!((warped.width, warped.height), render(&half));
+    assert_eq!((warped.width, warped.height), (720, 361));
+}
+
+/// A rotated or projected grid's `ni × nj` is not its shape in degrees, so
+/// its warp takes the window's shape with or without a window, as the render
+/// path draws it on Equirectangular (#2683), with the grid's `ni × nj` cells
+/// over its own window and no display floor (#2688). HRRR is past the floor,
+/// so its warp is the render's raster: 2105 × 905 over its own window and
+/// 1697 × 748 over CONUS, where master returned 1799 × 1059 for both.
+#[test]
+fn a_projected_grid_warps_in_its_windows_shape() {
+    let hrrr = subject(HRRR);
+    let own = warp_of(HRRR, &hrrr.field, None);
+    assert_eq!((own.width, own.height), (2105, 905));
+    let named = warp_of(HRRR, &hrrr.field, Some(own.bounds));
+    assert_eq!((named.width, named.height), (2105, 905));
+    assert_eq!(named.values, own.values);
+    let (lat_min, lat_max, lon_min, lon_max) = CONUS;
+    let conus_warp = warp_of(
+        HRRR,
+        &hrrr.field,
+        Some([lat_min, lat_max, lon_min, lon_max]),
+    );
+    assert_eq!((conus_warp.width, conus_warp.height), (1697, 748));
+    let map =
+        fieldglass::render::project(&hrrr.source(), &hrrr.cells, &conus(None)).expect("projects");
+    assert_eq!((map.width, map.height), (1697, 748), "the render's raster");
+
+    // A grid under the floor takes no floor: `eta_lambert_msg0`'s 93 × 65
+    // cells over its own window, where the render draws 874 × 415.
+    const ETA: &str = "../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2";
+    let eta = subject(ETA);
+    let small = warp_of(ETA, &eta.field, None);
+    let (ni, nj) = (eta.field.ni, eta.field.nj);
+    let pixels = f64::from(small.width) * f64::from(small.height);
+    let cells = f64::from(ni) * f64::from(nj);
+    assert!(
+        (pixels / cells - 1.0).abs() < 0.03,
+        "{} × {} for {ni} × {nj} cells",
+        small.width,
+        small.height
+    );
+    let [lat_min, lat_max, lon_min, lon_max] = small.bounds;
+    let degrees = (lon_max - lon_min) / (lat_max - lat_min);
+    let drawn = f64::from(small.width) / f64::from(small.height);
+    assert!(
+        (drawn / degrees - 1.0).abs() < 0.03,
+        "{drawn} against the window's {degrees}"
     );
 }
 

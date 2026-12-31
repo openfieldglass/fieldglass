@@ -7776,7 +7776,7 @@
         },
         "height": {
           "default": null,
-          "description": "Output raster rows — the other half of [`width`](Self::width). `None`\nkeeps the source grid's `nj`, except on a lookup grid with a single row\nor column, where it takes the height of the raster `width` describes.\n\nTogether with [`bounds`](Self::bounds) this is the whole of what a map\nview asks for: *this window at W × H pixels*. Send both or neither; one\nalone is an [`Error::InvalidOption`], for the reason\n[`crate::RenderOptions::height`] gives. Zero on either axis, and a raster\npast this target's allocation ceiling, are refused rather than\nallocated.",
+          "description": "Output raster rows — the other half of [`width`](Self::width). `None`\ntakes the height of the raster `width` describes.\n\nTogether with [`bounds`](Self::bounds) this is the whole of what a map\nview asks for: *this window at W × H pixels*. Send both or neither; one\nalone is an [`Error::InvalidOption`], for the reason\n[`crate::RenderOptions::height`] gives. Zero on either axis, and a raster\npast this target's allocation ceiling, are refused rather than\nallocated.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -7798,7 +7798,7 @@
         },
         "width": {
           "default": null,
-          "description": "Output raster columns. `None` keeps the source grid's `ni` (#465),\nexcept on a lookup grid with a single row or column, such as an ICON\nfield placed by its CLAT and CLON: there `None` takes the width of a\nraster of about one pixel a cell, in the window's proportions (#2083).\nSee [`Session::warp`].",
+          "description": "Output raster columns. `None` takes the width of the raster\n[`Session::warp`] derives: the source grid's `ni` for a lat/lon or\nGaussian grid with no [`bounds`](Self::bounds), and otherwise the\ncolumns the window covers, in its shape (#2688). A lookup grid keeps\nits `ni`, except one with a single row or column, such as an ICON\nfield placed by its CLAT and CLON: there `None` takes the width of a\nraster of about one pixel a cell, in the window's proportions (#2083).\nName `ni` and `nj` to keep the source grid's shape over any window.",
           "format": "uint32",
           "minimum": 0,
           "type": [

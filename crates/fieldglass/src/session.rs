@@ -316,16 +316,18 @@ pub struct WarpOptions {
     /// with a single row or column whose cells do not (#2083).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
-    /// Output raster columns. `None` keeps the source grid's `ni` (#465),
-    /// except on a lookup grid with a single row or column, such as an ICON
+    /// Output raster columns. `None` takes the width of the raster
+    /// [`Session::warp`] derives: the source grid's `ni` for a lat/lon or
+    /// Gaussian grid with no [`bounds`](Self::bounds), and otherwise the
+    /// columns the window covers, in its shape (#2688). A lookup grid keeps
+    /// its `ni`, except one with a single row or column, such as an ICON
     /// field placed by its CLAT and CLON: there `None` takes the width of a
     /// raster of about one pixel a cell, in the window's proportions (#2083).
-    /// See [`Session::warp`].
+    /// Name `ni` and `nj` to keep the source grid's shape over any window.
     #[serde(default)]
     pub width: Option<u32>,
     /// Output raster rows — the other half of [`width`](Self::width). `None`
-    /// keeps the source grid's `nj`, except on a lookup grid with a single row
-    /// or column, where it takes the height of the raster `width` describes.
+    /// takes the height of the raster `width` describes.
     ///
     /// Together with [`bounds`](Self::bounds) this is the whole of what a map
     /// view asks for: *this window at W × H pixels*. Send both or neither; one
@@ -6131,7 +6133,30 @@ impl Session {
     /// This is the render pipeline split at the paint step: a GPU host wants
     /// the resampled *values*, so restyling never re-decodes. The output raster
     /// is [`WarpOptions::width`] × [`WarpOptions::height`] when the caller names
-    /// one (#465), and the source `ni × nj` otherwise. That default needs a
+    /// one (#465). Otherwise it is the raster the render path's
+    /// Equirectangular target derives for the same window, without that
+    /// target's 720-pixel display floor, since these are values for the host
+    /// to draw (#2688):
+    ///
+    /// - A lat/lon or Gaussian grid with no window is its `ni × nj`. Over a
+    ///   [`WarpOptions::bounds`] window it is the grid columns the window
+    ///   covers, by the share of the grid's own longitude span it spans, at
+    ///   least one and at most `ni`, with the rows the window's shape gives
+    ///   them, scaled as `ni × nj` is to the grid's own window. A 1° square on
+    ///   a global 0.25° grid is 4 × 4, where it used to be 1440 × 721. The
+    ///   grid's own window named as a window is its `ni × nj`.
+    /// - Any other array grid, rotated or projected, whose `ni × nj` is not its
+    ///   shape in degrees, takes the window's shape in degrees with a window
+    ///   or without, as the render path draws it (#2683): about its `ni × nj`
+    ///   cells over its own window, and the share of those columns a window
+    ///   covers. HRRR's 1799 × 1059 is 2105 × 905 over its own window and
+    ///   1697 × 748 over 24°N to 50°N by 125°W to 66°W.
+    /// - A lookup grid with two rows and columns or more keeps its `ni × nj`.
+    ///
+    /// A default other than the field's own `ni × nj` is held to
+    /// [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS),
+    /// keeping its shape. A caller that wants the old size names it: `width`
+    /// and `height` set to the field's `ni` and `nj`. The default needs a
     /// field holding one value per cell of its stated shape; one that does not
     /// is refused as [`Error::InvalidOption`] (#913).
     ///
@@ -6179,6 +6204,8 @@ impl Session {
     /// The output is display values, as `warp`'s always are, so nothing here
     /// needs the full field: the window and the raster size are the caller's,
     /// and the cells are sampled from the coarse grid by its own geometry.
+    /// With no size named, the raster is sized by `warp`'s rule from the
+    /// coarse grid's own `ni × nj` and geometry (#2688).
     ///
     /// # Errors
     ///
@@ -7087,12 +7114,18 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         periodic_i: field.georef.periodic_x,
         resampling: geometry.resampling(),
     };
-    // The caller's raster when they named one (#465); otherwise the source
-    // grid's own shape, which is what this warp has always produced. There is
-    // no display floor here the way there is for the render targets: this call
+    // The caller's raster when they named one (#465); otherwise the raster
+    // the render path's Equirectangular target derives for the same window,
+    // without its display floor (#2688). There is no floor here: this call
     // returns values, not pixels, and upsampling values a caller did not ask
-    // for would cost linear memory the browser host never gets back.
-    // That default is the field's stated shape, so it must be the shape of
+    // for would cost linear memory the browser host never gets back. So an
+    // array grid's default is the render rule with the floor off: a lat/lon
+    // or Gaussian grid's `ni × nj` over its own extent and the columns a
+    // named window covers, in that window's shape; any other array grid in
+    // the window's shape, at its `ni × nj` cells over its own window
+    // (`render::equirect_array_dims`). A raster derived from a window is held
+    // to the budget a raster the engine derives is held to there.
+    // That default reads the field's stated shape, so it must be the shape of
     // the values the field holds (#913). A named raster samples by index and
     // needs no such check. The default also gets the allocation check a named
     // raster gets: a field of 32-bit values can hold more cells than a raster
@@ -7103,16 +7136,33 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // or two rows on the edges of the window, and samples nothing inside the
     // grid. Its default is about one pixel a cell in the window's
     // proportions in degrees, as the Node addon's Equirectangular target
-    // sizes it, and is held to
-    // the budget a raster the engine derives is held to there.
+    // sizes it, and is held to the same budget. Any other lookup grid keeps
+    // its `ni × nj`.
     let default = || {
+        let own = (field.ni, field.nj);
         if crate::render::lists_cells(geometry, field.ni, field.nj) {
             crate::render::fit_derived_raster(crate::render::list_raster_dims(
                 u64::from(field.ni) * u64::from(field.nj),
                 crate::render::degree_aspect(window),
             ))
+        } else if matches!(geometry, GridGeometry::Lookup(_)) {
+            own
         } else {
-            (field.ni, field.nj)
+            let dims = crate::render::equirect_array_dims(
+                geometry,
+                field.ni,
+                field.nj,
+                window,
+                options.bounds.is_some(),
+                crate::render::DisplayFloor::Off,
+            );
+            // The field's own shape is the raster it already holds a value
+            // for each cell of, and is not the engine's to scale.
+            if dims == own {
+                own
+            } else {
+                crate::render::fit_derived_raster(dims)
+            }
         }
     };
     let (width, height) = match size {
