@@ -73,7 +73,7 @@ jobs:
       # The corpus writers at exactly the versions the recorded table describes;
       # `corpus/generate.py` refuses any other.
       - name: Install the corpus writers
-        run: python3 -m pip install -r crates/fieldglass-perf/requirements.txt
+        run: python3 -I -m pip install -r crates/fieldglass-perf/requirements.txt
 
       # Ubuntu 24.04's Valgrind is 3.22, the version the table was recorded with.
       - name: Install Valgrind

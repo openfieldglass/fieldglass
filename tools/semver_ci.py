@@ -25,7 +25,8 @@ PR with more than it returned fails closed.
 A path counts as guarded, too, when it could change what a guarded script
 runs without editing it (#2657, `import_shadow`): a file or directory beside
 a guarded Python script named after a standard-library module or a guarded
-sibling, compiled Python there, and a cargo configuration file anywhere.
+sibling, compiled Python there, and a cargo configuration file or a rustup
+toolchain file anywhere.
 
 The guard also reads every workflow file the PR adds or changes (#1825), as
 the blob the API lists for it, and fails when a job in one of them takes the
@@ -164,6 +165,15 @@ GUARDED = (
     "crates/fieldglass-perf/corpus/generate.py",
     "crates/fieldglass-perf/report.py",
     "crates/fieldglass-perf/wasm/measure.mjs",
+    # What the perf job installs and builds with (#2716). perf.yml installs
+    # the requirements into the job's Python, and a package can drop a `.pth`
+    # file into site-packages that runs in every later Python, `-I` or not.
+    # run.sh exports the toolchain file's channel as RUSTUP_TOOLCHAIN, which
+    # rustup takes as a path to a toolchain too, and rust-cache runs cargo in
+    # the harness directory, where rustup reads the file itself.
+    # `import_shadow` takes in every other rustup toolchain file.
+    "crates/fieldglass-perf/requirements.txt",
+    "crates/fieldglass-perf/rust-toolchain.toml",
     # ci.yml's required jobs: "Published crates' tests from the unpacked
     # .crate", "wasm32 build, bundle size, decode benchmark" (which also runs
     # pack.sh, and build.sh, which perf's run.sh runs too) and "Build
@@ -278,6 +288,13 @@ GUARDED_MODULES = {
 }
 STDLIB_MODULES = frozenset(name.lower() for name in sys.stdlib_module_names)
 CARGO_CONFIG = re.compile(r"(?:.*/)?\.cargo/config(?:\.toml)?", re.IGNORECASE)
+RUST_TOOLCHAIN = re.compile(r"(?:.*/)?rust-toolchain(?:\.toml)?", re.IGNORECASE)
+# The endings of a file Python's path finder imports as a module: source
+# (`.py`, and `.pyw` on Windows) and extension modules (`.so`, and `.pyd` on
+# Windows, each after a tag such as `.cpython-312-x86_64-linux-gnu`). Compiled
+# `.pyc` and `.pyo` files are matched on their own. A file with any other
+# ending, `tools/types.ts` or `tools/json.md`, is not a module.
+IMPORTABLE_FILE = (".py", ".pyw", ".so", ".pyd")
 
 
 def import_shadow(path: object) -> str | None:
@@ -286,22 +303,29 @@ def import_shadow(path: object) -> str | None:
 
     Python looks in a script's own directory first unless it runs with
     `-I`, and a guarded script that imports a sibling adds that directory to
-    its path. So a file or directory beside a guarded Python script counts
-    when the name before its first dot is a standard-library module
+    its path. So a module beside a guarded Python script counts when the
+    name before its first dot is a standard-library module
     (`tools/gettext.py`, `tools/json/__init__.py`, `tools/shutil.so`), when it
     is compiled code (`tools/__pycache__/…`, `tools/x.pyc`), or when it takes
     the name of a guarded sibling in another form (`tools/release_notes.so`,
-    `tools/release_notes/`), which Python would load first. Names compare
-    without case. A cargo configuration file anywhere in the repository
-    counts too: cargo reads `.cargo/config.toml`, or the older
-    `.cargo/config`, from the directory it runs in and every parent, and one
-    can set a `runner` or a `rustc` wrapper that replaces what a required
-    check builds or runs.
+    `tools/release_notes/`), which Python would load first. A module there is
+    a directory, or a file with one of the `IMPORTABLE_FILE` endings; a file
+    with another ending (`tools/types.ts`) is not. Names compare without case.
+    A cargo configuration file anywhere in the repository counts too: cargo
+    reads `.cargo/config.toml`, or the older `.cargo/config`, from the
+    directory it runs in and every parent, and one can set a `runner` or a
+    `rustc` wrapper that replaces what a required check builds or runs. So
+    does a rustup toolchain file, `rust-toolchain.toml` or `rust-toolchain`,
+    anywhere: rustup reads the nearest one to the directory cargo runs in,
+    and its `path` key can name any directory as the toolchain, so its
+    `cargo` and `rustc` run in place of the real ones (#2716).
     """
     if not isinstance(path, str):
         return None
     if CARGO_CONFIG.fullmatch(path):
         return "a cargo configuration file can change what cargo builds and runs"
+    if RUST_TOOLCHAIN.fullmatch(path):
+        return "a rustup toolchain file can change which cargo and rustc run"
     for directory in GUARDED_PYTHON_DIRS:
         if not path.startswith(directory):
             continue
@@ -310,6 +334,8 @@ def import_shadow(path: object) -> str | None:
         name = top.split(".", 1)[0].lower()
         if top.lower() == "__pycache__" or top.lower().endswith((".pyc", ".pyo")):
             return f"compiled Python beside a guarded script in {directory} can run in its place"
+        if "/" not in rest and not top.lower().endswith(IMPORTABLE_FILE):
+            continue
         if name in STDLIB_MODULES:
             return f"it would take the place of the standard-library module '{name}' for a guarded script in {directory}"
         if name in GUARDED_MODULES[directory]:
