@@ -2056,12 +2056,12 @@ ${drawerSectionOpen("overlays")}
       </span>
       <span class="overlay-layer">
         <label><input type="checkbox" id="overlay-lakes"> Lakes</label>
-        <input type="color" id="color-lakes" class="layer-color" value="#4f9fd8" aria-label="Lake color">
+        <input type="color" id="color-lakes" class="layer-color" value="#2275b5" aria-label="Lake color">
         <input type="number" id="width-lakes" class="layer-width" value="0.9" min="0.2" max="5" step="0.1" aria-label="Lake line weight">
       </span>
       <span class="overlay-layer">
         <label><input type="checkbox" id="overlay-rivers"> Rivers</label>
-        <input type="color" id="color-rivers" class="layer-color" value="#4f9fd8" aria-label="River color">
+        <input type="color" id="color-rivers" class="layer-color" value="#2275b5" aria-label="River color">
         <input type="number" id="width-rivers" class="layer-width" value="0.7" min="0.2" max="5" step="0.1" aria-label="River line weight">
       </span>
       <span class="overlay-layer">
