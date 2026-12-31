@@ -601,37 +601,28 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// # Errors
     ///
-    /// [`FieldglassError::OutOfRange`] past the last variable, as
-    /// [`Self::decode_variable_raw`] refuses it, and
-    /// [`FieldglassError::InvalidRequest`] for a decodable index the view has
-    /// no variable for: a NetCDF-4 pure-dimension placeholder, which carries
-    /// no attributes and so has no physical form. The raw method still reads
-    /// it. Then whatever the view or the raw decode refuses.
+    /// What the view refuses; [`FieldglassError::OutOfRange`] past the last
+    /// variable, and a dataset the view left out for its type or for damage
+    /// with its own refusal, each as [`Self::variable_shape`] refuses it;
+    /// [`FieldglassError::InvalidRequest`] for any other index the view has no
+    /// variable for: a NetCDF-4 pure-dimension placeholder, which carries no
+    /// attributes and so has no physical form, and which the raw method
+    /// still reads. Then whatever the raw decode refuses.
     pub fn decode_variable_physical(
         &self,
         var_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let view = self.view()?;
         let Some(var) = view.var(var_index) else {
-            // Past the last variable, refused as the raw decode refuses it
-            // before it reads anything; otherwise the index names a dataset
-            // that is no variable.
-            match &self.backing {
-                NetcdfBacking::Classic(header) => {
-                    if var_index >= header.variables.len() {
-                        return Err(FieldglassError::out_of_range(
-                            var_index,
-                            header.variables.len(),
-                        ));
-                    }
-                }
-                NetcdfBacking::Hdf5(probe) => {
-                    Hdf5Dataset::find(&probe.addressed(&self.source), probe, var_index)?;
-                }
-            }
+            // An index past the last variable, or a dataset left out of the
+            // view for its type or for damage, is refused as the raw decode
+            // and `variable_shape` refuse it. What is left is a dataset that
+            // reads and is no variable: a pure-dimension placeholder.
+            self.variable_shape(var_index)?;
             return Err(FieldglassError::invalid_request(format!(
-                "decode index {var_index} is a dimension with no variable, so it has no CF \
-                 attributes to unpack with; read it with decode_variable_raw"
+                "decode index {var_index} is a dataset with no variable, such as a NetCDF-4 \
+                 dimension, so it has no CF attributes to unpack with; read it with \
+                 decode_variable_raw"
             )));
         };
         Ok(var.unpack(&self.decode_variable_raw(var_index)?))

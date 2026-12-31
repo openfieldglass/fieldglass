@@ -19,6 +19,7 @@ use fieldglass_netcdf::{NetcdfArrays, NetcdfReader};
 const CLASSIC: &[u8] = include_bytes!("fixtures/ersst_v5_187001_cdf1.nc");
 const NC4: &[u8] = include_bytes!("fixtures/netcdf4_dimscale.nc");
 const PHONY: &[u8] = include_bytes!("fixtures/netcdf4_hdf5_dummy.nc");
+const LEFT_OUT: &[u8] = include_bytes!("fixtures/netcdf4_unsupported_type.nc");
 
 /// `err` is `InvalidRequest` saying `said`, and not a failure of the source.
 fn refused(err: &FieldglassError, said: &str) {
@@ -74,6 +75,27 @@ fn the_physical_form_of_a_dimension_with_no_variable_is_the_callers() {
         &reader.decode_variable_physical(orphan).unwrap_err(),
         &format!("decode index {orphan}"),
     );
+}
+
+/// A dataset the view left out for its type is no request of the caller's:
+/// its physical decode is refused with the dataset's own refusal, as its raw
+/// decode is.
+#[test]
+fn the_physical_form_of_a_dataset_left_out_is_its_own_refusal() {
+    let reader = NetcdfReader::from_bytes(LEFT_OUT.to_vec()).expect("parses");
+    let meta = reader.hdf5_metadata().expect("metadata");
+    assert!(!meta.unsupported.is_empty());
+    for left_out in &meta.unsupported {
+        let index = left_out.decode_index;
+        let raw = reader.decode_variable_raw(index).unwrap_err();
+        let physical = reader.decode_variable_physical(index).unwrap_err();
+        assert!(
+            !matches!(physical.kind(), FieldglassError::InvalidRequest { .. }),
+            "{}: {physical}",
+            left_out.name
+        );
+        assert_eq!(physical.to_string(), raw.to_string(), "{}", left_out.name);
+    }
 }
 
 /// The first variable of rank 2 or more, and its shape.

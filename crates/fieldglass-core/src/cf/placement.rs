@@ -320,8 +320,8 @@ pub fn slice_axes_refusal(array: &str, rank: usize, y_dim: usize, x_dim: usize) 
 ///
 /// An array the source does not hold and two axes that are the same, each
 /// [`FieldglassError::InvalidRequest`]; an axis out of range,
-/// [`FieldglassError::OutOfRange`]; a coordinate that fails to read, and a masked or non-finite value where a
-/// position has to be — a 1-D axis, or a WRF corner — since shifting past it
+/// [`FieldglassError::OutOfRange`]; a coordinate that fails to read, and a
+/// masked or non-finite value where a position has to be — a 1-D axis, or a WRF corner — since shifting past it
 /// would move the grid (#1172). And a coordinate that says it is a latitude
 /// and holds one more than 0.001° past a pole, in a 1-D axis, a 2-D pair or
 /// a WRF corner, naming the values (#1305; see [the module](self)).
