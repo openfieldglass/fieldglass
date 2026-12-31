@@ -26,9 +26,9 @@
 //! [`ArraySource::read_region`] resolves the chunks the region covers from the
 //! grid, spells their keys from core, prefetches exactly those in one batch,
 //! and then reads them. An absent chunk is the fill value, or missing when the
-//! array states none of its type (a sparse array is a normal one), and a
-//! chunk at a ragged edge is stored full-size, so only the part inside the
-//! region is copied out.
+//! array states none of its type or is a v2 `bool` array (below), as a
+//! sparse array is a normal one, and a chunk at a ragged edge is stored
+//! full-size, so only the part inside the region is copied out.
 //!
 //! # Where CF comes from
 //!
@@ -50,6 +50,14 @@
 //!   the nearest `float32` to the number stated (#2620), and one that is no
 //!   value of the type, such as 40000 on an `int16`, is no fill value, so an
 //!   absent chunk reads as missing and the store lists a finding (#2619).
+//!   A v2 `bool` array's fill is not presented (#2699): a flag has two
+//!   values, and zarr-python 2 writes a fill of `false` for a `bool` array
+//!   by default, so as xarray reads it half of a land/sea mask is missing.
+//!   Its stored `false` and `true` always read as 0 and 1. A chunk the
+//!   store never wrote reads as missing, by the owner's decision on #2699;
+//!   the v2 spec makes `fill_value` the default value for "uninitialized
+//!   portions of the array", and zarr-python reads such a chunk as the
+//!   fill.
 //! * **Zarr v3 float `_FillValue`s are base64.** xarray writes the bytes of a
 //!   little-endian float, because JSON has no NaN. They are decoded to the
 //!   number, or a `-9999` sentinel would never match a stored `-9999`.
@@ -3311,10 +3319,13 @@ fn is_text(dtype: &str, edition: u8, document: &Value) -> bool {
 /// The two ways xarray keeps `_FillValue` somewhere core's CF rule would not
 /// look, undone — see the module doc. Returns whether it gave the array a
 /// `_FillValue` it does not state: a v2 array with a numeric `fill_value`
-/// and no `_FillValue` among its own attributes (#1305).
+/// and no `_FillValue` among its own attributes (#1305), but for a `bool`
+/// one, whose fill hides no stored value (#2699, [`fill_marks_unwritten`]).
 fn present_fill_value(attributes: &mut Vec<Attribute>, meta: &ArrayMetadata, edition: u8) -> bool {
     if fill_is_presented(edition, attributes.iter().map(|a| a.name.as_str())) {
-        if let Some(fill) = meta.fill_value() {
+        if let Some(fill) = meta.fill_value()
+            && !fill_marks_unwritten(meta)
+        {
             attributes.push(Attribute::number("_FillValue", fill));
             return true;
         }
@@ -3347,6 +3358,30 @@ fn present_fill_value(attributes: &mut Vec<Attribute>, meta: &ArrayMetadata, edi
 /// walk's `zarr.metadata.fill-value` finding share (#2663).
 fn fill_is_presented<'a>(edition: u8, mut names: impl Iterator<Item = &'a str>) -> bool {
     edition == 2 && !names.any(|name| name == "_FillValue")
+}
+
+/// Whether `meta`'s `fill_value` stands only for the chunks the store never
+/// wrote, which then read as missing, and is no value to mask: a v2 `bool`
+/// array's (#2699). A flag has two values, and zarr-python 2 writes a fill
+/// of `false` for a `bool` array by default, so taken as the
+/// `_FillValue`, as xarray takes it, it hides half of the stored values.
+/// The v2 spec calls `fill_value` the value "for uninitialized portions of
+/// the array". [`fill_is_presented`] need not ask it: the walk's finding
+/// about a presented fill is for a `float32` one that rounds to zero.
+fn fill_marks_unwritten(meta: &ArrayMetadata) -> bool {
+    meta.zarr_format() == 2 && meta.dtype().kind == ScalarKind::Bool
+}
+
+/// What a chunk the store never wrote reads as: the array's fill value, or
+/// missing when it states none of its type or when the fill only marks
+/// what was never written ([`fill_marks_unwritten`]).
+#[cfg(feature = "codecs")]
+fn unwritten_value(meta: &ArrayMetadata) -> Option<f64> {
+    if fill_marks_unwritten(meta) {
+        None
+    } else {
+        meta.fill_value()
+    }
 }
 
 /// The attributes CF defines as one string each, which a list of one string
@@ -3490,7 +3525,7 @@ fn read<O: ObjectSource>(
     };
     let chunk_shape = grid.chunk_shape();
     let chunk_len = element_count(chunk_shape)?;
-    let fill = meta.fill_value();
+    let fill = unwritten_value(meta);
 
     let keys = keys_of(array, &covering)?;
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
