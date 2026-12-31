@@ -4422,6 +4422,18 @@ test judges is the picture the panel shows. **Priority**: the first zoom tick.
   what a host reads by
   `a_zarr_fill_value_that_rounds_to_zero_is_said_through_a_session`
   (`crates/fieldglass/tests/out_of_type_attributes.rs`).
+- **#2693 and #2701, a Zarr fill value the JSON parser alters.** No manual
+  check: no sample has a fill of 1e-400, or an integer fill written as
+  `100.0` or `1e2`, and the change is a finding the extension does not
+  match on. The values and findings are pinned by
+  `a_fill_value_too_small_for_a_double_is_read_as_zero_and_said_on_v2`,
+  `an_integer_fill_value_the_parser_cannot_hold_is_compared_as_written` and
+  `a_v3_integer_fill_value_written_with_a_fraction_or_exponent_is_said`
+  (`crates/fieldglass-zarr/tests/fill_value_of_type.rs`), the two readers'
+  agreement by `both_readers_find_a_fill_value_of_no_value_of_its_type`, and
+  what a host reads by
+  `a_zarr_fill_value_too_small_for_a_double_is_said_through_a_session`
+  (`crates/fieldglass/tests/out_of_type_attributes.rs`).
 - **#2699, a Zarr v2 `bool` array's fill value hides no stored value.** No
   manual check: a Session draws no `bool` array, and no sample has a
   `bool` coordinate. The values are pinned by

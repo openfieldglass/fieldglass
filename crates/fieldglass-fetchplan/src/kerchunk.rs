@@ -241,9 +241,10 @@ impl Pass {
 }
 
 /// A node document's bytes as JSON, or why they are not, in the words a
-/// walk gives.
+/// walk gives, and read as a walk reads them: an array's `fill_value` the
+/// parser's double is not, such as 1e-400, kept as written (#2693).
 fn read_document(bytes: &[u8]) -> Result<Value, String> {
-    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    fieldglass_zarr::read_document(bytes)
 }
 
 impl KerchunkRefs {
@@ -429,7 +430,7 @@ impl KerchunkRefs {
 
     /// An inline entry read as JSON.
     fn json(&self, key: &str) -> Option<Value> {
-        serde_json::from_slice(self.inline(key)?).ok()
+        read_document(self.inline(key)?).ok()
     }
 
     /// What a walk reads as the store's nodes: see [`Walked`].
@@ -846,7 +847,7 @@ impl KerchunkRefs {
                 detail: format!("{key}: {e}", key = quoted(&key)),
             })?;
             // Parsed once, and read from text only to say why it is not JSON.
-            let (read, other) = match serde_json::from_str::<Value>(text) {
+            let (read, other) = match read_document(text.as_bytes()) {
                 Ok(value) => {
                     let other = states_other_edition(Some(&value), document);
                     // A v3 node below the root read from consolidated

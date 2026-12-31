@@ -596,7 +596,8 @@ impl ArrayMetadata {
     /// v3 rounds it and zarr-python reads it in both editions, so 0.1 is
     /// 0.10000000149011612, the value a stored 0.1 holds (#2620), and 1e-46,
     /// which rounds to zero, is 0, which a store lists as a finding where
-    /// it is a v2 array's `_FillValue` (#2663). A `bool` fill of `false` or
+    /// it is a v2 array's `_FillValue` (#2663), as it lists 1e-400 on any
+    /// float type (#2693). A `bool` fill of `false` or
     /// `true`, or 0 or 1, is 0 or 1. On a v2 `bool` array it masks no
     /// stored value, and a store reads a chunk it never wrote as missing in
     /// its place (#2699).
@@ -611,8 +612,10 @@ impl ArrayMetadata {
     /// This, with the `fill_value` the document states read as a value of
     /// its data type.
     fn with_fill(mut self, stated: Option<&Value>) -> Self {
-        if let Fill::Value(value) | Fill::Hex { value, .. } | Fill::Zeroed(value) =
-            fill_of(stated, self.dtype)
+        if let Fill::Value(value)
+        | Fill::Respelled(value)
+        | Fill::Hex { value, .. }
+        | Fill::Zeroed(value) = fill_of(stated, self.dtype)
         {
             self.fill_value = Some(value);
         }
@@ -632,6 +635,11 @@ enum Fill {
     Unstated,
     /// The value, as a decoded element of the data type holds it.
     Value(f64),
+    /// The value, written as v3 does not write one of the type: an
+    /// integer with a fraction or an exponent part (`100.0`, `1e2`), or a
+    /// `bool` as a number (0, 1). v2 states no spelling for either
+    /// (#2701).
+    Respelled(f64),
     /// A number that is not zero, read as the zero of the data type it
     /// rounds to (`0` or `-0`), as 1e-46 is on a `float32`.
     Zeroed(f64),
@@ -664,6 +672,7 @@ pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem>
     // Read whole only for a fill that is wrong, which is rare, so an array
     // whose fill is right costs the walk no second parse.
     if matches!(problem, Fill::Unstated | Fill::Value(_))
+        || (edition == 2 && matches!(problem, Fill::Respelled(_)))
         || ArrayMetadata::from_document(document, edition, "zarr.json").is_err()
     {
         return None;
@@ -679,6 +688,11 @@ pub(crate) fn fill_problem(document: &Value, edition: u8) -> Option<FillProblem>
             value,
         },
         Fill::Zeroed(value) => FillProblem::Zeroed {
+            stated,
+            type_name,
+            value,
+        },
+        Fill::Respelled(value) => FillProblem::Respelled {
             stated,
             type_name,
             value,
@@ -699,6 +713,13 @@ pub(crate) struct Stated {
 
 impl Stated {
     fn of(value: &Value) -> Self {
+        // A number kept as written is given as written (#2693).
+        if let Some(text) = crate::json::written(value) {
+            return Self {
+                found: text.to_string(),
+                written: format!(" {text}"),
+            };
+        }
         let written = crate::rules::as_written(value);
         Self {
             found: crate::rules::bare(value),
@@ -735,6 +756,14 @@ pub(crate) enum FillProblem {
         type_name: &'static str,
         value: f64,
     },
+    /// A v3 fill read as `value` of the type `type_name`, written as v3
+    /// does not write one: an integer with a fraction or an exponent part,
+    /// or a `bool` as a number (#2701).
+    Respelled {
+        stated: Stated,
+        type_name: &'static str,
+        value: f64,
+    },
 }
 
 /// A `fill_value` read as a value of `dtype`, in any of the spellings the
@@ -759,11 +788,19 @@ pub(crate) enum FillProblem {
 /// zarr-python 3.3.0 reads its width from its digits instead, so it reads
 /// that one as 1.0. One with more bits than the type has is no value of it.
 ///
+/// A number the parser cannot hold as written, such as 1e-400, which it
+/// reads as 0, is read from its text where [`crate::json::document`] kept
+/// it (#2693): on a float type it is the nearest value, as any number is,
+/// and a nonzero one read as zero is [`Fill::Zeroed`]; on an integer type or
+/// a `bool` it is compared exactly.
+///
 /// An integer type takes a whole number "within the representable range of
 /// the data type", compared exactly, 64 bits included (#2619); zarr-python
-/// 3.3.0 takes `100.0` and `1e2` on an `int16` as 100, and so does this. A
-/// `bool` takes `false` and `true`, and 0 and 1 (`1.0` and `0.0` too), as
-/// zarr-python 3.3.0 reads them. Anything else on these types, such as
+/// 3.3.0 takes `100.0` and `1e2` on an `int16` as 100, and so does this,
+/// though v3 permits only "a JSON number with no fraction or exponent part"
+/// ([`Fill::Respelled`], #2701). A `bool` takes `false` and `true`, and 0
+/// and 1 (`1.0` and `0.0` too), as zarr-python 3.3.0 reads them, though v3
+/// permits only "a JSON boolean" ([`Fill::Respelled`] again). Anything else on these types, such as
 /// 40000 on an `int16`, `"NaN"`, `"100"`, `true` or a hex string on any
 /// integer type, or 2 on a `bool`, is no value of it: v3 permits only a
 /// number for an integer type. zarr-python 3.3.0 refuses to open an
@@ -779,16 +816,23 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
         return Fill::Unstated;
     };
     let out_of_type = || Fill::OutOfType;
+    // A number whose double is not it, as written (#2693).
+    let written = crate::json::written(value);
     match dtype.kind {
-        ScalarKind::Bool => match value {
-            Value::Bool(b) => Fill::Value(f64::from(u8::from(*b))),
+        ScalarKind::Bool => {
             // 1.0 is 1 here as `100.0` is 100 on an integer type.
-            Value::Number(n) => match n.as_f64() {
-                Some(b) if b == 0.0 || b == 1.0 => Fill::Value(b.abs()),
+            let number = match (value, written) {
+                (Value::Bool(b), _) => return Fill::Value(f64::from(u8::from(*b))),
+                (_, Some(text)) => crate::json::exact_integer(text).map(|w| w as f64),
+                (Value::Number(n), None) => n.as_f64(),
+                _ => None,
+            };
+            match number {
+                // As a number, where v3 writes `false` or `true` (#2701).
+                Some(b) if b == 0.0 || b == 1.0 => Fill::Respelled(b.abs()),
                 _ => out_of_type(),
-            },
-            _ => out_of_type(),
-        },
+            }
+        }
         ScalarKind::Float => {
             let narrow = |v: f64| match dtype.size {
                 // `as` rounds to the nearest `f32`, ties to even, and past
@@ -796,17 +840,30 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
                 4 => f64::from(v as f32),
                 _ => v,
             };
-            match value {
-                Value::Number(n) => n.as_f64().map_or_else(out_of_type, |v| {
+            // The number, and whether it is not zero as written: `None`
+            // for no number, `Some(None)` for one that is no double.
+            let number = match (value, written) {
+                (_, Some(text)) => Some(
+                    serde_json::from_str::<f64>(text)
+                        .ok()
+                        .map(|v| (v, crate::json::nonzero(text))),
+                ),
+                (Value::Number(n), None) => Some(n.as_f64().map(|v| (v, v != 0.0))),
+                _ => None,
+            };
+            if let Some(number) = number {
+                return number.map_or_else(out_of_type, |(v, nonzero)| {
                     let read = narrow(v);
-                    // Zero masks every stored zero once it is a v2
-                    // array's `_FillValue`, so a number read as one is said.
-                    if read == 0.0 && v != 0.0 {
+                    // Zero masks every stored zero once it is a v2 array's
+                    // `_FillValue`, so a number read as one is said.
+                    if read == 0.0 && nonzero {
                         Fill::Zeroed(read)
                     } else {
                         Fill::Value(read)
                     }
-                }),
+                });
+            }
+            match value {
                 Value::String(s) => match s.as_str() {
                     "NaN" => Fill::Value(f64::NAN),
                     "Infinity" => Fill::Value(f64::INFINITY),
@@ -821,20 +878,28 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
             }
         }
         ScalarKind::Int | ScalarKind::Uint => {
-            let Value::Number(n) = value else {
-                return out_of_type();
+            // The whole number, and whether it is written with a fraction
+            // or an exponent part, which v3 does not allow here (#2701).
+            let whole: Option<(i128, bool)> = match (value, written) {
+                (_, Some(text)) => crate::json::exact_integer(text)
+                    .map(|w| (w, !crate::json::integer_literal(text))),
+                (Value::Number(n), None) => n
+                    .as_i64()
+                    .map(i128::from)
+                    .or_else(|| n.as_u64().map(i128::from))
+                    .map(|w| (w, false))
+                    .or_else(|| {
+                        // A double here was written with a fraction or an
+                        // exponent, and is below 2^53, where a double holds
+                        // every integer: [`crate::json::document`] keeps
+                        // any other as written. `as` saturates, and a
+                        // saturated value is outside every range below.
+                        n.as_f64()
+                            .filter(|v| v.is_finite() && v.fract() == 0.0)
+                            .map(|v| (v as i128, true))
+                    }),
+                _ => None,
             };
-            let whole: Option<i128> = n
-                .as_i64()
-                .map(i128::from)
-                .or_else(|| n.as_u64().map(i128::from))
-                .or_else(|| {
-                    // `as` saturates, and a saturated value is outside
-                    // every range below.
-                    n.as_f64()
-                        .filter(|v| v.is_finite() && v.fract() == 0.0)
-                        .map(|v| v as i128)
-                });
             let bits = u32::try_from(dtype.size * 8).unwrap_or(u32::MAX).min(64);
             let (low, high) = if dtype.kind == ScalarKind::Int {
                 (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
@@ -843,7 +908,8 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
             };
             match whole {
                 // As a decoded element is widened, the nearest `f64`.
-                Some(w) if (low..=high).contains(&w) => Fill::Value(w as f64),
+                Some((w, false)) if (low..=high).contains(&w) => Fill::Value(w as f64),
+                Some((w, true)) if (low..=high).contains(&w) => Fill::Respelled(w as f64),
                 _ => out_of_type(),
             }
         }
@@ -869,7 +935,7 @@ fn hex_float(text: &str, size: usize) -> Option<(f64, usize)> {
 }
 
 fn document(json: &str) -> Result<Value, FieldglassError> {
-    serde_json::from_str(json)
+    crate::json::document(json.as_bytes())
         .map_err(|e| FieldglassError::Parse(format!("Zarr metadata is not JSON: {e}")))
 }
 

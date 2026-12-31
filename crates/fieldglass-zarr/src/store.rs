@@ -364,9 +364,22 @@ enum Node {
 type Doc = Result<Value, String>;
 
 /// `bytes` read as a JSON document, or why they are not one: serde's words,
-/// which both readers give for the same bytes.
+/// which both readers give for the same bytes. An array's `fill_value` the
+/// parser's double is not is kept as written (#2693).
 fn parse_doc(bytes: &[u8]) -> Doc {
-    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    crate::json::document(bytes).map_err(|e| e.to_string())
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan, so its walk reads a
+/// document as a store's walk does.
+///
+/// `bytes` read as a Zarr metadata document, or why they are not JSON, in
+/// the words a store's walk gives. An array's `fill_value` that the
+/// parser's double is not, such as 1e-400, is kept as written, for the
+/// array's metadata to read it so (#2693).
+#[doc(hidden)]
+pub fn read_document(bytes: &[u8]) -> Result<Value, String> {
+    parse_doc(bytes)
 }
 
 /// What [`open_named`](ZarrStore::open_named) read before building the tree.
@@ -716,7 +729,7 @@ pub fn node_findings_past(
 /// (#2511). Empty for v2.
 #[doc(hidden)]
 pub fn consolidated_documents(zarr_format: u8, root: &[u8]) -> Option<ConsolidatedDocuments> {
-    let root: Value = serde_json::from_slice(root).ok()?;
+    let root: Value = crate::json::document(root).ok()?;
     let mut found = Found::default();
     let (documents, written) = match zarr_format {
         2 => (
@@ -967,7 +980,7 @@ fn document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Value>, Fi
     objects
         .get(key)?
         .map(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|e| {
+            crate::json::document(&bytes).map_err(|e| {
                 FieldglassError::Parse(format!("{key} is not JSON: {e}", key = quoted(key)))
             })
         })
