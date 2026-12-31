@@ -3,7 +3,11 @@
 // A no-data cell is painted with the editor's background, so lakes and rivers
 // on a sea surface temperature field lie on it. Each color the extension
 // contributes is a line on the map, and needs 3:1 against that background
-// (WCAG 2.2 SC 1.4.11). Plain mocha.
+// (WCAG 2.2 SC 1.4.11).
+//
+// This checks the color each line is declared to be, not the color that
+// reaches the screen: the layer's opacity (the graticule's 0.35) and the
+// antialiasing of a line under 1 px both draw it lighter. Plain mocha.
 
 import * as assert from "assert";
 import * as fs from "fs";
@@ -22,7 +26,7 @@ const REFERENCES: Record<string, string[]> = { foreground: ["#616161", "#3b3b3b"
 
 interface Contributed {
   id: string;
-  defaults: { light: string };
+  defaults: { light?: string };
 }
 const colors: Contributed[] = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
@@ -48,6 +52,7 @@ suite("The map's line colors on a light editor background (#2708)", () => {
     assert.ok(colors.length > 0, "the extension contributes colors");
     const low: string[] = [];
     for (const { id, defaults } of colors) {
+      assert.ok(defaults.light, `${id}: no light default`);
       const values = defaults.light.startsWith("#") ? [defaults.light] : REFERENCES[defaults.light];
       assert.ok(values, `${id}: no known light value for ${defaults.light}`);
       for (const value of values) {
