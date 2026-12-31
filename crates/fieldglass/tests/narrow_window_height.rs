@@ -162,23 +162,24 @@ fn a_narrow_box_under_the_floor_keeps_its_floored_shape() {
 ///
 /// On Web Mercator its own window is `1e-6° = 1.7453e-8` rad across by
 /// `y(80°N) = 2.43625` down, a 7.164e-9 aspect, so its 2 columns were
-/// 2.79e8 rows, held only by the budget to 1 × 67,108,864. Its columns'
-/// density, `2 / 1.7453e-8`, is far past twice its rows', `2 × 801 /
-/// 1.39626 = 1147.35` per unit of `y`, so it is held to that: `1147.35 ×
-/// 2.43625 = 2795.2`, 1 × 2795. On Equirectangular a lat/lon grid over its
-/// own window is its `ni × nj` copy, which the floor leaves alone past 720:
-/// 2 × 801.
+/// 2.79e8 rows, held only by the budget to 1 × 67,108,864. Its cells are
+/// `0.1 / 1e-6 = 1e5` times taller than wide, step for step, so its
+/// columns' density, `2 / 1.7453e-8`, is counted at `2 / 1e5` of itself,
+/// as cells twice as tall as wide would give: 2291.83 per unit of `y`, and
+/// `2291.83 × 2.43625 = 5583.5`, so 1 × 5583. On Equirectangular a lat/lon
+/// grid over its own window is its `ni × nj` copy, which the floor leaves
+/// alone past 720: 2 × 801.
 #[test]
 fn a_grid_of_hairline_columns_is_held_to_its_rows_on_web_mercator() {
     let grid = latlon(2, 801, (80.0, 0.0), (0.0, 1e-6));
-    assert_eq!(drawn(&grid, Projection::WebMercator, None), (1, 2795));
+    assert_eq!(drawn(&grid, Projection::WebMercator, None), (1, 5583));
     assert_eq!(drawn(&grid, Projection::Equirectangular, None), (2, 801));
 }
 
 /// The window's height is read over the band the map keeps. Bounds from
 /// 10°S to 90°N over the same grid is drawn from 10°S to 85.0511°N, whose
-/// span in `y` is `0.17543 + π = 3.31702`: `1147.35 × 3.31702 = 3805.8`, so
-/// 1 × 3806.
+/// span in `y` is `0.17543 + π = 3.31702`: `2291.83 × 3.31702 = 7602.0`,
+/// so 1 × 7602.
 #[test]
 fn the_window_is_read_over_the_band_web_mercator_keeps() {
     let grid = latlon(2, 801, (80.0, 0.0), (0.0, 1e-6));
@@ -188,20 +189,40 @@ fn the_window_is_read_over_the_band_web_mercator_keeps() {
             Projection::WebMercator,
             Some([-10.0, 90.0, 0.0, 1e-6])
         ),
-        (1, 3806)
+        (1, 7602)
     );
 }
 
-/// The rows' density is read over the band the map keeps of the grid's
-/// own window too: 2 × 181 rows 1° apart from pole to pole, its columns
-/// 1e-6° apart, has 181 rows over the kept ±85.0511°, `2 × 85.0511° =
-/// 2.968843` rad, so twice that density is `362 / 2.968843 = 121.93` per
-/// unit of `y`, over the `2π` the map draws: 766.1, so 1 × 766. Over the
-/// whole `π` of latitude it would be 1 × 724.
+/// A grid of two columns whose cells are 1.5 times as tall as wide keeps
+/// both, on Web Mercator: 2 × 331 with its columns 0.1° apart and its rows
+/// 0.15°, from 0 to 49.5°N. Its two columns over its own window are `2 ×
+/// y(49.5°N) / 0.1° = 2 × 0.997434 / 1.745329e-3 = 1142.7` rows, so
+/// 2 × 1143. The cell shape is read step for step, one step across and 330
+/// down. Read as `ni` and `nj` over the spans, as the previous head did,
+/// its columns' density, `2 / 0.1° = 20` a degree, was set against its
+/// rows', `331 / 49.5° = 6.69`, as if its cells were 2.99 times as tall as
+/// wide, and the height was held to 764: 1 × 764, one column lost. The same at 1.83 to 1:
+/// 2 × 674, 0.05° apart across and 0.0915° down to 61.58°N, is `2 ×
+/// y(61.58°N) / 0.05° = 3147.7` rows, 2 × 3148, where it was 1 × 1723.
 #[test]
-fn the_rows_are_read_over_the_band_web_mercator_keeps() {
-    let grid = latlon(2, 181, (90.0, -90.0), (0.0, 1e-6));
-    assert_eq!(drawn(&grid, Projection::WebMercator, None), (1, 766));
+fn a_two_column_grid_of_tall_cells_keeps_both_columns_on_web_mercator() {
+    let grid = latlon(2, 331, (49.5, 0.0), (0.0, 0.1));
+    assert_eq!(drawn(&grid, Projection::WebMercator, None), (2, 1143));
+    let grid = latlon(2, 674, (673.0 * 0.0915, 0.0), (0.0, 0.05));
+    assert_eq!(drawn(&grid, Projection::WebMercator, None), (2, 3148));
+}
+
+/// A grid that closes on itself in longitude has `ni` steps round the
+/// circle, not `ni - 1`. 1440 columns of 0.25° by 313 rows 0.55° apart, from
+/// 85.8°S to 85.8°N, has cells `0.55 / 0.25 = 2.2` times as tall as wide,
+/// so its columns' density, `1440 / 2π = 229.18`, counts at `2 / 2.2` of
+/// itself, 208.35, over the kept band's `2π`: 1309.09, and the 1440 × 1440
+/// map is scaled to 1309 × 1309. Read with 1439 steps across 360°, the
+/// cells would be 2.1985 to 1, and the map 1310 × 1310.
+#[test]
+fn a_periodic_grid_counts_its_steps_round_the_circle() {
+    let grid = latlon(1440, 313, (85.8, -85.8), (0.0, 359.75));
+    assert_eq!(drawn(&grid, Projection::WebMercator, None), (1309, 1309));
 }
 
 /// A rotated grid whose columns are far closer than its rows is reshaped

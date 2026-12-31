@@ -343,8 +343,8 @@ These notes shape the two hosts:
   or Gaussian grid takes the columns the window covers, in the window's shape,
   and a rotated or projected grid the window's shape in degrees at about its
   `ni × nj` cells over its own extent, either no taller than the rows the
-  grid has in the window, so a window narrower than one column is not
-  drawn taller than its shape gives that column (#2703). A lookup grid with a
+  grid has in the window, so a window narrower than one column is drawn at
+  the rows in view, not at the height its shape gives that column (#2703). A lookup grid with a
   single row or column is a list of cells, so its default
   is about one pixel a cell in the window's proportions, and `render` refuses
   it (#2083). The render options carry

@@ -1366,10 +1366,12 @@ fn build_warp_target(
                 let columns = covered_columns(ni, window, own);
                 // The height is held to the rows the grid's own density
                 // gives the window (#2703), in Mercator `y`: its columns'
-                // density, since the pixels are square, but no more than
-                // twice its rows', so a grid whose columns are far closer
-                // than its rows is held to twice its rows as drawn. Over the
-                // band the map keeps, inside ±85.0511°.
+                // density, since the pixels are square, over the band the
+                // map keeps, inside ±85.0511°. A grid whose cells are more
+                // than twice as tall as wide is held to the height cells
+                // twice as tall as wide would give it, so one whose columns
+                // are far closer than its rows does not draw a column of
+                // pixels for every step across.
                 let own_map = WebMercator::new(
                     0,
                     0,
@@ -1381,8 +1383,20 @@ fn build_warp_target(
                 );
                 let kept = own_map.extent();
                 let own_across = (kept.lon_max - kept.lon_min).to_radians();
-                let own_down = (kept.lat_max - kept.lat_min).to_radians();
-                let density = (f64::from(ni) / own_across).min(2.0 * f64::from(nj) / own_down);
+                // A cell's height over its width in degrees: the step
+                // between row centers over the step between columns, of
+                // which a grid that closes on itself has `ni` round the
+                // circle and any other `ni - 1` between its edge columns.
+                let steps_across = if lon_periodic {
+                    ni
+                } else {
+                    ni.saturating_sub(1)
+                };
+                let cell = ((own.lat_max - own.lat_min) / f64::from(nj.saturating_sub(1)))
+                    / ((own.lon_max - own.lon_min) / f64::from(steps_across));
+                // `min` takes the 1 over a NaN, from a grid of one row or
+                // column, which has no shape to limit.
+                let density = f64::from(ni) / own_across * (2.0 / cell).min(1.0);
                 // Spans in `y`: a box's span in radians across over its
                 // aspect on the map.
                 let span_y = |across: f64, aspect: Option<f64>| aspect.map_or(0.0, |a| across / a);
@@ -1831,10 +1845,13 @@ pub(crate) fn warp_default_dims(
 /// gives the window ([`rows_over`]), or to the floor if that is taller, with
 /// both edges scaled down together so the aspect is kept (#2703). It binds
 /// for a window narrower than one column, which covers one column all the
-/// same, and otherwise only for a degenerate grid: on Web Mercator one whose
-/// cells are more than twice as tall as wide, and on Equirectangular a
-/// rotated or projected one whose raster is taller than its cells. For the
-/// narrow window, the height its shape gives that column grows without bound as
+/// same, and otherwise only for a degenerate grid. On Web Mercator that is
+/// one whose cells are more than twice as tall as wide, and one lying wholly
+/// beyond ±85.0511°, which the map draws none of and which is held to its
+/// `max(ni, nj)`. On Equirectangular it is a rotated or projected grid whose
+/// raster over its own window is taller than the pixels its floored copy
+/// had. A grid of a single row, with no span down to take a density from,
+/// is held to its `max(ni, nj)` on either. For the narrow window, the height its shape gives that column grows without bound as
 /// the window narrows, and on a global 0.25° grid 60° tall by 0.001° wide
 /// was 1 × 60,083, and by 1e-7° the pixel budget, 1 × 67,108,864, about
 /// 850 MB of buffers. It is now the 240 rows the grid has in those 60°,
