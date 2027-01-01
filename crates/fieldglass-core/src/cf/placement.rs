@@ -100,7 +100,8 @@ use super::resolvers::{
 };
 use crate::FieldglassError;
 use crate::array::{
-    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, UnsignedView, attribute,
+    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, ElementType,
+    UnsignedView, attribute,
 };
 use crate::projection::{GridFingerprint, GridGeometry, LatLonParams, Scan};
 use crate::spatial_index::SpatialIndex;
@@ -862,7 +863,21 @@ fn pair_degrees(
     entry: &Entry<'_>,
     kind: AxisKind,
 ) -> Result<PairDegrees, FieldglassError> {
+    // On an `int64` or `uint64` latitude, `masked` has masked each stated
+    // sentinel as the container's physical read compares it, as integers
+    // (#2772); the rule would compare it again in `f64`, where `i64::MAX`
+    // and the value below it are one number, and mask the neighbor it kept.
+    // Limited to the types whose integers an `f64` can't hold exactly; any
+    // other type keeps the rule as it was.
     let rule = stated_rule(source, entry);
+    let rule = if matches!(
+        entry.array.element_type,
+        ElementType::Int(64) | ElementType::Uint(64)
+    ) {
+        rule.without_sentinels()
+    } else {
+        rule
+    };
     let scaled = coordinate_scale(source, entry);
     let unpacked = |v: f64| match kind {
         AxisKind::Latitude => rule.value(v),
@@ -991,6 +1006,13 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 /// ([`ArraySource::unpacking`]) takes it as a fill: core's does, for every
 /// entry, in a netCDF reader and a Zarr store alike (#2596, #2718), as a
 /// netCDF decode does (#2782).
+///
+/// On an `int64` or `uint64` coordinate, a stored value whose `f64` is a
+/// sentinel's past 2^53 may be another integer: `i64::MAX` and the value
+/// below it both read as 2^63 (#2772). Such a value is masked only when
+/// the container's physical read
+/// ([`ArraySource::read_region_physical`]), which a netCDF reader and a
+/// Zarr store compare as the integers stored, masks it too.
 fn masked(
     source: &dyn ArraySource,
     entry: &Entry<'_>,
@@ -1029,12 +1051,24 @@ fn masked(
         source.attributes_are_typed(),
     );
     let mut rule: Option<Option<CfUnpacking>> = None;
-    for v in &mut values {
+    // A value an `f64` does not tell from its neighbors, when the array's
+    // values are integers an `f64` does not hold exactly.
+    let wide = matches!(
+        entry.array.element_type,
+        ElementType::Int(64) | ElementType::Uint(64)
+    );
+    let inexact = |v: f64| wide && v.abs() >= 9_007_199_254_740_992.0;
+    let mut unsure = Vec::new();
+    for (at, v) in values.iter_mut().enumerate() {
         let Some(stored) = *v else {
             continue;
         };
         if states(stored) {
-            *v = None;
+            if inexact(stored) {
+                unsure.push(at);
+            } else {
+                *v = None;
+            }
             continue;
         }
         let unsigned = view.apply(stored);
@@ -1045,6 +1079,24 @@ fn masked(
             });
             if rule.as_ref().is_some_and(|r| r.is_fill(stored)) {
                 *v = None;
+            }
+        }
+    }
+    if !unsure.is_empty() {
+        let region: Vec<Range<u64>> = entry.dims.iter().map(|d| 0..d.length).collect();
+        // A container that cannot read it so masks by the `f64`, as before;
+        // a failure of the source is passed on, as the raw read's is.
+        let physical = match source.read_region_physical(&entry.name, &region) {
+            Ok(physical) => Some(physical),
+            Err(e) if e.is_source_failure() => return Err(e),
+            Err(_) => None,
+        };
+        for at in unsure {
+            if physical
+                .as_ref()
+                .is_none_or(|p| p.get(at).is_none_or(Option::is_none))
+            {
+                values[at] = None;
             }
         }
     }

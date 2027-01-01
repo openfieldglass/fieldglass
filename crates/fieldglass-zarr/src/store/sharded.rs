@@ -531,11 +531,15 @@ pub(super) fn owed_of<O: ObjectSource>(
 
 /// Copy into `out` every inner chunk of the shard at `shard` that `region`
 /// touches (`touched`, from [`Sharded::touched`] over that region), reading
-/// each by range from `objects`, which holds the shard in part. Nothing else
-/// of the shard is read.
+/// each by range from `objects`, which holds the shard in part, and
+/// decoding it with `decoder`, with each value `exact` holds masked when it
+/// is given ([`super::element_values`]). Nothing else of the shard is read.
 pub(super) fn read_ranged<O: ObjectSource>(
     objects: &O,
-    decoder: &ChunkDecoder,
+    (decoder, exact): (
+        &ChunkDecoder,
+        Option<&fieldglass_core::array::ExactSentinels>,
+    ),
     (sharded, touched): &(Sharded, Touched),
     shard: &[u64],
     key: &str,
@@ -568,12 +572,7 @@ pub(super) fn read_ranged<O: ObjectSource>(
         })?;
         // In the array's axis order, as `inner` and `position` are.
         let raw = decoder.decode_inner(&stored, sharded.order.as_deref())?;
-        let values: Vec<Option<f64>> = decoder
-            .dtype()
-            .read_values(&raw)?
-            .into_iter()
-            .map(Some)
-            .collect();
+        let values = super::element_values(decoder.dtype(), &raw, exact)?;
         let origin: Vec<u64> = (0..shard.len())
             .map(|axis| {
                 let extent = sharded.shard_shape.as_slice()[sharded.stored_axis(axis)] as u64;

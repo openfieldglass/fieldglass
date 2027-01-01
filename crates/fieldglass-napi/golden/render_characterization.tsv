@@ -1432,8 +1432,8 @@ grib2/runlength_4bit_regular_latlon.grib2#00	render/robinson/nearest	ok w=720 h=
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/bilinear	ok w=16 h=31 opaque=396	beb45a76126573fa
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/nearest	ok w=16 h=31 opaque=396	beb45a76126573fa
 grib2/runlength_4bit_regular_latlon.grib2#00	render/source/nearest+flip_y	ok w=16 h=31 opaque=396	5bb31ee146565dd6
-grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/bilinear	ok w=286 h=720 opaque=159289	ab52493b65219fcd
-grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/nearest	ok w=286 h=720 opaque=166286	8e76de3aded6be66
+grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/bilinear	ok w=286 h=720 opaque=159575	1b7d7f3d4c9e1e66
+grib2/runlength_4bit_regular_latlon.grib2#00	render/web_mercator/nearest	ok w=286 h=720 opaque=166572	49910f5be68437dc
 grib2/runlength_regular_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/runlength_regular_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=450	02c061c45871d162
 grib2/runlength_regular_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4c49180cd48b0b0c
@@ -2139,7 +2139,7 @@ netcdf/hdf5_no_userblock_earliest.h5#c	render/equirectangular/nearest	err: repro
 netcdf/hdf5_no_userblock_earliest.h5#c	render/source/nearest	ok w=8 h=6 opaque=48	4d7c48054b6e148e
 netcdf/hdf5_no_userblock_earliest.h5#v	combine/a_minus_b/render/source/nearest	ok w=5 h=4 opaque=20	d618af3defb1b868
 netcdf/hdf5_no_userblock_earliest.h5#v	meta	family=latlon ni=5 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	bb081ac825abdbf9
-netcdf/hdf5_no_userblock_earliest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414000	31ae5d408eaf8e25
+netcdf/hdf5_no_userblock_earliest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414720	eb1e099ec153216e
 netcdf/hdf5_no_userblock_earliest.h5#v	render/source/nearest	ok w=5 h=4 opaque=20	e17ca58f4add5218
 netcdf/hdf5_no_userblock_latest.h5	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/hdf5_no_userblock_latest.h5#c	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	b569510f60e3bd60
@@ -2148,7 +2148,7 @@ netcdf/hdf5_no_userblock_latest.h5#c	render/equirectangular/nearest	err: reproje
 netcdf/hdf5_no_userblock_latest.h5#c	render/source/nearest	ok w=8 h=6 opaque=48	4d7c48054b6e148e
 netcdf/hdf5_no_userblock_latest.h5#v	combine/a_minus_b/render/source/nearest	ok w=5 h=4 opaque=20	d618af3defb1b868
 netcdf/hdf5_no_userblock_latest.h5#v	meta	family=latlon ni=5 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	bb081ac825abdbf9
-netcdf/hdf5_no_userblock_latest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414000	31ae5d408eaf8e25
+netcdf/hdf5_no_userblock_latest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414720	eb1e099ec153216e
 netcdf/hdf5_no_userblock_latest.h5#v	render/source/nearest	ok w=5 h=4 opaque=20	e17ca58f4add5218
 netcdf/hdf5_non_coord_prefix.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_null_dataspace_scale.h5	file	parsed=true fields=1	fc2e3f9795c31b44
@@ -2506,7 +2506,7 @@ netcdf/hdf5_userblock_earliest.h5#c	render/equirectangular/nearest	err: reprojec
 netcdf/hdf5_userblock_earliest.h5#c	render/source/nearest	ok w=8 h=6 opaque=48	4d7c48054b6e148e
 netcdf/hdf5_userblock_earliest.h5#v	combine/a_minus_b/render/source/nearest	ok w=5 h=4 opaque=20	d618af3defb1b868
 netcdf/hdf5_userblock_earliest.h5#v	meta	family=latlon ni=5 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	bb081ac825abdbf9
-netcdf/hdf5_userblock_earliest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414000	31ae5d408eaf8e25
+netcdf/hdf5_userblock_earliest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414720	eb1e099ec153216e
 netcdf/hdf5_userblock_earliest.h5#v	render/source/nearest	ok w=5 h=4 opaque=20	e17ca58f4add5218
 netcdf/hdf5_userblock_latest.h5	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/hdf5_userblock_latest.h5#c	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	b569510f60e3bd60
@@ -2515,7 +2515,7 @@ netcdf/hdf5_userblock_latest.h5#c	render/equirectangular/nearest	err: reprojecti
 netcdf/hdf5_userblock_latest.h5#c	render/source/nearest	ok w=8 h=6 opaque=48	4d7c48054b6e148e
 netcdf/hdf5_userblock_latest.h5#v	combine/a_minus_b/render/source/nearest	ok w=5 h=4 opaque=20	d618af3defb1b868
 netcdf/hdf5_userblock_latest.h5#v	meta	family=latlon ni=5 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	bb081ac825abdbf9
-netcdf/hdf5_userblock_latest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414000	31ae5d408eaf8e25
+netcdf/hdf5_userblock_latest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414720	eb1e099ec153216e
 netcdf/hdf5_userblock_latest.h5#v	render/source/nearest	ok w=5 h=4 opaque=20	e17ca58f4add5218
 netcdf/hdf5_v1_symboltable.h5	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/hdf5_v1_symboltable.h5#compressed	combine/a_minus_b/render/source/nearest	ok w=8 h=8 opaque=64	b38e1ce58b27d684
@@ -3427,8 +3427,8 @@ netcdf/wrf_mercator.nc#T2	render/robinson/nearest	ok w=720 h=365 opaque=4	6da079
 netcdf/wrf_mercator.nc#T2	render/source/bilinear	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
 netcdf/wrf_mercator.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
 netcdf/wrf_mercator.nc#T2	render/source/nearest+flip_y	ok w=6 h=5 opaque=30	cf71c33715a196b2
-netcdf/wrf_mercator.nc#T2	render/web_mercator/bilinear	ok w=720 h=576 opaque=414000	6c033a16b55edfdc
-netcdf/wrf_mercator.nc#T2	render/web_mercator/nearest	ok w=720 h=576 opaque=414000	c01135907c80eec1
+netcdf/wrf_mercator.nc#T2	render/web_mercator/bilinear	ok w=720 h=576 opaque=414720	c0a14fd433cd3593
+netcdf/wrf_mercator.nc#T2	render/web_mercator/nearest	ok w=720 h=576 opaque=414720	25a9e0e8a0eea814
 netcdf/wrf_mercator.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	34d7d166926d1f06
 netcdf/wrf_mercator.nc#XLAT	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6fd620df2e299c31
 netcdf/wrf_mercator.nc#XLAT	render/equirectangular/nearest	ok w=741 h=583 opaque=432003	0c988346d5b38dd6
