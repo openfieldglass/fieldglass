@@ -719,6 +719,14 @@ fn a_reference_lists_a_variable_named_like_a_dimension_as_the_file_does() {
         "{:?}",
         findings(&store)
     );
+    // Nor does the text of any, the reference's fill findings among them.
+    for finding in store.findings() {
+        assert!(
+            !finding.message().contains("_nc4_non_coord_"),
+            "{}",
+            finding.message()
+        );
+    }
 }
 
 /// The h5py file's names: the prefix comes off where the file read takes
@@ -761,6 +769,24 @@ fn a_reference_takes_the_prefix_off_where_the_file_read_does() {
         |l: Vec<fieldglass_core::array::LeftOut>| l.into_iter().map(|l| l.name).collect::<Vec<_>>();
     assert_eq!(left_out(store.left_out()), left_out(file.left_out()));
     assert_eq!(left_out(store.left_out()), ["r"]);
+    // The reference's fill findings (#2777) name the renamed arrays by
+    // their listed names, and each finding at a variable names it as the
+    // store lists it.
+    let fills: Vec<String> = findings(&store)
+        .into_iter()
+        .filter(|(rule, _)| rule == DEFAULT_FILL)
+        .filter_map(|(_, at)| at)
+        .collect();
+    for name in ["s", "w", "y", "_nc4_non_coord_x"] {
+        assert!(fills.iter().any(|at| at == name), "{name}: {fills:?}");
+    }
+    let mut known = array_names(store.group());
+    known.extend(left_out(store.left_out()));
+    for (rule, at) in findings(&store) {
+        if let Some(at) = at {
+            assert!(known.contains(&at), "{rule} at {at}, listed {known:?}");
+        }
+    }
 }
 
 /// A host's variable ids are the names netCDF-C lists, over the file and
