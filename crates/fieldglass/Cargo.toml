@@ -510,6 +510,10 @@ name = "sized_output_raster"
 required-features = ["grib2", "render", "analysis"]
 
 [[test]]
+name = "dateline_bounds"
+required-features = ["grib2", "render"]
+
+[[test]]
 name = "slice_request"
 required-features = ["zarr"]
 

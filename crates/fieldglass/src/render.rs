@@ -430,10 +430,18 @@ pub struct RenderOptions {
     /// A value to center the ramp on, for a diverging map: the range is made
     /// symmetric about it. Validated like the two ends.
     pub range_center: Option<f64>,
-    /// South edge of a manual render window (degrees). All four must be `Some`
-    /// and form a non-degenerate box, or the window falls back to the grid's
-    /// own extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
-    /// window that crosses the antimeridian.
+    /// South edge of a manual render window (degrees). With all four `Some`
+    /// the box is drawn; with any of them `None` the window is the grid's own
+    /// extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
+    /// window that crosses the antimeridian, and a `lon_max` below `lon_min`
+    /// is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
+    /// window `179` to `180.5` (#2695). The window is read by the
+    /// [`Projection::Equirectangular`] and [`Projection::WebMercator`]
+    /// targets only, and on those a box that encloses no area (a south edge
+    /// not below the north one, a `lon_max` still not above `lon_min` after
+    /// that turn, or an edge that is not finite) is refused as
+    /// [`Error::InvalidOption`] rather than drawn as the grid's own window.
+    /// Every other target ignores the four fields, whatever they hold.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -774,18 +782,64 @@ pub enum TargetKind {
 }
 
 /// The caller's manual render window, from the four optional [`RenderOptions`]
-/// fields. Returns `None` unless every edge is present and they form a
-/// non-degenerate box — a partially-filled or inverted box silently falls back
-/// to the computed bounds, mirroring the manual-range behavior.
+/// fields: `None` unless every edge is present, which is the grid's own
+/// window, and otherwise the box as [`asked_window`] reads it.
 #[cfg(feature = "render")]
-fn manual_render_window(o: &RenderOptions) -> Option<LonLatBox> {
-    let window = LonLatBox::new(
-        o.bounds_lat_min?,
-        o.bounds_lat_max?,
-        o.bounds_lon_min?,
-        o.bounds_lon_max?,
-    );
-    (window.lat_max > window.lat_min && window.lon_max > window.lon_min).then_some(window)
+fn manual_render_window(o: &RenderOptions) -> Result<Option<LonLatBox>, Error> {
+    let (Some(lat_min), Some(lat_max), Some(lon_min), Some(lon_max)) = (
+        o.bounds_lat_min,
+        o.bounds_lat_max,
+        o.bounds_lon_min,
+        o.bounds_lon_max,
+    ) else {
+        return Ok(None);
+    };
+    asked_window(LonLatBox::new(lat_min, lat_max, lon_min, lon_max)).map(Some)
+}
+
+/// A window a caller named, as both surfaces that take one read it: the four
+/// [`RenderOptions`] `bounds_*` fields and [`crate::WarpOptions::bounds`].
+///
+/// Longitude runs east from `lon_min`, so a `lon_max` below it names a box
+/// across the antimeridian and is moved one turn east, the rule
+/// [`eastward_lon_span`](fieldglass_core::projection::eastward_lon_span)
+/// states for a grid's corners: `179` to `-179.5` is
+/// `179` to `180.5`, the [`LonLatBox`] convention (#2695). It was dropped
+/// before, and the grid's own window drawn with no word. The turn is added
+/// to `lon_max` itself rather than through that function's span, so the box
+/// is exactly the `lon_max + 360` one and a span too wide for an `f64` cannot
+/// overflow to infinity.
+///
+/// A box that encloses no area is refused as [`Error::InvalidOption`], naming
+/// it: an edge that is not finite, a south edge not below the north one, or
+/// a `lon_max` still not above `lon_min` after the turn, which is one equal
+/// to it or a whole turn or more below it. A zero-width or zero-height box
+/// was dropped the same way.
+#[cfg(feature = "render")]
+pub(crate) fn asked_window(asked: LonLatBox) -> Result<LonLatBox, Error> {
+    let LonLatBox {
+        lat_min,
+        lat_max,
+        lon_min,
+        lon_max,
+    } = asked;
+    let finite = [lat_min, lat_max, lon_min, lon_max]
+        .iter()
+        .all(|v| v.is_finite());
+    let east = if lon_max < lon_min {
+        lon_max + 360.0
+    } else {
+        lon_max
+    };
+    let window = LonLatBox::new(lat_min, lat_max, lon_min, east);
+    if !finite || window.lat_max <= window.lat_min || window.lon_max <= window.lon_min {
+        return Err(Error::invalid_option(format!(
+            "the window (latitude {lat_min} to {lat_max}, longitude {lon_min} to {lon_max}) \
+             encloses no area: it needs finite edges, a south edge below the north one, \
+             and two different longitudes"
+        )));
+    }
+    Ok(window)
 }
 
 /// The caller's output raster, or the reason the pair they sent is not one
@@ -900,6 +954,18 @@ impl ResolvedOptions {
             options.colormap_table.as_deref(),
             options.colormap.as_deref(),
         )?;
+        // Only the two lat/lon targets draw a manual window, so only they
+        // refuse one that encloses no area. The others ignore the box, as
+        // they did before #2695: a host that keeps Bounds set and switches
+        // to the globe or the source view is not refused for it.
+        let bounds = if matches!(
+            target,
+            TargetKind::Warp(WarpTarget::Equirectangular | WarpTarget::WebMercator)
+        ) {
+            manual_render_window(options)?
+        } else {
+            manual_render_window(options).ok().flatten()
+        };
         Ok(Self {
             target,
             resampling: options.resampling,
@@ -907,7 +973,7 @@ impl ResolvedOptions {
             range_min: options.range_min,
             range_max: options.range_max,
             range_center: options.range_center,
-            bounds: manual_render_window(options),
+            bounds,
             size: resolve_output_size(options.width, options.height)?,
             colormap,
             reverse_colormap: options.reverse_colormap.unwrap_or(false),
@@ -6110,14 +6176,50 @@ mod resolved_options_tests {
         o.bounds_lon_max = Some(-32.0);
         assert!(ResolvedOptions::parse(&o).unwrap().bounds.is_some());
 
-        // Partial box → None (silent fallback to computed bounds).
+        // Partial box → None (the grid's own window).
         o.bounds_lon_max = None;
         assert!(ResolvedOptions::parse(&o).unwrap().bounds.is_none());
 
-        // Inverted box → None.
+        // A west edge east of the east one crosses the antimeridian (#2695).
         o.bounds_lon_min = Some(50.0);
         o.bounds_lon_max = Some(-50.0);
-        assert!(ResolvedOptions::parse(&o).unwrap().bounds.is_none());
+        assert_eq!(
+            ResolvedOptions::parse(&o).unwrap().bounds,
+            Some(LonLatBox::new(10.0, 50.0, 50.0, 310.0))
+        );
+    }
+
+    /// A box that encloses no area is refused, naming it, where it used to
+    /// draw the grid's own window with no word (#2695).
+    #[test]
+    fn a_box_that_encloses_no_area_is_refused() {
+        let refused = |b: [f64; 4]| {
+            let mut o = opts("equirectangular", "nearest");
+            o.bounds_lat_min = Some(b[0]);
+            o.bounds_lat_max = Some(b[1]);
+            o.bounds_lon_min = Some(b[2]);
+            o.bounds_lon_max = Some(b[3]);
+            match ResolvedOptions::parse(&o) {
+                Err(e @ Error::InvalidOption { .. }) => e.to_string(),
+                other => panic!("{b:?}: {other:?}"),
+            }
+        };
+        for b in [
+            [0.0, 60.0, 10.0, 10.0],
+            [10.0, 10.0, 0.0, 60.0],
+            [60.0, 0.0, 0.0, 60.0],
+            [0.0, 60.0, 10.0, -350.0],
+            [0.0, 60.0, 10.0, -400.0],
+            [0.0, f64::NAN, 0.0, 60.0],
+            [0.0, 60.0, f64::NEG_INFINITY, 60.0],
+        ] {
+            let message = refused(b);
+            assert!(message.contains("encloses no area"), "{b:?}: {message}");
+        }
+        assert!(
+            refused([0.0, 60.0, 10.0, 10.0]).contains("latitude 0 to 60, longitude 10 to 10"),
+            "the box is named as sent"
+        );
     }
 
     #[test]

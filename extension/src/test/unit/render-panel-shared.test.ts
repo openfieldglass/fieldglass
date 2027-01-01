@@ -9,6 +9,7 @@ import * as assert from "assert";
 
 import {
   BUTTON_ACTIONS,
+  boundsWindow,
   axisCoordinateLabel,
   COORDINATE_GAP,
   gappedAxis,
@@ -158,6 +159,21 @@ suite("Render panel page logic, without Electron (#1809)", () => {
     assert.strictEqual(warpsLatLon("source"), false);
     for (const p of ["mollweide", "robinson", "equal_earth"]) assert.strictEqual(isWorldProjection(p), true, p);
     assert.strictEqual(isWorldProjection("equirectangular"), false);
+  });
+
+  test("a Bounds box across the date line is the window east from its west edge (#2695)", () => {
+    assert.deepStrictEqual(boundsWindow(-30, 30, 179, -179.5), { latMin: -30, latMax: 30, lonMin: 179, lonMax: 180.5 });
+    assert.deepStrictEqual(boundsWindow(-30, 30, 179, 180.5), { latMin: -30, latMax: 30, lonMin: 179, lonMax: 180.5 });
+    assert.deepStrictEqual(boundsWindow(10, 50, -120, -40), { latMin: 10, latMax: 50, lonMin: -120, lonMax: -40 });
+    // Edges that enclose no area, which Rust refuses.
+    assert.strictEqual(boundsWindow(0, 60, 10, 10), null, "no width");
+    assert.strictEqual(boundsWindow(10, 10, 0, 60), null, "no height");
+    assert.strictEqual(boundsWindow(60, 0, 0, 60), null, "south above north");
+    assert.strictEqual(boundsWindow(0, 60, 10, -350), null, "a whole turn west");
+    assert.strictEqual(boundsWindow(0, 60, 10, -400), null, "more than a turn west");
+    assert.strictEqual(boundsWindow(0, NaN, 10, 20), null, "an edge that is no number");
+    assert.strictEqual(boundsWindow(0, Infinity, 10, 20), null, "an infinite latitude");
+    assert.strictEqual(boundsWindow(0, 60, -Infinity, 20), null, "an infinite longitude");
   });
 
   test("an animation steps, wraps when looped, and stops at the end when not", () => {

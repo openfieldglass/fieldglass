@@ -2114,6 +2114,18 @@ it saved as `ersst-copy.nc` in the same folder, and
       Then the same with B's file open once, behind another file in the
       column beside A: after Side by Side, open B's file in a third column
       within five seconds, and B beside A stays open.
+      Last, with **`F: crates/fieldglass-netcdf/tests/fixtures/cf_projected_mappings.nc`**
+      (its variables sit on grids of their own) and a copy of it saved as
+      `cf-copy.nc`: open `cf_projected_mappings.nc` and then `cf-copy.nc` in
+      one column, and draw `lcc` on both. Open `cf_projected_mappings.nc`
+      again in a second column and draw `polar` there (Compare With… on
+      `cf-copy.nc` lists it with the reason it can't be compared). Click
+      `cf-copy.nc`, run Side by Side and pick the first
+      `cf_projected_mappings.nc`: no tab of it opens. Within five seconds,
+      open `cf_projected_mappings.nc` in a third column: no editor of it
+      closes, and Compare With… on `cf-copy.nc` still offers Stop Comparing
+      (#2732). Failure looks like the first column's
+      `cf_projected_mappings.nc` tab closing.
 - [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
       settle on one window within a second or two, and stop redrawing. Failure
       looks like either map redrawing again and again.
@@ -2865,6 +2877,35 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
+## 56. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
+
+`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
+through `Session` over 179 to -179.5 and checks the raster is the 179 to
+180.5 one, bit for bit, and that a box zero wide or zero high is refused.
+`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
+the panel's Bounds fields. What no test judges is the map the panel shows.
+**Priority**: the gesture preview reads the typed window too, so zooming and
+panning from it is where a wrong reading shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
+
+- [ ] **A box typed across the date line draws the strip either side of
+      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
+      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
+      around 180°, not the whole globe. Type 180.5 as the east edge instead:
+      the map does not change. Scroll to zoom in and out on it: the map
+      stays on the strip and follows the pointer. Failure looks like the
+      whole globe drawn with no message, or a jump when zooming starts.
+- [ ] **A box with no area is refused with a message.** Type longitude 10
+      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
+      panel says the window encloses no area, and does not draw the globe.
+      Failure looks like the whole globe drawn with no message.
+- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
+      press Save View…, close the panel and the editor, and open the
+      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
+      Manual and the east edge shown as 180.5. Failure looks like the view
+      opening on Auto over the whole globe.
+
 ---
 
 ## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
@@ -2921,6 +2962,37 @@ column reads well beside a 16 × 31 map.
       height. The column is taller than the map, and the line under it
       sits below the column, not over it. Failure looks like only the two
       end values, a caption of `K`, or images of different heights.
+
+---
+
+## 58. Tab through the drawer in a short editor moves only the drawer (#2673)
+
+`extension/src/test/suite/drawer-focus-scroll.test.ts` focuses every drawer
+control in turn, as Tab does, in a short editor group: in the editor with the
+file's list above the map, open and closed, and in a render panel alone and
+comparing two fields. It checks the page never scrolls, the map never moves,
+and each control is inside the drawer's box on screen. `bufr-page.test.ts`
+does the same for the BUFR page's message list. What no test judges is real
+Tab presses in a real window, which the tests stand in for.
+
+**`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**
+
+- [ ] **The map stays put while Tab walks the drawer.** Split the editor
+      down and drag the split until the editor is about 300 px tall. Make
+      it narrow enough that the file's list sits above the map while the
+      drawer is still beside it (about 700 px wide). Click the Controls
+      button, then press Tab through every control to the end of the drawer.
+      The drawer scrolls to each control; the map, the header and the list
+      do not move. Failure looks like the whole page jumping up by about the
+      list's height when the focus reaches the lower half of the drawer.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`**
+
+- [ ] **The map stays put while Tab walks the message list.** In the same
+      short editor, open the file, click the message's heading in the list
+      and press Tab down to the last subset. The list scrolls; the map and
+      the heading above it do not. Failure looks like the page moving up a
+      few lines as the focus reaches the bottom of the list.
 
 ---
 

@@ -70,6 +70,27 @@ interface Look {
   outlineOffset: string;
 }
 
+/** A client box's top and bottom. */
+interface Span {
+  top: number;
+  bottom: number;
+}
+
+/** One stop of a `test:walk` (#2673): the stop, and where things are while
+ *  it has the focus. */
+interface BufrWalkStop {
+  what: string;
+  scrollY: number;
+  box: Span;
+  within: Span;
+  /** How far the box walked in is scrolled down. */
+  scrolled: number;
+  map: Span;
+  viewport: number;
+  /** The body's bottom padding. */
+  pad: number;
+}
+
 /** What the driver answers, by the `test:` message it was sent. */
 const DRIVER = `
 (function () {
@@ -200,6 +221,25 @@ const DRIVER = `
         reply.vars = (m.vars || []).map((v) => { probe.style.color = ''; probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; });
         probe.remove();
       }
+      // The status line above the list written as the page writes it once
+      // it knows more, such as for reports with no position (#2673).
+      if (m.type === 'test:status') byId('status').textContent = m.text;
+      // Each Tab stop inside m.within focused in turn, as Tab focuses it, and
+      // where the page, the stop, its box and the map are then (#2673).
+      if (m.type === 'test:walk') {
+        const within = document.querySelector(m.within);
+        if (!within) throw new Error('no ' + m.within);
+        const box = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; };
+        reply.walk = Array.from(within.querySelectorAll('button, select, input, summary, [tabindex="0"]'))
+          .filter((el) => visible(el) && !el.disabled && el.tabIndex >= 0)
+          .map((el) => {
+            el.focus();
+            return {
+              what: describe(el), scrollY: window.scrollY, box: box(el), within: box(within), scrolled: within.scrollTop,
+              map: box(byId('map')), viewport: window.innerHeight, pad: parseFloat(getComputedStyle(document.body).paddingBottom),
+            };
+          });
+      }
       // A message as if posted from m.origin, or from the page's own origin
       // for null, as VS Code's webview host posts them.
       if (m.type === 'test:deliver') {
@@ -230,7 +270,7 @@ interface BufrPage {
   /** What the provider posted to the page, oldest first. */
   sent: Msg[];
   /** Send the page a `test:` request and wait for its answer. */
-  act(m: Record<string, unknown>): Promise<{ state: BufrState; pixel?: number[]; looks?: Look[]; vars?: string[] }>;
+  act(m: Record<string, unknown>): Promise<{ state: BufrState; pixel?: number[]; looks?: Look[]; vars?: string[]; walk?: BufrWalkStop[] }>;
   /** The page's state once it has handled everything posted so far. */
   read(): Promise<BufrState>;
   /** Wait for the provider's next reply of `type` from `from` on. */
@@ -296,6 +336,7 @@ async function openBufr(name: string, bytes: Uint8Array): Promise<BufrPage> {
       pixel: reply.pixel as number[] | undefined,
       looks: reply.looks as Look[] | undefined,
       vars: reply.vars as string[] | undefined,
+      walk: reply.walk as BufrWalkStop[] | undefined,
     };
   };
   return {
@@ -742,4 +783,46 @@ suite("A BUFR file in the editor (#1998)", function () {
       await page.close();
     }
   });
+
+  test("Tab through the message list in a short editor scrolls only the list (#2673)", async () => {
+    const page = await openBufr("synop_compressed.bufr", fixture("synop_compressed.bufr"));
+    try {
+      await page.next("report", 0);
+      await page.next("drawn", 0);
+      // The editor's group a short strip at the top of the window.
+      await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 1, groups: [{ size: 0.3 }, { size: 0.7 }] });
+      await new Promise((r) => setTimeout(r, 1000));
+      await assertListWalk(page, "the list");
+      // A status line written above the list later starts it lower.
+      await page.act({ type: "test:status", text: "These reports carry no position, so there is no map; their reports are listed. ".repeat(3) });
+      await new Promise((r) => setTimeout(r, 300));
+      await assertListWalk(page, "the list under a longer status line");
+    } finally {
+      await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 0, groups: [{}] });
+      await page.close();
+    }
+  });
 });
+
+/** Walk the message list's Tab stops and fail if the page scrolled, the map
+ *  moved, or a stop is outside the list's box on screen; and unless the
+ *  list is held to the window, no shorter, and scrolled to reach its stops. */
+async function assertListWalk(page: BufrPage, what: string): Promise<void> {
+  const walk = (await page.act({ type: "test:walk", within: "#messages" })).walk!;
+  assert.ok(walk.length > 5, `${what}: the walk reached the list's stops: ${walk.length}`);
+  const first = walk[0];
+  assert.strictEqual(first.scrollY, 0, `${what}: the page is at its top`);
+  for (const stop of walk) {
+    const at = `${what}: Tab to ${stop.what}`;
+    assert.strictEqual(stop.scrollY, first.scrollY, `${at} scrolled the page`);
+    assert.ok(Math.abs(stop.map.top - first.map.top) < 0.5, `${at} moved the map from ${first.map.top} to ${stop.map.top}`);
+    assert.ok(stop.within.top >= -0.5 && stop.within.bottom <= stop.viewport + 0.5,
+      `${at}: the list [${stop.within.top}, ${stop.within.bottom}] runs out of the window [0, ${stop.viewport}]`);
+    assert.ok(stop.box.top >= stop.within.top - 0.5 && stop.box.bottom <= stop.within.bottom + 0.5,
+      `${at}: [${stop.box.top}, ${stop.box.bottom}] is outside the list [${stop.within.top}, ${stop.within.bottom}]`);
+  }
+  assert.ok(Math.max(...walk.map((s) => s.scrolled)) > 0, `${what}: the list scrolled to reach its stops, so it is shorter than they are`);
+  // And no shorter than it need be: down to the body's padding.
+  assert.ok(Math.abs(first.within.bottom - (first.viewport - first.pad)) <= 1.5,
+    `${what}: the list's bottom ${first.within.bottom} is not at the window's ${first.viewport} less the body's padding ${first.pad}`);
+}
