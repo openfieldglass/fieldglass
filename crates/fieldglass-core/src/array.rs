@@ -2490,8 +2490,9 @@ impl PhonyDimensions {
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
 /// such as 0 to 255, as unsigned: the NUG lets byte bounds be "of a signed
 /// integral type to specify the intended range". netCDF4-python does not
-/// read them so. Only a range stated as numbers does this: one stated as
-/// text is read as numbers of the byte's own type (#2784).
+/// read them so. Only a bound stated as numbers does this: a range stated
+/// as text is read as numbers of the byte's own type, signed, unless a
+/// bound stated as numbers beside it makes the byte unsigned (#2784).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2551,8 +2552,10 @@ impl UnsignedView {
     /// The bounds are read as stated, before any text is read as numbers
     /// ([`text_read`]): a range stated as text, such as `"0 255"`, makes no
     /// byte unsigned (#2784). The exception is for a bound of "a signed
-    /// integral type", and a text has none; its numbers are read as the
-    /// byte's own type, where 255 is no value.
+    /// integral type", and a text has none. When no bound stated as numbers
+    /// makes the byte unsigned, the text's numbers are read as a signed
+    /// byte, where 255 is no value; when one does, as a `valid_min` of 0
+    /// and a `valid_max` of 255 beside it, they are read as unsigned bytes.
     pub(crate) fn of_nug(
         element_type: &ElementType,
         attributes: &[Attribute],
@@ -3621,15 +3624,20 @@ impl CfUnpacking {
     /// netCDF attribute's own type can be. netCDF4-python 1.7.4 does not
     /// read them so; it ignores such a bound as one it cannot cast.
     ///
-    /// The unsigned reading comes from a range stated as numbers only. A
+    /// The unsigned reading comes from bounds stated as numbers only. A
     /// `valid_range`, `valid_min` or `valid_max` stated as text, such as
     /// `valid_range = "0 255"`, has no integral type for the exception to
-    /// apply to, so its numbers are read as the `byte` they are stated on
-    /// (#2719), and the bytes stay signed (#2784). 255 is then no value of
-    /// the type: that range is not used, nor a `_FillValue` or
-    /// `missing_value` of 255, and each is listed as not used
+    /// apply to, so it does not make the byte unsigned (#2784), and its
+    /// numbers are read as the `byte` they are stated on (#2719). When no
+    /// bound stated as numbers makes the byte unsigned either, the bytes
+    /// stay signed and 255 is no value of the type: that range is not
+    /// used, nor a `_FillValue` or `missing_value` of 255, and each is
+    /// listed as not used
     /// ([`stated_as_text_nug`](Self::stated_as_text_nug) for a text,
-    /// [`out_of_type_nug`](Self::out_of_type_nug) for a number). netCDF-C
+    /// [`out_of_type_nug`](Self::out_of_type_nug) for a number). When one
+    /// does, such as a `valid_min` of 0 and a `valid_max` of 255 stated as
+    /// `short`s beside that text range, the bytes read as unsigned, and the
+    /// text range is read in unsigned bytes and used. netCDF-C
     /// does not read a text attribute as numbers at all ("Attempt to
     /// convert between text & numbers"), and netCDF4-python uses no such
     /// bound.
@@ -3887,9 +3895,11 @@ impl CfUnpacking {
     /// [`from_nug_attributes`](Self::from_nug_attributes) reads, as
     /// [`out_of_type_nug`](Self::out_of_type_nug) is for
     /// [`out_of_type`](Self::out_of_type). A `byte`'s bounds stated as text
-    /// do not make it unsigned (#2784), so a text range of 0 to 255 is one
-    /// ignored entry, "255 is no value of its type", as is a text
-    /// `missing_value` of 255 beside it.
+    /// do not make it unsigned (#2784). So when no bound stated as numbers
+    /// makes it unsigned, a text range of 0 to 255 is one ignored entry,
+    /// "255 is no value of its type", as is a text `missing_value` of 255
+    /// beside it; when one does, the text range is a repair, read in
+    /// unsigned bytes.
     #[must_use]
     pub fn stated_as_text_nug(
         element_type: &ElementType,

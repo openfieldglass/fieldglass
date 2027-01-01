@@ -9,13 +9,19 @@ A text range holds no type but `char`, so it does not: Fieldglass reads
 its numbers as the variable's type (#2719), 255 is no `byte`, and the
 range and the `missing_value` are not used, each with a finding.
 
-Each file holds, on `x` (4), two `byte`s of the stored bits 0, 100, -128
+Each file holds, on `x` (4), four `byte`s of the stored bits 0, 100, -128
 and -1 (0, 100, 128 and 255 read as unsigned):
 
   * `t`, with `valid_range` the text `"0 255"` and `missing_value` the
     text `"255"`;
   * `n`, with `valid_range` the `short`s 0 and 255 and `missing_value` the
-    `short` 255.
+    `short` 255;
+  * `m`, with `valid_range` the text `"0 255"` beside `valid_min` and
+    `valid_max` the `short`s 0 and 255, which make it unsigned, so the
+    text range is read as unsigned bytes too;
+  * `h`, with `valid_min` the text `"0"` beside `valid_max` the `short`
+    255: one bound as text, so the range is not one of unsigned bytes and
+    the bytes stay signed.
 
 `text_byte_range_classic.nc` is NETCDF3_CLASSIC, where a text is
 `NC_CHAR`; `text_byte_range_netcdf4.nc` is NETCDF4, where `setncattr`
@@ -60,6 +66,17 @@ def build(path: Path, fmt: str) -> None:
         n[:] = BYTES
         n.setncattr("valid_range", np.array([0, 255], dtype="i2"))
         n.setncattr("missing_value", np.array(255, dtype="i2"))
+        m = f.createVariable("m", "i1", ("x",))
+        m.set_auto_maskandscale(False)
+        m[:] = BYTES
+        m.setncattr("valid_range", "0 255")
+        m.setncattr("valid_min", np.array(0, dtype="i2"))
+        m.setncattr("valid_max", np.array(255, dtype="i2"))
+        h = f.createVariable("h", "i1", ("x",))
+        h.set_auto_maskandscale(False)
+        h[:] = BYTES
+        h.setncattr("valid_min", "0")
+        h.setncattr("valid_max", np.array(255, dtype="i2"))
 
 
 def netcdf_c() -> ctypes.CDLL:
@@ -111,7 +128,9 @@ def main() -> None:
                 said = [str(x.message).replace("\n", " ") for x in w]
                 cells = ["--" if m else x for x, m in zip(read.data.tolist(), np.ma.getmaskarray(read))]
                 print(f"  {var}: {cells} {said}")
-                for att in ["valid_range", "missing_value"]:
+                for att in ["valid_range", "valid_min", "valid_max", "missing_value"]:
+                    if att not in v.ncattrs():
+                        continue
                     print(f"    nc_get_att_int {att}: {get_att_int(lib, path, var, att)}")
 
 

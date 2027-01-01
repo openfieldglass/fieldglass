@@ -435,7 +435,7 @@ fn read_byte(file: &[u8], name: &str) -> (Vec<Option<f64>>, Vec<Option<f64>>, Ve
 
 #[test]
 fn a_byte_range_stated_as_text_reads_the_bytes_as_signed_and_says_so() {
-    // Each file holds two `byte`s of the stored bits 0, 100, -128 and -1
+    // Each file holds `byte`s of the stored bits 0, 100, -128 and -1
     // (#2784). `n` states `valid_range` as the `short`s 0 and 255 and
     // `missing_value` as the `short` 255: the NUG lets a byte's bounds be
     // "of a signed integral type to specify the intended range", so its
@@ -492,5 +492,70 @@ fn a_byte_range_stated_as_text_reads_the_bytes_as_signed_and_says_so() {
             [("netcdf.attribute.unsigned-sentinel", ReaderAction::Repaired)],
             "{label} n"
         );
+    }
+}
+
+#[test]
+fn a_byte_made_unsigned_by_numeric_bounds_reads_its_text_range_as_unsigned() {
+    // The same files' `m` states `valid_range` as the text "0 255" beside
+    // `valid_min` and `valid_max` as the `short`s 0 and 255. The numeric
+    // bounds make the byte unsigned (#2570), so the text range is read as
+    // unsigned bytes, 0 to 255, and used: a repair (#2784). `h` states
+    // `valid_min` as the text "0" beside `valid_max` as the `short` 255.
+    // Only a bound stated as numbers can make a byte unsigned, and one of
+    // the two is text, so `h` stays signed: its `valid_min` of 0 is read
+    // and used, masking the two negative bytes, and its 255 is no byte.
+    let classic = include_bytes!("fixtures/text_byte_range_classic.nc").as_slice();
+    let netcdf4 = include_bytes!("fixtures/text_byte_range_netcdf4.nc").as_slice();
+    let rules = |found: &[ByteFound]| -> Vec<(String, ReaderAction)> {
+        found
+            .iter()
+            .map(|(rule, action, _)| (rule.clone(), *action))
+            .collect()
+    };
+    let value_of_type = |action| ("cf.attribute.value-of-type".to_string(), action);
+    for (file, label) in [(classic, "classic"), (netcdf4, "NetCDF-4")] {
+        let (raw, physical, found) = read_byte(file, "m");
+        assert_eq!(
+            raw,
+            [Some(0.0), Some(100.0), Some(-128.0), Some(-1.0)],
+            "{label} m: raw"
+        );
+        assert_eq!(
+            physical,
+            [Some(0.0), Some(100.0), Some(128.0), Some(255.0)],
+            "{label} m: physical"
+        );
+        assert_eq!(
+            rules(&found),
+            [value_of_type(ReaderAction::Repaired)],
+            "{label} m: {found:?}"
+        );
+        assert!(
+            found[0].2.starts_with("valid_range "),
+            "{label} m: {found:?}"
+        );
+
+        let (raw, physical, found) = read_byte(file, "h");
+        assert_eq!(
+            raw,
+            [Some(0.0), Some(100.0), Some(-128.0), Some(-1.0)],
+            "{label} h: raw"
+        );
+        assert_eq!(
+            physical,
+            [Some(0.0), Some(100.0), None, None],
+            "{label} h: physical"
+        );
+        assert_eq!(
+            rules(&found),
+            [
+                value_of_type(ReaderAction::Repaired),
+                value_of_type(ReaderAction::Ignored)
+            ],
+            "{label} h: {found:?}"
+        );
+        assert!(found[0].2.starts_with("valid_min "), "{label} h: {found:?}");
+        assert!(found[1].2.contains("valid_max"), "{label} h: {found:?}");
     }
 }
