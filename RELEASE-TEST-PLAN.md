@@ -3034,6 +3034,16 @@ Tab presses in a real window, which the tests stand in for.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
+  true shape.** No sample a pass opens has such a grid except the
+  octahedral ones, whose shape moves by under 1% at O1280, too little to
+  judge by eye; section 54's zoom check already covers the path it now
+  takes. `crates/fieldglass/tests/non_square_cells.rs` pins it through
+  `render::project`: every committed fixture of non-square cells within 1%
+  of its window's shape (O32 was 1.098 of it), a MERRA-2-shaped 576 × 361
+  grid at 806 × 403 (was 720 × 451), a Bounds box over each one's own
+  window drawing its Auto raster pixel for pixel, square-cell fixtures
+  keeping their copy, and `Session::warp` over the grid's own window.
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are

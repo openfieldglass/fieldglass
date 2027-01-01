@@ -166,14 +166,15 @@ fn a_narrow_box_under_the_floor_keeps_its_floored_shape() {
 /// `0.1 / 1e-6 = 1e5` times taller than wide, step for step, so its
 /// columns' density, `2 / 1.7453e-8`, is counted at `2 / 1e5` of itself,
 /// as cells twice as tall as wide would give: 2291.83 per unit of `y`, and
-/// `2291.83 × 2.43625 = 5583.5`, so 1 × 5583. On Equirectangular a lat/lon
-/// grid over its own window is its `ni × nj` copy, which the floor leaves
-/// alone past 720: 2 × 801.
+/// `2291.83 × 2.43625 = 5583.5`, so 1 × 5583. On Equirectangular its cells
+/// are not square, so it takes its window's shape rather than its `ni × nj`
+/// copy (#2706), held to the 1,602 pixels that copy had: 1 × 1602, as the
+/// rotated grid of the same shape is.
 #[test]
 fn a_grid_of_hairline_columns_is_held_to_its_rows_on_web_mercator() {
     let grid = latlon(2, 801, (80.0, 0.0), (0.0, 1e-6));
     assert_eq!(drawn(&grid, Projection::WebMercator, None), (1, 5583));
-    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (2, 801));
+    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (1, 1602));
 }
 
 /// The window's height is read over the band the map keeps. Bounds from
