@@ -1825,14 +1825,88 @@ pub(crate) fn equirect_array_dims(
         (f64::from(own_columns) / aspect).min(own_cells)
     });
     let columns = covered_columns(own_columns, window, own);
-    array_raster_dims(
+    // The grid's own rows and columns in view, which a strip keeps
+    // ([`keep_grid_lines`], #2706): its `nj` rows by the share of its span
+    // of latitude the window spans, and its `ni` columns by the share of its
+    // span of longitude, at most all of them.
+    let rows_in_view = if own_down > 0.0 {
+        f64::from(nj) * (down / own_down).min(1.0)
+    } else {
+        f64::from(nj)
+    };
+    let columns_in_view = covered_columns(ni, window, own);
+    let dims = array_raster_dims(
         ni,
         nj,
         columns,
         degree_aspect(window),
         rows_over(own_rows, own_down, down, ni, nj),
         floor,
-    )
+    );
+    match floor {
+        DisplayFloor::On => {
+            keep_grid_lines(dims, degree_aspect(window), rows_in_view, columns_in_view)
+        }
+        DisplayFloor::Off => dims,
+    }
+}
+
+/// `dims`, a raster drawn in its window's shape `aspect`
+/// ([`equirect_array_dims`]), raised so a grid with fewer rows in view than
+/// [`MIN_REPROJECTED_LONG_EDGE`] keeps a raster row for each of them, and one
+/// with fewer columns in view than that keeps a raster column for each
+/// (#2706). The other edge follows from the window's shape.
+///
+/// One pixel a cell in the window's shape drops rows where cells are wider
+/// than tall, and columns where they are taller than wide. On a large grid
+/// that is a share of them, and the raster still shows the field. On a strip
+/// it is a whole line of the data: a global 720 × 2 grid of 0.5° by 0.25°
+/// cells is 1440 pixels over a 1440:1 window, 1440 × 1, and one of its two
+/// rows is on no pixel, so it can be neither seen nor probed. It is now
+/// 2880 × 2. A grid whose lines in view reach the floor is left as it was.
+///
+/// Only where the display floor applies, on [`project`]'s map. With it off,
+/// as for `Session::warp`'s default, the raster stays at about one value a
+/// cell (#2688), so a warp of that strip over a window is still 1440 × 1.
+///
+/// The raise is held to the floor's own bound, 720 × 720 pixels, or the
+/// raster's own count where that is more: a raise past it is not made, so
+/// cells crafted far wider than tall, or a hairline grid's columns
+/// (`narrow_window_height.rs`), cannot make a raster of their lines times
+/// the window's shape. A rotated or projected grid's rows need not run
+/// east, so its `nj` is read against the window's latitude all the same;
+/// where its axes are crossed that can raise a raster it did not need to,
+/// within that bound. `None` for `aspect` leaves `dims` alone.
+#[cfg(feature = "render")]
+fn keep_grid_lines(
+    dims: (u32, u32),
+    aspect: Option<f64>,
+    rows_in_view: f64,
+    columns_in_view: f64,
+) -> (u32, u32) {
+    let Some(aspect) = aspect else {
+        return dims;
+    };
+    let (w, h) = (f64::from(dims.0), f64::from(dims.1));
+    let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
+    // A share that lands a hair past a whole line is that line.
+    let lines = |n: f64| (n - 1e-9).ceil().max(1.0);
+    let mut height = h;
+    if rows_in_view < floor {
+        height = height.max(lines(rows_in_view));
+    }
+    if columns_in_view < floor {
+        height = height.max(lines(columns_in_view) / aspect);
+    }
+    if height <= h {
+        return dims;
+    }
+    let (width, height) = ((height * aspect).round().max(1.0), height.round());
+    if width * height > (w * h).max(floor * floor) || !width.is_finite() {
+        return dims;
+    }
+    // In range: at most 720 × 720 pixels or the raster's own count.
+    (width as u32, height as u32)
 }
 
 /// The rows a grid drawn `own_rows` tall over its own span `own_down` has
@@ -9900,8 +9974,8 @@ mod plus_y_tests {
         })
     }
 
-    /// Only a lat/lon or Gaussian grid's `ni × nj` is its shape in degrees,
-    /// so only those take a Bounds window's shape on Equirectangular (#2664).
+    /// Only the `ni × nj` of a lat/lon or Gaussian grid of square cells is its
+    /// shape in degrees, so only those take a Bounds window's shape on Equirectangular (#2664).
     #[test]
     fn only_a_lat_lon_or_gaussian_grid_is_its_degree_shape() {
         let is = |g: &GridGeometry| array_is_its_degree_shape(g, geometry_render_window(g));

@@ -3043,7 +3043,9 @@ Tab presses in a real window, which the tests stand in for.
   of its window's shape (O32 was 1.098 of it), a MERRA-2-shaped 576 × 361
   grid at 806 × 403 (was 720 × 451), a Bounds box over each one's own
   window drawing its Auto raster pixel for pixel, square-cell fixtures
-  keeping their copy, and `Session::warp` over the grid's own window.
+  keeping their copy, a strip keeping every row (720 × 2 cells of 0.5° by
+  0.25° at 2880 × 2), and `Session::warp` over the grid's own window. The
+  same strip in the panel is `thin-slice.test.ts` (#1251).
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are

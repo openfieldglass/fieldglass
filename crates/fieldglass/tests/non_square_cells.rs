@@ -27,8 +27,10 @@ const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
 
 /// Every committed GRIB2 fixture on a lat/lon or Gaussian grid whose cells
 /// are not square, with its cell width over height: the octahedral O32 0.90,
-/// a band of N8 rows cut at 45° columns 2.06, a 16 × 31 grid of 22° by 2°
-/// cells 11, and the three second-order fixtures 0.40.
+/// a band of N8 rows cut at 45° columns 2.06, the three second-order
+/// fixtures 0.40, and `i_negative_latlon` 11. That last one's real cells are
+/// 2° by 2°, scanning east to west; it is misplaced over 330° until
+/// east-to-west placement lands, and reads as 22° by 2° cells until then.
 const GRIB2_FIXTURES: &[&str] = &[
     "octahedral_gaussian_o32.grib2",
     "band_cut_gaussian_n8.grib2",
@@ -280,4 +282,78 @@ fn a_warp_over_its_own_window_takes_its_shape() {
     options.bounds = Some(none.bounds);
     let own = session.warp(&field, &options).expect("warps");
     assert_eq!((own.width, own.height), (13, 15));
+}
+
+/// A strip keeps every line of its data (#2706): a grid with fewer rows in
+/// view than the 720 display floor keeps a raster row for each, and its
+/// width follows from the window's shape. One pixel a cell in the window's
+/// shape drew the global 720 × 2 strip of 0.5° by 0.25° cells, 1440 pixels
+/// over a 360° by 0.25° window, at 1440 × 1, and one of its rows was on no
+/// pixel. It is 2880 × 2. The 1440 × 3 strip of 0.25° by 0.125° cells was
+/// 2494 × 2, and is 4320 × 3. A grid with fewer columns in view keeps a
+/// raster column for each the same way: 2 × 700 cells of 0.05° by 0.25°,
+/// 1440 pixels over a 0.05° by 174.75° window, was 1 × 1440 and lost a
+/// column; it is 2 × 6990. Every cell of each is on some pixel.
+#[test]
+fn a_strip_keeps_every_row_and_column() {
+    let strip = |ni: u32, nj: u32, dlat: f64| {
+        let dlon = 360.0 / f64::from(ni);
+        GridGeometry::LatLon(LatLonParams {
+            ni,
+            nj,
+            lat_first: dlat * f64::from(nj - 1),
+            lon_first: dlon / 2.0,
+            lat_last: 0.0,
+            lon_last: 360.0 - dlon / 2.0,
+        })
+    };
+    let column = GridGeometry::LatLon(LatLonParams {
+        ni: 2,
+        nj: 700,
+        lat_first: 87.375,
+        lon_first: 0.0,
+        lat_last: -87.375,
+        lon_last: 0.05,
+    });
+    for (grid, want) in [
+        (strip(720, 2, 0.25), (2880, 2)),
+        (strip(1440, 3, 0.125), (4320, 3)),
+        (column, (2, 6990)),
+    ] {
+        let (ni, nj) = grid.dims().expect("a shape");
+        let map = draw_synthetic(&grid, None);
+        assert_eq!((map.width, map.height), want, "{ni} × {nj}");
+        let mut seen = vec![false; (ni * nj) as usize];
+        for (v, m) in map.values.iter().zip(&map.mask) {
+            if *m == 1 {
+                seen[*v as usize] = true;
+            }
+        }
+        assert!(
+            seen.iter().all(|s| *s),
+            "{ni} × {nj}: a cell is on no pixel"
+        );
+        // The zoom invariant holds for the raised raster too.
+        let own = draw_synthetic(&grid, map.bounds);
+        assert_eq!((own.width, own.height), want, "{ni} × {nj} under Bounds");
+    }
+}
+
+/// Under Bounds a strip keeps the rows in view, not all of its rows: 720 × 20
+/// cells of 0.5° by 0.25° over 0 to 4.75°N, with Bounds from 0 to 0.5°N
+/// round the globe, have 20 × 0.5 / 4.75 = 2.1 rows in view. One pixel a
+/// cell draws that 1045 × 1; it keeps 3 rows, at the window's 720:1,
+/// 2160 × 3, and not the 14400 × 20 its whole 20 rows would ask for.
+#[test]
+fn a_strip_under_bounds_keeps_the_rows_in_view() {
+    let grid = GridGeometry::LatLon(LatLonParams {
+        ni: 720,
+        nj: 20,
+        lat_first: 4.75,
+        lon_first: 0.25,
+        lat_last: 0.0,
+        lon_last: 359.75,
+    });
+    let map = draw_synthetic(&grid, Some([0.0, 0.5, 0.0, 360.0]));
+    assert_eq!((map.width, map.height), (2160, 3));
 }
