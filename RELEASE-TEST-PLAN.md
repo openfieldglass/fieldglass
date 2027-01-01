@@ -3103,6 +3103,11 @@ is the real click and the real Ctrl+1 key.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2765, the busy box on a map too short or narrow to hold it.** No
+  manual check: none of the plan's samples draws so small a map.
+  `extension/src/test/suite/busy-box.test.ts` draws maps about 17, 23 and
+  30 px tall and one narrower than the box, and checks that the whole box is
+  seen and Cancel is on top, in dark, light and both high contrast themes.
 - **#2754, a flag's state in the meaning cell.** No sample the editor
   opens has a flag whose entry gives both states: the one altimeter file,
   `srals3_eumetsat.bufr`, is refused. `crates/fieldglass/tests/bufr_session.rs`

@@ -4842,8 +4842,10 @@ function onMouseDown(ev: MouseEvent) {
   // would otherwise swallow this press's click and its probe.
   suppressNextClick = false;
   if (ev.button !== 0 || !currentMapWindow()) return;
+  // The busy box can run past a small image (#2765): a press on it out
+  // there is not on the map, so starts no drag.
   const at = imageFraction(ev.clientX, ev.clientY);
-  if (!at) return;
+  if (!at || at.fx < 0 || at.fx > 1 || at.fy < 0 || at.fy > 1) return;
   flushPendingZoom();
   const w = currentMapWindow();
   if (!w) return;

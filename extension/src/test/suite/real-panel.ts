@@ -319,11 +319,23 @@ export interface PageState {
     /** Its Cancel's box, `null` while not laid out. */
     cancel: Box | null;
     image: Box;
+    /** The window, cut by every ancestor of the box that clips (#2765). */
+    seen: Box;
+    /** The id of what is on top at the middle of the map image. */
+    mapMiddle: string;
+    /** Where the picture or its lines show just past the map's box. */
+    pictureOutside: string[];
+    /** The box's corners and middle at which something else is on top. */
+    covered: string[];
+    /** The box's computed background and top border colors. */
+    paint: { background: string; border: string };
     keptNote: Box | null;
     colorbar: Box | null;
     hits: Record<"drawer-toggle" | "open-new-panel" | "cancel-work", boolean | null>;
     /** The box's computed `user-select`. */
     userSelect: string;
+    /** The box's computed `cursor`. */
+    cursor: string;
     others: Record<string, Box>;
   } | null;
   /** A GRIB panel's message picker, offered when its message is gone from a
@@ -1578,14 +1590,58 @@ const DRIVER = `
             if (busy.contains(el) || el.getClientRects().length === 0) continue;
             others[el.id] = boxOf(el);
           }
+          // What is left of the window once every ancestor that clips has cut
+          // it: the part of the page the box can be seen in.
+          const seen = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+          for (let at = busy.parentElement; at && at !== document.body; at = at.parentElement) {
+            const style = getComputedStyle(at);
+            if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+            const r = at.getBoundingClientRect();
+            seen.left = Math.max(seen.left, r.left);
+            seen.top = Math.max(seen.top, r.top);
+            seen.right = Math.min(seen.right, r.right);
+            seen.bottom = Math.min(seen.bottom, r.bottom);
+          }
+          // The box's corners and middle at which something else is on top.
+          const covered = [];
+          const b = busy.getBoundingClientRect();
+          if (busy.getClientRects().length > 0) {
+            for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) {
+              const x = b.left + 3 + (b.width - 6) * fx;
+              const y = b.top + 3 + (b.height - 6) * fy;
+              const top = document.elementFromPoint(x, y);
+              if (!top || !busy.contains(top)) covered.push(fx + ',' + fy + ':' + (top ? top.id || top.className || top.tagName : 'nothing'));
+            }
+          }
+          const drawn = getComputedStyle(busy);
+          // Just past each side of the map's box, whether the picture or its
+          // lines are on screen there. The overlay is let be hit to see it.
+          const wrap = document.querySelector('.canvas-wrap').getBoundingClientRect();
+          const lines = byId('overlay');
+          lines.style.pointerEvents = 'auto';
+          const pictureOutside = [];
+          for (const [side, x, y] of [['left', wrap.left - 6, (wrap.top + wrap.bottom) / 2], ['right', wrap.right + 6, (wrap.top + wrap.bottom) / 2]]) {
+            for (const top of document.elementsFromPoint(x, y)) {
+              if (top === lines || top === byId('canvas')) pictureOutside.push(side + ':' + top.id);
+            }
+          }
+          lines.style.pointerEvents = '';
+          const img = byId('canvas').getBoundingClientRect();
+          const middle = document.elementFromPoint((img.left + img.right) / 2, (img.top + img.bottom) / 2);
           return {
+            mapMiddle: middle ? middle.id : '',
+            pictureOutside,
             box: shown(busy),
+            seen,
+            covered,
+            paint: { background: drawn.backgroundColor, border: drawn.borderTopColor },
             cancel: shown(byId('cancel-work')),
             image: boxOf(byId('canvas')),
             keptNote: shown(byId('kept-note')),
             colorbar: shown(byId('colorbar')),
             hits: { 'drawer-toggle': hit('drawer-toggle'), 'open-new-panel': hit('open-new-panel'), 'cancel-work': hit('cancel-work') },
             userSelect: getComputedStyle(busy).userSelect,
+            cursor: getComputedStyle(busy).cursor,
             others,
           };
         })() : null,

@@ -1393,7 +1393,11 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     /* The image canvas and the vector overlay share one positioned box so the
        overlay sits exactly on top. The image is pixel-upscaled; the overlay is
        a crisp vector layer drawn at display resolution (see drawOverlay). */
-    .canvas-wrap { position: relative; flex: 1 1 auto; display: flex; overflow: hidden; }
+    .canvas-wrap { position: relative; flex: 1 1 auto; display: flex; min-width: 0; }
+    /* The pan and zoom preview is cut off at the map's box. The clip is
+       around the picture alone, so what is said over it (.map-notes) is not
+       cut off with it on a map smaller than that (#2765). */
+    .canvas-clip { position: relative; flex: 1 1 auto; display: flex; overflow: hidden; min-width: 0; }
     .canvas-wrap.dragging { cursor: grabbing; }
     /* An image that would be taller than most of the page at the panel's
        width (#1226, #1252) is drawn as tall as that, its width following its
@@ -1498,25 +1502,34 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
        above it, so the map does not move when it shows (#1228). The note of
        a kept picture goes across the top, and the busy box under it, so
        neither hides the other. Before the first image, the corner is the
-       blank image's, where the map will be drawn. */
+       blank image's, where the map will be drawn. The stack is as tall as
+       the image and lets the pointer through. The busy box runs past a
+       shorter or narrower image rather than be cut off (#2765), over what
+       is under or beside it: the z-index is for the X axis, and stays below
+       the header's opened lists. */
     .map-notes {
       position: absolute;
-      left: 0;
-      right: 0;
-      top: 0;
+      inset: 0;
+      z-index: 1;
       display: flex;
       flex-direction: column;
+      pointer-events: none;
     }
     /* A picture a failed or refused render left on screen (#1509) is faded,
        and says over itself that it is the last one drawn. */
     .canvas-wrap.kept canvas { opacity: 0.4; }
     .kept-note {
+      /* Cut off at the image's foot, not run over the status line under it;
+         the busy box then sits under what shows. */
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      max-height: 100%;
+      overflow: hidden;
       padding: 0.3rem 0.5rem;
       font-size: 0.85rem;
       color: var(--vscode-editorWarning-foreground);
       background: var(--vscode-editor-background);
       border: 1px solid var(--vscode-editorWarning-foreground);
-      pointer-events: none;
     }
     canvas#overlay {
       position: absolute;
@@ -1845,12 +1858,13 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
        progress. */
     .busy {
       align-self: flex-start;
+      pointer-events: auto;
+      /* Not the map's crosshair, which it would inherit: it can run past
+         the map. */
+      cursor: default;
       margin: 0.4rem;
-      /* On an image too narrow for it on one line, it wraps rather than
-         run past the image's edge, and Cancel's line goes on top, so a
-         flat image cuts off the bar before it cuts off Cancel. The order
-         Tab and a screen reader take is the page's, unchanged. */
-      flex-wrap: wrap-reverse;
+      /* On an image too narrow for it on one line, it wraps. */
+      flex-wrap: wrap;
       /* A drag that starts on its words pans the map, not selects them. */
       user-select: none;
       display: flex;
@@ -1925,14 +1939,16 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
       <div class="plot-row">
         <div class="axis-rail axis-y" id="axis-y" hidden></div>
         <div class="canvas-wrap">
-          <!-- The picture is the map's; a screen reader is given its name
-               and a summary of the field (#1059). The summary is a hidden
-               sibling, not the canvas's content, which a role="img" makes
-               presentational. The overlay draws on the same picture, so it
-               says nothing of its own. -->
-          <canvas id="canvas" width="320" height="320" role="img" aria-label="${escapeHtml(composeMapLabel(null))}" aria-describedby="map-summary"></canvas>
-          <canvas id="overlay" aria-hidden="true"></canvas>
-          <p id="map-summary" class="visually-hidden"></p>
+          <div class="canvas-clip">
+            <!-- The picture is the map's; a screen reader is given its name
+                 and a summary of the field (#1059). The summary is a hidden
+                 sibling, not the canvas's content, which a role="img" makes
+                 presentational. The overlay draws on the same picture, so it
+                 says nothing of its own. -->
+            <canvas id="canvas" width="320" height="320" role="img" aria-label="${escapeHtml(composeMapLabel(null))}" aria-describedby="map-summary"></canvas>
+            <canvas id="overlay" aria-hidden="true"></canvas>
+            <p id="map-summary" class="visually-hidden"></p>
+          </div>
           <div class="map-notes">
             <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
             <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
