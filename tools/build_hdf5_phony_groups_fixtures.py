@@ -38,6 +38,18 @@ included. Each file below pins one part of that rule:
     largest ``_Netcdf4Dimid``. ``s`` is not put on ``t``: netCDF-C sets a
     pure dimension's length as it reads its scale, before any variable on
     it, so ``t`` is 0 long when the axes are matched.
+  * ``netcdf4_phony_creation_order.nc``: written by netCDF-C, whose groups
+    track the creation order of their links, with ``y`` (2) made before
+    ``x`` (2), ``v`` on them, and groups ``z`` then ``a``; then, by h5py,
+    ``sf`` (2 x 2), ``q`` (5) then ``p`` (6) in the root, and ``k`` (7) in
+    each group. netCDF-C reads such a group in creation order, so ``sf``
+    is on (``y``, ``x``), ``z``'s ``k`` is numbered before ``a``'s, and
+    ``q`` before ``p``.
+  * ``netcdf4_phony_scale_first_axis.nc``: written by netCDF-C, with ``x``
+    (4) and an unlimited ``time``, and a coordinate variable ``x`` on
+    (``x``, ``time``), whose scale can grow on its second axis only; then
+    ``w`` (4), by h5py. netCDF-C takes a scale's length and whether it can
+    grow from its first axis, so ``x`` is fixed and ``w`` is on it.
 
 The sibling ``<name>.oracle.json`` is what netCDF4-python reads back: each
 group's dimensions, with their lengths and whether they are unlimited, and
@@ -133,6 +145,30 @@ def past_dimids(path: Path) -> None:
         f.create_dataset("s", data=values(3), maxshape=(None,), chunks=(2,))
 
 
+def creation_order(path: Path) -> None:
+    with netCDF4.Dataset(path, "w") as nc:
+        nc.createDimension("y", 2)
+        nc.createDimension("x", 2)
+        nc.createVariable("v", "f4", ("y", "x"))[:] = values(2, 2)
+        nc.createGroup("z")
+        nc.createGroup("a")
+    with h5py.File(path, "a", libver=LIBVER) as f:
+        f.create_dataset("sf", data=values(2, 2))
+        f.create_dataset("q", data=values(5))
+        f.create_dataset("p", data=values(6))
+        f["z"].create_dataset("k", data=values(7))
+        f["a"].create_dataset("k", data=values(7))
+
+
+def scale_first_axis(path: Path) -> None:
+    with netCDF4.Dataset(path, "w") as nc:
+        nc.createDimension("x", 4)
+        nc.createDimension("time", None)
+        nc.createVariable("x", "f4", ("x", "time"))[:, 0:2] = values(4, 2)
+    with h5py.File(path, "a", libver=LIBVER) as f:
+        f.create_dataset("w", data=values(4))
+
+
 def written_by_h5py(build):
     def write(path: Path) -> None:
         with h5py.File(path, "w", libver=LIBVER) as f:
@@ -146,6 +182,8 @@ FIXTURES = {
     "hdf5_phony_beside_scales.h5": written_by_h5py(beside_scales),
     "hdf5_phony_join_rules.h5": written_by_h5py(join_rules),
     "netcdf4_phony_past_dimids.nc": past_dimids,
+    "netcdf4_phony_creation_order.nc": creation_order,
+    "netcdf4_phony_scale_first_axis.nc": scale_first_axis,
 }
 
 

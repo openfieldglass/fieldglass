@@ -518,6 +518,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_nug_byte.nc"),
     ),
     (
+        "netcdf4_phony_creation_order.nc",
+        include_bytes!("fixtures/netcdf4_phony_creation_order.nc"),
+    ),
+    (
         "netcdf4_phony_name_taken.nc",
         include_bytes!("fixtures/netcdf4_phony_name_taken.nc"),
     ),
@@ -540,6 +544,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf4_phony_past_dimids.nc",
         include_bytes!("fixtures/netcdf4_phony_past_dimids.nc"),
+    ),
+    (
+        "netcdf4_phony_scale_first_axis.nc",
+        include_bytes!("fixtures/netcdf4_phony_scale_first_axis.nc"),
     ),
     (
         "netcdf4_string_attributes.nc",

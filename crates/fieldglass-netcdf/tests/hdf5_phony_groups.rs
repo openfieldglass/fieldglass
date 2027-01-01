@@ -28,6 +28,11 @@ const JOIN: &[u8] = include_bytes!("fixtures/hdf5_phony_join_rules.h5");
 const JOIN_ORACLE: &str = include_str!("fixtures/hdf5_phony_join_rules.h5.oracle.json");
 const DIMIDS: &[u8] = include_bytes!("fixtures/netcdf4_phony_past_dimids.nc");
 const DIMIDS_ORACLE: &str = include_str!("fixtures/netcdf4_phony_past_dimids.nc.oracle.json");
+const ORDER: &[u8] = include_bytes!("fixtures/netcdf4_phony_creation_order.nc");
+const ORDER_ORACLE: &str = include_str!("fixtures/netcdf4_phony_creation_order.nc.oracle.json");
+const FIRST_AXIS: &[u8] = include_bytes!("fixtures/netcdf4_phony_scale_first_axis.nc");
+const FIRST_AXIS_ORACLE: &str =
+    include_str!("fixtures/netcdf4_phony_scale_first_axis.nc.oracle.json");
 const IN_CHILD: &[u8] = include_bytes!("fixtures/netcdf4_phony_name_taken_in_child.nc");
 const IN_CHILD_ORACLE: &str =
     include_str!("fixtures/netcdf4_phony_name_taken_in_child.nc.oracle.json");
@@ -209,6 +214,34 @@ fn a_netcdf_file_s_added_axes_are_numbered_past_its_dimension_ids() {
     assert_eq!(got.axes["r"], ["phony_dim_3"]);
     assert_eq!(got.axes["s"], ["phony_dim_4"]);
     assert_eq!(got.dimensions["t"], (3, Some(true)));
+}
+
+/// A group that tracks the creation order of its links, as every group
+/// netCDF-C writes does, is read in that order: `y` was made before `x`,
+/// so the square `sf` is on (`y`, `x`), not on (`x`, `y`) as name order
+/// would put it; the group `z`, made before `a`, is numbered first; and
+/// `q`, made before `p`, takes the lower number.
+#[test]
+fn a_group_that_tracks_creation_order_is_read_in_it() {
+    let got = read(ORDER, true);
+    assert_eq!(got, oracle(ORDER_ORACLE));
+    assert_eq!(got.axes["sf"], ["y", "x"]);
+    assert_eq!(got.axes["z/k"], ["z/phony_dim_2"]);
+    assert_eq!(got.axes["a/k"], ["a/phony_dim_3"]);
+    assert_eq!(got.axes["q"], ["phony_dim_4"]);
+    assert_eq!(got.axes["p"], ["phony_dim_5"]);
+}
+
+/// A dimension scale's length, and whether it can grow, are its first
+/// axis's: the coordinate variable `x` on (`x`, `time`) is on a fixed `x`,
+/// though its second axis is unlimited, and `w` of its length is put on
+/// it.
+#[test]
+fn a_scale_grows_only_if_its_first_axis_does() {
+    let got = read(FIRST_AXIS, true);
+    assert_eq!(got, oracle(FIRST_AXIS_ORACLE));
+    assert_eq!(got.dimensions["x"], (4, Some(false)));
+    assert_eq!(got.axes["w"], ["x"]);
 }
 
 /// The #2640 files whose names netCDF-C gives now: a child group's axes

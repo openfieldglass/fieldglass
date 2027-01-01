@@ -2253,10 +2253,19 @@ pub struct PhonyDimension {
     pub unlimited: bool,
 }
 
-/// Names the axes of arrays that name none, by netCDF-C's rule, so that
-/// `ncdump -h`, the NetCDF-4 reader and the Zarr walker all call the same axis
-/// the same thing (moved from `fieldglass-netcdf` for #704, so the Zarr walker
-/// uses it rather than a second rule).
+/// Names the axes of arrays that name none, `phony_dim_0` and so on (moved
+/// from `fieldglass-netcdf` for #704, so the Zarr walker uses it rather than
+/// a second rule).
+///
+/// It has two rules, which differ by design. [`axes_for`](Self::axes_for)
+/// is the rule of 0.6, described below, which the Zarr walker uses: an axis
+/// reuses an anonymous axis of its extent, in one numbering.
+/// [`axes_in`](Self::axes_in) is netCDF-C's (`create_phony_dims` in
+/// `libhdf5/hdf5open.c`), which the NetCDF-4 reader uses since #2752: an
+/// axis reuses only one of its own group that agrees with it about growing,
+/// and the numbering runs across the groups. For the arrays of one group
+/// where no extensible axis has a fixed axis's extent, the two give the same
+/// names, and they are the names `ncdump -h` gives.
 ///
 /// Measured against netCDF-C (through netCDF4-python) on a file whose datasets
 /// deliberately repeat, differ and transpose their shapes:
@@ -2267,19 +2276,18 @@ pub struct PhonyDimension {
 /// e_1d7 → (phony_dim_4=7)
 /// ```
 ///
-/// So the rule is per *axis*, not per shape: reuse the lowest-numbered existing
-/// anonymous axis of that extent which this array is not already using, and
-/// otherwise allocate the next number. `a_8x8` is the case that rules out
+/// So `axes_for`'s rule is per *axis*, not per shape: reuse the
+/// lowest-numbered existing anonymous axis of that extent which this array is
+/// not already using, and otherwise allocate the next number. `a_8x8` is the case that rules out
 /// deduplicating by length alone — both its axes are 8 long and it still gets
 /// two — and `d_6x4` is the case that rules out matching whole shapes, since it
 /// reuses `c_4x6`'s pair transposed.
 ///
 /// Through [`axes_in`](Self::axes_in), an axis reuses only an anonymous
 /// axis that agrees with it about growing: an extensible axis one that is
-/// unlimited, a fixed axis one that is fixed, as netCDF-C's
-/// `create_phony_dims` (`libhdf5/hdf5open.c`) matches them (#2752).
-/// [`axes_for`](Self::axes_for) keeps the rule of 0.6, which matches by
-/// extent alone.
+/// unlimited, a fixed axis one that is fixed, as `create_phony_dims`
+/// matches them (#2752). [`axes_for`](Self::axes_for) matches by extent
+/// alone.
 ///
 /// # Groups
 ///

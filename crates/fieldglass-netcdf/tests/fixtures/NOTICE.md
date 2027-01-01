@@ -1402,13 +1402,19 @@ variable already. Otherwise the axis gets a new dimension in that group,
 scale is read (`nc4_find_dim_len` over the variables read before it), and
 netCDF-C writes the scale before any variable on it, so an unlimited one is
 0 when axes are matched. A group's links are iterated by name unless it
-tracks their creation order.
+tracks their creation order (`H5P_CRT_ORDER_TRACKED`, the Link Info
+message's flag bit 0), as every group netCDF-C writes does; then they are
+iterated in that order, which each link message states. A scale's length,
+and whether it can grow, are its first axis's (`read_scale`), so a
+coordinate variable `x(x, time)` is on a fixed `x` when only `time` grows.
 
 | file | what it holds | netCDF-C 4.9.3 and this reader |
 |---|---|---|
 | `hdf5_phony_groups.h5` | no scales; `a` (3) in `/`, `b` (5) and `c` (3) in `/g`, `d` (3 x 4) in `/g/h` | `/g/h`: `phony_dim_0` 3, `phony_dim_1` 4; `/g`: `phony_dim_2` 5, `phony_dim_3` 3; `/`: `phony_dim_4` 3 |
 | `hdf5_phony_beside_scales.h5` | scale `x` (4), `v` on it; `w` (4) and `z` (3 x 5) with no scales | `x` 4, `phony_dim_1` 3, `phony_dim_2` 5; `w` on `x`, `z` on (`phony_dim_1`, `phony_dim_2`) |
 | `hdf5_phony_join_rules.h5` | `/`: unlimited coordinate `t` (3 written), `s` (unlimited, 3), `f` (3), `u` (unlimited, 4), `b` (4), pure unlimited dimension `p` (2 written), `e` (unlimited, 2), scale `x` (5, `_Netcdf4Dimid` 9). `/g`: scales `a` and `c` (4 each); `m` (4 x 4 x 4), `n` (5), `q` (4 x 4), `w` (4) | `/g`: `m` on (`a`, `c`, `phony_dim_12`), `n` on `phony_dim_13` 5, `q` on (`a`, `c`), `w` on `a`. `/`: `s` on `t`, `b` on `phony_dim_14` 4, `e` on `phony_dim_15` 2 (unlimited), not on `p`, which netCDF-C reads as 0 long, `f` on `phony_dim_16` 3, `u` on `phony_dim_17` 4 (unlimited) |
+| `netcdf4_phony_creation_order.nc` | written by netCDF-C: `y` (2) made before `x` (2), `v` on (`y`, `x`), groups `z` then `a`; then by h5py `sf` (2 x 2), `q` (5) then `p` (6), and `k` (7) in `/z` and `/a` | `sf` on (`y`, `x`), not (`x`, `y`) as name order gives; `/z/k` on `phony_dim_2`, `/a/k` on `phony_dim_3`; `q` on `phony_dim_4`, `p` on `phony_dim_5` |
+| `netcdf4_phony_scale_first_axis.nc` | written by netCDF-C: `x` (4), unlimited `time`, coordinate variable `x` on (`x`, `time`) with 2 records; then `w` (4) by h5py | `x` fixed, `w` on `x` |
 | `netcdf4_phony_past_dimids.nc` | written by netCDF-C: `x` (4), `y` (3), unlimited `t` (`tv`, 3 records), `v` (`y`, `x`); then `q` (4), `r` (5) and `s` (unlimited, 3) with no scales, added by h5py | `q` on `x`, `r` on `phony_dim_3` 5, `s` on `phony_dim_4` 3 (unlimited), not on `t` |
 
 This reader lists every dimension in the root, a nested group's under the
@@ -1420,13 +1426,10 @@ they are unlimited, and each variable's dimensions.
 axes with it.
 
 Known divergences, none in these files:
-- netCDF-C iterates a group that tracks the creation order of its links
-  (every group netCDF-C writes) in that order. This reader lists links by
-  name everywhere, so where the two orders differ, the anonymous axes of
-  such a group can be numbered in another order, and an axis that two
-  scales of its length could take can be put on the other one.
-  `netcdf4_narrowed_sentinel.nc` is such a case: `sf` (2 x 2) is on
-  (`y`, `x`) in netCDF-C, created in that order, and on (`x`, `y`) here.
+- A group that tracks the creation order of its links, one of which
+  states none, is not one libhdf5 writes. netCDF-C visits it in an order
+  this reader cannot rebuild, so this reader visits it by name and puts no
+  axis of it on a dimension scale, which the order would choose.
 - A dataset this reader leaves out, such as one of a float layout it does
   not decode (`f32_prec24` in `hdf5_fixed_point_precision.h5`), or one
   reached by a soft link (`hdf5_btree_k_sb1.h5`), takes no anonymous axes,

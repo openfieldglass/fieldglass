@@ -32,7 +32,7 @@ use fieldglass_core::FieldglassError;
 use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::{ByteSource, read_head};
 use fieldglass_core::error::counted;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // Object-header message types consulted here.
 const MSG_DATASPACE: u16 = 0x0001;
@@ -237,8 +237,19 @@ pub(crate) struct Children {
     unreadable: Unreadables,
     /// The position in `objects` of each of [`Self::dataset_slots`], built
     /// on the first [`Self::dataset_slot`] of a listing of
-    /// [`SLOTS_INDEXED_FROM`] objects or more (#2504).
-    slots: std::sync::OnceLock<Vec<u32>>,
+    /// [`SLOTS_INDEXED_FROM`] objects or more (#2504). A boxed slice rather
+    /// than a `Vec`, so the listing, held while the file is open, is no
+    /// larger for `group_orders` (docs/performance.md).
+    slots: std::sync::OnceLock<Box<[u32]>>,
+    /// The [`GroupChild::order`] of each nested group that is not visited
+    /// by name, by its path (`/G/H`), for the order netCDF-C visits the
+    /// groups in (#2752). `None` for a file with no such group, and boxed,
+    /// so it costs the listing one pointer rather than a whole map.
+    #[allow(
+        clippy::box_collection,
+        reason = "a boxed map is a pointer in a listing that holds none"
+    )]
+    group_orders: Option<Box<HashMap<String, u32>>>,
 }
 
 /// Two listings are equal when they list the same objects, whether or not
@@ -257,6 +268,16 @@ impl Eq for Children {}
 const SLOTS_INDEXED_FROM: usize = 64;
 
 impl Children {
+    /// The [`GroupChild::order`] of the nested group at `path` (`/G/H`) in
+    /// its parent group: [`BY_NAME`] for one visited by name, and for the
+    /// root, which is in no group.
+    pub(crate) fn group_order(&self, path: &str) -> u32 {
+        self.group_orders
+            .as_ref()
+            .and_then(|orders| orders.get(path).copied())
+            .unwrap_or(BY_NAME)
+    }
+
     /// Why the header at `address`, an [`ChildKind::Unreadable`] object, could
     /// not be read.
     pub(crate) fn unreadable(&self, address: u64) -> Option<&Unreadable> {
@@ -313,7 +334,30 @@ pub(crate) struct GroupChild {
     pub object_header_address: u64,
     /// What the object header turned out to be.
     pub kind: ChildKind,
+    /// Where netCDF-C's `rec_read_metadata` visits the link among its
+    /// group's others (#2752): its creation order when the group tracks
+    /// that, or [`BY_NAME`] or [`UNORDERED`] when the group is visited by
+    /// name. Within one group every link has the one kind.
+    pub order: u32,
 }
+
+/// [`GroupChild::order`] in a group that does not track the creation order
+/// of its links, which netCDF-C visits by name (`H5_INDEX_NAME`).
+pub(crate) const BY_NAME: u32 = u32::MAX;
+
+/// [`GroupChild::order`] in a group that tracks the creation order of its
+/// links when one of them states none. netCDF-C visits the group in an
+/// order this reader cannot rebuild, so it is read by name, and a dataset
+/// there with no dimension scales joins none of the group's dimensions, as
+/// the order would decide which (#2752).
+pub(crate) const UNORDERED: u32 = u32::MAX - 1;
+
+/// A link of a group as its link structures give it: its name, its target's
+/// object-header address, and its creation order, or [`NO_ORDER`].
+type Link = (String, u64, u32);
+
+/// The creation order of a [`Link`] that states none.
+const NO_ORDER: u32 = u32::MAX;
 
 #[cfg(test)]
 /// Enumerate the root group's immediate children, sorted by name.
@@ -370,7 +414,10 @@ fn group_children<S: ByteSource + ?Sized>(
 
     // A group uses exactly one of the two link layouts. Symbol Table wins if
     // present (legacy files); otherwise Link Info drives the modern path.
-    let mut links: Vec<(String, u64)> = if let Some(msg) = header
+    // Whether the group tracks the creation order of its links, which a
+    // symbol-table group never does.
+    let mut tracked = false;
+    let mut links: Vec<Link> = if let Some(msg) = header
         .messages
         .iter()
         .find(|m| m.msg_type == MSG_SYMBOL_TABLE)
@@ -383,13 +430,15 @@ fn group_children<S: ByteSource + ?Sized>(
             &mut listing.file,
         )?
     } else if let Some(msg) = header.messages.iter().find(|m| m.msg_type == MSG_LINK_INFO) {
-        link_info_links(
+        let (links, tracks) = link_info_links(
             source,
             &header,
             &msg.body,
             (osize, lsize),
             &mut listing.file,
-        )?
+        )?;
+        tracked = tracks;
+        links
     } else {
         // Only the root reaches here: a nested group is walked only once
         // `kind_of` has found one of the two messages. libhdf5 opens any
@@ -407,14 +456,23 @@ fn group_children<S: ByteSource + ?Sized>(
     };
 
     links.sort_by(|a, b| a.0.cmp(&b.0));
+    // netCDF-C visits a group that tracks creation order in that order
+    // (`rec_read_metadata`, `H5_INDEX_CRT_ORDER`), and any other by name.
+    let unordered = tracked && links.iter().any(|l| l.2 == NO_ORDER);
     links
         .into_iter()
-        .map(|(name, addr)| {
+        .map(|(name, addr, created)| {
             let kind = classify(source, addr, probe, listing, unreadable)?;
+            let order = match (tracked, unordered) {
+                (false, _) => BY_NAME,
+                (true, true) => UNORDERED,
+                (true, false) => created,
+            };
             Ok(GroupChild {
                 name,
                 object_header_address: addr,
                 kind,
+                order,
             })
         })
         .collect()
@@ -541,6 +599,8 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     // 200-character names peaked at 590 MB (#921).
     let mut path = String::new();
     let mut name_bytes = 0usize;
+    #[allow(clippy::box_collection, reason = "as `Children::group_orders`")]
+    let mut group_orders: Option<Box<HashMap<String, u32>>> = None;
 
     while let Some(frame) = stack.last_mut() {
         let Some(child) = frame.children.get(frame.next).cloned() else {
@@ -572,6 +632,11 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                     Ok(children) => {
                         path.push('/');
                         path.push_str(&child.name);
+                        if child.order != BY_NAME {
+                            group_orders
+                                .get_or_insert_default()
+                                .insert(path.clone(), child.order);
+                        }
                         if let Some(groups) = groups.as_deref_mut() {
                             name_bytes = name_bytes.saturating_add(path.len());
                             if name_bytes > name_cap {
@@ -631,6 +696,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         objects: out,
         unreadable,
         slots: std::sync::OnceLock::new(),
+        group_orders,
     })
 }
 
@@ -732,7 +798,7 @@ fn symbol_table_links<S: ByteSource + ?Sized>(
     (osize, lsize): (u8, u8),
     k: BtreeK,
     file: &mut ClaimedRanges,
-) -> Result<Vec<(String, u64)>, FieldglassError> {
+) -> Result<Vec<Link>, FieldglassError> {
     let o = osize as usize;
     if body.len() < 2 * o {
         return Err(FieldglassError::Parse(
@@ -896,7 +962,7 @@ fn read_snod<S: ByteSource + ?Sized>(
     heap_data: HeapSegment,
     (osize, lsize): (u8, u8),
     max_entries: usize,
-    out: &mut Vec<(String, u64)>,
+    out: &mut Vec<Link>,
     (nodes, names): (&mut ClaimedRanges, &mut ClaimedRanges),
 ) -> Result<(), FieldglassError> {
     let o = osize as usize;
@@ -942,7 +1008,7 @@ fn read_snod<S: ByteSource + ?Sized>(
         if !name.is_empty() {
             names.claim(name_offset + 1, name.len() as u64, "group member name")?;
         }
-        push_link(out, name, oh_addr)?;
+        push_link(out, (name, oh_addr, NO_ORDER))?;
     }
     Ok(())
 }
@@ -1016,14 +1082,16 @@ fn read_heap_name<S: ByteSource + ?Sized>(
 // ---------------------------------------------------------------------------
 
 /// Resolve links from a Link Info message: either compact Link messages in the
-/// header, or a fractal heap indexed by a version-2 B-tree.
+/// header, or a fractal heap indexed by a version-2 B-tree. With them,
+/// whether the group tracks their creation order, which every link message
+/// then states, in either storage.
 fn link_info_links<S: ByteSource + ?Sized>(
     source: &S,
     header: &object_header::ObjectHeader,
     body: &[u8],
     (osize, lsize): (u8, u8),
     file: &mut ClaimedRanges,
-) -> Result<Vec<(String, u64)>, FieldglassError> {
+) -> Result<(Vec<Link>, bool), FieldglassError> {
     let o = osize as usize;
     // version (1) + flags (1), then an optional maximum creation index, a
     // fixed 8 bytes (specification, "Link Info Message"; libhdf5 reads it with
@@ -1036,7 +1104,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
     super::check_version("link info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
-    if flags & 0x01 != 0 {
+    // Bit 0: creation order is tracked, and the maximum index is stated.
+    let tracked = flags & 0x01 != 0;
+    if tracked {
         pos += 8; // maximum creation index
     }
     let heap_addr = read_uint_le(body, pos, o)?;
@@ -1046,10 +1116,10 @@ fn link_info_links<S: ByteSource + ?Sized>(
         let mut links = Vec::new();
         for msg in header.messages.iter().filter(|m| m.msg_type == MSG_LINK) {
             if let Some(link) = parse_link_message(&msg.body, osize)? {
-                push_link(&mut links, link.0, link.1)?;
+                push_link(&mut links, link)?;
             }
         }
-        return Ok(links);
+        return Ok((links, tracked));
     }
 
     let btree_addr = read_uint_le(body, pos + o, o)?;
@@ -1097,25 +1167,32 @@ fn link_info_links<S: ByteSource + ?Sized>(
             continue;
         };
         if let Some(link) = parse_link_message(&object, osize)? {
-            push_link(&mut links, link.0, link.1)?;
+            push_link(&mut links, link)?;
         }
     }
-    Ok(links)
+    Ok((links, tracked))
 }
 
-/// Parse a Link message body, returning `(name, object_header_address)` for hard
-/// links. Soft/external links (which target a path, not an object header) are
-/// skipped by returning `None`.
-fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, FieldglassError> {
+/// Parse a Link message body, returning `(name, object_header_address,
+/// creation order)` for hard links, the order [`NO_ORDER`] when the message
+/// states none. Soft/external links (which target a path, not an object
+/// header) are skipped by returning `None`.
+fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<Link>, FieldglassError> {
     let mut cur = Cursor::over(body);
     // HDF5 file format specification 3.0, IV.A.2.g "The Link Message": only
     // version 1 is defined.
     cur.version("link message", 1, 1)?;
     let flags = cur.byte()?;
     let link_type = if flags & 0x08 != 0 { cur.byte()? } else { 0 };
-    if flags & 0x04 != 0 {
-        cur.skip(8)?; // creation order
-    }
+    // The creation order, an index libhdf5 counts up from 0 in the group.
+    // One past what a `u32` holds below the two markers sorts with the
+    // largest, by name, which no file libhdf5 writes reaches.
+    let created = if flags & 0x04 != 0 {
+        let raw = cur.uint(8)?;
+        u32::try_from(raw).map_or(UNORDERED - 1, |c| c.min(UNORDERED - 1))
+    } else {
+        NO_ORDER
+    };
     if flags & 0x10 != 0 {
         cur.skip(1)?; // link name character set
     }
@@ -1126,18 +1203,18 @@ fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, F
         return Ok(None); // not a hard link → no object-header target
     }
     let addr = cur.uint(osize as usize)?;
-    Ok(Some((name, addr)))
+    Ok(Some((name, addr, created)))
 }
 
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-fn push_link(out: &mut Vec<(String, u64)>, name: String, addr: u64) -> Result<(), FieldglassError> {
+fn push_link(out: &mut Vec<Link>, link: Link) -> Result<(), FieldglassError> {
     if out.len() >= MAX_CHILDREN {
         return Err(too_large("links in one group", MAX_CHILDREN));
     }
-    out.push((name, addr));
+    out.push(link);
     Ok(())
 }
 
@@ -1169,6 +1246,7 @@ mod tests {
                         name: format!("c{i}"),
                         object_header_address: i as u64,
                         kind: kinds[i % kinds.len()],
+                        order: BY_NAME,
                     })
                     .collect(),
                 ..Children::default()
@@ -1226,7 +1304,25 @@ mod tests {
         body.extend_from_slice(b"node");
         body.extend_from_slice(&0x1234u64.to_le_bytes());
         let link = parse_link_message(&body, 8).unwrap().unwrap();
-        assert_eq!(link, ("node".to_string(), 0x1234));
+        assert_eq!(link, ("node".to_string(), 0x1234, NO_ORDER));
+    }
+
+    /// A link's creation order is read when its flags say it is there, and
+    /// one past what the markers leave is held below them (#2752).
+    #[test]
+    fn reads_a_link_s_creation_order() {
+        let link = |order: u64| {
+            // flags: creation order present, 1-byte name length.
+            let mut body = vec![1u8, 0x04];
+            body.extend_from_slice(&order.to_le_bytes());
+            body.push(1);
+            body.extend_from_slice(b"n");
+            body.extend_from_slice(&0x40u64.to_le_bytes());
+            parse_link_message(&body, 8).unwrap().unwrap()
+        };
+        assert_eq!(link(3), ("n".to_string(), 0x40, 3));
+        assert_eq!(link(u64::MAX).2, UNORDERED - 1);
+        assert_eq!(link(u64::from(UNORDERED)).2, UNORDERED - 1);
     }
 
     #[test]
@@ -1275,7 +1371,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             links,
-            vec![("alpha".to_string(), 0xAAAA), ("beta".to_string(), 0xBBBB)]
+            vec![
+                ("alpha".to_string(), 0xAAAA, NO_ORDER),
+                ("beta".to_string(), 0xBBBB, NO_ORDER)
+            ]
         );
     }
 
