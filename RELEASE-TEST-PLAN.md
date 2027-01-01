@@ -2965,6 +2965,37 @@ column reads well beside a 16 × 31 map.
 
 ---
 
+## 58. Tab through the drawer in a short editor moves only the drawer (#2673)
+
+`extension/src/test/suite/drawer-focus-scroll.test.ts` focuses every drawer
+control in turn, as Tab does, in a short editor group: in the editor with the
+file's list above the map, open and closed, and in a render panel alone and
+comparing two fields. It checks the page never scrolls, the map never moves,
+and each control is inside the drawer's box on screen. `bufr-page.test.ts`
+does the same for the BUFR page's message list. What no test judges is real
+Tab presses in a real window, which the tests stand in for.
+
+**`F: extension/src/test/fixtures/regular_latlon_surface.grib2`**
+
+- [ ] **The map stays put while Tab walks the drawer.** Split the editor
+      down and drag the split until the editor is about 300 px tall. Make
+      it narrow enough that the file's list sits above the map while the
+      drawer is still beside it (about 700 px wide). Click the Controls
+      button, then press Tab through every control to the end of the drawer.
+      The drawer scrolls to each control; the map, the header and the list
+      do not move. Failure looks like the whole page jumping up by about the
+      list's height when the focus reaches the lower half of the drawer.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`**
+
+- [ ] **The map stays put while Tab walks the message list.** In the same
+      short editor, open the file, click the message's heading in the list
+      and press Tab down to the last subset. The list scrolls; the map and
+      the heading above it do not. Failure looks like the page moving up a
+      few lines as the focus reaches the bottom of the list.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
