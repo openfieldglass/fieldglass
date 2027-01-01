@@ -429,19 +429,19 @@ that the count does not change.
 | `netcdf-classic/slice` | 116 | 116 | holds |
 | `netcdf-classic/scrub` | 655 | 655 | holds |
 | `netcdf-classic/place` | 85 | 85 | holds |
-| `netcdf4-szip/open` | 311 | 311 | holds |
+| `netcdf4-szip/open` | 310 | 310 | holds |
 | `netcdf4-szip/variables` | 116 | 116 | holds |
 | `netcdf4-szip/slice` | 175 | 175 | holds |
 | `netcdf4-szip/scrub` | 877 | 877 | holds |
 | `netcdf4-szip/place` | 105 | 105 | holds |
 | `netcdf4-szip/codec` | 1 | 1 | holds |
-| `netcdf4-zlib/open` | 388 | 388 | holds |
+| `netcdf4-zlib/open` | 387 | 387 | holds |
 | `netcdf4-zlib/variables` | 126 | 126 | holds |
 | `netcdf4-zlib/slice` | 191 | 191 | holds |
 | `netcdf4-zlib/scrub` | 935 | 935 | holds |
 | `netcdf4-zlib/place` | 115 | 115 | holds |
 | `netcdf4-zlib/codec` | 2 | 3 | grows +1 |
-| `netcdf4-zlib-span/open` | 388 | 388 | holds |
+| `netcdf4-zlib-span/open` | 387 | 387 | holds |
 | `netcdf4-zlib-span/variables` | 126 | 126 | holds |
 | `netcdf4-zlib-span/slice` | 184 | 184 | holds |
 | `netcdf4-zlib-span/scrub` | 890 | 890 | holds |
