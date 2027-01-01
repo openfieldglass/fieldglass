@@ -590,16 +590,13 @@ fn meanings(entry: &ElementEntry) -> Option<Vec<String>> {
 }
 
 /// One flag table meaning as `meanings` words it: an entry's text, with
-/// `: 1` or `: 0` after an entry of one bit that gives both states (one
-/// colon, where the text already ends in one, as 0 25 096 bit 2's does),
-/// and `bit N set, not in the table` for a set bit no entry covers.
+/// `: 1` or `: 0` after an entry of one bit that gives both states, and
+/// `bit N set, not in the table` for a set bit no entry covers. No flag
+/// entry's text ends in a colon: the table generator splits off a heading
+/// run on into an entry (#2770) and stops on any that is left.
 fn flag_text(meaning: &FlagMeaning) -> String {
     match *meaning {
-        FlagMeaning::State { entry, set } => format!(
-            "{}: {}",
-            entry.name().trim_end().trim_end_matches(':'),
-            u8::from(set)
-        ),
+        FlagMeaning::State { entry, set } => format!("{}: {}", entry.name(), u8::from(set)),
         FlagMeaning::Unlisted { bit } => format!("bit {bit} set, not in the table"),
         other => other
             .entry()

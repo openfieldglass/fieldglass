@@ -695,6 +695,114 @@ class CodeEntry:
     qualifiers: tuple[str, ...]
 
 
+# A heading for later bits, run on into a flag table entry's cell (#2770).
+# BUFR4 gives a heading a row of its own with no figure, as 0 02 025's
+# "Group 1 - ..." and 0 21 070's "1-9 ..." are. 0 25 096 is the exception:
+# bit 2's cell reads "Mode 1 calibration sequence indicator (0 if ..., 1 if
+# mode 1 calibration sequence)  Bits 3 and 4 indicate active 23.8 GHz
+# channel(s):", the heading set off by two spaces. Read as part of bit 2,
+# the heading takes bit 2's state ("...channel(s): 0"), which reads as if it
+# were bits 3 and 4's. So a run of two or more spaces followed by "Bit N" or
+# "Bits N and M" (also "N to M" and "N, M") that names only bits after the
+# entry's own is split off into a heading row, placed after the entry as
+# BUFR4 places its other headings. Two spaces before "Bit N" naming the
+# entry's own bits is a note on the entry and stays (0 33 052: ").  Bit 1
+# applies to the 20th data block"). One that names bits on both sides, or
+# before the entry's, is not understood and stops the run.
+# `check_no_run_on_heading` then checks the emitted entries, so a heading
+# run on without the two spaces stops the run too.
+RUN_ON_HEADING = re.compile(r"\s{2,}(Bits? (\d+(?:(?:, | and | to )\d+)*)\b.*)$", re.DOTALL)
+
+
+def split_run_on_heading(descriptor: int, first: int, last: int, raw: str) -> tuple[str, str | None]:
+    """A flag table entry's raw text as (its own text, a heading for later
+    bits run on after it, or None); see `RUN_ON_HEADING`."""
+    match = RUN_ON_HEADING.search(raw)
+    if match is None:
+        return clean(raw), None
+    named = [int(n) for n in re.findall(r"\d+", match.group(2))]
+    if all(first <= bit <= last for bit in named):
+        return clean(raw), None
+    if all(bit > last for bit in named):
+        return clean(raw[: match.start()]), clean(match.group(1))
+    raise SystemExit(f"{descriptor:06d} bits {first}-{last}: {raw!r} runs on a note for bits {named}, not understood")
+
+
+# A flag table entry's text that names a bit after its own and is still the
+# entry's meaning, not a heading: (descriptor, first bit). 0 33 113 bit 1 is
+# "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)".
+NAMES_LATER_BITS = {(33113, 1)}
+BIT_REFERENCE = re.compile(r"\bbits? (\d+(?:(?:, | and | to )\d+)*)\b", re.IGNORECASE)
+
+
+def check_no_run_on_heading(tables: dict[int, list[CodeEntry]]) -> None:
+    """Stop if a flag table entry still reads as a heading for other bits:
+    its text ends in a colon, or names a bit after its own outside
+    `NAMES_LATER_BITS` (#2770)."""
+    for descriptor, entries in tables.items():
+        for entry in entries:
+            if entry.figure != "bits":
+                continue
+            if entry.name.rstrip().endswith(":"):
+                raise SystemExit(f"{descriptor:06d} bits {entry.first}-{entry.last}: {entry.name!r} ends as a heading")
+            later = [
+                int(n)
+                for m in BIT_REFERENCE.finditer(entry.name)
+                for n in re.findall(r"\d+", m.group(1))
+                if int(n) > entry.last
+            ]
+            if later and (descriptor, entry.first) not in NAMES_LATER_BITS:
+                raise SystemExit(
+                    f"{descriptor:06d} bits {entry.first}-{entry.last}: {entry.name!r} names bits {later}, "
+                    "a heading run on into the entry? See RUN_ON_HEADING"
+                )
+
+
+def run_on_heading_self_test() -> None:
+    """Stop if `split_run_on_heading` or `check_no_run_on_heading` misreads
+    a case."""
+    radiometer = (
+        "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, "
+        "1 if mode 1 calibration sequence)  Bits 3 and 4 indicate active 23.8 GHz channel(s):"
+    )
+    cases = [
+        (25096, 2, 2, radiometer, (radiometer.split("  ")[0], "Bits 3 and 4 indicate active 23.8 GHz channel(s):")),
+        (1, 1, 1, "Flag  Bit 2 to 4 are the next group:", ("Flag", "Bit 2 to 4 are the next group:")),
+        (1, 1, 1, "Flag  Bits 2, 3 and 5:", ("Flag", "Bits 2, 3 and 5:")),
+        (
+            33052, 1, 20,
+            "One per data block (0 = valid, 1 = invalid).  Bit 1 applies to the 20th data block",
+            ("One per data block (0 = valid, 1 = invalid). Bit 1 applies to the 20th data block", None),
+        ),
+        (1, 2, 2, "Flag (0 if off) Bits 3 and 4 follow:", ("Flag (0 if off) Bits 3 and 4 follow:", None)),
+        (1, 2, 2, "Open  loop", ("Open loop", None)),
+        (1, 2, 2, "Sea MDS.  Land MDS reserved", ("Sea MDS. Land MDS reserved", None)),
+    ]
+    for descriptor, first, last, raw, want in cases:
+        got = split_run_on_heading(descriptor, first, last, raw)
+        if got != want:
+            raise SystemExit(f"split_run_on_heading self-test: {raw!r} reads {got!r}, not {want!r}")
+    for first, last, raw in [(2, 2, "Flag  Bits 1 and 4:"), (2, 2, "Flag  Bits 2 and 3:"), (2, 2, "Flag  Bits 3 and 1:"), (3, 3, "Flag  Bit 1:")]:
+        try:
+            split_run_on_heading(1, first, last, raw)
+        except SystemExit:
+            continue
+        raise SystemExit(f"split_run_on_heading self-test: {raw!r} on bits {first}-{last} is not refused")
+
+    def bits(first: int, last: int, name: str) -> CodeEntry:
+        return CodeEntry("bits", first, last, name, ())
+
+    check_no_run_on_heading({33113: [bits(1, 1, "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)")]})
+    check_no_run_on_heading({33052: [bits(1, 20, "Bit 1 applies to the 20th data block")]})
+    check_no_run_on_heading({2025: [CodeEntry("heading", 0, 0, "Group 2 - bits 3 to 5:", ())]})
+    for name in ("Flag (0 if off) Bits 3 and 4 follow", "Channels:", "Flag, see bit 7"):
+        try:
+            check_no_run_on_heading({1: [bits(2, 2, name)]})
+        except SystemExit:
+            continue
+        raise SystemExit(f"check_no_run_on_heading self-test: {name!r} on bit 2 is not refused")
+
+
 def parse_code_flag(
     files: dict[str, bytes], elements: dict[int, ElementDef], strict: bool = True
 ) -> tuple[dict[int, list[CodeEntry]], list[int]]:
@@ -705,7 +813,9 @@ def parse_code_flag(
     significant), `All N` (all N bits set) in a flag table, or empty for a
     heading row. A row with no figure and no name carries nothing: WMO writes
     one for an element whose table lives elsewhere (`Common Code table C-1`,
-    the satellite list), and those descriptors are returned second.
+    the satellite list), and those descriptors are returned second. A
+    heading run on into a flag table entry's cell becomes a heading row after
+    the entry (`RUN_ON_HEADING`).
 
     Not `strict`, rows for an element the same release's Table B doesn't make
     a table are skipped: releases before v47 carry a code table for
@@ -729,6 +839,7 @@ def parse_code_flag(
             if not figure and not text and not qualifiers:
                 elsewhere.append(descriptor)
                 continue
+            heading = None
             if not figure:
                 entry = CodeEntry("heading", 0, 0, text, qualifiers)
             elif match := re.fullmatch(r"All (\d+)", figure):
@@ -748,10 +859,14 @@ def parse_code_flag(
                 limit = element.width if element.kind == "flag" else 2**element.width - 1
                 if last > limit:
                     raise SystemExit(f"{descriptor:06d}: {figure!r} is past a {element.width}-bit element")
+                if element.kind == "flag":
+                    text, heading = split_run_on_heading(descriptor, first, last, row["EntryName_en"])
                 entry = CodeEntry("code" if element.kind == "code" else "bits", first, last, text, qualifiers)
             else:
                 raise SystemExit(f"{descriptor:06d}: code figure {figure!r} not understood")
             tables.setdefault(descriptor, []).append(entry)
+            if heading is not None:
+                tables[descriptor].append(CodeEntry("heading", 0, 0, heading, ()))
     overlap = sorted(set(elsewhere) & set(tables))
     if overlap:
         raise SystemExit(f"empty and non-empty rows for the same table: {overlap}")
@@ -1446,6 +1561,7 @@ def main() -> int:
 
     self_test()
     flag_states_self_test()
+    run_on_heading_self_test()
     versions, latest_files = load(args.cache)
     found = changes(versions)
     if args.print_changes:
@@ -1469,6 +1585,7 @@ def main() -> int:
     operators = parse_bufr4_c(latest_files)
     code_tables, elsewhere = parse_code_flag(latest_files, latest.elements)
     assert code_tables == latest.code_tables
+    check_no_run_on_heading(code_tables)
     older_b = older_ranges(versions, latest, "B")
     older_d = older_ranges(versions, latest, "D")
 

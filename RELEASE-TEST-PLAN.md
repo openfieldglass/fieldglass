@@ -3023,6 +3023,10 @@ Tab presses in a real window, which the tests stand in for.
   values, and holds the exact cell text of each; `fieldglass-bufr`'s
   `decode.rs`, `hostile.rs` and `code_flag_tables.rs` hold the meanings bit
   by bit, a flag narrowed by 2 06, and the list of marked entries.
+- **#2770, 0 25 096 bit 2 without the heading for bits 3 and 4.** The same
+  sample gap as #2754. The same session test holds 0 25 096's cell text,
+  and `code_flag_tables.rs` holds 0 25 096's entries and that no other flag
+  entry carries a heading for other bits.
 - **#2737, a GRIB group's cells are indexed by position.** The sliders show
   what they showed; only the time a drag step takes changed, and only on a
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
