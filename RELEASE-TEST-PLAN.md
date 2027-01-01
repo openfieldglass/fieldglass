@@ -4811,6 +4811,18 @@ is the real click and the real Ctrl+1 key.
   `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
   kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
   file, read `mvu` as the file does.
+- **#2692, a Zarr v2 `fill_value` and `_FillValue` attribute that differ.**
+  No manual check: no sample has one, the values read are unchanged, and
+  the editor does not show findings.
+  `crates/fieldglass-zarr/tests/fill_value_attribute.rs` pins the cells
+  masked and the `zarr.attributes.fill-value` findings of
+  `fill_value_attribute_v2.zarr.zip`.
+- **#2777, a kerchunk reference to a plain HDF5 file whose fill is 0.** No
+  manual check: the values read are unchanged, and the editor does not
+  show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  reads kerchunk's reference to `plain_hdf5_fill.h5` against the file,
+  through a store and a `Session`, and pins the
+  `hdf5.fill-value.unwritten` findings.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`
