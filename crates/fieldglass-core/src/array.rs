@@ -1966,12 +1966,13 @@ pub trait ArraySource {
     /// netCDF attribute does, so its CF rule is
     /// [`CfUnpacking::from_nug_attributes`] rather than
     /// [`CfUnpacking::from_typed_attributes`]. One thing follows from it: a
-    /// `byte` whose valid range is one of unsigned bytes is read as unsigned
-    /// (#2570). The NUG lets a byte's bounds be "of a signed integral type
-    /// to specify the intended range", which a netCDF attribute's own type
-    /// can be. A `_FillValue` or `missing_value` on a `float` that is no
-    /// `float`, such as a `double` 0.1, is read as the nearest `float`
-    /// either way ([`narrowed_sentinel`], #2620, #2700).
+    /// `byte` whose valid range, stated as numbers, is one of unsigned bytes
+    /// is read as unsigned (#2570); one stated as text is not (#2784). The
+    /// NUG lets a byte's bounds be "of a signed integral type to specify
+    /// the intended range", which a netCDF attribute's own type can be. A
+    /// `_FillValue` or `missing_value` on a `float` that is no `float`, such
+    /// as a `double` 0.1, is read as the nearest `float` either way
+    /// ([`narrowed_sentinel`], #2620, #2700).
     ///
     /// `false` by default. A netCDF reader answers `true`. Placement and the
     /// listing read a coordinate's or a variable's bounds, sentinels and
@@ -2489,7 +2490,9 @@ impl PhonyDimensions {
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
 /// such as 0 to 255, as unsigned: the NUG lets byte bounds be "of a signed
 /// integral type to specify the intended range". netCDF4-python does not
-/// read them so.
+/// read them so. Only a bound stated as numbers does this: a range stated
+/// as text is read as numbers of the byte's own type, signed, unless a
+/// bound stated as numbers beside it makes the byte unsigned (#2784).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2545,6 +2548,14 @@ impl UnsignedView {
     /// `valid_min` and a `valid_max` both stated. Any other bound past a
     /// byte is no value of it, and changes nothing about how its values
     /// are read.
+    ///
+    /// The bounds are read as stated, before any text is read as numbers
+    /// ([`text_read`]): a range stated as text, such as `"0 255"`, makes no
+    /// byte unsigned (#2784). The exception is for a bound of "a signed
+    /// integral type", and a text has none. When no bound stated as numbers
+    /// makes the byte unsigned, the text's numbers are read as a signed
+    /// byte, where 255 is no value; when one does, as a `valid_min` of 0
+    /// and a `valid_max` of 255 beside it, they are read as unsigned bytes.
     pub(crate) fn of_nug(
         element_type: &ElementType,
         attributes: &[Attribute],
@@ -2655,7 +2666,8 @@ fn nug_unsigned_range(attributes: &[Attribute]) -> bool {
 /// Whether a `byte` with no `_Unsigned` attribute and these bounds is read
 /// as unsigned bytes by [`CfUnpacking::from_nug_attributes`] (#2570). Each
 /// argument is that attribute's numbers as stated, empty when it is absent
-/// or not numeric.
+/// or not numeric. A bound stated as text is not numeric here, even when
+/// the rule reads it as numbers, so it makes no byte unsigned (#2784).
 ///
 /// The answer comes from the range the rule reads. A `valid_range` of two
 /// or more entries is read first, its first two ordered. When they are a
@@ -3611,6 +3623,24 @@ impl CfUnpacking {
     /// "of a signed integral type to specify the intended range", which a
     /// netCDF attribute's own type can be. netCDF4-python 1.7.4 does not
     /// read them so; it ignores such a bound as one it cannot cast.
+    ///
+    /// The unsigned reading comes from bounds stated as numbers only. A
+    /// `valid_range`, `valid_min` or `valid_max` stated as text, such as
+    /// `valid_range = "0 255"`, has no integral type for the exception to
+    /// apply to, so it does not make the byte unsigned (#2784), and its
+    /// numbers are read as the `byte` they are stated on (#2719). When no
+    /// bound stated as numbers makes the byte unsigned either, the bytes
+    /// stay signed and 255 is no value of the type: that range is not
+    /// used, nor a `_FillValue` or `missing_value` of 255, and each is
+    /// listed as not used
+    /// ([`stated_as_text_nug`](Self::stated_as_text_nug) for a text,
+    /// [`out_of_type_nug`](Self::out_of_type_nug) for a number). When one
+    /// does, such as a `valid_min` of 0 and a `valid_max` of 255 stated as
+    /// `short`s beside that text range, the bytes read as unsigned, and the
+    /// text range is read in unsigned bytes and used. netCDF-C
+    /// does not read a text attribute as numbers at all ("Attempt to
+    /// convert between text & numbers"), and netCDF4-python uses no such
+    /// bound.
     #[must_use]
     pub fn from_nug_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         Self::typed(element_type, attributes, true)
@@ -3864,7 +3894,12 @@ impl CfUnpacking {
     /// [`stated_as_text`](Self::stated_as_text) for the rule
     /// [`from_nug_attributes`](Self::from_nug_attributes) reads, as
     /// [`out_of_type_nug`](Self::out_of_type_nug) is for
-    /// [`out_of_type`](Self::out_of_type).
+    /// [`out_of_type`](Self::out_of_type). A `byte`'s bounds stated as text
+    /// do not make it unsigned (#2784). So when no bound stated as numbers
+    /// makes it unsigned, a text range of 0 to 255 is one ignored entry,
+    /// "255 is no value of its type", as is a text `missing_value` of 255
+    /// beside it; when one does, the text range is a repair, read in
+    /// unsigned bytes.
     #[must_use]
     pub fn stated_as_text_nug(
         element_type: &ElementType,
@@ -6291,8 +6326,10 @@ mod text_stated_tests {
                 .read_as()
                 .is_some()
         );
-        // A text range does not make a netCDF byte unsigned: its 255 is no
-        // byte, so the range is not used, and the text's entry says so.
+        // A text range does not make a netCDF byte unsigned (#2784): the
+        // NUG's exception is for a bound of a signed integral type, and a
+        // text has none. Its 255 is no byte, so the range is not used, and
+        // the text's entry says so.
         let byte = ElementType::Int(8);
         let range = [Attribute::text("valid_range", "0 255")];
         let rule = CfUnpacking::from_nug_attributes(&byte, &range);

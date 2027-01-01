@@ -39,7 +39,9 @@
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
 //! NetCDF Users Guide allows. Through a kerchunk reference to the same file
 //! it reads as signed bytes, as any Zarr `|i1` array does: the reference
-//! states the bounds as JSON numbers and does not record its source format.
+//! states the bounds as JSON numbers, or from a classic file as text
+//! (below), and does not record its source format. The file reads a range
+//! stated as text as signed bytes too (#2784).
 //! A bound past 127 is then reported under `cf.attribute.value-of-type` and
 //! not used, and a `valid_range` with such an end is not used at all. A
 //! `_FillValue` or `missing_value` attribute past 127 matches no stored byte
@@ -165,9 +167,22 @@
 //! reference, a name with a `/` is read as that path, and a name alone as
 //! the dimension of the nearest group that declares it, the array's own
 //! first, as netCDF-C finds a dimension in a group and then in its
-//! parents. The dimension is as long as the longest axis on it, whichever
-//! group each array is in. Three cases are left, where the reference does
-//! not say which dimension is meant, or the tree cannot name it:
+//! parents. A group shares that dimension only when the two give the name
+//! one length, each that of its longest axis on it, as xarray's DataTree
+//! requires a group to agree with its parent, or when an axis on the name
+//! alone in any group can grow, its chunk longer than it, as netCDF-C
+//! chunks a variable on an unlimited dimension, which is one dimension for
+//! every group (#2776). A shared dimension is as long as the longest axis
+//! on it, whichever group each array is in. Otherwise the group keeps a
+//! dimension of its own, as a store of its own does, and the arrays of the
+//! group above are not read longer. So a reference to a Zarr store reads
+//! as the store does in a directory except in two cases, where it shares
+//! the name at another length: an array on it whose chunk is longer than
+//! the array, and an array on it with no values on that axis, whose chunk
+//! is always longer. Each array shorter than the shared dimension is then
+//! read at the dimension's length, with a `zarr.dimension.length` finding.
+//! Four cases are left, where the reference does not say which dimension
+//! is meant, or the tree cannot name it:
 //!
 //! * A dimension of the root with no coordinate that no variable of the
 //!   root is on. netCDF-C stores it as a dimension scale holding no data,
@@ -184,6 +199,12 @@
 //!   such as `g/t` from `g/h` while `g/h` has a `t`. The tree finds a name
 //!   in the nearest group that has it, so it could not name `g`'s, and the
 //!   path is read as a name of the array's own group, as before #2751.
+//! * A variable of `g` on the root's unlimited `t` with another number of
+//!   records than the root's variables, when no variable on `t` in any
+//!   group has a chunk longer than it: every one holds at least a chunk's
+//!   worth of records, as one chunked by one record does. The reference
+//!   then reads as a Zarr store whose group gives a name another length:
+//!   `g` has a `t` of its own.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
