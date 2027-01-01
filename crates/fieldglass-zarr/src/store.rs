@@ -338,6 +338,84 @@ struct Notes {
     /// longer length (#2694). Past its own shape it reads as a chunk the
     /// store never wrote.
     presented: BTreeMap<String, Box<[u64]>>,
+    /// The integers a 64-bit integer array's sentinels and `fill_value`
+    /// state more exactly than the `f64` the description holds them as, by
+    /// the array's name (#2772). Only an array with one past 2^53 that no
+    /// `f64` is has an entry.
+    exact: BTreeMap<String, ExactStated>,
+}
+
+/// What a 64-bit integer array states more exactly than its description
+/// holds it (#2772): a JSON integer such as 9223372036854775807, which the
+/// description's `f64` holds as 2^63, the value of 9223372036854775806
+/// too. Only an integer no `f64` is, past 2^53, is kept; any other is the
+/// `f64` it is held as.
+#[derive(Debug, Default)]
+struct ExactStated {
+    /// The `fill_value`, when it is such an integer.
+    fill_value: Option<i128>,
+    /// Each `_FillValue` or `missing_value` entry that is such an integer,
+    /// by its attribute's name and its position in it, the presented
+    /// `_FillValue` of a v2 array among them.
+    entries: Vec<(&'static str, usize, i128)>,
+}
+
+impl ExactStated {
+    /// What `document`, whose attributes are `attributes`, states more
+    /// exactly than an `f64` of an array of the 64-bit integer type its
+    /// `meta` gives, when there is anything, and `presented_fill` when its
+    /// `fill_value` is presented as its `_FillValue`. `None` for any other
+    /// type.
+    fn of(
+        document: &Value,
+        attributes: &Map<String, Value>,
+        meta: &ArrayMetadata,
+        presented_fill: bool,
+    ) -> Option<Self> {
+        let dtype = meta.dtype();
+        if dtype.size != 8 || !matches!(dtype.kind, ScalarKind::Int | ScalarKind::Uint) {
+            return None;
+        }
+        // An integer no `f64` is, whose nearest `f64` is another number.
+        let inexact = |w: i128| (w as f64) as i128 != w;
+        let fill_value =
+            crate::metadata::exact_integer_fill(document, dtype).filter(|&w| inexact(w));
+        let mut entries = Vec::new();
+        for name in ["_FillValue", "missing_value"] {
+            // As the description reads them: a number, or a list of
+            // numbers only (`attributes_of`).
+            let items = match attributes.get(name) {
+                Some(number @ Value::Number(_)) => std::slice::from_ref(number),
+                Some(Value::Array(items)) if items.iter().all(Value::is_number) => items,
+                _ => &[],
+            };
+            for (at, item) in items.iter().enumerate() {
+                let whole = item
+                    .as_i64()
+                    .map(i128::from)
+                    .or_else(|| item.as_u64().map(i128::from));
+                if let Some(whole) = whole.filter(|&w| inexact(w)) {
+                    entries.push((name, at, whole));
+                }
+            }
+        }
+        if presented_fill && let Some(whole) = fill_value {
+            entries.push(("_FillValue", 0, whole));
+        }
+        (fill_value.is_some() || !entries.is_empty()).then_some(Self {
+            fill_value,
+            entries,
+        })
+    }
+
+    /// The integer entry `at` of the attribute `name` states, when it is one
+    /// no `f64` is.
+    fn entry(&self, name: &str, at: usize) -> Option<i128> {
+        self.entries
+            .iter()
+            .find(|&&(n, i, _)| n == name && i == at)
+            .map(|&(_, _, whole)| whole)
+    }
 }
 
 #[cfg(feature = "codecs")]
@@ -740,10 +818,16 @@ impl<O: ObjectSource> ZarrStore<O> {
             // (#2719).
             let text = CfUnpacking::stated_as_text(&array.element_type, &array.attributes);
             let value = CfUnpacking::out_of_type(&array.element_type, &array.attributes);
+            // Then a 64-bit integer's sentinel whose JSON integer is past
+            // its type, though the `f64` it is held as is not (#2772).
+            let past = self
+                .exact_sentinels(name)
+                .map(|(sentinels, _)| sentinels.out_of_type().to_vec())
+                .unwrap_or_default();
             let entries = text
                 .into_iter()
                 .map(Entry::Text)
-                .chain(value.into_iter().map(Entry::Value));
+                .chain(value.into_iter().chain(past).map(Entry::Value));
             for entry in entries {
                 // The presented `fill_value` is no attribute the array
                 // states.
@@ -1105,7 +1189,12 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
     /// stored value, but for one on a `float32` inside its range, such as a
     /// `missing_value` of 0.1, which is read as the nearest `float32` and is
-    /// a repair (#2620). Located at the array, by the name the store lists it
+    /// a repair (#2620). Then one for each `_FillValue` or `missing_value`
+    /// entry of an `int64` or `uint64` array that is a JSON integer past its
+    /// type whose nearest `f64` is in it, such as 9223372036854775808 on an
+    /// `int64`, which masks no stored value (#2772), as
+    /// [`ExactSentinels::out_of_type`](fieldglass_core::array::ExactSentinels::out_of_type)
+    /// lists them. Located at the array, by the name the store lists it
     /// under, with `attribute "_FillValue"` and the rest as its object; one
     /// about an array at the root is at no variable. The `_FillValue` a v2
     /// array's `fill_value` is presented as is not one of these: it is not
@@ -1177,11 +1266,128 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        self.read_masked(array, region, None)
+    }
+
+    /// [`read_region`](ArraySource::read_region) with the array's CF
+    /// mask-and-scale applied, as the trait's default applies it, but for
+    /// an `int64` or `uint64` array (#2772). Its `_FillValue` and
+    /// `missing_value` entries are compared with each stored value as the
+    /// integers they state, before the value is widened to `f64`, and the
+    /// rule is then applied without them
+    /// ([`CfUnpacking::exact_sentinels`](fieldglass_core::array::CfUnpacking::exact_sentinels)).
+    /// In `f64`, `i64::MAX` and the value below it are one number, so the
+    /// rule alone would mask both for a sentinel of either. A numeric
+    /// attribute is read as the JSON integer it states, and a `fill_value`
+    /// as well, so a chunk the store never wrote is masked when its
+    /// `fill_value` is a sentinel, and read as that value otherwise. The
+    /// rule [`unpacking`](ArraySource::unpacking) gives still holds the
+    /// sentinels: a caller that applies it to `read_region` itself compares
+    /// them in `f64`.
+    fn read_region_physical(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        let exact = self.exact_sentinels(array);
+        // With no sentinel to compare, the chunks are read as any other
+        // array's, without the copy a masked read holds (#743); the rule is
+        // still applied without its sentinels, which are past the type.
+        let masking = exact
+            .as_ref()
+            .filter(|(sentinels, _)| !sentinels.is_empty())
+            .map(|(sentinels, fill)| Exact {
+                sentinels,
+                fill: *fill,
+            });
+        let raw = self.read_masked(array, region, masking)?;
+        let rule = self
+            .unpacking(array, region)
+            .ok_or_else(|| FieldglassError::no_such_array(array))?;
+        let rule = if exact.is_some() {
+            rule.without_sentinels()
+        } else {
+            rule
+        };
+        Ok(rule.apply_owned(raw))
+    }
+}
+
+impl<O: ObjectSource> ZarrStore<O> {
+    /// A read of `region` of `array`, with each stored value `exact` holds
+    /// masked, compared as it is stored, when it is given.
+    fn read_masked(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+        exact: Option<Exact<'_>>,
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let (stored, held) = self.held(array, region)?;
         if self.presented(array).is_none() {
-            return read(&self.objects, stored, region, self.grib());
+            return read(&self.objects, stored, region, self.grib(), exact);
         }
-        read_presented(&self.objects, stored, region, &held, self.grib())
+        read_presented(&self.objects, stored, region, &held, self.grib(), exact)
+    }
+
+    /// The sentinels of `array` compared exactly, when it is an `int64` or
+    /// `uint64` array of the store's (#2772), and whether a chunk the store
+    /// never wrote is one of them: whether its `fill_value`, read as the
+    /// integer it states, is one. `None` for any other array.
+    fn exact_sentinels(
+        &self,
+        array: &str,
+    ) -> Option<(fieldglass_core::array::ExactSentinels, bool)> {
+        use fieldglass_core::array::CfUnpacking;
+        let stored = self.arrays.get(array)?;
+        let dtype = stored.meta.dtype();
+        if dtype.size != 8 || !matches!(dtype.kind, ScalarKind::Int | ScalarKind::Uint) {
+            return None;
+        }
+        let description = self.array(array)?;
+        let stated = self.notes.as_ref().and_then(|notes| notes.exact.get(array));
+        let sentinels = CfUnpacking::exact_sentinels(
+            &description.element_type,
+            &description.attributes,
+            |name, at| stated?.entry(name, at),
+        );
+        // A `fill_value` an `f64` holds exactly is not kept as stated.
+        let fill = stated.and_then(|s| s.fill_value).or_else(|| {
+            stored
+                .meta
+                .fill_value()
+                .filter(|v| v.fract() == 0.0)
+                .map(|v| v as i128)
+        });
+        let fill = fill.is_some_and(|whole| sentinels.contains(whole));
+        Some((sentinels, fill))
+    }
+}
+
+/// What a physical read of an `int64` or `uint64` array masks as it decodes
+/// each chunk (#2772): each stored value that is one of `sentinels`,
+/// compared as the integer it is stored as, and with `fill`, every element
+/// of a chunk the store never wrote, whose `fill_value` is one.
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "codecs"),
+    expect(dead_code, reason = "without `codecs` no chunk is decoded to mask")
+)]
+struct Exact<'a> {
+    sentinels: &'a fieldglass_core::array::ExactSentinels,
+    fill: bool,
+}
+
+/// The elements of one decoded chunk, `bytes`, of `dtype`: each with
+/// `exact` masked when it is given ([`DType::read_masked`]).
+#[cfg(feature = "codecs")]
+pub(super) fn element_values(
+    dtype: DType,
+    bytes: &[u8],
+    exact: Option<&fieldglass_core::array::ExactSentinels>,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    match exact {
+        Some(sentinels) => dtype.read_masked(bytes, sentinels),
+        None => Ok(dtype.read_values(bytes)?.into_iter().map(Some).collect()),
     }
 }
 
@@ -3751,6 +3957,9 @@ fn build(
                     continue;
                 }
             };
+        if let Some(exact) = ExactStated::of(&document, &attributes, &meta, presented_fill) {
+            notes.exact.insert(path.clone(), exact);
+        }
         if edition == 2 {
             let key = || shape_document(&prefix, edition, consolidated, &path);
             let stated = StatedFill {
@@ -3759,6 +3968,7 @@ fn build(
                 presented: presented_fill,
                 document: &document,
                 path: &path,
+                exact: notes.exact.get(&path),
             };
             if stated_fill_findings(&stated, unlimited, &key, &mut notes.found) {
                 let first = meta
@@ -3944,7 +4154,8 @@ fn build(
     let notes = (notes.global.is_some()
         || !notes.unread.is_empty()
         || !notes.found.is_empty()
-        || !notes.presented.is_empty())
+        || !notes.presented.is_empty()
+        || !notes.exact.is_empty())
     .then(|| Box::new(notes));
     (assemble(groups), arrays, problems, notes)
 }
@@ -4246,6 +4457,9 @@ struct StatedFill<'a> {
     document: &'a Value,
     /// The name the store lists it under.
     path: &'a str,
+    /// What it states more exactly than its description holds it, for an
+    /// `int64` or `uint64` array (#2772).
+    exact: Option<&'a ExactStated>,
 }
 
 /// Whether a reference reads the chunks of an array, under `prefix`, out
@@ -4345,6 +4559,7 @@ fn stated_fill_findings(
         presented,
         document,
         path,
+        exact,
     } = *array;
     let Some(fill) = meta.fill_value() else {
         return false;
@@ -4377,6 +4592,13 @@ fn stated_fill_findings(
         .filter(|a| a.name == "_FillValue" || a.name == "_Unsigned")
         .cloned()
         .collect();
+    if matches!(
+        description.element_type,
+        ElementType::Int(64) | ElementType::Uint(64)
+    ) {
+        wide_fill_finding(array, &stated.value, &read, exact, key, found);
+        return false;
+    }
     let rule = fieldglass_core::array::CfUnpacking::from_typed_attributes(
         &description.element_type,
         &read,
@@ -4428,6 +4650,67 @@ fn stated_fill_findings(
     false
 }
 
+/// [`stated_fill_findings`]'s `zarr.attributes.fill-value` finding for an
+/// `int64` or `uint64` array, whose `_FillValue` attribute, `stated`, the
+/// rule reads out of `read`: its entries and the `fill_value` compared and
+/// shown as the integers they state, `exact` holding those no `f64` is
+/// (#2772). In `f64`, `i64::MAX` and the value below it are one number, so
+/// a `_FillValue` of one beside a `fill_value` of the other would be taken
+/// as agreeing.
+fn wide_fill_finding(
+    array: &StatedFill<'_>,
+    stated: &AttributeValue,
+    read: &[Attribute],
+    exact: Option<&ExactStated>,
+    key: &dyn Fn() -> DocKey,
+    found: &mut Found,
+) {
+    let StatedFill {
+        description,
+        meta,
+        document,
+        path,
+        ..
+    } = *array;
+    let sentinels = fieldglass_core::array::CfUnpacking::exact_sentinels(
+        &description.element_type,
+        read,
+        |name, at| exact?.entry(name, at),
+    );
+    let fill = crate::metadata::exact_integer_fill(document, meta.dtype());
+    let Some(fill) = fill.filter(|_| !sentinels.is_empty()) else {
+        return;
+    };
+    if sentinels.contains(fill) || !found.wants(&crate::rules::FILL_VALUE_ATTRIBUTE) {
+        return;
+    }
+    let stated = match stated {
+        AttributeValue::Text(text) if text.chars().count() <= SHOWN_TEXT => quoted(text),
+        AttributeValue::Text(text) => format!("a text of {} characters", text.chars().count()),
+        other => shown_list(
+            other.numbers().iter().enumerate().map(|(at, &value)| {
+                exact
+                    .and_then(|e| e.entry("_FillValue", at))
+                    .map_or_else(|| crate::rules::shown_number(value), |w| w.to_string())
+            }),
+            other.numbers().len(),
+        ),
+    };
+    let used = shown_list(
+        sentinels.integers().map(|w| w.to_string()),
+        sentinels.integers().count(),
+    );
+    found.push(crate::rules::fill_attribute_finding(
+        &key(),
+        crate::rules::array_named(path, true),
+        meta.dtype().v3_name(),
+        &fill.to_string(),
+        &stated,
+        &used,
+        !fill_marks_unwritten(meta),
+    ));
+}
+
 /// The most characters of a text `_FillValue` a finding quotes.
 const SHOWN_TEXT: usize = 64;
 
@@ -4438,13 +4721,17 @@ const SHOWN_VALUES: usize = 4;
 /// of the rest, so a crafted attribute of millions of numbers does not
 /// make a finding of millions: `1, 2, 3, 4 and 96 more`.
 fn shown_values(values: &[f64]) -> String {
-    let shown = values
-        .iter()
-        .take(SHOWN_VALUES)
-        .map(|&n| crate::rules::shown_number(n))
-        .collect::<Vec<_>>()
-        .join(", ");
-    match values.len().checked_sub(SHOWN_VALUES) {
+    shown_list(
+        values.iter().map(|&n| crate::rules::shown_number(n)),
+        values.len(),
+    )
+}
+
+/// [`shown_values`], of `count` values spelled by `values`, of which only
+/// the first [`SHOWN_VALUES`] are spelled.
+fn shown_list(values: impl Iterator<Item = String>, count: usize) -> String {
+    let shown = values.take(SHOWN_VALUES).collect::<Vec<_>>().join(", ");
+    match count.checked_sub(SHOWN_VALUES) {
         Some(rest) if rest > 0 => format!("{shown} and {rest} more"),
         _ => shown,
     }
@@ -4575,6 +4862,7 @@ fn read<O: ObjectSource>(
     array: &StoredArray,
     region: &[Range<u64>],
     grib: GribRef<'_>,
+    exact: Option<Exact<'_>>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     use crate::ChunkDecoder;
 
@@ -4603,7 +4891,11 @@ fn read<O: ObjectSource>(
     };
     let chunk_shape = grid.chunk_shape();
     let chunk_len = element_count(chunk_shape)?;
-    let fill = unwritten_value(meta);
+    let fill = match exact {
+        Some(Exact { fill: true, .. }) => None,
+        _ => unwritten_value(meta),
+    };
+    let sentinels = exact.map(|e| e.sentinels);
 
     let keys = keys_of(array, &covering)?;
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
@@ -4649,18 +4941,34 @@ fn read<O: ObjectSource>(
         if let Some(plan) = &by_range
             && ranged.contains(key)
         {
-            sharded::read_ranged(objects, &decoder, plan, index, key, region, &mut out)?;
+            sharded::read_ranged(
+                objects,
+                (&decoder, sentinels),
+                plan,
+                index,
+                key,
+                region,
+                &mut out,
+            )?;
             continue;
         }
         // Absent is the fill value, which `out` already holds.
         let Some(stored) = objects.get(key)? else {
             continue;
         };
+        // The `grib` codec decodes to floats only (`GribCodec::check`), so
+        // `exact`, which is a 64-bit integer array's, never meets it.
         let block = if let Some(grib) = grib {
             decoder.decode_grib_in(&stored, grib, Some(key), || objects.range_origin(key))?
         } else if decoder.is_sharded() {
-            shard_block(&decoder, &stored, chunk_shape, fill)?
+            shard_block(&decoder, &stored, chunk_shape, fill, sentinels)?
+        } else if let Some(sentinels) = sentinels {
+            decoder
+                .dtype()
+                .read_masked(&decoder.decode(&stored)?, sentinels)?
         } else {
+            // The decoded bytes are freed before the values are wrapped, so
+            // the chunk is held twice at most, not three times (#743).
             decoder
                 .decode_raw_values(&stored)?
                 .into_iter()
@@ -4696,6 +5004,7 @@ fn read_presented<O: ObjectSource>(
     region: &[Range<u64>],
     held: &[Range<u64>],
     grib: GribRef<'_>,
+    exact: Option<Exact<'_>>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let lens: Vec<u64> = region
         .iter()
@@ -4705,7 +5014,7 @@ fn read_presented<O: ObjectSource>(
     if out.is_empty() {
         return Ok(out);
     }
-    let block = read(objects, array, held, grib)?;
+    let block = read(objects, array, held, grib, exact)?;
     if !block.is_empty() {
         let shape: Vec<u64> = held.iter().map(|r| r.end - r.start).collect();
         let origin: Vec<u64> = held.iter().map(|r| r.start).collect();
@@ -4721,6 +5030,7 @@ fn read_presented<O: ObjectSource>(
     _region: &[Range<u64>],
     _held: &[Range<u64>],
     _grib: GribRef<'_>,
+    _exact: Option<Exact<'_>>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     Err(no_codecs())
 }
@@ -4737,6 +5047,7 @@ fn shard_block(
     stored: &[u8],
     shard_shape: &[u64],
     fill: Option<f64>,
+    exact: Option<&fieldglass_core::array::ExactSentinels>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let shard = decoder.decode_shard(stored)?;
     let per_shard: Vec<u64> = shard.chunks_per_shard().iter().map(|&n| n as u64).collect();
@@ -4753,12 +5064,7 @@ fn shard_block(
         let Some(bytes) = shard.chunk(position) else {
             continue;
         };
-        let values: Vec<Option<f64>> = decoder
-            .dtype()
-            .read_values(bytes)?
-            .into_iter()
-            .map(Some)
-            .collect();
+        let values = element_values(decoder.dtype(), bytes, exact)?;
         // The inner chunks are in the C order of the inner grid.
         let mut rest = position as u64;
         let mut origin = vec![0u64; per_shard.len()];
@@ -4777,6 +5083,7 @@ fn read<O: ObjectSource>(
     _array: &StoredArray,
     _region: &[Range<u64>],
     _grib: GribRef<'_>,
+    _exact: Option<Exact<'_>>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     Err(no_codecs())
 }
