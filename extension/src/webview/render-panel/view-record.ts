@@ -192,8 +192,11 @@ export interface ViewRecord {
     };
   };
   /** A difference map: the operation, Field B by index and identity (#959),
-   *  and Field B's held indices on a slice panel. */
-  compare?: { op?: string; fieldB?: string; keyB?: SavedFingerprint; indicesB?: number[] };
+   *  and Field B's held indices on a slice panel. `picked`: whether the user
+   *  picked Field B (#2686). One the page chose
+   *  (`false`) starts on the field nearest A again when the view is
+   *  restored; a record saved before #2686 has none, and keeps its Field B. */
+  compare?: { op?: string; fieldB?: string; keyB?: SavedFingerprint; indicesB?: number[]; picked?: boolean };
   /** The axis animated, which only the user's pick sets, and how it plays. */
   animation?: { dim?: string; speed?: string; loop?: boolean };
   /** The zonal average and the line plot, with the line's axis. */

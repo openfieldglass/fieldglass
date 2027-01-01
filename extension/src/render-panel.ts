@@ -34,6 +34,7 @@ import {
   displayUnits,
   DRAWER_HIDE_TITLE,
   MAP_PROJECTIONS,
+  nearestMessageB,
   OPEN_IN_NEW_PANEL_TITLE,
   NO_MESSAGE_HEADING,
   NO_VARIABLE_HEADING,
@@ -221,6 +222,13 @@ export interface CompareFieldOption {
    *  off, a message counts as a candidate. Either component may still be
    *  picked from any message; one on another grid is refused (#1048). */
   notV?: boolean;
+  /** Equal on two messages of one parameter (#2686), whatever their level,
+   *  time or member: where Compare's Field B starts. Left off, the message
+   *  shares its parameter with none. */
+  parameterGroup?: number;
+  /** Equal on two messages on one grid (#2686), as `sameGrid` asks. Left off,
+   *  the message shares its grid with none. */
+  gridGroup?: number;
 }
 
 /** The Colors toolbar row: the colormap dropdown (grouped sequential /
@@ -321,13 +329,17 @@ ${options}
 /** One `<option>` per message, its value the index and its `data-key` the
  *  message's identity (#959). Both come from a decoded file, so both are
  *  escaped. `selected`, when given, is the index of the option to start on;
- *  otherwise the first is. */
-function messageOptionsHtml(fields: CompareFieldOption[], selected?: number): string {
+ *  otherwise the first is. `groups` adds each message's parameter and grid
+ *  group as `data-parameter` and `data-grid`, which Compare's Field B starts
+ *  from (#2686). */
+function messageOptionsHtml(fields: CompareFieldOption[], selected?: number, groups = false): string {
   return fields
     .map((f) => {
       const key = f.key ? ` data-key="${escapeHtml(f.key)}"` : "";
+      const parameter = groups && f.parameterGroup !== undefined ? ` data-parameter="${f.parameterGroup}"` : "";
+      const grid = groups && f.gridGroup !== undefined ? ` data-grid="${f.gridGroup}"` : "";
       const chosen = f.index === selected ? " selected" : "";
-      return `          <option value="${f.index}"${key}${chosen}>${escapeHtml(f.label)}</option>`;
+      return `          <option value="${f.index}"${key}${parameter}${grid}${chosen}>${escapeHtml(f.label)}</option>`;
     })
     .join("\n");
 }
@@ -336,16 +348,18 @@ function messageOptionsHtml(fields: CompareFieldOption[], selected?: number): st
  *  Omitted (empty string) when there is nothing to compare — fewer than two
  *  messages — so a single-message file shows no Compare row. `hidden` while
  *  the page is written waiting for a pick (#1237). Field B's picker is
- *  written hidden, as the operation starts `(off)` (#1715). */
+ *  written hidden, as the operation starts `(off)` (#1715). It starts on the
+ *  message nearest `fieldA` that is another field (`nearestMessageB`, #2686). */
 function gribCompareFieldsetHtml(
   fields: CompareFieldOption[],
   combineOps: CombineOpInfo[],
+  fieldA: number,
   hidden = false,
 ): string {
   if (fields.length < 2) {
     return "";
   }
-  const options = messageOptionsHtml(fields);
+  const options = messageOptionsHtml(fields, nearestMessageB(fields, fieldA) ?? undefined, true);
   return `    <fieldset id="compare-fieldset"${hidden ? " hidden" : ""}>
       <legend>Compare:</legend>
 ${compareOpSelectHtml(combineOps)}
@@ -2116,7 +2130,7 @@ ${slice
     : vectorFieldsetHtml(compareFields ?? [], pairGridRelative, hides("arrows") || picking, viewer, extra.vectorPairCapped === true)}
 ${DRAWER_SECTION_CLOSE}
 ${drawerSectionOpen("compare")}
-${slice ? netcdfCompareFieldsetHtml(combineOps, picking) : gribCompareFieldsetHtml(compareFields ?? [], combineOps, picking)}
+${slice ? netcdfCompareFieldsetHtml(combineOps, picking) : gribCompareFieldsetHtml(compareFields ?? [], combineOps, meta.index, picking)}
 ${DRAWER_SECTION_CLOSE}
 ${slice ? `${drawerSectionOpen("animate")}
     <div class="toolbar-row" id="animate-row" hidden>
