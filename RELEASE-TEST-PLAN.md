@@ -4935,6 +4935,15 @@ page lists a nested group's unnamed axes.
   `Session`; `crates/fieldglass-zarr/tests/text_cf_attributes.rs` and
   `crates/fieldglass-netcdf/tests/text_cf_attributes.rs` pin the values and
   findings of text that holds numbers and text that does not.
+- **#2772, a 64-bit integer fill or missing value beside a value one
+  `f64` away.** No manual check: no sample has one, and the editor does
+  not show findings. `crates/fieldglass-zarr/tests/wide_sentinels.rs` pins
+  the cells and findings of the v2 and v3 stores
+  `wide_sentinel_v2.zarr.zip` and `wide_sentinel_v3.zarr.zip`,
+  `crates/fieldglass/tests/kerchunk_wide_sentinel.rs` reads kerchunk's
+  reference to `wide_sentinel.nc` against the file, an axis and a
+  placement, and `crates/fieldglass-geotiff/tests/wide_nodata.rs` an
+  `Int64` and a `UInt64` band.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and
