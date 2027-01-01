@@ -735,8 +735,11 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// floating-point datatype this reader read past a fault in (#2413),
     /// one finding per fault. First each listed HDF5 variable's own type,
     /// then the attributes on it, in the view's order; then the attributes
-    /// on each group, the root first. Empty for a classic file, whose types
-    /// have no such fields.
+    /// on each group, the root first. Then each group that tracks the
+    /// creation order of its links when some link states none, whose
+    /// links are read by name (#2752), in the order the walk meets them.
+    /// Empty for a classic file, whose types and groups have no such
+    /// fields.
     ///
     /// Made from the messages the listing read: the walk of the datasets and
     /// each object header come from the probe's memo, and are read again only
@@ -816,11 +819,26 @@ impl<S: ByteSource> NetcdfReader<S> {
                 on_object(address, &Owner::Group(path), &mut repairs);
             }
         }
-        let findings = fieldglass_core::listed(
+        let mut findings = fieldglass_core::listed(
             &repairs,
             |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
             Repair::finding,
         );
+        let unordered: Vec<_> = children
+            .unordered_groups()
+            .into_iter()
+            .map(crate::rules::UnorderedGroup)
+            .collect();
+        findings.extend(fieldglass_core::listed(
+            &unordered,
+            |_| {
+                (
+                    &crate::rules::LINK_CREATION_ORDER,
+                    fieldglass_core::ReaderAction::Repaired,
+                )
+            },
+            crate::rules::UnorderedGroup::finding,
+        ));
         (findings, complete())
     }
 }

@@ -75814,6 +75814,22 @@
           "title": "Byte-order bit 6 of a floating-point datatype is defined from datatype message version 3"
         },
         {
+          "id": "hdf5.link.creation-order",
+          "references": [
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.c The Link Info Message: Flags bit 0",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_linkinfo"
+            },
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.g The Link Message: Flags bit 2 and Creation Order",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_link"
+            }
+          ],
+          "title": "A group that tracks the creation order of its links states it on every link"
+        },
+        {
           "id": "netcdf.attribute.unsigned-sentinel",
           "references": [
             {

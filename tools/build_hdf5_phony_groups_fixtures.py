@@ -50,6 +50,16 @@ included. Each file below pins one part of that rule:
     (``x``, ``time``), whose scale can grow on its second axis only; then
     ``w`` (4), by h5py. netCDF-C takes a scale's length and whether it can
     grow from its first axis, so ``x`` is fixed and ``w`` is on it.
+  * ``hdf5_phony_unordered_links.h5``: by h5py, a root that tracks the
+    creation order of its links, with a scale ``x`` (2) made before ``v``
+    (2), which has no scale. Then ``v``'s link message is patched to state
+    no creation order, which libhdf5 never writes: its flag bit 2 is
+    cleared, the 8-byte field taken out and 8 zero bytes put at the end of
+    the message, which keeps its size, and the header's checksum is
+    remade. libhdf5 reads the missing order as 0, the order ``x`` has too,
+    so which of the two it visits first is not defined. Fieldglass reads
+    such a group by name, puts ``v`` on ``phony_dim_1`` and not on ``x``,
+    and reports it. netCDF-C puts ``v`` on ``x``.
 
 The sibling ``<name>.oracle.json`` is what netCDF4-python reads back: each
 group's dimensions, with their lengths and whether they are unlimited, and
@@ -65,11 +75,16 @@ memory limit as every HDF5 fixture builder is:
 from __future__ import annotations
 
 import json
+import struct
+import sys
 from pathlib import Path
 
 import h5py
 import netCDF4
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_hdf5_fixed_array_count_fixture import lookup3  # noqa: E402
 
 FIXTURES_DIR = Path("crates/fieldglass-netcdf/tests/fixtures")
 # The `NAME` netCDF-C gives a dimension scale with no coordinate variable,
@@ -169,6 +184,43 @@ def scale_first_axis(path: Path) -> None:
         f.create_dataset("w", data=values(4))
 
 
+def unordered_links(path: Path) -> None:
+    with h5py.File(path, "w", libver=LIBVER, track_order=True) as f:
+        scale(f, "x", 2)
+        f.create_dataset("v", data=values(2))
+        root = h5py.h5o.get_info(f.id).addr
+    raw = bytearray(path.read_bytes())
+    assert raw[root : root + 4] == b"OHDR", hex(root)
+    flags = raw[root + 5]
+    pos = root + 6 + (16 if flags & 0x20 else 0) + (4 if flags & 0x10 else 0)
+    width = 1 << (flags & 0x03)
+    size = int.from_bytes(raw[pos : pos + width], "little")
+    pos += width
+    end = pos + size
+    header = 6 if flags & 0x04 else 4
+    patched = 0
+    while pos + header <= end:
+        mtype, msize = raw[pos], struct.unpack_from("<H", raw, pos + 1)[0]
+        body = pos + header
+        # A Link message (6): version 1, flags, then the creation order when
+        # flag bit 2 is set, the name's length and the name.
+        if mtype == 6 and raw[body + 1] & 0x04:
+            link_flags = raw[body + 1]
+            assert not link_flags & 0x18, link_flags
+            at = body + 10
+            length = int.from_bytes(raw[at : at + (1 << (link_flags & 3))], "little")
+            name = bytes(raw[at + (1 << (link_flags & 3)) :][:length])
+            if name == b"v":
+                rest = raw[body + 10 : body + msize]
+                raw[body + 1] = link_flags & ~0x04
+                raw[body + 2 : body + msize] = rest + bytes(8)
+                patched += 1
+        pos = body + msize
+    assert patched == 1, patched
+    struct.pack_into("<I", raw, end, lookup3(bytes(raw[root:end])))
+    path.write_bytes(bytes(raw))
+
+
 def written_by_h5py(build):
     def write(path: Path) -> None:
         with h5py.File(path, "w", libver=LIBVER) as f:
@@ -184,6 +236,7 @@ FIXTURES = {
     "netcdf4_phony_past_dimids.nc": past_dimids,
     "netcdf4_phony_creation_order.nc": creation_order,
     "netcdf4_phony_scale_first_axis.nc": scale_first_axis,
+    "hdf5_phony_unordered_links.h5": unordered_links,
 }
 
 

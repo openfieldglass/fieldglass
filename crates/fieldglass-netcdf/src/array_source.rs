@@ -244,6 +244,13 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// attributes. Built when first asked, from the messages the listing
     /// read, and kept for the next call.
     ///
+    /// Then, in a NetCDF-4 file, one finding for each group that tracks the
+    /// creation order of its links when some link states none, which
+    /// libhdf5 does not write: its links are read by name, and an axis of a
+    /// dataset there with no dimension scale joins none of the group's
+    /// dimensions (#2752). At no variable, with the group's HDF5 path, `/`
+    /// or `/g`, as its object.
+    ///
     /// After them, in a classic or a NetCDF-4 file alike, one finding for
     /// each `_FillValue` or `missing_value` entry of an `_Unsigned` signed
     /// variable of up to 32 bits that is stated as an unsigned value past

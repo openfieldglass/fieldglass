@@ -25,6 +25,9 @@ block once per object unless a listing refuses the second reference.
   * ``hdf5_deep_group_chain.h5`` (``libver="latest"``): 600 nested groups,
     each named with 200 characters, and one dataset at the bottom. This one is
     a valid file and is not patched.
+  * ``hdf5_deep_group_chain_tracked.h5`` (``libver="latest"``): the same
+    chain, with every group tracking the creation order of its links, as
+    every group netCDF-C writes does. A valid file, not patched.
   * ``hdf5_hard_linked_dense_attributes.h5`` (``libver="latest"``): dataset
     ``v`` with twelve attributes in dense storage, also linked as ``w``. A
     valid file, not patched: one object reached by two names is still one
@@ -285,6 +288,16 @@ def deep_group_chain(path: Path, scale: int) -> None:
     h5(path, "latest", build)
 
 
+def deep_group_chain_tracked(path: Path, scale: int) -> None:
+    depth = 600 * scale
+
+    with h5py.File(path, "w", libver="latest", track_order=True) as f:
+        g = f
+        for i in range(depth):
+            g = g.create_group(f"{i:05d}" + "g" * 195, track_order=True)
+        g.create_dataset("v", data=np.arange(4, dtype="f4"), track_times=False)
+
+
 def deep_chain_past_name_cap(path: Path, scale: int) -> None:
     del scale  # sized to pass the reader's name cap, whatever the scale
 
@@ -344,6 +357,7 @@ BUILDERS = {
     "hdf5_shared_link_storage.h5": shared_link_storage,
     "hdf5_shared_local_heap.h5": shared_local_heap,
     "hdf5_deep_group_chain.h5": deep_group_chain,
+    "hdf5_deep_group_chain_tracked.h5": deep_group_chain_tracked,
     "hdf5_hard_linked_dense_attributes.h5": hard_linked_dense_attributes,
     "hdf5_deep_group_chain_past_name_cap.h5": deep_chain_past_name_cap,
     "hdf5_btree_in_two_roles.h5": btree_in_two_roles,

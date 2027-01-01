@@ -32,7 +32,7 @@ use fieldglass_core::FieldglassError;
 use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::{ByteSource, read_head};
 use fieldglass_core::error::counted;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 // Object-header message types consulted here.
 const MSG_DATASPACE: u16 = 0x0001;
@@ -239,17 +239,83 @@ pub(crate) struct Children {
     /// on the first [`Self::dataset_slot`] of a listing of
     /// [`SLOTS_INDEXED_FROM`] objects or more (#2504). A boxed slice rather
     /// than a `Vec`, so the listing, held while the file is open, is no
-    /// larger for `group_orders` (docs/performance.md).
+    /// larger for `groups` (docs/performance.md).
     slots: std::sync::OnceLock<Box<[u32]>>,
-    /// The [`GroupChild::order`] of each nested group that is not visited
-    /// by name, by its path (`/G/H`), for the order netCDF-C visits the
-    /// groups in (#2752). `None` for a file with no such group, and boxed,
-    /// so it costs the listing one pointer rather than a whole map.
-    #[allow(
-        clippy::box_collection,
-        reason = "a boxed map is a pointer in a listing that holds none"
-    )]
-    group_orders: Option<Box<HashMap<String, u32>>>,
+    /// The nested groups, for the order netCDF-C visits them in (#2752).
+    /// `None` for a file none of whose groups tracks creation order, and
+    /// boxed, so it costs the listing one pointer.
+    groups: Option<Box<GroupTable>>,
+}
+
+/// A listing's nested groups, each by its parent and its own link name, so
+/// a group costs its name once and no copy of its path (#921): a path is
+/// found by walking it from the root.
+#[derive(Debug, Clone, Default)]
+struct GroupTable {
+    /// Each nested group, in the order the walk descends into them.
+    groups: Vec<TableGroup>,
+    /// The indexes of `groups`, by parent and then by name.
+    by_name: Box<[u32]>,
+    /// The groups, by index or [`ROOT_GROUP`], that track the creation
+    /// order of their links when some link states none ([`UNORDERED`]).
+    unordered: Vec<u32>,
+}
+
+/// One nested group of a [`GroupTable`].
+#[derive(Debug, Clone)]
+struct TableGroup {
+    /// Its parent's index in the table, or [`ROOT_GROUP`].
+    parent: u32,
+    /// Its link's [`GroupChild::order`] in the parent.
+    order: u32,
+    /// Its link's name in the parent.
+    name: Box<str>,
+}
+
+/// The root group's index in a [`GroupTable`], which lists only nested
+/// groups.
+const ROOT_GROUP: u32 = u32::MAX;
+
+impl GroupTable {
+    /// Fill [`Self::by_name`] once every group is in.
+    fn index(&mut self) {
+        let mut by_name: Vec<u32> = (0..self.groups.len() as u32).collect();
+        by_name.sort_unstable_by_key(|&at| {
+            let group = &self.groups[at as usize];
+            (group.parent, &*group.name)
+        });
+        self.by_name = by_name.into_boxed_slice();
+    }
+
+    /// The group linked from `parent` as `name`.
+    fn find(&self, parent: u32, name: &str) -> Option<u32> {
+        let key = |&at: &u32| {
+            let group = &self.groups[at as usize];
+            (group.parent, &*group.name)
+        };
+        let at = self
+            .by_name
+            .binary_search_by(|at| key(at).cmp(&(parent, name)))
+            .ok()?;
+        Some(self.by_name[at])
+    }
+
+    /// The HDF5 path of the group at `at`: `/` for the root, `/G/H` below.
+    fn path(&self, mut at: u32) -> String {
+        let mut names = Vec::new();
+        while let Some(group) = self.groups.get(at as usize) {
+            names.push(&*group.name);
+            at = group.parent;
+        }
+        if names.is_empty() {
+            return "/".to_string();
+        }
+        names.iter().rev().fold(String::new(), |mut path, name| {
+            path.push('/');
+            path.push_str(name);
+            path
+        })
+    }
 }
 
 /// Two listings are equal when they list the same objects, whether or not
@@ -272,10 +338,26 @@ impl Children {
     /// its parent group: [`BY_NAME`] for one visited by name, and for the
     /// root, which is in no group.
     pub(crate) fn group_order(&self, path: &str) -> u32 {
-        self.group_orders
-            .as_ref()
-            .and_then(|orders| orders.get(path).copied())
-            .unwrap_or(BY_NAME)
+        let Some(table) = self.groups.as_deref() else {
+            return BY_NAME;
+        };
+        let mut at = ROOT_GROUP;
+        for name in path.trim_start_matches('/').split('/') {
+            match table.find(at, name) {
+                Some(group) => at = group,
+                None => return BY_NAME,
+            }
+        }
+        table.groups.get(at as usize).map_or(BY_NAME, |g| g.order)
+    }
+
+    /// The HDF5 path (`/`, `/G`) of each group that tracks the creation
+    /// order of its links when some link states none, in the order the
+    /// walk meets them: its links are read by name ([`UNORDERED`]).
+    pub(crate) fn unordered_groups(&self) -> Vec<String> {
+        self.groups.as_deref().map_or_else(Vec::new, |table| {
+            table.unordered.iter().map(|&at| table.path(at)).collect()
+        })
     }
 
     /// Why the header at `address`, an [`ChildKind::Unreadable`] object, could
@@ -578,6 +660,13 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         children: Vec<GroupChild>,
         next: usize,
         prefix_len: usize,
+        /// The group's index in the [`GroupTable`].
+        group: u32,
+    }
+    /// Whether a group's links, as listed, are [`UNORDERED`]: every link
+    /// of a group has the one kind of order.
+    fn unordered(children: &[GroupChild]) -> bool {
+        children.first().is_some_and(|c| c.order == UNORDERED)
     }
 
     // Every block the walk reads is claimed once across all its groups and
@@ -588,10 +677,16 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     let mut unreadable = Unreadables::new();
     let mut visited = HashSet::new();
     visited.insert(root);
+    let mut table = GroupTable::default();
+    let root_children = group_children(source, root, probe, &mut listing, &mut unreadable)?;
+    if unordered(&root_children) {
+        table.unordered.push(ROOT_GROUP);
+    }
     let mut stack = vec![Frame {
-        children: group_children(source, root, probe, &mut listing, &mut unreadable)?,
+        children: root_children,
         next: 0,
         prefix_len: 0,
+        group: ROOT_GROUP,
     }];
     // The path of the group being listed. Each frame holds only its length,
     // so a chain of nested groups costs its path once rather than a copy per
@@ -599,8 +694,6 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     // 200-character names peaked at 590 MB (#921).
     let mut path = String::new();
     let mut name_bytes = 0usize;
-    #[allow(clippy::box_collection, reason = "as `Children::group_orders`")]
-    let mut group_orders: Option<Box<HashMap<String, u32>>> = None;
 
     while let Some(frame) = stack.last_mut() {
         let Some(child) = frame.children.get(frame.next).cloned() else {
@@ -609,6 +702,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         };
         frame.next += 1;
         path.truncate(frame.prefix_len);
+        let parent = frame.group;
         // The `frame` borrow ends here (below only touches `stack` as a whole).
 
         if out.len() >= MAX_CHILDREN {
@@ -632,10 +726,23 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                     Ok(children) => {
                         path.push('/');
                         path.push_str(&child.name);
-                        if child.order != BY_NAME {
-                            group_orders
-                                .get_or_insert_default()
-                                .insert(path.clone(), child.order);
+                        // The group's own name, not its path: a chain of
+                        // groups costs each name once (#921).
+                        name_bytes = name_bytes.saturating_add(child.name.len());
+                        if name_bytes > name_cap {
+                            return Err(too_large("bytes of path-qualified names", name_cap));
+                        }
+                        let group = u32::try_from(table.groups.len())
+                            .ok()
+                            .filter(|&at| at < ROOT_GROUP)
+                            .ok_or_else(|| too_large("groups", ROOT_GROUP as usize))?;
+                        table.groups.push(TableGroup {
+                            parent,
+                            order: child.order,
+                            name: child.name.as_str().into(),
+                        });
+                        if unordered(&children) {
+                            table.unordered.push(group);
                         }
                         if let Some(groups) = groups.as_deref_mut() {
                             name_bytes = name_bytes.saturating_add(path.len());
@@ -648,6 +755,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                             children,
                             next: 0,
                             prefix_len: path.len(),
+                            group,
                         });
                         continue;
                     }
@@ -692,11 +800,18 @@ fn walk_all_children<S: ByteSource + ?Sized>(
             }
         }
     }
+    // A file none of whose groups is visited in creation order keeps no
+    // table: every group is by name.
+    let groups = (!table.unordered.is_empty() || table.groups.iter().any(|g| g.order != BY_NAME))
+        .then(|| {
+            table.index();
+            Box::new(table)
+        });
     Ok(Children {
         objects: out,
         unreadable,
         slots: std::sync::OnceLock::new(),
-        group_orders,
+        groups,
     })
 }
 
@@ -1323,6 +1438,47 @@ mod tests {
         assert_eq!(link(3), ("n".to_string(), 0x40, 3));
         assert_eq!(link(u64::MAX).2, UNORDERED - 1);
         assert_eq!(link(u64::from(UNORDERED)).2, UNORDERED - 1);
+    }
+
+    /// A group's order is found by its path, each name in its own parent:
+    /// `/a/k` and `/b/k` are two groups (#2752).
+    #[test]
+    fn a_group_s_order_is_found_by_its_path() {
+        let group = |parent, order, name: &str| TableGroup {
+            parent,
+            order,
+            name: name.into(),
+        };
+        let mut table = GroupTable {
+            groups: vec![
+                group(ROOT_GROUP, 1, "b"),
+                group(0, 7, "k"),
+                group(ROOT_GROUP, 0, "a"),
+                group(2, 3, "k"),
+                group(ROOT_GROUP, 2, "k"),
+            ],
+            unordered: vec![3, ROOT_GROUP],
+            ..GroupTable::default()
+        };
+        table.index();
+        let children = Children {
+            groups: Some(Box::new(table)),
+            ..Children::default()
+        };
+        for (path, order) in [
+            ("/a", 0),
+            ("/b", 1),
+            ("/k", 2),
+            ("/a/k", 3),
+            ("/b/k", 7),
+            ("/c", BY_NAME),
+            ("/a/k/x", BY_NAME),
+            ("", BY_NAME),
+        ] {
+            assert_eq!(children.group_order(path), order, "{path}");
+        }
+        assert_eq!(children.unordered_groups(), ["/a/k", "/"]);
+        assert_eq!(Children::default().group_order("/a"), BY_NAME);
     }
 
     #[test]

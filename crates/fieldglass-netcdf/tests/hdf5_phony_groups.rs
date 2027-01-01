@@ -33,6 +33,8 @@ const ORDER_ORACLE: &str = include_str!("fixtures/netcdf4_phony_creation_order.n
 const FIRST_AXIS: &[u8] = include_bytes!("fixtures/netcdf4_phony_scale_first_axis.nc");
 const FIRST_AXIS_ORACLE: &str =
     include_str!("fixtures/netcdf4_phony_scale_first_axis.nc.oracle.json");
+const UNORDERED: &[u8] = include_bytes!("fixtures/hdf5_phony_unordered_links.h5");
+const UNORDERED_ORACLE: &str = include_str!("fixtures/hdf5_phony_unordered_links.h5.oracle.json");
 const IN_CHILD: &[u8] = include_bytes!("fixtures/netcdf4_phony_name_taken_in_child.nc");
 const IN_CHILD_ORACLE: &str =
     include_str!("fixtures/netcdf4_phony_name_taken_in_child.nc.oracle.json");
@@ -242,6 +244,51 @@ fn a_scale_grows_only_if_its_first_axis_does() {
     assert_eq!(got, oracle(FIRST_AXIS_ORACLE));
     assert_eq!(got.dimensions["x"], (4, Some(false)));
     assert_eq!(got.axes["w"], ["x"]);
+}
+
+/// A group that tracks the creation order of its links, one of which
+/// states none, is read by name, and `v`, with no scale, joins none of its
+/// dimensions, which the order would choose: it is on an axis of its own,
+/// past `x`. It is reported as repaired. netCDF-C reads the missing order as
+/// 0, the order `x` has, and puts `v` on `x`.
+#[test]
+fn a_group_with_a_link_of_no_creation_order_is_read_by_name_and_reported() {
+    let got = read(UNORDERED, true);
+    assert_eq!(got.axes["x"], ["x"]);
+    assert_eq!(got.axes["v"], ["phony_dim_1"]);
+    let mut netcdf_c = oracle(UNORDERED_ORACLE);
+    assert_eq!(netcdf_c.axes.remove("v").unwrap(), ["x"]);
+    assert_eq!(got.axes.get("x"), netcdf_c.axes.get("x"));
+
+    let reader = NetcdfReader::from_bytes(UNORDERED.to_vec()).unwrap();
+    let arrays = NetcdfArrays::open(reader).unwrap();
+    let findings: Vec<_> = arrays
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "hdf5.link.creation-order")
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].object(), Some("/"));
+    assert_eq!(
+        findings[0].action(),
+        fieldglass_core::ReaderAction::Repaired
+    );
+    assert!(
+        findings[0]
+            .message()
+            .starts_with("the root group records the creation order of only some of its links"),
+        "{}",
+        findings[0].message()
+    );
+    // A file whose groups state every order reports none.
+    let reader = NetcdfReader::from_bytes(ORDER.to_vec()).unwrap();
+    let arrays = NetcdfArrays::open(reader).unwrap();
+    assert!(
+        arrays
+            .findings()
+            .iter()
+            .all(|f| f.rule().id() != "hdf5.link.creation-order")
+    );
 }
 
 /// The #2640 files whose names netCDF-C gives now: a child group's axes

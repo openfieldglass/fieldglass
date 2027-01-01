@@ -9,6 +9,10 @@
 //! datatype message version 3 defines it. Those rules cite the HDF5 file
 //! format specification, version 4.0.
 //!
+//! A NetCDF-4 / HDF5 file also has a finding for each group that tracks
+//! the creation order of its links when some link states none, whose links
+//! are read by name (#2752). That rule cites the same specification.
+//!
 //! Either kind of file also has a finding for each `_FillValue` or
 //! `missing_value` entry of an `_Unsigned` variable, or of a byte read as
 //! unsigned by its valid range, that is stated as the unsigned value rather
@@ -70,6 +74,67 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
     &[DATATYPE_FLOAT],
 );
 
+const LINK_INFO: Reference = Reference::new(
+    "HDF5 file format specification 4.0, IV.A.3.c The Link Info Message: Flags bit 0",
+    SPEC,
+    "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
+     #subsubsec_fmt4_dataobject_hdr_msg_linkinfo",
+);
+
+const LINK: Reference = Reference::new(
+    "HDF5 file format specification 4.0, IV.A.3.g The Link Message: Flags bit 2 and Creation \
+     Order",
+    SPEC,
+    "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
+     #subsubsec_fmt4_dataobject_hdr_msg_link",
+);
+
+/// A group whose Link Info message says "creation order for the links is
+/// tracked" states it on each of its links: a Link message without the
+/// field means "creation order information is not stored for links in
+/// this group".
+///
+/// Repaired when some link states none: the group's links are read in
+/// name order, as in a group that does not track creation order. netCDF-C
+/// reads a tracked group in creation order, which such a group does not
+/// give, so no axis of a dataset there without dimension scales is put on
+/// one of the group's dimensions, which that order would choose (#2752).
+/// libhdf5 does not write such a group.
+pub(crate) static LINK_CREATION_ORDER: Rule = Rule::new(
+    "hdf5.link.creation-order",
+    "A group that tracks the creation order of its links states it on every link",
+    &[LINK_INFO, LINK],
+);
+
+/// A group of [`LINK_CREATION_ORDER`] that is read by name: its HDF5 path.
+pub(crate) struct UnorderedGroup(pub(crate) String);
+
+impl UnorderedGroup {
+    /// The finding, at no variable, with the group's HDF5 path as its
+    /// object.
+    pub(crate) fn finding(&self) -> Finding {
+        let group = if self.0 == "/" {
+            "the root group".to_string()
+        } else {
+            format!("group {}", quoted(&self.0))
+        };
+        Finding::new(
+            &LINK_CREATION_ORDER,
+            ReaderAction::Repaired,
+            FieldglassErrorLocation::default(),
+            format!(
+                "{group} records the creation order of only some of its links, so its links \
+                 are read by name, and an axis of a dataset in it with no dimension scale \
+                 joins none of its dimensions"
+            ),
+        )
+        .with_object(self.0.clone())
+        .with_found("a link with no creation order")
+        .with_expected("a creation order on every link")
+        .with_used("name order")
+    }
+}
+
 /// Every rule this crate's findings can cite, each once: its own, and
 /// core's [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
 /// and [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
@@ -77,6 +142,7 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
 pub static RULES: &[&Rule] = &[
     &FLOAT_BITS,
     &FLOAT_BYTE_ORDER,
+    &LINK_CREATION_ORDER,
     &fieldglass_core::array::UNSIGNED_SENTINEL,
     &fieldglass_core::array::VALUE_OF_TYPE,
 ];

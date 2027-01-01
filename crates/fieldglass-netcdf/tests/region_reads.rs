@@ -159,6 +159,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_deep_group_chain.h5"),
     ),
     (
+        "hdf5_deep_group_chain_tracked.h5",
+        include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5"),
+    ),
+    (
         "hdf5_dense_attribute_scale.h5",
         include_bytes!("fixtures/hdf5_dense_attribute_scale.h5"),
     ),
@@ -297,6 +301,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "hdf5_phony_join_rules.h5",
         include_bytes!("fixtures/hdf5_phony_join_rules.h5"),
+    ),
+    (
+        "hdf5_phony_unordered_links.h5",
+        include_bytes!("fixtures/hdf5_phony_unordered_links.h5"),
     ),
     (
         "hdf5_shared_attribute_storage.h5",

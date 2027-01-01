@@ -41,6 +41,8 @@ const LINKS: &[u8] = include_bytes!("fixtures/hdf5_shared_link_storage.h5");
 const LOCAL_HEAP: &[u8] = include_bytes!("fixtures/hdf5_shared_local_heap.h5");
 /// 600 nested groups named with 200 characters, and one dataset at the bottom.
 const CHAIN: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain.h5");
+/// The same chain, every group tracking the creation order of its links.
+const CHAIN_TRACKED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5");
 /// One dataset with twelve attributes in dense storage, linked as `v` and `w`.
 const HARD_LINKED: &[u8] = include_bytes!("fixtures/hdf5_hard_linked_dense_attributes.h5");
 /// 100 nested groups named with 360 characters, and one dataset with 2,001
@@ -334,6 +336,33 @@ fn a_deep_chain_of_groups_lists_at_the_cost_of_its_path() {
     assert_eq!(meta.variables[0].name, format!("{path}/v"));
     let values = reader.decode_variable_raw(0).unwrap();
     assert_eq!(values, vec![Some(0.0), Some(1.0), Some(2.0), Some(3.0)]);
+}
+
+/// A chain of groups that track creation order, as every group netCDF-C
+/// writes does, costs its path once too, and its metadata as little: the
+/// order of each group is kept by its name and its parent, with no copy of
+/// its path (#2752). A copy per level took 153 MB of RSS over 1,200
+/// levels.
+#[test]
+fn a_deep_chain_of_tracked_groups_lists_at_the_cost_of_its_path() {
+    let reader = open(CHAIN_TRACKED);
+    let (peak, listed) = peak_while(|| list(&reader));
+    assert_eq!(listed.expect("a valid file lists"), 1);
+    assert!(peak < 4 * MB, "peak {peak}");
+
+    let path: String = (0..600)
+        .map(|i| format!("/{i:05}{}", "g".repeat(195)))
+        .collect();
+    let (peak, meta) = peak_while(|| {
+        NetcdfReader::from_bytes(CHAIN_TRACKED.to_vec())
+            .unwrap()
+            .hdf5_metadata()
+            .map(|m| m.variables)
+    });
+    let variables = meta.unwrap();
+    assert_eq!(variables.len(), 1);
+    assert_eq!(variables[0].name, format!("{path}/v"));
+    assert!(peak < 4 * MB, "peak {peak}");
 }
 
 #[test]

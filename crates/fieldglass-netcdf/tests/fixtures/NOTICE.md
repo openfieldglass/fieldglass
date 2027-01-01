@@ -396,7 +396,7 @@ of the second shape, 8,192 references to one `SNOD`, made a 197 KB file use
 3.85 GB. `tests/hdf5_shared_snod.rs` checks both refusals through a
 recording source.
 
-## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
+## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
 
 Seven files for #921 and one for #1005, built by `tools/build_hdf5_shared_block_fixtures.py`
 (reproducible byte for byte) from h5py 3.16.0 files (libhdf5 2.0.0). In the
@@ -428,6 +428,12 @@ shapes with `K` times the objects, for measuring.
 - `hdf5_deep_group_chain.h5` (212,863 bytes, `libver='latest'`): 600 nested
   groups named with 200 characters, and a dataset `v` = `[0, 1, 2, 3]` at the
   bottom. A valid file, not patched; h5py visits all 601 objects.
+- `hdf5_deep_group_chain_tracked.h5` (254,923 bytes, `libver='latest'`): the
+  same chain, with every group, the root included, made with
+  `track_order=True`, so each tracks the creation order of its links, as
+  every group netCDF-C writes does. A valid file, not patched. Listing it
+  keeps each group's order by its name and parent, not by its path, which
+  cost 36 MB of path copies (#2752).
 - `hdf5_hard_linked_dense_attributes.h5` (3,088 bytes, `libver='latest'`):
   dataset `v`, `[0, 1, 2, 3]` with twelve `int32` attributes `a00` to `a11` in
   dense storage, also linked as `w`. A valid file, not patched; h5py lists the
@@ -1415,6 +1421,7 @@ coordinate variable `x(x, time)` is on a fixed `x` when only `time` grows.
 | `hdf5_phony_join_rules.h5` | `/`: unlimited coordinate `t` (3 written), `s` (unlimited, 3), `f` (3), `u` (unlimited, 4), `b` (4), pure unlimited dimension `p` (2 written), `e` (unlimited, 2), scale `x` (5, `_Netcdf4Dimid` 9). `/g`: scales `a` and `c` (4 each); `m` (4 x 4 x 4), `n` (5), `q` (4 x 4), `w` (4) | `/g`: `m` on (`a`, `c`, `phony_dim_12`), `n` on `phony_dim_13` 5, `q` on (`a`, `c`), `w` on `a`. `/`: `s` on `t`, `b` on `phony_dim_14` 4, `e` on `phony_dim_15` 2 (unlimited), not on `p`, which netCDF-C reads as 0 long, `f` on `phony_dim_16` 3, `u` on `phony_dim_17` 4 (unlimited) |
 | `netcdf4_phony_creation_order.nc` | written by netCDF-C: `y` (2) made before `x` (2), `v` on (`y`, `x`), groups `z` then `a`; then by h5py `sf` (2 x 2), `q` (5) then `p` (6), and `k` (7) in `/z` and `/a` | `sf` on (`y`, `x`), not (`x`, `y`) as name order gives; `/z/k` on `phony_dim_2`, `/a/k` on `phony_dim_3`; `q` on `phony_dim_4`, `p` on `phony_dim_5` |
 | `netcdf4_phony_scale_first_axis.nc` | written by netCDF-C: `x` (4), unlimited `time`, coordinate variable `x` on (`x`, `time`) with 2 records; then `w` (4) by h5py | `x` fixed, `w` on `x` |
+| `hdf5_phony_unordered_links.h5` | by h5py, a root that tracks creation order: scale `x` (2), then `v` (2); `v`'s link message then patched to state no creation order (flag bit 2 cleared, the 8-byte field taken out, 8 zero bytes at the end to keep its size, checksum remade) | `v` on `x` (the known divergence below) |
 | `netcdf4_phony_past_dimids.nc` | written by netCDF-C: `x` (4), `y` (3), unlimited `t` (`tv`, 3 records), `v` (`y`, `x`); then `q` (4), `r` (5) and `s` (unlimited, 3) with no scales, added by h5py | `q` on `x`, `r` on `phony_dim_3` 5, `s` on `phony_dim_4` 3 (unlimited), not on `t` |
 
 This reader lists every dimension in the root, a nested group's under the
@@ -1427,9 +1434,15 @@ axes with it.
 
 Known divergences, none in these files:
 - A group that tracks the creation order of its links, one of which
-  states none, is not one libhdf5 writes. netCDF-C visits it in an order
-  this reader cannot rebuild, so this reader visits it by name and puts no
-  axis of it on a dimension scale, which the order would choose.
+  states none, is not one libhdf5 writes: the Link Info message says the
+  order is tracked (IV.A.3.c, flag bit 0), and a Link message without the
+  field says it is "not stored for links in this group" (IV.A.3.g, flag
+  bit 2). libhdf5 reads the missing order as 0, which another link may
+  have too, so the order netCDF-C visits the group in is not defined. This
+  reader visits it by name, puts no axis of it on a dimension scale, which
+  the order would choose, and reports the group as repaired under
+  `hdf5.link.creation-order`. `hdf5_phony_unordered_links.h5` is the case:
+  netCDF-C puts `v` on `x`, and this reader puts it on `phony_dim_1`.
 - A dataset this reader leaves out, such as one of a float layout it does
   not decode (`f32_prec24` in `hdf5_fixed_point_precision.h5`), or one
   reached by a soft link (`hdf5_btree_k_sb1.h5`), takes no anonymous axes,
