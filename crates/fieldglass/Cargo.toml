@@ -514,6 +514,10 @@ name = "dateline_bounds"
 required-features = ["grib2", "render"]
 
 [[test]]
+name = "partial_bounds"
+required-features = ["grib2", "render"]
+
+[[test]]
 name = "slice_request"
 required-features = ["zarr"]
 

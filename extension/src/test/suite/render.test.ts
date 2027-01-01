@@ -499,10 +499,12 @@ suite("Render pipeline", () => {
     assert.strictEqual(windowed.usedLonMin, -140);
     assert.strictEqual(windowed.usedLonMax, -60);
 
-    // A partial/invalid box silently falls back to the computed extent.
-    const partial = handle.renderGrid(0, { ...eqr, boundsLatMin: 30 });
-    assert.strictEqual(partial.usedLatMin, auto.usedLatMin);
-    assert.strictEqual(partial.usedLonMin, auto.usedLonMin);
+    // A partial box is refused, naming the edges left out, where it used to
+    // fall back to the computed extent with no word (#2766).
+    assert.throws(
+      () => handle.renderGrid(0, { ...eqr, boundsLatMin: 30 }),
+      /the window is missing its north, west and east edges/,
+    );
 
     // Source projection has no geographic extent.
     const src = handle.renderGrid(0, defaultRenderOptions());

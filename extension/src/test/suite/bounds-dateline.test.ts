@@ -118,3 +118,58 @@ suite("A Bounds box across the date line (#2695)", function () {
     });
   }
 });
+
+// A box with one to three edges is refused by Rust on the lat/lon targets
+// (#2766). The page sends all four edges or none, so emptying Bounds fields
+// never reaches Rust as a partial box: the grid's own window is drawn.
+suite("A partial Bounds entry never reaches Rust as a partial box (#2766)", function () {
+  this.timeout(240_000);
+
+  const FIELDS = ["bounds-lat-min", "bounds-lat-max", "bounds-lon-min", "bounds-lon-max"];
+  const BOX: [number, number, number, number] = [-30, 30, 10, 60];
+  const KEYS = ["boundsLatMin", "boundsLatMax", "boundsLonMin", "boundsLonMax"];
+
+  /** The edges a message the page sent to the host carries, at its top
+   *  level or in its `options`: the ones that are set. */
+  function edgesIn(m: Msg): string[] {
+    const held = [m, m && typeof m.options === "object" ? m.options : undefined];
+    return KEYS.filter((k) => held.some((h) => h && h[k] !== undefined && h[k] !== null));
+  }
+
+  test("each of the 14 partial entries draws the grid's own window, with no edge sent", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2766-"));
+    const file = path.join(dir, "global.nc");
+    fs.writeFileSync(file, globalFile());
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: 2 }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the field");
+      const start = marked(panel);
+      const own = await draw(panel, [EQUIRECT], "Equirectangular");
+      assert.strictEqual(own.type, "gridReady", `${own.error ?? ""}`);
+      let typedOnce = false;
+      for (let kept = 1; kept < 15; kept++) {
+        const full = await draw(panel, typedOnce ? edges(...BOX) : [MANUAL, ...edges(...BOX)], "the whole box", [...BOX]);
+        typedOnce = true;
+        assert.strictEqual(full.type, "gridReady", `${full.error ?? ""}`);
+        assert.deepStrictEqual(box(full), [...BOX]);
+        const emptied = FIELDS.filter((_, k) => (kept & (1 << k)) === 0);
+        const what = `only ${FIELDS.filter((f) => !emptied.includes(f)).join(", ")} filled`;
+        const m = await draw(panel, emptied.map((id) => ({ id, value: "" })), what);
+        assert.strictEqual(m.type, "gridReady", `${what}: ${m.error ?? ""}`);
+        assert.deepStrictEqual(asked(m), [undefined, undefined, undefined, undefined], `${what}: no edge sent`);
+        assert.deepStrictEqual(box(m), box(own), `${what}: the grid's own window`);
+      }
+      const partial = panel.received.slice(start.received).filter((m: Msg) => {
+        const n = edgesIn(m).length;
+        return n > 0 && n < 4;
+      });
+      assert.deepStrictEqual(partial.map((m: Msg) => [m.type, edgesIn(m)]), [], "no message carried a partial box");
+    } finally {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
