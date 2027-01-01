@@ -101,9 +101,20 @@ fn listed(
     arrays: &NetcdfArrays,
     group: &Group,
 ) -> BTreeMap<String, (Vec<String>, Vec<Option<f64>>)> {
+    listed_but(arrays, group, &[])
+}
+
+/// [`listed`], but for the variables named in `refused`, whose reads are
+/// not made.
+fn listed_but(
+    arrays: &NetcdfArrays,
+    group: &Group,
+    refused: &[&str],
+) -> BTreeMap<String, (Vec<String>, Vec<Option<f64>>)> {
     group
         .arrays
         .iter()
+        .filter(|a| !refused.contains(&a.name.as_str()))
         .map(|a| {
             let region: Vec<_> = a
                 .dimensions
@@ -203,10 +214,30 @@ fn a_coordinates_attribute_finds_the_variable_by_its_listed_name() {
 /// keys them by name, shows only the one a lookup by `x` finds. Both stay
 /// listed here, each under a name of its own. A group `w` does not keep
 /// `_nc4_non_coord_w` from `w`, as netCDF-C lists the two side by side.
+///
+/// Two datasets with the prefix are not read. `_nc4_non_coord_r` holds
+/// object references, which netCDF-C leaves out too, and is left out
+/// under the name `r`. `_nc4_non_coord_q` is stored with HDF5's
+/// scale-offset filter, which this reader does not decode: it is listed
+/// as `q`, on the axes netCDF-C gives it, named `q` among the arrays a
+/// read cannot decode, and its read is refused.
 #[test]
 fn the_prefix_comes_off_only_as_netcdf_c_takes_it_off() {
     let arrays = open(PREFIX);
-    let mut got = listed(&arrays, arrays.group());
+    let names =
+        |l: Vec<fieldglass_core::array::LeftOut>| l.into_iter().map(|l| l.name).collect::<Vec<_>>();
+    assert_eq!(names(arrays.left_out()), ["r"]);
+    assert_eq!(names(arrays.undecodable()), ["q"]);
+    let mut expected = oracle(PREFIX_ORACLE);
+    let q = expected.remove("q").expect("netCDF-C reads q");
+    assert_eq!(q.1, [Some(81.0), Some(82.0), Some(83.0)]);
+    let listed_q = arrays.group().arrays.iter().find(|a| a.name == "q");
+    assert_eq!(listed_q.map(|a| &a.dimensions), Some(&q.0));
+    let err = arrays
+        .read_region("q", &[0..3])
+        .expect_err("the scale-offset filter is not decoded");
+    assert!(err.to_string().contains("filter id 6"), "{err}");
+    let mut got = listed_but(&arrays, arrays.group(), &["q"]);
     let kept = got
         .remove("_nc4_non_coord_x")
         .expect("the variable whose name is taken keeps its own");
@@ -217,7 +248,7 @@ fn the_prefix_comes_off_only_as_netcdf_c_takes_it_off() {
             .map(|(name, (axes, values))| (name.clone(), axes.clone(), values.clone()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(axes(&got), axes(&oracle(PREFIX_ORACLE)));
+    assert_eq!(axes(&got), axes(&expected));
     let oracle: Value = serde_json::from_str(PREFIX_ORACLE).unwrap();
     let libnetcdf: Vec<&str> = oracle["libnetcdf_root"]["variables"]
         .as_array()

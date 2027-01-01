@@ -37,6 +37,17 @@
           ]
         },
         {
+          "name": "q",
+          "dimensions": [
+            "x"
+          ],
+          "values": [
+            81,
+            82,
+            83
+          ]
+        },
+        {
           "name": "s",
           "dimensions": [
             "_nc4_non_coord_s"
@@ -112,37 +123,42 @@
       },
       {
         "id": 2,
-        "name": "s"
+        "name": "q"
       },
       {
         "id": 3,
-        "name": "w"
+        "name": "s"
       },
       {
         "id": 4,
-        "name": "x"
+        "name": "w"
       },
       {
         "id": 5,
-        "name": "y"
+        "name": "x"
       },
       {
         "id": 6,
-        "name": "t"
+        "name": "y"
       },
       {
         "id": 7,
+        "name": "t"
+      },
+      {
+        "id": 8,
         "name": "x"
       }
     ],
     "nc_inq_varid": {
       "_NC4_NON_COORD_u": 0,
       "_nc4_non_coord_": 1,
-      "s": 2,
-      "t": 6,
-      "w": 3,
-      "x": 7,
-      "y": 5
+      "q": 2,
+      "s": 3,
+      "t": 7,
+      "w": 4,
+      "x": 8,
+      "y": 6
     }
   }
 }

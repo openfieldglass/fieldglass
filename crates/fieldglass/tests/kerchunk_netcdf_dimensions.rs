@@ -637,6 +637,17 @@ const NON_COORD_PREFIX: Case = Case {
     refs: include_str!("fixtures/kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json"),
 };
 
+/// Whether the arrays of `group` and of every group in it are listed in
+/// the order of their names, as a store lists a group's arrays, a renamed
+/// one by its new name.
+fn in_name_order(group: &Group) -> bool {
+    group
+        .arrays
+        .windows(2)
+        .all(|pair| pair[0].name < pair[1].name)
+        && group.groups.iter().all(in_name_order)
+}
+
 /// Every array of the tree, path-qualified, in order.
 fn array_names(group: &Group) -> Vec<String> {
     let mut names: Vec<String> = group
@@ -668,6 +679,7 @@ fn a_reference_lists_a_variable_named_like_a_dimension_as_the_file_does() {
     );
     assert_eq!(drawable_axes(store.group()), drawable_axes(file.group()));
     let names: Vec<String> = array_names(store.group());
+    assert!(in_name_order(store.group()), "{:?}", store.group().arrays);
     assert_eq!(names, ["g/z", "lat", "v", "x"]);
     for (array, region) in [
         ("x", vec![0..3, 0..4]),
@@ -709,18 +721,22 @@ fn a_reference_lists_a_variable_named_like_a_dimension_as_the_file_does() {
 /// it off, and `_nc4_non_coord_x` keeps its name beside the array `x`. A
 /// group `w` does not keep `_nc4_non_coord_w` from `w`. The axes differ,
 /// as a reference keeps no dimension scales (#2752), so only the names are
-/// compared.
+/// compared, and the names of the arrays each leaves out. No values are
+/// read of `q`, stored with HDF5's scale-offset filter, which kerchunk
+/// 0.2.10 does not write into the reference.
 #[test]
 fn a_reference_takes_the_prefix_off_where_the_file_read_does() {
     let file = direct(&NON_COORD_PREFIX);
     let store = ZarrStore::open(objects(&NON_COORD_PREFIX)).expect("the reference opens");
     assert_eq!(array_names(store.group()), array_names(file.group()));
+    assert!(in_name_order(store.group()), "{:?}", store.group().arrays);
     assert_eq!(
         array_names(store.group()),
         [
             "_NC4_NON_COORD_u",
             "_nc4_non_coord_",
             "_nc4_non_coord_x",
+            "q",
             "s",
             "t",
             "w",
@@ -737,7 +753,10 @@ fn a_reference_takes_the_prefix_off_where_the_file_read_does() {
         let read = store.read_region(array, &[0..3]).expect("reads");
         assert_eq!(read, values.map(Some), "{array}");
     }
-    assert!(store.left_out().is_empty(), "{:?}", store.left_out());
+    let left_out =
+        |l: Vec<fieldglass_core::array::LeftOut>| l.into_iter().map(|l| l.name).collect::<Vec<_>>();
+    assert_eq!(left_out(store.left_out()), left_out(file.left_out()));
+    assert_eq!(left_out(store.left_out()), ["r"]);
 }
 
 /// A host's variable ids are the names netCDF-C lists, over the file and

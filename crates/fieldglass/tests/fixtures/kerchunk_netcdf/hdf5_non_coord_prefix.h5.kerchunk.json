@@ -16,6 +16,12 @@
    8236,
    8
   ],
+  "_nc4_non_coord_q/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<i4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_q/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_nc4_non_coord_q/0": "Q\u0000\u0000\u0000R\u0000\u0000\u0000S\u0000\u0000\u0000",
+  "_nc4_non_coord_r/.zarray": "{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|O\",\"fill_value\":null,\"order\":\"C\",\"filters\":[{\"id\":\"vlen-utf8\"}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_r/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_nc4_non_coord_r/0": "\u0001\u0000\u0000\u0000\u0004\u0000\u0000\u0000None",
   "_nc4_non_coord_s/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
   "_nc4_non_coord_s/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"_nc4_non_coord_s\"]}",
   "_nc4_non_coord_s/0": [

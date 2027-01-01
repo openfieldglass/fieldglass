@@ -1566,8 +1566,9 @@ netCDF-C's stored names, and leave out the pure dimensions, as above:
 
 ```
 netcdf4_non_coord_named_dims.nc   _nc4_non_coord_x [y, x], g/_nc4_non_coord_z [time, g/z], lat, v
-hdf5_non_coord_prefix.h5          _NC4_NON_COORD_u, _nc4_non_coord_, _nc4_non_coord_s,
-                                  _nc4_non_coord_w, _nc4_non_coord_x, _nc4_non_coord_y, t, x
+hdf5_non_coord_prefix.h5          _NC4_NON_COORD_u, _nc4_non_coord_, _nc4_non_coord_q,
+                                  _nc4_non_coord_r, _nc4_non_coord_s, _nc4_non_coord_w,
+                                  _nc4_non_coord_x, _nc4_non_coord_y, t, x
 ```
 
 Over a reference Fieldglass lists each array as the direct read lists the
@@ -1575,12 +1576,15 @@ file: without the prefix, as netCDF-C does, unless the store has another
 array at the shorter name. So the first lists `g/z`, `lat`, `v` and `x`,
 on the file's axes and with its values, its chunks read from under the
 stored name, and the second the names the direct read gives, among them
-`_nc4_non_coord_x` beside the array `x`.
+`_nc4_non_coord_x` beside the array `x`, and leaves out `r` as the
+direct read does. kerchunk writes `_nc4_non_coord_q`, stored with HDF5's
+scale-offset filter, with no filter, so its values through the reference
+are the packed bytes and are not compared.
 
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json` | 1611 | `30c808a8cdc17deab20789c9c6b4edd1653cd8655571fea59bd887216cc611a6` |
-| `kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` | 2772 | `bc74174ca8078880a1fdee6d093ac5d98af4a4af460ee7a71c4d6c3a375d725b` |
+| `kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` | 3512 | `4dd217ad4cd897bd33f00a4e8be383c857f6b886a1258580e494fc8fc806955a` |
 
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 

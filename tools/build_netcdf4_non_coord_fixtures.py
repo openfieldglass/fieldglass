@@ -34,7 +34,11 @@ writes:
       - `_nc4_non_coord_` (2, 41 and 42), the prefix alone;
       - `_NC4_NON_COORD_u` (2, 51 and 52), the prefix in capitals;
       - the dimension scale `_nc4_non_coord_s` (2, 61 and 62) with its
-        values, and `t` (2, 71 and 72) on it.
+        values, and `t` (2, 71 and 72) on it;
+      - `_nc4_non_coord_r` (1), an object reference, which netCDF-C leaves
+        out;
+      - `_nc4_non_coord_q` (3, 81 to 83), stored with HDF5's scale-offset
+        filter.
 
 Each `<name>.oracle.json` beside its file is what netCDF4-python reads: each
 group's dimensions and each variable's dimensions and values. It also holds
@@ -113,6 +117,16 @@ def write_prefix(path: Path) -> None:
         s.make_scale("s")
         t = f.create_dataset("t", data=np.array([71, 72], dtype="<f4"))
         t.dims[0].attach_scale(s)
+        # Object references, which netCDF-C leaves out.
+        r = f.create_dataset("_nc4_non_coord_r", (1,), dtype=h5py.ref_dtype)
+        r[0] = x.ref
+        # HDF5's scale-offset filter, which netCDF-C reads through libhdf5.
+        f.create_dataset(
+            "_nc4_non_coord_q",
+            data=np.array([81, 82, 83], dtype="<i4"),
+            chunks=(3,),
+            scaleoffset=0,
+        )
 
 
 def values(var: netCDF4.Variable) -> list:
