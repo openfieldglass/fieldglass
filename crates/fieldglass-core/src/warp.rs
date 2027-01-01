@@ -985,7 +985,7 @@ impl PreparedTarget for WebMercatorPrepared {
     fn pixel_to_lonlat(&self, px: u32, py: u32) -> Option<(f64, f64)> {
         let lat = if py == 0 {
             self.lat_max
-        } else if py + 1 == self.height {
+        } else if self.height.checked_sub(1) == Some(py) {
             self.lat_min
         } else {
             mercator_lat(self.y_max + py as f64 * self.d_y)
@@ -1852,7 +1852,7 @@ fn span_step(span: f64, n: u32) -> f64 {
 /// row (#2793). The positions between keep `first + k · step`, so no
 /// interior pixel moves.
 fn pinned_step(first: f64, last: f64, step: f64, k: u32, n: u32) -> f64 {
-    if k > 0 && k + 1 == n {
+    if k > 0 && n.checked_sub(1) == Some(k) {
         last
     } else {
         first + k as f64 * step
@@ -3513,6 +3513,40 @@ mod tests {
         assert_eq!(one_row.pixel_to_lonlat(0, 0), Some((10.0, 0.0)));
         let one_row = WebMercator::new(2, 1, 0.0, 10.0, 0.0, 10.0, false).prepare();
         assert_eq!(one_row.pixel_to_lonlat(0, 0), Some((10.0, 0.0)));
+    }
+
+    /// `pixel_to_lonlat` is public and takes any pixel, so the edge pins
+    /// must not overflow at `u32::MAX`, on a raster of any size, including
+    /// one that wide and tall or one with no pixels (#2793).
+    #[test]
+    fn a_box_target_answers_the_largest_pixel_without_panicking() {
+        for (w, h) in [(4, 4), (u32::MAX, u32::MAX), (0, 0), (1, 1)] {
+            for periodic in [false, true] {
+                let (lon_min, lon_max) = if periodic { (0.0, 360.0) } else { (0.0, 10.0) };
+                let equirect = TargetRaster {
+                    width: w,
+                    height: h,
+                    lat_max: 10.0,
+                    lat_min: 0.0,
+                    lon_min,
+                    lon_max,
+                    lon_periodic: periodic,
+                }
+                .prepare();
+                let mercator =
+                    WebMercator::new(w, h, 0.0, 10.0, lon_min, lon_max, periodic).prepare();
+                for (px, py) in [(u32::MAX, u32::MAX), (0, u32::MAX), (u32::MAX, 0)] {
+                    assert!(equirect.pixel_to_lonlat(px, py).is_some());
+                    assert!(mercator.pixel_to_lonlat(px, py).is_some());
+                }
+            }
+        }
+        // On a raster `u32::MAX` tall the last row is the window's south edge.
+        let tall = WebMercator::new(1, u32::MAX, 0.0, 10.0, 0.0, 10.0, false).prepare();
+        assert_eq!(
+            tall.pixel_to_lonlat(0, u32::MAX - 1).map(|p| p.0),
+            Some(0.0)
+        );
     }
 
     #[test]
