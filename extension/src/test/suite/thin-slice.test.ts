@@ -522,7 +522,9 @@ suite("A lat/lon map keeps its own shape (#1226)", function () {
   });
 
   test("a map 720 columns wide and 2 rows tall is drawn a few pixels tall (#1251)", async () => {
-    await onMap([0, 0.25], steps(0.25, 0.5, 720), "equirectangular", async (grid, d, panel) => {
+    // Cells of 0.25° both ways, so the raster is the grid's own 720 × 2: a
+    // grid whose cells are not square is drawn in its window's shape (#2706).
+    await onMap([0, 0.25], steps(0.125, 0.25, 720), "equirectangular", async (grid, d, panel) => {
       assert.deepStrictEqual([grid.width, grid.height], [720, 2], "the raster is the 720 × 2 map");
       assert.ok(d.height >= 6, `the map is ${d.height.toFixed(1)} px tall, too thin to see or click`);
       await assertMapClicksHit(panel, grid, d, "the 720 × 2 map");

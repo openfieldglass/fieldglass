@@ -3035,10 +3035,10 @@ Tab presses in a real window, which the tests stand in for.
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
 - **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
-  true shape.** No sample a pass opens has such a grid except the
-  octahedral ones, whose shape moves by under 1% at O1280, too little to
-  judge by eye; section 54's zoom check already covers the path it now
-  takes. `crates/fieldglass/tests/non_square_cells.rs` pins it through
+  true shape.** The owner judges the change from the before and after
+  renders in the PR (the `samples/` O32 grid is 10% narrower than it was,
+  O1280 moves by 0.2%), and the grid now takes the path section 54 already
+  zooms and pans. `crates/fieldglass/tests/non_square_cells.rs` pins it through
   `render::project`: every committed fixture of non-square cells within 1%
   of its window's shape (O32 was 1.098 of it), a MERRA-2-shaped 576 × 361
   grid at 806 × 403 (was 720 × 451), a Bounds box over each one's own
