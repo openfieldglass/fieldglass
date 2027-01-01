@@ -3260,6 +3260,8 @@ netcdf/rtofs_tripolar_fold.nc#ice_coverage	combine/a_minus_b/render/source/neare
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	meta	family=curvilinear ni=4500 nj=28 reprojectable=true supports=contours,vectors,long_csv,source_view	db805930f0359854
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/equirectangular/nearest	ok w=4500 h=537 opaque=147907	ade556b641fb1985
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/source/nearest	ok w=4500 h=28 opaque=60416	ad7d74e4fbdaf4ff
+netcdf/text_sentinel_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/text_sentinel_netcdf4.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/wrf_lambert.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/wrf_lambert.nc#T2	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	e39663261b847fcc
 netcdf/wrf_lambert.nc#T2	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e24515bbe0046f45

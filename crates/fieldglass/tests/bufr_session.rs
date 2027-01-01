@@ -520,6 +520,88 @@ fn the_elements_are_each_key_once_with_the_reports_that_have_a_value() {
     }
 }
 
+/// A flag table's meaning cell, as the BUFR page joins `meanings` (#2754).
+/// An entry of one bit that gives both states carries the bit's value, so
+/// the cell says which state holds and reads the same whatever the other
+/// bits are; an entry that means only "set" is listed when set; a key to
+/// several bits is listed at every value; and a set bit no entry covers is
+/// said to be one. `flags.bufr`'s values are eccodes 2.48.0's.
+#[test]
+fn a_flag_cell_says_the_state_of_each_flag_and_names_unlisted_bits() {
+    let fixture = fixture!("flags");
+    let report = open(&fixture).report(0, 0).unwrap();
+    let cells: Vec<(u32, Option<String>)> = report
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            ReportEntry::Element {
+                descriptor,
+                meanings,
+                ..
+            } => (*descriptor, meanings.as_ref().map(|m| m.join("; "))),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let band = |b: [u8; 4]| {
+        format!(
+            "Band sequence (0 = 3Ku_1C_3Ku, 1 = 2Ku_1C_2Ku): {}; C band frequency (0 = 320 MHz, 1 = 100 MHz): {}; C band status (0 = On, 1 = Off): {}; Ku band status (0 = On, 1 = Off): {}",
+            b[0], b[1], b[2], b[3]
+        )
+    };
+    let tides = |b: [u8; 3]| {
+        format!(
+            "Ocean tide solution 1 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points): {}; Ocean tide solution 2 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points): {}; Meteorological data interpolation flag (0 = 4 points over ocean, 1 = less than 4 points): {}",
+            b[0], b[1], b[2]
+        )
+    };
+    let quality = "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1 = invalid). Bit 1 applies to the 20th data block";
+    let radiometer = |b: [u8; 4]| {
+        format!(
+            "Mode indicator (0 if mode 2, 1 if mode 1): {}; Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence): {}; Channel 2 (0 if on, 1 if off): {}; Channel 3 (0 if on, 1 if off): {}",
+            b[0], b[1], b[2], b[3]
+        )
+    };
+    let cell = |d: u32, text: String| (d, Some(text));
+    let expected = vec![
+        // 0 40 023 = 16, 10, 0, 30, 15, 8, 1, and missing.
+        cell(40023, band([1, 0, 0, 0])),
+        cell(40023, band([0, 1, 0, 1])),
+        cell(40023, band([0, 0, 0, 0])),
+        cell(40023, band([1, 1, 1, 1])),
+        cell(
+            40023,
+            format!("{}; bit 5 set, not in the table", band([0, 1, 1, 1])),
+        ),
+        cell(40023, band([0, 1, 0, 0])),
+        cell(
+            40023,
+            format!("{}; bit 5 set, not in the table", band([0, 0, 0, 0])),
+        ),
+        (40023, None),
+        // 0 40 011 = 128, 64, 0 and 1: bit 1 means only "set".
+        cell(
+            40011,
+            format!(
+                "Mean sea-surface (MSS) interpolation flag; {}",
+                tides([0, 0, 0])
+            ),
+        ),
+        cell(40011, tides([1, 0, 0])),
+        cell(40011, tides([0, 0, 0])),
+        cell(
+            40011,
+            format!("{}; bit 8 set, not in the table", tides([0, 0, 0])),
+        ),
+        // 0 33 052 = 1 and 0: a key to bits 1 to 20, and bit 21 unnamed.
+        cell(33052, format!("{quality}; bit 21 set, not in the table")),
+        cell(33052, quality.to_string()),
+        // 0 25 096 = 20 (bits 1 and 3) and 0.
+        cell(25096, radiometer([1, 0, 1, 0])),
+        cell(25096, radiometer([0, 0, 0, 0])),
+    ];
+    assert_eq!(cells, expected);
+}
+
 #[test]
 fn a_report_names_its_elements_and_what_a_code_figure_means() {
     let fixture = fixture!("dwd_synop");

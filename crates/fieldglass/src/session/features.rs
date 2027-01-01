@@ -42,7 +42,7 @@
 use std::collections::HashMap;
 use std::ops::ControlFlow;
 
-use fieldglass_bufr::{BufrReader, Descriptor, ElementEntry, Entry, Subset, Value};
+use fieldglass_bufr::{BufrReader, Descriptor, ElementEntry, Entry, FlagMeaning, Subset, Value};
 
 use super::{Bytes, DecodeOptions, Reader, Session, pack_values, wrong_addressing};
 #[cfg(any(
@@ -214,16 +214,27 @@ api_type! {
             unit: Option<String>,
             /// The value.
             value: ReportValue,
-            /// What a code figure or a flag table's bits mean: the code
-            /// table's entry for the figure, or the flag table's entry for
-            /// each flag set. A flag table's 0 sets no flag, and gives the
-            /// entries whose text says what a clear flag means, as 0 31 031's
-            /// "0 = Data present, 1 = Data not present" does. `null` when the
-            /// element isn't a code or flag table, when its value is missing,
-            /// and when its table isn't bundled: the WMO publishes some
-            /// elsewhere, and a local element's tables are its center's own.
-            /// An empty list for a value the table doesn't list, and for a
-            /// flag table's 0 that no entry gives a meaning.
+            /// What a code figure or a flag table's bits mean. For a code
+            /// table, the entry for the figure. For a flag table, in table
+            /// order (bit 1 is the most significant bit of the width):
+            /// - the text of each entry with a bit set, as 0 08 042's
+            ///   "Surface";
+            /// - for an entry of one bit whose text gives both states, its
+            ///   text then `: 1` when the bit is set and `: 0` when clear,
+            ///   at every value, as "C band status (0 = On, 1 = Off): 0"
+            ///   (0 40 023) or "0 = Data present, 1 = Data not present: 0"
+            ///   (0 31 031);
+            /// - the text of an entry of several bits that is a key to each
+            ///   of them, at every value, as 0 33 052's;
+            /// - `bit N set, not in the table` for a set bit no entry
+            ///   covers.
+            ///
+            /// `null` when the element isn't a code or flag table, when its
+            /// value is missing, and when its table isn't bundled: the WMO
+            /// publishes some elsewhere, and a local element's tables are
+            /// its center's own. An empty list for a code figure the table
+            /// doesn't list, and for a flag table value with no bit set
+            /// whose table has no entry that gives both states or is a key.
             meanings: Option<Vec<String>>,
         },
         /// A replication and its repetitions.
@@ -566,13 +577,32 @@ fn meanings(entry: &ElementEntry) -> Option<Vec<String>> {
     if !coded || !bundled || !matches!(entry.value(), Value::Number(_)) {
         return None;
     }
-    Some(
-        entry
-            .meanings()
-            .iter()
-            .map(|m| m.name().to_string())
-            .collect(),
-    )
+    if matches!(kind_of(entry), ElementKind::CodeTable) {
+        return Some(
+            entry
+                .meanings()
+                .iter()
+                .map(|m| m.name().to_string())
+                .collect(),
+        );
+    }
+    Some(entry.flag_meanings().iter().map(flag_text).collect())
+}
+
+/// One flag table meaning as `meanings` words it: an entry's text, with
+/// `: 1` or `: 0` after an entry of one bit that gives both states, and
+/// `bit N set, not in the table` for a set bit no entry covers. No flag
+/// entry's text ends in a colon: the table generator splits off a heading
+/// run on into an entry (#2770) and stops on any that is left.
+fn flag_text(meaning: &FlagMeaning) -> String {
+    match *meaning {
+        FlagMeaning::State { entry, set } => format!("{}: {}", entry.name(), u8::from(set)),
+        FlagMeaning::Unlisted { bit } => format!("bit {bit} set, not in the table"),
+        other => other
+            .entry()
+            .map(|e| e.name().to_string())
+            .unwrap_or_default(),
+    }
 }
 
 /// `entry`'s value on the wire. A number too large for an `f64` (a crafted

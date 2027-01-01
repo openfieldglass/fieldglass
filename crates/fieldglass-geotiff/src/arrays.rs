@@ -701,6 +701,8 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let image = self.image(array).ok_or_else(|| absent(self, array))?;
+        // Before the band axis is read off it below (#2748).
+        fieldglass_core::array::check_region_runs_forward(region)?;
         let ifd = self
             .tiff
             .ifds()
@@ -724,8 +726,8 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             }
             .into());
         }
-        // A reversed range holds no band, as it does on an image without
-        // alpha.
+        // An empty range holds no band, as it does on an image without
+        // alpha. One that runs backward was refused above.
         if bands.start >= bands.end {
             return Ok(Vec::new());
         }

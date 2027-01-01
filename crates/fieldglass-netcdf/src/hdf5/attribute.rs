@@ -273,9 +273,11 @@ pub(crate) fn list_attributes_with_unread<S: ByteSource + ?Sized>(
 
 /// The numeric attributes named in `names` on the object header at
 /// `object_header_address`, as [`list_attributes`] lists them less every
-/// string held in the global heap but `_Unsigned`. For a value decode, which
-/// reads only numbers (`_FillValue`, `missing_value`, the valid range) and
-/// that flag (#2550), so it reads no global heap for text it would not use.
+/// string held in the global heap but `_Unsigned`, `_FillValue` and
+/// `missing_value`. For a value decode, which reads only numbers
+/// (`_FillValue`, `missing_value`, the valid range), that flag (#2550), and
+/// a sentinel stated as text, which it masks as core's CF rule reads it
+/// (#2719), so it reads no global heap for text it would not use.
 ///
 /// An attribute of another name is passed over as [`message_bodies_named_in`]
 /// passes it over (#2615): one in dense storage before its message is read,
@@ -294,10 +296,12 @@ pub(crate) fn list_numeric_attributes<S: ByteSource + ?Sized>(
     };
     let mut bodies = bodies_in(source, object_header_address, probe, &mut file, only)?;
     // Only a string can pass the text budget or be damaged in the global
-    // heap, and a value decode reads none, so what the listing reports left
-    // out here is nothing it would have used. A dense message past the cap
-    // on one heap object is the exception, and the full listing reports it:
-    // the view names it beside its variable (#1569, #1681).
+    // heap, and a value decode reads only the strings `VLEN_TEXT_READ`
+    // names. One of those whose heap reference is damaged is dropped here
+    // as in the full listing, which reports it; any other string left out
+    // is one the decode would not use. A dense message past the cap on one
+    // heap object is the exception, and the full listing reports it: the
+    // view names it beside its variable (#1569, #1681).
     Ok(bodies
         .parse(&mut HeapText::numbers_only(source, probe))?
         .attributes)
@@ -1090,6 +1094,12 @@ const TEXT_READ_BYTES: &str = "bytes of HDF5 string attribute text read from the
 /// reads.
 const MAX_TEXT_READ: u64 = 4 * MAX_METADATA_BYTES;
 
+/// The variable-length string attributes a listing of numbers only reads:
+/// `_Unsigned`, which says how a value decode reads the numbers (#2550), and
+/// `_FillValue` and `missing_value`, which a decode masks as the number their
+/// text holds, as core's CF rule reads them (#2719).
+const VLEN_TEXT_READ: [&str; 3] = ["_Unsigned", "_FillValue", "missing_value"];
+
 /// Reads the text of variable-length string attributes from the global heap
 /// (#1549), for every object one listing reads attributes from.
 ///
@@ -1104,7 +1114,8 @@ pub(crate) struct HeapText<'a, S: ?Sized> {
     offset_size: u8,
     length_size: u8,
     /// `false` for a listing that wants only numbers: a string's text is then
-    /// not read, and the attribute is left out, unless it is `_Unsigned`.
+    /// not read, and the attribute is left out, unless it is one
+    /// [`VLEN_TEXT_READ`] names.
     reads_text: bool,
     collections: global_heap::Collections,
     /// Text bytes charged so far, against [`TEXT_BYTES`]; never more than
@@ -1141,7 +1152,7 @@ impl<'a, S: ByteSource + ?Sized> HeapText<'a, S> {
     }
 
     /// Read no text: every variable-length string attribute is left out,
-    /// but `_Unsigned` (#2550).
+    /// but the ones [`VLEN_TEXT_READ`] names.
     pub(crate) fn numbers_only(source: &'a S, probe: &Hdf5Probe) -> Self {
         Self {
             reads_text: false,
@@ -1871,9 +1882,9 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
         dataspace::decode(split.dataspace_bytes, length_size).map_err(NotRead::in_dataspace)?;
     if vlen_text {
         // A listing of numbers only shows no text, and says nothing of it,
-        // except `_Unsigned`, which says how a value decode reads the numbers
-        // (#2550). An h5py string attribute is variable-length.
-        if !heap.reads_text && split.name != "_Unsigned" {
+        // but for the few a value decode reads. An h5py string attribute is
+        // variable-length.
+        if !heap.reads_text && !VLEN_TEXT_READ.contains(&split.name.as_str()) {
             return Err(NotRead::Skipped);
         }
         let strings = heap

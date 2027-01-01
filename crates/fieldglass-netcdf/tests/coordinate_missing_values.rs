@@ -75,11 +75,16 @@ type Var<'a> = (&'a str, &'a [u32], &'a [(&'a str, Value<'a>)], &'a [f64]);
 
 /// `t(lat, lon)` on `lat` (whose `missing_value` is `missing`) and `lon`.
 fn dataset(lats: &[f64], missing: &[f64]) -> Vec<u8> {
+    dataset_stating(lats, Value::Doubles(missing))
+}
+
+/// [`dataset`], with `lat`'s `missing_value` stated as `missing`.
+fn dataset_stating(lats: &[f64], missing: Value<'_>) -> Vec<u8> {
     let lons = [0.0, 90.0, 180.0, 270.0];
     let field: Vec<f64> = (0..lats.len() * lons.len()).map(|i| i as f64).collect();
     let lat_attrs = [
         ("units", Value::Text("degrees_north")),
-        ("missing_value", Value::Doubles(missing)),
+        ("missing_value", missing),
     ];
     let lon_attrs = [("units", Value::Text("degrees_east"))];
     let vars: [Var<'_>; 3] = [
@@ -167,6 +172,19 @@ fn a_latitude_at_neither_missing_value_is_placed() {
 #[test]
 fn a_latitude_at_the_first_missing_value_is_refused_as_before() {
     let arrays = arrays(dataset(&[10.0, 20.0, 30.0], &[20.0, -1.0]));
+    assert_eq!(latitudes(&arrays), [Some(10.0), None, Some(30.0)]);
+    let message = slice_placement(&arrays, "t", 0, 1)
+        .expect_err("refused")
+        .to_string();
+    assert!(message.contains("a fill value at index 1"), "{message}");
+}
+
+/// A `missing_value` stated as text is read as the number it holds, as the
+/// data's rule reads it (#2719), so a latitude at it is no position either.
+#[test]
+fn a_latitude_at_a_missing_value_stated_as_text_is_refused() {
+    let arrays = arrays(dataset_stating(&[10.0, 20.0, 30.0], Value::Text("20")));
+    // The decode reads the text as the rule does, so the raw read masks it.
     assert_eq!(latitudes(&arrays), [Some(10.0), None, Some(30.0)]);
     let message = slice_placement(&arrays, "t", 0, 1)
         .expect_err("refused")

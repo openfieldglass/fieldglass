@@ -3,11 +3,11 @@
 //! Do not edit: regenerate with `python3 tools/gen_wmo_bufr_tables.py`.
 //!
 //! Source: `wmo-im/BUFR4` v47 (MIT), the `BUFRCREX_CodeFlag_en_*.csv`
-//! files. 562 tables, 6253 entries. 12 more
+//! files. 562 tables, 6254 entries. 12 more
 //! elements are code tables WMO publishes elsewhere (the Common Code
 //! Tables, the satellite list) and have no entries here.
 
-use super::{CodeEntry, Figure, c};
+use super::{CodeEntry, Figure, both, c, legend};
 
 /// Every code and flag table, as (descriptor, entries in table order), sorted
 /// by descriptor.
@@ -4822,7 +4822,7 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::Bits { first: 6, last: 6 }, "1.6 micron histogram reflectance cloud test used dynamic threshold", &[]),
         c(Figure::Bits { first: 7, last: 7 }, "Sun glint detected by 1.6 micron reflectance cloud test", &[]),
         c(Figure::Bits { first: 8, last: 8 }, "3.7 micron channel used in sea-surface temperature retrieval", &[]),
-        c(Figure::Bits { first: 9, last: 9 }, "Sea-surface temperature derivation used daytime data (night-time if zero)", &[]),
+        both(Figure::Bits { first: 9, last: 9 }, "Sea-surface temperature derivation used daytime data (night-time if zero)", &[]),
         c(Figure::AllBits(10), "Missing value", &[]),
     ]),
     (21070, &[
@@ -4846,8 +4846,8 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::Bits { first: 16, last: 16 }, "Cell 7: dual view SST used 3.7 micron channel", &[]),
         c(Figure::Bits { first: 17, last: 17 }, "Cell 8: dual view SST used 3.7 micron channel", &[]),
         c(Figure::Bits { first: 18, last: 18 }, "Cell 9: dual view SST used 3.7 micron channel", &[]),
-        c(Figure::Bits { first: 19, last: 19 }, "Nadir view contains day-time data (night if zero)", &[]),
-        c(Figure::Bits { first: 20, last: 20 }, "Forward view contains day-time data (night if zero)", &[]),
+        both(Figure::Bits { first: 19, last: 19 }, "Nadir view contains day-time data (night if zero)", &[]),
+        both(Figure::Bits { first: 20, last: 20 }, "Forward view contains day-time data (night if zero)", &[]),
         c(Figure::Bits { first: 21, last: 21 }, "Record contains contributions from instrument scans acquired when ERS platform not in yaw-steering mode", &[]),
         c(Figure::Bits { first: 22, last: 22 }, "Record contains contributions from instrument scans for which product confidence data show quality is poor or unknown", &[]),
         c(Figure::AllBits(23), "Missing value", &[]),
@@ -5449,27 +5449,27 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::Code { first: 3, last: 3 }, "Missing value", &[]),
     ]),
     (25045, &[
-        c(Figure::Bits { first: 1, last: 20 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 20 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(21), "Missing value", &[]),
     ]),
     (25046, &[
-        c(Figure::Bits { first: 1, last: 4 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 4 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(5), "Missing value", &[]),
     ]),
     (25047, &[
-        c(Figure::Bits { first: 1, last: 3 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present; if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 3 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present; if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(4), "Missing value", &[]),
     ]),
     (25048, &[
-        c(Figure::Bits { first: 1, last: 15 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 15 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(16), "Missing value", &[]),
     ]),
     (25049, &[
-        c(Figure::Bits { first: 1, last: 5 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 5 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(6), "Missing value", &[]),
     ]),
     (25051, &[
-        c(Figure::Bits { first: 1, last: 6 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
+        legend(Figure::Bits { first: 1, last: 6 }, "Beginning with first bit position (high order bit), if bit position is set to 1, then channel is present, if bit position is set to 0, then channel is not present", &[]),
         c(Figure::AllBits(7), "Missing value", &[]),
     ]),
     (25053, &[
@@ -5527,14 +5527,15 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::AllBits(8), "Missing value", &[]),
     ]),
     (25095, &[
-        c(Figure::Bits { first: 1, last: 1 }, "Altimeter operating (0 if nominal, 1 if backup)", &[]),
+        both(Figure::Bits { first: 1, last: 1 }, "Altimeter operating (0 if nominal, 1 if backup)", &[]),
         c(Figure::AllBits(2), "Missing value", &[]),
     ]),
     (25096, &[
-        c(Figure::Bits { first: 1, last: 1 }, "Mode indicator (0 if mode 2, 1 if mode 1)", &[]),
-        c(Figure::Bits { first: 2, last: 2 }, "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence) Bits 3 and 4 indicate active 23.8 GHz channel(s):", &[]),
-        c(Figure::Bits { first: 3, last: 3 }, "Channel 2 (0 if on, 1 if off)", &[]),
-        c(Figure::Bits { first: 4, last: 4 }, "Channel 3 (0 if on, 1 if off)", &[]),
+        both(Figure::Bits { first: 1, last: 1 }, "Mode indicator (0 if mode 2, 1 if mode 1)", &[]),
+        both(Figure::Bits { first: 2, last: 2 }, "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence)", &[]),
+        c(Figure::Heading, "Bits 3 and 4 indicate active 23.8 GHz channel(s):", &[]),
+        both(Figure::Bits { first: 3, last: 3 }, "Channel 2 (0 if on, 1 if off)", &[]),
+        both(Figure::Bits { first: 4, last: 4 }, "Channel 3 (0 if on, 1 if off)", &[]),
         c(Figure::AllBits(5), "Missing value", &[]),
     ]),
     (25097, &[
@@ -5796,7 +5797,7 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::Code { first: 63, last: 63 }, "Missing value", &[]),
     ]),
     (31031, &[
-        c(Figure::Bits { first: 1, last: 1 }, "0 = Data present, 1 = Data not present", &[]),
+        both(Figure::Bits { first: 1, last: 1 }, "0 = Data present, 1 = Data not present", &[]),
     ]),
     (33002, &[
         c(Figure::Code { first: 0, last: 0 }, "Data not suspect", &[]),
@@ -6167,11 +6168,11 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::Code { first: 15, last: 15 }, "Missing value", &[]),
     ]),
     (33052, &[
-        c(Figure::Bits { first: 1, last: 20 }, "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1 = invalid). Bit 1 applies to the 20th data block", &[]),
+        legend(Figure::Bits { first: 1, last: 20 }, "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1 = invalid). Bit 1 applies to the 20th data block", &[]),
         c(Figure::AllBits(21), "Missing value", &[]),
     ]),
     (33053, &[
-        c(Figure::Bits { first: 1, last: 20 }, "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1=invalid). Bit 1 applies to the 20th data block", &[]),
+        legend(Figure::Bits { first: 1, last: 20 }, "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1=invalid). Bit 1 applies to the 20th data block", &[]),
         c(Figure::AllBits(21), "Missing value", &[]),
     ]),
     (33054, &[
@@ -6819,7 +6820,7 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::AllBits(32), "Missing", &[]),
     ]),
     (33113, &[
-        c(Figure::Bits { first: 1, last: 1 }, "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)", &[]),
+        both(Figure::Bits { first: 1, last: 1 }, "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)", &[]),
         c(Figure::Bits { first: 2, last: 2 }, "Sounder radiometric", &[]),
         c(Figure::Bits { first: 3, last: 3 }, "Sounder spectral", &[]),
         c(Figure::Bits { first: 4, last: 4 }, "Imager geometric", &[]),
@@ -7071,9 +7072,9 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
     ]),
     (40011, &[
         c(Figure::Bits { first: 1, last: 1 }, "Mean sea-surface (MSS) interpolation flag", &[]),
-        c(Figure::Bits { first: 2, last: 2 }, "Ocean tide solution 1 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
-        c(Figure::Bits { first: 3, last: 3 }, "Ocean tide solution 2 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
-        c(Figure::Bits { first: 4, last: 4 }, "Meteorological data interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
+        both(Figure::Bits { first: 2, last: 2 }, "Ocean tide solution 1 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
+        both(Figure::Bits { first: 3, last: 3 }, "Ocean tide solution 2 interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
+        both(Figure::Bits { first: 4, last: 4 }, "Meteorological data interpolation flag (0 = 4 points over ocean, 1 = less than 4 points)", &[]),
         c(Figure::Bits { first: 5, last: 7 }, "Reserved", &[]),
         c(Figure::AllBits(8), "Missing value", &[]),
     ]),
@@ -7112,10 +7113,10 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
         c(Figure::AllBits(17), "Missing value", &[]),
     ]),
     (40023, &[
-        c(Figure::Bits { first: 1, last: 1 }, "Band sequence (0 = 3Ku_1C_3Ku, 1 = 2Ku_1C_2Ku)", &[]),
-        c(Figure::Bits { first: 2, last: 2 }, "C band frequency (0 = 320 MHz, 1 = 100 MHz)", &[]),
-        c(Figure::Bits { first: 3, last: 3 }, "C band status (0 = On, 1 = Off)", &[]),
-        c(Figure::Bits { first: 4, last: 4 }, "Ku band status (0 = On, 1 = Off)", &[]),
+        both(Figure::Bits { first: 1, last: 1 }, "Band sequence (0 = 3Ku_1C_3Ku, 1 = 2Ku_1C_2Ku)", &[]),
+        both(Figure::Bits { first: 2, last: 2 }, "C band frequency (0 = 320 MHz, 1 = 100 MHz)", &[]),
+        both(Figure::Bits { first: 3, last: 3 }, "C band status (0 = On, 1 = Off)", &[]),
+        both(Figure::Bits { first: 4, last: 4 }, "Ku band status (0 = On, 1 = Off)", &[]),
         c(Figure::AllBits(5), "Missing value", &[]),
     ]),
     (40024, &[

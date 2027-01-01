@@ -2892,35 +2892,6 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
-## 56. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
-
-`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
-through `Session` over 179 to -179.5 and checks the raster is the 179 to
-180.5 one, bit for bit, and that a box zero wide or zero high is refused.
-`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
-the panel's Bounds fields. What no test judges is the map the panel shows.
-**Priority**: the gesture preview reads the typed window too, so zooming and
-panning from it is where a wrong reading shows.
-
-**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
-
-- [ ] **A box typed across the date line draws the strip either side of
-      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
-      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
-      around 180°, not the whole globe. Type 180.5 as the east edge instead:
-      the map does not change. Scroll to zoom in and out on it: the map
-      stays on the strip and follows the pointer. Failure looks like the
-      whole globe drawn with no message, or a jump when zooming starts.
-- [ ] **A box with no area is refused with a message.** Type longitude 10
-      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
-      panel says the window encloses no area, and does not draw the globe.
-      Failure looks like the whole globe drawn with no message.
-- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
-      press Save View…, close the panel and the editor, and open the
-      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
-      Manual and the east edge shown as 180.5. Failure looks like the view
-      opening on Auto over the whole globe.
-
 ---
 
 ## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
@@ -3011,10 +2982,139 @@ Tab presses in a real window, which the tests stand in for.
 
 ---
 
+## 59. Compare's Field B starts on another field (#2686)
+
+`extension/src/test/suite/compare-start-b.test.ts` drives each rule through
+the real editor and panel: the GRIB order (A's parameter on A's grid, then
+A's grid, then any other message), the NetCDF step (the time axis first, the
+previous step on the last), Field B following A until it is picked, a pick
+kept through a step of A and a hide and show, an axis swap, a new variable,
+the panel's own saved state with and without a Field B (and one saved before
+#2686, whose Field B on A itself starts afresh), and a variable with one step
+on every held axis. Whether Field B was picked is kept only in the panel's own
+state, which a reload or a hide and show restores. A view file from Save View,
+Copy View or an exported PNG keeps the Field B it names when it has Compare
+on, and lets it follow A when Compare is off.
+What no test judges is whether the first difference looks like a useful
+guess.
+
+**`B: samples/0.6.0/ncep_air_daily_2024.nc`** (`air`, 366 days)
+
+- [ ] **priority. The first difference is not blank.** Open `air` and set
+      Compare to A − B without touching Field B. Field B's `time` stepper
+      reads step 2 of 366, the day after A, and the map is a day-to-day
+      change in blues and reds, not one color. Failure looks like Field B on
+      step 1 and a map in the bar's middle color.
+- [ ] **Field B follows A until you pick it.** Move A's `time` to step 100:
+      Field B reads step 101. Move A to step 366: Field B reads step 365.
+      Now move Field B to step 10, then A to step 50: Field B stays on step
+      10. Run *Developer: Reload Webviews*: Field B is still on step 10.
+      Pick another variable and come back to `air`: Field B is one step
+      after A again. Failure looks like a picked Field B that jumps with A,
+      or one left on A's step.
+
+**`B: samples/0.6.0/grib2_leads.grib2`** (TMP at 2 m, −6 h and +6 h)
+
+- [ ] **GRIB starts on the same parameter at another time.** Draw message 0
+      and set Compare to A − B: Field B reads `#1 · TMP · 2 · +6h`, and the
+      map is not one color. On `B: samples/0.6.0/six_fields.grib2`, draw
+      message 1 (TMP 2 m): Field B starts on message 2, the next TMP at 2 m,
+      not message 0 (PRES). On `F: crates/fieldglass/tests/fixtures/palette_defaults.grib2`,
+      draw message 3 (the spread of the average direction): Field B starts on
+      message 4, not message 5, the mean.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`** (`sst`, one
+month, one level)
+
+- [ ] **With nothing to step, Field B is A.** Set Compare to A − B: both of
+      Field B's steppers read step 1 of 1, and the ocean is one color, the
+      bar's middle (#2669), since there is no other field of `sst` to
+      compare with. Failure looks like an error, or steppers that can move.
+
+---
+
+## 60. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
+
+`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
+through `Session` over 179 to -179.5 and checks the raster is the 179 to
+180.5 one, bit for bit, and that a box zero wide or zero high is refused.
+`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
+the panel's Bounds fields. What no test judges is the map the panel shows.
+**Priority**: the gesture preview reads the typed window too, so zooming and
+panning from it is where a wrong reading shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
+
+- [ ] **A box typed across the date line draws the strip either side of
+      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
+      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
+      around 180°, not the whole globe. Type 180.5 as the east edge instead:
+      the map does not change. Scroll to zoom in and out on it: the map
+      stays on the strip and follows the pointer. Failure looks like the
+      whole globe drawn with no message, or a jump when zooming starts.
+- [ ] **A box with no area is refused with a message.** Type longitude 10
+      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
+      panel says the window encloses no area, and does not draw the globe.
+      Failure looks like the whole globe drawn with no message.
+- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
+      press Save View…, close the panel and the editor, and open the
+      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
+      Manual and the east edge shown as 180.5. Failure looks like the view
+      opening on Auto over the whole globe.
+
+---
+
+## 61. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
+
+`extension/src/test/suite/bufr-page.test.ts` checks that in High Contrast
+and High Contrast Light the subset shown has a border in the theme's contrast
+color, doubled inside, that another subset has neither, that the dashed
+line under the pointer is drawn clear of that mark, and that after
+Ctrl+1 the subset that had the focus has it back with its ring.
+`extension/src/test/suite/keyboard.test.ts` does the same for the drawn row
+of the map page's list and for the file page's table box. A test can't click,
+and the ring that went missing followed a real click, so for the list it holds
+that the page asks for the ring as it gives the focus back; `commands.test.ts`
+holds the same for the focus Compare With… moves. What no test sees
+is the real click and the real Ctrl+1 key.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`** and
+**`F: crates/fieldglass-grib1/tests/fixtures/ensemble_member_ecmwf.grib1`**.
+
+- [ ] **The subset shown, in High Contrast.** Pick *Default High Contrast*
+      and open `synop_compressed.bufr`. *Subset 0* has an orange border twice
+      as thick as the others' blue one. Hover it: a dashed line shows just
+      outside it. Press *Subset 5*: the mark moves to it. Do the same in
+      *Default High Contrast Light*, where the mark is blue on a filled
+      button. Failure looks like a subset shown that looks like the rest, or
+      no dashed line on it under the pointer.
+- [ ] **Ctrl+1 on the map page.** Open `ensemble_member_ecmwf.grib1` and
+      click a row of the list with the mouse to draw it. Click in the
+      Explorer, then press Ctrl+1. The row has the focus ring. Failure looks
+      like the row focused with no ring, or the focus at the top of the page.
+- [ ] **Ctrl+1 on the BUFR page.** On `synop_compressed.bufr`, click
+      *Subset 3*, click in the Explorer, then press Ctrl+1. *Subset 3* has
+      the focus ring, and the arrow keys move from it. Failure looks like no
+      ring and the arrow keys doing nothing.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2754, a flag's state in the meaning cell.** No sample the editor
+  opens has a flag whose entry gives both states: the one altimeter file,
+  `srals3_eumetsat.bufr`, is refused. `crates/fieldglass/tests/bufr_session.rs`
+  (`a_flag_cell_says_the_state_of_each_flag_and_names_unlisted_bits`) reads
+  `flags.bufr`, eccodes-encoded 0 40 023, 0 40 011, 0 33 052 and 0 25 096
+  values, and holds the exact cell text of each; `fieldglass-bufr`'s
+  `decode.rs`, `hostile.rs` and `code_flag_tables.rs` hold the meanings bit
+  by bit, a flag narrowed by 2 06, and the list of marked entries.
+- **#2770, 0 25 096 bit 2 without the heading for bits 3 and 4.** The same
+  sample gap as #2754. The same session test holds 0 25 096's cell text,
+  and `code_flag_tables.rs` holds 0 25 096's entries and that no other flag
+  entry carries a heading for other bits.
 - **#2737, a GRIB group's cells are indexed by position.** The sliders show
   what they showed; only the time a drag step takes changed, and only on a
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
@@ -3039,6 +3139,12 @@ Tab presses in a real window, which the tests stand in for.
   `no_dimension_scales.h5` and `short_time_coordinate.nc` directly and
   through their references, and holds the two to the same dimensions, axes,
   shapes and values.
+- **#2751, a variable in a group on a dimension of a group above it,
+  through a reference.** The editor opens no kerchunk reference as a store,
+  as for #2694. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs`
+  reads `nested_group_dimensions.nc` directly and through its reference, and
+  holds the two to the same dimensions, axes, shapes and values, and the
+  same `Session::dimensions` and `Session::variables`.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
@@ -3102,6 +3208,16 @@ Tab presses in a real window, which the tests stand in for.
   `crates/fieldglass-netcdf/tests/caller_arguments.rs`,
   `crates/fieldglass-geotiff/tests/unknown_array.rs` and
   `crates/fieldglass-zarr/tests/unknown_array.rs`.
+
+- **#2748, a region with a range that runs backward is refused by every
+  reader.** No host reaches this refusal: no call of the editor, the npm
+  package or the addon takes a region, and the `Session` builds every
+  region it reads from checked indices and boxes, so nothing they throw
+  changes. The refusals are in
+  `crates/fieldglass-zarr/tests/backward_region.rs` (directory and zip),
+  `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs` (kerchunk),
+  `crates/fieldglass-geotiff/tests/backward_region.rs` and
+  `crates/fieldglass-netcdf/tests/caller_arguments.rs`.
 
 - **#2729, a name lookup of a left-out array is refused for its cause.**
   The editor never looks a variable up by name, and its axis and line
@@ -4709,6 +4825,14 @@ Tab presses in a real window, which the tests stand in for.
   `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
   kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
   file, read `mvu` as the file does.
+- **#2719, a CF fill value or valid range stated as text, and kerchunk's
+  dropped `_FillValue`.** No manual check: no sample has either, and the
+  editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`
+  reads kerchunk's own references to `cf_packed_data.nc` and
+  `missing_value_classic.nc` against the files, through a store and a
+  `Session`; `crates/fieldglass-zarr/tests/text_cf_attributes.rs` and
+  `crates/fieldglass-netcdf/tests/text_cf_attributes.rs` pin the values and
+  findings of text that holds numbers and text that does not.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and

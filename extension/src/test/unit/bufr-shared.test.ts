@@ -54,8 +54,11 @@ suite("BUFR page logic, without Electron (#1998)", () => {
     assert.strictEqual(meaningText([], "Flag table", zero), "(no flag set)");
     assert.strictEqual(meaningText([], "FLAG TABLE", zero), "(no flag set)");
     // A table that says what a clear flag means is shown for 0 (0 31 031).
-    assert.strictEqual(meaningText(["0 = Data present, 1 = Data not present"], "Flag table", zero), "0 = Data present, 1 = Data not present");
-    // Bits set that the table doesn't name are still not in the table.
+    // The reader gives an entry that names both states with the bit's value
+    // after it (#2754).
+    assert.strictEqual(meaningText(["0 = Data present, 1 = Data not present: 0"], "Flag table", zero), "0 = Data present, 1 = Data not present: 0");
+    // The reader names a set bit no entry covers ("bit 6 set, not in the
+    // table"), so an empty list for a nonzero flag is only a fallback.
     assert.strictEqual(meaningText([], "Flag table", { kind: "number", number: 4 }), "(not in the table)");
     // A code figure 0 the table doesn't list is not in it.
     assert.strictEqual(meaningText([], "Code table", zero), "(not in the table)");

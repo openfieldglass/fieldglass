@@ -998,7 +998,10 @@ fn masked(
     let mut values = whole(source, entry)?;
     // Read off the attributes in place: a coordinate is read for every slice
     // placed, and most state no fill, so this allocates nothing (#743).
-    let stated = |name: &str| match attribute(&entry.array.attributes, name) {
+    // A sentinel stated as text is read as its numbers, as the rule reads
+    // it (#2719).
+    let attributes = crate::array::text_read(&entry.array.element_type, &entry.array.attributes);
+    let stated = |name: &str| match attribute(&attributes, name) {
         Some(value) if !source.presents_attribute(&entry.name, name) => value.numbers(),
         _ => &[],
     };

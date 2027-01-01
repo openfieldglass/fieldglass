@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Three known differences from reading a netCDF file directly. A classic or
+//! Five known differences from reading a netCDF file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -63,9 +63,38 @@
 //! `fill_value`, cast to its data type, so that 1e-46 reaches the reference
 //! as 0, which masks every stored zero.
 //!
+//! A classic variable that states both a `_FillValue` and a
+//! `missing_value` loses its `_FillValue` through a reference from kerchunk
+//! 0.2.10's `NetCDF3ToZarr`, which puts the `missing_value` in the array's
+//! `fill_value` and drops both attributes (#2719). Opened with
+//! `fieldglass-netcdf`, a cell at either is missing. Through the reference
+//! only a cell at the `missing_value` is, and a cell at the `_FillValue`
+//! reads as data. Nothing is reported: the reference no longer holds the
+//! value, so no reader of it can recover it. kerchunk's own read and
+//! xarray 2026.7.0 read the reference the same way.
+//!
 //! A `double` `_FillValue` or `missing_value` on a `float` that is no
 //! `float`, such as 0.1, is no difference: both read it as the nearest
 //! `float` (#2620, #2700).
+//!
+//! A classic variable's `valid_range`, `valid_min` or `valid_max` is no
+//! difference, though `NetCDF3ToZarr` writes it as the text numpy prints,
+//! such as `"[    0 10000]"` for a `short` range of 0 to 10000 (#2719),
+//! but for one case below. A `_FillValue`, `missing_value` or bound stated
+//! as text on a numeric array is read as the numbers the text holds, when
+//! it holds as many as the attribute takes and nothing else, as a
+//! `cf.attribute.value-of-type` repair that names the text. Any other text
+//! is not used, and its finding says why. kerchunk's own read applies no
+//! valid range, and xarray 2026.7.0 applies none to the file or the
+//! reference; netCDF4-python 1.7.4 does not use a bound stated as text.
+//!
+//! The one case: numpy prints an array to 8 significant digits, where it
+//! prints a single number in full. So a `double` `valid_range` of
+//! 0.1234567891 to 1 reaches the reference as `"[0.12345679 1.        ]"`,
+//! and through the reference a stored 0.1234567895, inside the file's
+//! range, is missing. The text holds no more than that, so no reader of it
+//! can recover the range the file states. A `valid_min` or `valid_max`
+//! keeps every digit.
 //!
 //! A variable on a fixed dimension whose HDF5 dimension scale is shorter
 //! than the variable is not valid netCDF, as a fixed dimension has one
@@ -105,10 +134,38 @@
 //! array states on another axis. An axis of that dimension of another
 //! length is then read as a placeholder of its own.
 //!
+//! Nor is a variable of a group on a dimension of a group enclosing it
+//! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
+//! scale's HDF5 path less its leading `/`: `t` for the root's, and `g/y`
+//! for the group `g`'s, from `g` and from every group inside it. Over a
+//! reference, a name with a `/` is read as that path, and a name alone as
+//! the dimension of the nearest group that declares it, the array's own
+//! first, as netCDF-C finds a dimension in a group and then in its
+//! parents. The dimension is as long as the longest axis on it, whichever
+//! group each array is in. Three cases are left, where the reference does
+//! not say which dimension is meant, or the tree cannot name it:
+//!
+//! * A dimension of the root with no coordinate that no variable of the
+//!   root is on. netCDF-C stores it as a dimension scale holding no data,
+//!   which kerchunk leaves out, so the name a variable of `g` states for it
+//!   is read as `g`'s: `g/time`, where the file has `time`.
+//! * A variable of `g` on the root's `t` while `g` has a `t` of its own.
+//!   kerchunk writes `t` for the root's and `g/t` for `g`'s, but the tree
+//!   finds a name in the nearest group that has it, so `t` is read as
+//!   `g`'s. Two axes of one variable named so are then one dimension, a
+//!   clash if their lengths differ. netCDF4-python cannot create such a
+//!   file, as it names a variable's dimensions and finds each by name from
+//!   the variable's group.
+//! * A path to a dimension past a nearer group that declares the same name,
+//!   such as `g/t` from `g/h` while `g/h` has a `t`. The tree finds a name
+//!   in the nearest group that has it, so it could not name `g`'s, and the
+//!   path is read as a name of the array's own group, as before #2751.
+//!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
-//! the others on anonymous axes (#2459), and its `phony_dim_N` names are
-//! names.
+//! the others on anonymous axes (#2459), its `phony_dim_N` names are
+//! names, and each group's arrays name its own dimensions, whatever a group
+//! enclosing it declares.
 //!
 //! # Where a read differs from xarray
 //!

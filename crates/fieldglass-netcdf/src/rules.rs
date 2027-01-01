@@ -24,7 +24,9 @@
 //! `float` (#2700). That rule is core's, since it is CF's, and a Zarr
 //! store's findings cite it too.
 
-use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, UnsignedSentinelEntry, attribute};
+use fieldglass_core::array::{
+    CfUnpacking, OutOfTypeEntry, TextStatedEntry, UnsignedSentinelEntry, attribute,
+};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
 use crate::VarView;
@@ -126,7 +128,7 @@ impl UnsignedSentinel {
 pub(crate) struct OutOfType {
     variable: String,
     type_name: &'static str,
-    entry: OutOfTypeEntry,
+    entry: Entry,
     /// The default fill the decode masks in the entry's place: for the
     /// first `_FillValue` entry, which is the one the decode reads, of a
     /// type with an assumed fill ([`crate::classic::Masked::of_variable`]).
@@ -136,10 +138,19 @@ pub(crate) struct OutOfType {
     in_place: Option<String>,
 }
 
+/// What an [`OutOfType`] is about: an attribute stated as text (#2719), or
+/// an entry that is no value of the type.
+enum Entry {
+    Text(TextStatedEntry),
+    Value(OutOfTypeEntry),
+}
+
 impl OutOfType {
     /// Every such entry of the variables of `vars`, in the view's order, as
-    /// [`CfUnpacking::out_of_type_nug`] lists a variable's. Read from the view
-    /// alone, so it reads nothing from the file.
+    /// [`CfUnpacking::out_of_type_nug`] lists a variable's, after the
+    /// attributes it states as text, as [`CfUnpacking::stated_as_text_nug`]
+    /// lists them (#2719). Read from the view alone, so it reads nothing
+    /// from the file.
     pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
         let mut out = Vec::new();
         for var in vars {
@@ -147,6 +158,20 @@ impl OutOfType {
                 continue;
             };
             let attributes = &var.array.attributes;
+            let variable = crate::presented_name(var.name());
+            // The decode reads a text `_FillValue` as the rule does, so when
+            // the rule does not use it, the decode masks the default fill in
+            // its place, when the type has one; the finding names it then.
+            for entry in CfUnpacking::stated_as_text_nug(&var.array.element_type, attributes) {
+                out.push(Self {
+                    variable: variable.to_string(),
+                    type_name: nc_type.name(),
+                    in_place: (entry.attribute() == "_FillValue")
+                        .then(|| crate::classic::assumed_shown(nc_type))
+                        .flatten(),
+                    entry: Entry::Text(entry),
+                });
+            }
             let entries = CfUnpacking::out_of_type_nug(&var.array.element_type, attributes);
             if entries.is_empty() {
                 continue;
@@ -160,12 +185,12 @@ impl OutOfType {
                 let is_first = entry.attribute() == "_FillValue"
                     && first.take() == Some(entry.stated().to_bits());
                 out.push(Self {
-                    variable: crate::presented_name(var.name()).to_string(),
+                    variable: variable.to_string(),
                     type_name: nc_type.name(),
                     in_place: is_first
                         .then(|| crate::classic::assumed_shown(nc_type))
                         .flatten(),
-                    entry,
+                    entry: Entry::Value(entry),
                 });
             }
         }
@@ -175,8 +200,11 @@ impl OutOfType {
     /// The finding, located at the variable, with the attribute as its
     /// object.
     pub(crate) fn finding(&self) -> Finding {
-        self.entry
-            .finding(&self.variable, self.type_name, self.in_place.as_deref())
+        let in_place = self.in_place.as_deref();
+        match &self.entry {
+            Entry::Text(entry) => entry.finding(&self.variable, self.type_name, in_place),
+            Entry::Value(entry) => entry.finding(&self.variable, self.type_name, in_place),
+        }
     }
 }
 

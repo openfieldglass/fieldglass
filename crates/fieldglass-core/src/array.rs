@@ -206,6 +206,47 @@ pub fn field_element_count(extents: &[u64]) -> Result<usize, ArrayError> {
     Ok(elements as usize)
 }
 
+/// The first range of `region` that starts after it ends, as
+/// [`ArrayError::RangeRunsBackward`], or `None` when every range runs
+/// forward. Every axis is looked at, an empty one included.
+fn backward_range(region: &[Range<u64>]) -> Option<ArrayError> {
+    region
+        .iter()
+        .enumerate()
+        .find(|(_, range)| range.start > range.end)
+        .map(|(axis, range)| ArrayError::RangeRunsBackward {
+            axis,
+            start: range.start,
+            end: range.end,
+        })
+}
+
+/// Refuse a region with a range that starts after it ends, on any axis, as
+/// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
+/// naming the first such axis and both its bounds (#2748).
+///
+/// The one check every reader's region entry makes before it looks at the
+/// region any further: the Zarr store's `read_region` and its plans, the
+/// GeoTIFF's region reads, and the NetCDF reader's region reads and plans. A
+/// region is a list of explicit half-open bounds, not a slice with a step,
+/// so a range that runs backward is the caller's mistake, and reading it as
+/// empty would hide it. A range that starts where it ends is empty, and
+/// passes: an empty read stays one.
+///
+/// Every axis is checked, before the region's rank or its bounds are, so the
+/// refusal is the same whatever the array's shape.
+///
+/// # Errors
+///
+/// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
+/// for the first range that runs backward.
+pub fn check_region_runs_forward(region: &[Range<u64>]) -> Result<(), crate::FieldglassError> {
+    match backward_range(region) {
+        Some(refusal) => Err(crate::FieldglassError::invalid_request(refusal.to_string())),
+        None => Ok(()),
+    }
+}
+
 /// A byte count for a message: GiB or MiB with one decimal.
 /// ` (it states N)`, or nothing, for [`ArrayError::ListingMayBeTooLarge`].
 fn stated_count(stated: Option<u64>) -> String {
@@ -510,6 +551,24 @@ pub enum ArrayError {
         /// What the metadata said.
         found: String,
     },
+
+    /// A region with a range that starts after it ends (#2748), refused by
+    /// [`ChunkGrid::chunks_covering`]. A reader refuses the same region as
+    /// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest),
+    /// through [`check_region_runs_forward`], before it plans anything.
+    ///
+    /// A range that starts where it ends is empty, not backward, and is no
+    /// error.
+    #[error("the range {start}..{end} on axis {axis} runs backward: it starts after it ends")]
+    #[non_exhaustive]
+    RangeRunsBackward {
+        /// Which axis, counted from zero: the first that runs backward.
+        axis: usize,
+        /// Where the range starts.
+        start: u64,
+        /// Where it ends, before its start.
+        end: u64,
+    },
 }
 
 /// How a chunk grid index is spelled as a key in the store.
@@ -759,12 +818,17 @@ impl ChunkGrid {
     /// What a reader asks before fetching a slice: a request for
     /// `[0..1, 2..5]` of a `[2, 3]`-chunked array needs two chunks, not one
     /// and not six. The half-open ranges are element indices; an empty range
-    /// on any axis selects nothing and yields no chunks, which is the honest
-    /// answer rather than an error.
+    /// (one that starts where it ends) on any axis selects nothing and yields
+    /// no chunks, which is the honest answer rather than an error.
     ///
-    /// A region touching more than [`MAX_PLANNED_CHUNKS`] chunks is refused
-    /// rather than built.
+    /// A range that starts after it ends, on any axis, is refused as
+    /// [`ArrayError::RangeRunsBackward`] (#2748), and a region touching more
+    /// than [`MAX_PLANNED_CHUNKS`] chunks is refused rather than built.
     pub fn chunks_covering(&self, region: &[Range<u64>]) -> Result<Vec<Vec<u64>>, ArrayError> {
+        // Before the rank, as a reader's `check_region_runs_forward` is.
+        if let Some(refusal) = backward_range(region) {
+            return Err(refusal);
+        }
         self.check_rank(region.len())?;
 
         let mut spans = Vec::with_capacity(self.rank());
@@ -994,6 +1058,10 @@ pub struct ArrayDescription {
     /// Its element type.
     pub element_type: ElementType,
     /// Its axes, by dimension name, in the container's declared order.
+    ///
+    /// A name is a dimension of the array's own group, or, when that group
+    /// declares none of the name, of the nearest group enclosing it that
+    /// does, as netCDF-4 scopes a dimension (#2751).
     pub dimensions: Vec<String>,
     /// Its own attributes.
     pub attributes: Vec<Attribute>,
@@ -1017,7 +1085,9 @@ pub struct Group {
     pub attributes: Vec<Attribute>,
     /// Its dimensions. An axis is shared by every array in the group that names
     /// it, which is what lets a host offer one time slider for a file rather
-    /// than one per array.
+    /// than one per array. An array of a group inside this one shares it too
+    /// when it names it and no group between declares that name
+    /// ([`ArrayDescription::dimensions`]).
     pub dimensions: Vec<Dimension>,
     /// The arrays directly in it.
     pub arrays: Vec<ArrayDescription>,
@@ -1780,10 +1850,14 @@ pub trait ArraySource {
     ///
     /// An array this container does not hold
     /// ([`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray),
-    /// or [`LeftOut::refusal`] for one it left out), a region of the wrong
-    /// rank or past the array's shape, and any failure reading or decoding
-    /// the storage behind it. A failure is the one array's: the rest of the
-    /// container stays readable.
+    /// or [`LeftOut::refusal`] for one it left out), a region with a range
+    /// that starts after it ends, on any axis
+    /// ([`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest),
+    /// as [`check_region_runs_forward`] refuses it, #2748), a region of the
+    /// wrong rank or past the array's shape, and any failure reading or
+    /// decoding the storage behind it. A failure is the one array's: the rest
+    /// of the container stays readable. A range that starts where it ends is
+    /// empty, and so is the read.
     fn read_region(
         &self,
         array: &str,
@@ -2404,6 +2478,13 @@ impl PhonyDimensions {
 /// stored value. A container reports each such entry,
 /// [`out_of_type`](Self::out_of_type) listing them.
 ///
+/// Such an attribute stated as text on a numeric array, such as the
+/// `valid_range` of `"[    0 10000]"` kerchunk writes, is read by both
+/// typed rules as the numbers the text holds, when it holds as many as the
+/// attribute takes and nothing else, and is not used otherwise
+/// ([`TextStatedEntry`], #2719); the numbers are then read as above.
+/// [`stated_as_text`](Self::stated_as_text) lists them.
+///
 /// [`from_nug_attributes`](Self::from_nug_attributes), a netCDF reader's
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
 /// such as 0 to 255, as unsigned: the NUG lets byte bounds be "of a signed
@@ -2613,15 +2694,46 @@ pub fn nug_unsigned_byte_range(valid_range: &[f64], valid_min: &[f64], valid_max
 /// widened to `f64` as a stored value is, low end first. `None` for every
 /// other type.
 fn integer_range(element_type: &ElementType) -> Option<(f64, f64)> {
-    let (low, high): (i128, i128) = match *element_type {
-        ElementType::Int(width @ (8 | 16 | 32 | 64)) => {
-            (-(1 << (width - 1)), (1 << (width - 1)) - 1)
-        }
-        ElementType::Uint(width @ (8 | 16 | 32 | 64)) => (0, (1 << width) - 1),
-        _ => return None,
-    };
+    let (low, high) = exact_integer_range(element_type)?;
     // The nearest `f64`, as a decoded 64-bit element is widened.
     Some((low as f64, high as f64))
+}
+
+/// [`integer_range`], exactly.
+fn exact_integer_range(element_type: &ElementType) -> Option<(i128, i128)> {
+    match *element_type {
+        ElementType::Int(width @ (8 | 16 | 32 | 64)) => {
+            Some((-(1 << (width - 1)), (1 << (width - 1)) - 1))
+        }
+        ElementType::Uint(width @ (8 | 16 | 32 | 64)) => Some((0, (1 << width) - 1)),
+        _ => None,
+    }
+}
+
+/// Whether a `_FillValue` or `missing_value` number stated as text, `value`
+/// and the integer its text states (`whole`), is a value of `element_type`:
+/// as [`holds_sentinel`], and an integer stated exactly is also checked
+/// against the type's exact range, so 2^63 is no `int64` though it is the
+/// `f64` the largest one widens to (#2719). A number stated as text says
+/// which integer it is, where one stated as a number of another type says
+/// only its `f64`.
+fn holds_text_sentinel(element_type: &ElementType, value: f64, whole: Option<i128>) -> bool {
+    !past_exact_range(element_type, whole) && holds_sentinel(element_type, value)
+}
+
+/// Whether `whole`, an integer stated as text, is past the exact range of
+/// the 64-bit integer `element_type`, where the `f64` check
+/// [`holds_sentinel`] makes can take it as in range. `false` with no
+/// integer, or another type: a narrower one's `f64` check is exact, and one
+/// past it may be a stored value under `_Unsigned`, 65535 on a `short`.
+fn past_exact_range(element_type: &ElementType, whole: Option<i128>) -> bool {
+    if !matches!(element_type, ElementType::Int(64) | ElementType::Uint(64)) {
+        return false;
+    }
+    match (whole, exact_integer_range(element_type)) {
+        (Some(whole), Some((low, high))) => !(low..=high).contains(&whole),
+        _ => false,
+    }
 }
 
 /// Whether a `_FillValue` or `missing_value` entry is a value of
@@ -2853,7 +2965,11 @@ const NUG_ATTRIBUTE_CONVENTIONS: crate::Reference = crate::Reference::new(
 ///
 /// Ignored when an entry is not (#2570), in the way [`OutOfTypeEntry`]
 /// says. netCDF4-python 1.7.4 does not use such an entry either, and warns
-/// that it "cannot be safely cast".
+/// that it "cannot be safely cast". An attribute stated as text on a
+/// numeric array is no value of its type either: it is read as the numbers
+/// it holds, when it holds as many as the attribute takes and nothing
+/// else, a repair when the rule uses one of them, and ignored otherwise
+/// ([`TextStatedEntry`], #2719).
 pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
     "cf.attribute.value-of-type",
     "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of \
@@ -3123,6 +3239,300 @@ impl OutOfTypeEntry {
     }
 }
 
+/// The CF attributes whose values are numbers of the array's stored type.
+const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
+    "_FillValue",
+    "missing_value",
+    "valid_range",
+    "valid_min",
+    "valid_max",
+];
+
+/// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
+/// `valid_range` stated as text on a numeric array, as
+/// [`CfUnpacking::stated_as_text`] lists it (#2719).
+///
+/// The conventions give each of these the type of its array, or of its
+/// packed data, so text is no value of it. kerchunk 0.2.10's `NetCDF3ToZarr`
+/// writes each numeric attribute it keeps but `scale_factor` and
+/// `add_offset` as the text numpy prints, so a `short` `valid_range` of 0
+/// and 10000 arrives in a reference as `"[    0 10000]"`.
+///
+/// A text that holds numbers and nothing else, as many as the attribute
+/// takes, is read as those numbers by the rules
+/// [`CfUnpacking::from_typed_attributes`] and
+/// [`CfUnpacking::from_nug_attributes`] build: two for `valid_range`, one
+/// for `valid_min`, `valid_max` and `_FillValue`, and one or more for
+/// `missing_value`. The rule then reads them as it reads any stated
+/// number ([`OutOfTypeEntry`]). When it uses at least one of them, the
+/// entry is a repair. When it uses none, because the text holds no number,
+/// holds another count, or holds no value of the type, the entry is
+/// ignored, and says why; a number of such a text that is no value of the
+/// type is then no [`OutOfTypeEntry`] of its own. netCDF4-python 1.7.4
+/// uses no such text ("cannot be safely cast"), and xarray 2026.7.0 masks
+/// nothing by a text `missing_value` and applies no valid range at all.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStatedEntry {
+    attribute: &'static str,
+    text: String,
+    kind: TextKind,
+}
+
+/// What a rule does with a [`TextStatedEntry`].
+#[derive(Debug, Clone, PartialEq)]
+enum TextKind {
+    /// Read as these numbers, at least one of which the rule uses.
+    Read(Vec<f64>),
+    /// Not used: the text holds something other than numbers.
+    NoNumbers,
+    /// Not used: the text holds this many numbers, which the attribute
+    /// does not take.
+    Count(usize),
+    /// Not used: the text holds these numbers, and those of the second are
+    /// no value of the type, so the rule uses none.
+    NoValue(Vec<f64>, Vec<f64>),
+}
+
+impl TextStatedEntry {
+    /// The attribute's name: `_FillValue`, `missing_value`, `valid_min`,
+    /// `valid_max` or `valid_range`.
+    #[must_use]
+    pub fn attribute(&self) -> &'static str {
+        self.attribute
+    }
+
+    /// The text as stated.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The numbers the rule reads the text as, in their order, when it uses
+    /// at least one of them; `None` when the text is not used.
+    #[must_use]
+    pub fn read_as(&self) -> Option<&[f64]> {
+        match &self.kind {
+            TextKind::Read(numbers) => Some(numbers),
+            _ => None,
+        }
+    }
+
+    /// The [`VALUE_OF_TYPE`] finding, located at `variable`, with the
+    /// attribute as its object, naming the stored type as `type_name`
+    /// (`short`, `int16`). An empty `variable`, such as a Zarr array at a
+    /// store's root, which has no name there, is at no variable. Its
+    /// `found` is the text. A text read as numbers is a repair, whose `used`
+    /// is those numbers; any other is ignored, and its message says why.
+    /// `in_place` is the value a container masks in place of a sentinel it
+    /// does not use, as the container writes it, such as netCDF's default
+    /// fill for a `_FillValue` that holds no value of its variable's type,
+    /// which an ignored finding gives as its `used`; a repair does not name
+    /// it.
+    #[must_use]
+    pub fn finding(
+        &self,
+        variable: &str,
+        type_name: &str,
+        in_place: Option<&str>,
+    ) -> crate::Finding {
+        let named = if variable.is_empty() {
+            " array".to_string()
+        } else {
+            format!(" {}", quoted(variable))
+        };
+        // The numbers the text holds, each shown as stated when it is an
+        // integer, so one past 2^53 is not shown as the `f64` it rounds to:
+        // all of them by position, and some of them by the value they read as.
+        let stated = stated_numbers(&self.text).unwrap_or_default();
+        let shown = |numbers: &[f64]| {
+            let whole = |i: usize| {
+                if numbers.len() == stated.len() {
+                    stated[i].1
+                } else {
+                    let read = numbers[i].to_bits();
+                    stated.iter().find(|(v, _)| v.to_bits() == read)?.1
+                }
+            };
+            numbers
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| whole(i).map_or_else(|| shown_number(v), |w| w.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let attribute = self.attribute;
+        let what = match &self.kind {
+            TextKind::Read(numbers) => {
+                format!("; it is read as the numbers it holds, {}", shown(numbers))
+            }
+            TextKind::NoNumbers => ", and holds no numbers alone, so it is not used".to_string(),
+            TextKind::Count(held) => format!(
+                ", and holds {held} numbers, where {attribute} takes {}, so it is not used",
+                takes_shown(attribute)
+            ),
+            TextKind::NoValue(held, unused) => format!(
+                ", and holds {}, where {} is no value of its type, so it is not used",
+                shown(held),
+                shown(unused)
+            ),
+        };
+        let mut message = format!(
+            "{attribute} is stated as the text {text} on the {type_name}{named}, not as \
+             numbers of its type{what}",
+            text = quoted(&self.text),
+        );
+        let read = self.read_as().map(shown);
+        let in_place = in_place.filter(|_| read.is_none());
+        if let Some(fill) = in_place {
+            let _ = write!(message, "; its default fill {fill} is masked in its place");
+        }
+        let finding = crate::Finding::new(
+            &VALUE_OF_TYPE,
+            if read.is_some() {
+                crate::ReaderAction::Repaired
+            } else {
+                crate::ReaderAction::Ignored
+            },
+            if variable.is_empty() {
+                crate::FieldglassErrorLocation::default()
+            } else {
+                crate::FieldglassErrorLocation::variable(variable.to_string())
+            },
+            message,
+        )
+        .with_found(crate::error::bare_text(&self.text))
+        .with_expected(format!("numbers of {type_name}"))
+        .with_object(format!("attribute {}", quoted(self.attribute)));
+        match (read, in_place) {
+            (Some(numbers), _) => finding.with_used(numbers),
+            (None, Some(fill)) => finding.with_used(fill),
+            (None, None) => finding,
+        }
+    }
+}
+
+/// How many numbers a CF numeric attribute takes: the least, and the most
+/// when there is one. A `_FillValue` is one value, as the conventions give
+/// it; a `missing_value` may be several.
+fn takes(attribute: &str) -> (usize, Option<usize>) {
+    match attribute {
+        "valid_range" => (2, Some(2)),
+        "missing_value" => (1, None),
+        _ => (1, Some(1)),
+    }
+}
+
+/// [`takes`], in words.
+fn takes_shown(attribute: &str) -> String {
+    match takes(attribute) {
+        (least, Some(most)) if least == most => least.to_string(),
+        (least, _) => format!("{least} or more"),
+    }
+}
+
+/// The numbers `text` holds and nothing else, or `None`: numbers split by
+/// white space or commas, the whole in one pair of square brackets or
+/// none, as numpy prints an array (`[    0 10000]`, `[0.  1.5]`) or a
+/// scalar (`-9999`, `1e+20`, `nan`). `None` for a text holding no number.
+/// Each is the `f64` it reads as, with the integer it states when it is
+/// written as one, which an `f64` may not hold (`9007199254740993`).
+fn stated_numbers(text: &str) -> Option<Vec<(f64, Option<i128>)>> {
+    let text = text.trim();
+    // A lone bracket is left in a number, which then does not parse.
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
+    let numbers = inner
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|token| !token.is_empty())
+        .map(|token| Some((token.parse::<f64>().ok()?, token.parse::<i128>().ok())))
+        .collect::<Option<Vec<_>>>()?;
+    (!numbers.is_empty()).then_some(numbers)
+}
+
+/// [`stated_numbers`], as the `f64`s they read as.
+fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
+    Some(stated_numbers(text)?.into_iter().map(|(v, _)| v).collect())
+}
+
+/// What a text stated as `attribute` is read as: its numbers, when it holds
+/// numbers alone, as many as the attribute takes; otherwise why not.
+fn read_text(attribute: &str, text: &str) -> Result<Vec<f64>, TextKind> {
+    let numbers = numbers_in_text(text).ok_or(TextKind::NoNumbers)?;
+    let (least, most) = takes(attribute);
+    if numbers.len() < least || most.is_some_and(|most| numbers.len() > most) {
+        return Err(TextKind::Count(numbers.len()));
+    }
+    Ok(numbers)
+}
+
+/// Not advertised API: shared with `fieldglass-netcdf`, whose decode masks
+/// a sentinel as the CF rule reads it.
+///
+/// The numbers a `_FillValue`, `missing_value`, `valid_range`, `valid_min`
+/// or `valid_max` stated as `text` on a numeric array is read as
+/// ([`TextStatedEntry`], #2719), or `None` when it is not read: it holds
+/// something other than numbers, or a count the attribute does not take,
+/// or `attribute` is none of the five. Each number comes with the integer
+/// its text states, when it is written as one: `9007199254740993` is that
+/// integer, which no `f64` holds.
+#[doc(hidden)]
+#[must_use]
+pub fn cf_text_numbers(attribute: &str, text: &str) -> Option<Vec<(f64, Option<i128>)>> {
+    if !CF_NUMERIC_ATTRIBUTES.contains(&attribute) {
+        return None;
+    }
+    read_text(attribute, text).ok()?;
+    stated_numbers(text)
+}
+
+/// Whether an array of `element_type` holds numbers, so its CF numeric
+/// attributes are numbers of its type.
+fn is_numeric(element_type: &ElementType) -> bool {
+    matches!(
+        element_type,
+        ElementType::Int(_) | ElementType::Uint(_) | ElementType::Float(_)
+    )
+}
+
+/// `attributes`, with each CF numeric attribute stated as text on a numeric
+/// array read as the numbers it holds, when it holds as many as the
+/// attribute takes ([`TextStatedEntry`], #2719). Borrowed, so allocating
+/// nothing, when there is none to read.
+pub(crate) fn text_read<'a>(
+    element_type: &ElementType,
+    attributes: &'a [Attribute],
+) -> std::borrow::Cow<'a, [Attribute]> {
+    // A text sentinel whose integer is past the type's exact range, such as
+    // 2^63 on an `int64`, is no value of it, and the rule does not use it
+    // (`holds_text_sentinel`), as the netCDF decode does not.
+    let sentinel = |name: &str| name == "_FillValue" || name == "missing_value";
+    let read = |a: &Attribute| match &a.value {
+        AttributeValue::Text(text) => cf_text_numbers(&a.name, text).map(|numbers| {
+            numbers
+                .into_iter()
+                .filter(|&(_, whole)| !sentinel(&a.name) || !past_exact_range(element_type, whole))
+                .map(|(v, _)| v)
+                .collect::<Vec<_>>()
+        }),
+        _ => None,
+    };
+    if !is_numeric(element_type) || !attributes.iter().any(|a| read(a).is_some()) {
+        return std::borrow::Cow::Borrowed(attributes);
+    }
+    std::borrow::Cow::Owned(
+        attributes
+            .iter()
+            .map(|a| match read(a) {
+                Some(numbers) => Attribute::numbers(a.name.clone(), numbers),
+                None => a.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// A stated number as a finding shows it: a whole number of up to 16
 /// digits as an integer (`40000`), and anything else as Rust's shortest
 /// round-trip spelling (`0.5`, `1e-46`, `NaN`).
@@ -3184,7 +3594,10 @@ impl CfUnpacking {
     /// of the type, sentinels on a `float` included), and for a signed
     /// integer array that states
     /// `_Unsigned = "true"`, the unsigned view of its values and of its
-    /// sentinels and bounds (see the type's section on `_Unsigned`).
+    /// sentinels and bounds (see the type's section on `_Unsigned`). On a
+    /// numeric array, a sentinel or bound stated as text that holds as many
+    /// numbers as it takes, and nothing else, is read as those numbers
+    /// ([`TextStatedEntry`], #2719).
     pub fn from_typed_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         Self::typed(element_type, attributes, false)
     }
@@ -3218,8 +3631,12 @@ impl CfUnpacking {
     /// `nug` is a netCDF reader's rule: its attributes have types of their
     /// own, and the NUG's byte exception holds.
     fn typed(element_type: &ElementType, attributes: &[Attribute], nug: bool) -> Self {
-        let mut rule = Self::from_attributes(attributes);
+        // The view is read off the attributes as stated: a netCDF decode
+        // reads a byte's unsigned range from its typed bounds alone, so a
+        // range stated as text makes no byte unsigned (#2719).
         let view = UnsignedView::of_nug(element_type, attributes, nug);
+        let attributes = &*text_read(element_type, attributes);
+        let mut rule = Self::from_attributes(attributes);
         // A `float` sentinel that is no `float` is the nearest one (#2700),
         // and one stated as the unsigned value of a stored one is that
         // stored value (#2718). The two never meet: one is a `float`'s, the
@@ -3250,7 +3667,10 @@ impl CfUnpacking {
 
     /// Every `_FillValue`, `missing_value`, `valid_min`, `valid_max` and
     /// `valid_range` entry stated on an array of `element_type` that is no
-    /// value of that type (#2570), in that order, each once. What
+    /// value of that type (#2570), in that order, each once, the numbers of
+    /// one stated as text included, but for a text of which the rule uses
+    /// no number, whose [`TextStatedEntry`] says so instead
+    /// ([`stated_as_text`](Self::stated_as_text), #2719). What
     /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
     /// is on [`OutOfTypeEntry`]. Empty for an array that states none.
     ///
@@ -3268,7 +3688,10 @@ impl CfUnpacking {
     /// (#2620, #2700). A `double`, a half-precision float and a
     /// non-numeric array take any value. A 64-bit integer's range is
     /// compared in `f64`, as its stored values are, so a value one rounding
-    /// past an end, such as 2^63 on an `int64`, is taken as in it.
+    /// past an end, such as 2^63 on an `int64`, is taken as in it. A
+    /// sentinel stated as text as an integer is checked against the exact
+    /// range as well, so the text `"9223372036854775808"` is no value of an
+    /// `int64`, and the rule does not use it.
     ///
     /// Only the entries the rule reads are checked: the two of a
     /// `valid_range` that has two or more, and the first of `valid_min` and
@@ -3296,20 +3719,57 @@ impl CfUnpacking {
         Self::entries(element_type, attributes, true)
     }
 
+    /// The entries [`raw_entries`](Self::raw_entries) lists, less each of a
+    /// text the [`TextStatedEntry`] of which reports it, as no number of
+    /// the text is used (#2719).
     fn entries(
         element_type: &ElementType,
         attributes: &[Attribute],
         nug: bool,
     ) -> Vec<OutOfTypeEntry> {
+        let raw = Self::raw_entries(element_type, attributes, nug);
+        let text = Self::text_entries(element_type, attributes, &raw);
+        let unused = |name: &str| {
+            text.iter()
+                .any(|t| t.attribute == name && matches!(t.kind, TextKind::NoValue(..)))
+        };
+        raw.into_iter().filter(|e| !unused(e.attribute)).collect()
+    }
+
+    /// Every entry of the attributes, once any stated as text is read as
+    /// its numbers, that is no value of the type.
+    fn raw_entries(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        nug: bool,
+    ) -> Vec<OutOfTypeEntry> {
         let mut out = Vec::new();
-        let numbers =
-            |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
         let view = UnsignedView::of_nug(element_type, attributes, nug);
+        let stated_attributes = attributes;
+        let attributes = &*text_read(element_type, attributes);
+        // Each entry with the integer its text states, when it is stated as
+        // text: the rule's numbers leave out one past the type's exact
+        // range, which is listed here.
+        let numbers = |name: &str| -> Vec<(f64, Option<i128>)> {
+            if is_numeric(element_type)
+                && let Some(AttributeValue::Text(text)) = attribute(stated_attributes, name)
+                && let Some(numbers) = cf_text_numbers(name, text)
+            {
+                return numbers;
+            }
+            attribute(attributes, name)
+                .map_or(&[][..], AttributeValue::numbers)
+                .iter()
+                .map(|&v| (v, None))
+                .collect()
+        };
         for name in ["_FillValue", "missing_value"] {
-            for &stated in numbers(name) {
+            for (stated, whole) in numbers(name) {
                 // One the view reads as a stored value is a value, repaired
                 // ([`Self::unsigned_sentinels`]).
-                if holds_sentinel(element_type, stated) || view.stored_sentinel(stated).is_some() {
+                if holds_text_sentinel(element_type, stated, whole)
+                    || view.stored_sentinel(stated).is_some()
+                {
                     continue;
                 }
                 let kind = match narrowed_sentinel(element_type, stated) {
@@ -3362,6 +3822,7 @@ impl CfUnpacking {
         if !view.is_unsigned() {
             return Vec::new();
         }
+        let attributes = &*text_read(element_type, attributes);
         let mut out = Vec::new();
         for name in ["_FillValue", "missing_value"] {
             let stated = attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
@@ -3377,6 +3838,90 @@ impl CfUnpacking {
             }
         }
         out
+    }
+
+    /// Every `_FillValue`, `missing_value`, `valid_min`, `valid_max` and
+    /// `valid_range` stated as text on an array of `element_type`, in that
+    /// order, the first of each name, when the type is a number's: an
+    /// integer or a float (#2719). A text array's `_FillValue` is text of
+    /// its type, and is not listed. What
+    /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
+    /// is on [`TextStatedEntry`]: a text holding as many numbers as the
+    /// attribute takes, and nothing else, is read as them, and those numbers
+    /// are then read as any stated number is. One of which the rule uses
+    /// none is ignored, and its numbers are not listed by
+    /// [`out_of_type`](Self::out_of_type) as well. Empty for an array that
+    /// states none.
+    #[must_use]
+    pub fn stated_as_text(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<TextStatedEntry> {
+        let raw = Self::raw_entries(element_type, attributes, false);
+        Self::text_entries(element_type, attributes, &raw)
+    }
+
+    /// [`stated_as_text`](Self::stated_as_text) for the rule
+    /// [`from_nug_attributes`](Self::from_nug_attributes) reads, as
+    /// [`out_of_type_nug`](Self::out_of_type_nug) is for
+    /// [`out_of_type`](Self::out_of_type).
+    #[must_use]
+    pub fn stated_as_text_nug(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<TextStatedEntry> {
+        let raw = Self::raw_entries(element_type, attributes, true);
+        Self::text_entries(element_type, attributes, &raw)
+    }
+
+    /// The text entries of `attributes`, `raw` being its
+    /// [`raw_entries`](Self::raw_entries) under the same rule.
+    fn text_entries(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        raw: &[OutOfTypeEntry],
+    ) -> Vec<TextStatedEntry> {
+        if !is_numeric(element_type) {
+            return Vec::new();
+        }
+        CF_NUMERIC_ATTRIBUTES
+            .into_iter()
+            .filter_map(|name| {
+                let AttributeValue::Text(text) = attribute(attributes, name)? else {
+                    return None;
+                };
+                let kind = match read_text(name, text) {
+                    Err(kind) => kind,
+                    Ok(numbers) => {
+                        let unused: Vec<f64> = raw
+                            .iter()
+                            .filter(|e| {
+                                e.attribute == name
+                                    && matches!(e.kind, EntryKind::Unused | EntryKind::RangeUnused)
+                            })
+                            .map(|e| e.stated)
+                            .collect();
+                        // A range is used whole or not at all; a list of
+                        // sentinels is used when any of them is.
+                        let none_used = if name == "valid_range" {
+                            !unused.is_empty()
+                        } else {
+                            unused.len() == numbers.len()
+                        };
+                        if none_used {
+                            TextKind::NoValue(numbers, unused)
+                        } else {
+                            TextKind::Read(numbers)
+                        }
+                    }
+                };
+                Some(TextStatedEntry {
+                    attribute: name,
+                    text: text.clone(),
+                    kind,
+                })
+            })
+            .collect()
     }
 
     /// The unsigned integer type this rule reads stored values as, or `None`
@@ -3430,7 +3975,9 @@ impl CfUnpacking {
     /// ([`narrowed_sentinel`], #2620, #2700). For an `_Unsigned` array, in
     /// the stored type, one stated as the unsigned value of a stored one
     /// read as that stored value: 65535 on a `short` is -1
-    /// ([`unsigned_sentinel_stored`], #2718).
+    /// ([`unsigned_sentinel_stored`], #2718). For a rule built from an
+    /// array's type, one stated as text on a numeric array is the numbers
+    /// the text holds ([`TextStatedEntry`], #2719).
     pub fn fill_values(&self) -> &[f64] {
         &self.fill
     }
@@ -4032,6 +4579,64 @@ mod tests {
         );
         assert!(grid.chunks_covering(&[0..0, 0..6]).unwrap().is_empty());
         assert!(grid.chunks_covering(&[0..5, 0..6]).is_err());
+    }
+
+    /// A range that starts after it ends is refused on any axis, an axis
+    /// after an empty one included, and before the rank is (#2748). One that
+    /// starts where it ends is empty.
+    #[test]
+    // The regions are written backward on purpose.
+    #[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+    fn a_region_that_runs_backward_is_refused_on_any_axis() {
+        let grid = ChunkGrid::new(vec![4, 6], vec![2, 3]).unwrap();
+        let backward = |axis, start, end| ArrayError::RangeRunsBackward { axis, start, end };
+        assert_eq!(grid.chunks_covering(&[3..1, 0..6]), Err(backward(0, 3, 1)));
+        assert_eq!(grid.chunks_covering(&[0..4, 5..2]), Err(backward(1, 5, 2)));
+        assert_eq!(grid.chunks_covering(&[2..2, 5..2]), Err(backward(1, 5, 2)));
+        assert_eq!(grid.chunks_covering(&[3..1]), Err(backward(0, 3, 1)));
+        assert_eq!(
+            backward(1, 5, 2).to_string(),
+            "the range 5..2 on axis 1 runs backward: it starts after it ends"
+        );
+        for empty in [[2..2, 0..6], [0..4, 6..6], [4..4, 0..0]] {
+            assert!(
+                grid.chunks_covering(&empty).unwrap().is_empty(),
+                "{empty:?}"
+            );
+        }
+    }
+
+    /// The reader's form of the same refusal: `InvalidRequest`, worded as
+    /// the grid words it, and not a failure of the source (#2748).
+    #[test]
+    // The regions are written backward on purpose.
+    #[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+    fn a_reader_refuses_a_backward_range_as_the_callers_request() {
+        for (region, said) in [
+            (vec![3..1, 0..6], "the range 3..1 on axis 0 runs backward"),
+            (vec![0..4, 5..2], "the range 5..2 on axis 1 runs backward"),
+            (
+                vec![0..0, 9..2, 1..0],
+                "the range 9..2 on axis 1 runs backward",
+            ),
+        ] {
+            let err = check_region_runs_forward(&region).unwrap_err();
+            match &err {
+                crate::FieldglassError::InvalidRequest { detail, .. } => {
+                    assert!(detail.starts_with(said), "{detail}");
+                }
+                other => panic!("not InvalidRequest: {other:?}"),
+            }
+            assert!(!err.is_source_failure());
+        }
+        for region in [
+            vec![],
+            vec![0..0],
+            vec![2..2, 0..6],
+            vec![0..u64::MAX, 5..5],
+        ] {
+            assert!(check_region_runs_forward(&region).is_ok(), "{region:?}");
+        }
     }
 
     /// A chunk extent of zero is a division by zero, and arrives from a
@@ -5504,5 +6109,302 @@ mod phony_tests {
         let mut phony = PhonyDimensions::default();
         assert!(phony.axes_for(&[], &[]).is_empty());
         assert!(phony.dimensions().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod text_stated_tests {
+    use super::*;
+
+    /// Each entry of `attributes` on a `short`: its attribute, whether the
+    /// rule reads it, and its finding's message.
+    fn listed(attributes: &[Attribute]) -> Vec<(&'static str, Option<Vec<f64>>, String)> {
+        CfUnpacking::stated_as_text(&ElementType::Int(16), attributes)
+            .into_iter()
+            .map(|e| {
+                (
+                    e.attribute(),
+                    e.read_as().map(<[f64]>::to_vec),
+                    e.finding("t", "short", None).message().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_text_holds_numbers_as_numpy_prints_them_or_none() {
+        let read = |text: &str| numbers_in_text(text);
+        assert_eq!(read("[    0 10000]"), Some(vec![0.0, 10000.0]));
+        assert_eq!(read("[0.  1.5]"), Some(vec![0.0, 1.5]));
+        assert_eq!(read("-9999"), Some(vec![-9999.0]));
+        assert_eq!(read(" 1e+20 "), Some(vec![1e20]));
+        assert_eq!(read("0, 10"), Some(vec![0.0, 10.0]));
+        assert_eq!(read("[1\n 2]"), Some(vec![1.0, 2.0]));
+        assert!(read("nan").is_some_and(|v| v.len() == 1 && v[0].is_nan()));
+        for none in [
+            "", "[]", " ", "[0", "0]", "zero", "[0 ten]", "[[0 1]]", "0x10",
+        ] {
+            assert_eq!(read(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_of_another_count_than_its_attribute_takes_is_not_read() {
+        let message = |attribute: &str, text: &str, held: usize, takes: &str| {
+            format!(
+                "{attribute} is stated as the text \"{text}\" on the short \"t\", not as numbers \
+                 of its type, and holds {held} numbers, where {attribute} takes {takes}, so it \
+                 is not used"
+            )
+        };
+        let cases = [
+            ("valid_range", "5", 1, "2"),
+            ("valid_range", "0 10 20", 3, "2"),
+            ("valid_min", "0,5", 2, "1"),
+            ("_FillValue", "1 2", 2, "1"),
+        ];
+        for (attribute, text, held, takes) in cases {
+            let attributes = [Attribute::text(attribute, text)];
+            assert_eq!(
+                listed(&attributes),
+                [(
+                    CF_NUMERIC_ATTRIBUTES
+                        .into_iter()
+                        .find(|&n| n == attribute)
+                        .unwrap(),
+                    None,
+                    message(attribute, text, held, takes)
+                )],
+                "{attribute} {text:?}"
+            );
+            let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(16), &attributes);
+            assert!(rule.is_identity(), "{attribute} {text:?}: {rule:?}");
+            assert!(CfUnpacking::out_of_type(&ElementType::Int(16), &attributes).is_empty());
+        }
+        // A `missing_value` takes one or more.
+        let several = [Attribute::text("missing_value", "1 2 3")];
+        assert_eq!(listed(&several)[0].1, Some(vec![1.0, 2.0, 3.0]));
+        let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(16), &several);
+        assert_eq!(rule.fill_values(), [1.0, 2.0, 3.0]);
+        assert_eq!(cf_text_numbers("valid_range", "5"), None);
+        assert_eq!(cf_text_numbers("units", "5"), None);
+        assert_eq!(
+            cf_text_numbers("_FillValue", "[5]"),
+            Some(vec![(5.0, Some(5))])
+        );
+        assert_eq!(
+            cf_text_numbers("missing_value", "9007199254740993, 1.5 1e3"),
+            Some(vec![
+                (9_007_199_254_740_992.0, Some(9_007_199_254_740_993)),
+                (1.5, None),
+                (1000.0, None),
+            ])
+        );
+    }
+
+    #[test]
+    fn only_a_numeric_arrays_text_cf_attribute_is_listed_and_read() {
+        let attributes = [
+            Attribute::text("units", "K"),
+            Attribute::text("valid_range", "[0 10]"),
+            Attribute::text("missing_value", "none"),
+            Attribute::number("_FillValue", -1.0),
+        ];
+        let short = ElementType::Int(16);
+        let listed: Vec<_> = CfUnpacking::stated_as_text(&short, &attributes)
+            .into_iter()
+            .map(|e| {
+                (
+                    e.attribute(),
+                    e.text().to_string(),
+                    e.read_as().map(<[f64]>::to_vec),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("missing_value", "none".to_string(), None),
+                ("valid_range", "[0 10]".to_string(), Some(vec![0.0, 10.0])),
+            ]
+        );
+        let rule = CfUnpacking::from_typed_attributes(&short, &attributes);
+        assert_eq!(rule.valid_range(), Some([0.0, 10.0]));
+        assert_eq!(rule.fill_values(), [-1.0]);
+        // A text array's `_FillValue` is text of its type: listed and read
+        // by no rule.
+        for other in [ElementType::Text, ElementType::Other("x".into())] {
+            assert!(CfUnpacking::stated_as_text(&other, &attributes).is_empty());
+            let fill = [Attribute::text("_FillValue", "5")];
+            assert!(
+                CfUnpacking::from_typed_attributes(&other, &fill)
+                    .fill_values()
+                    .is_empty()
+            );
+        }
+        // The untyped rule reads no text, as before.
+        assert_eq!(
+            CfUnpacking::from_attributes(&attributes).valid_range(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_text_of_no_value_of_the_type_is_one_ignored_entry() {
+        let short = ElementType::Int(16);
+        let out = [Attribute::text("valid_max", "40000")];
+        assert_eq!(
+            listed(&out),
+            [(
+                "valid_max",
+                None,
+                "valid_max is stated as the text \"40000\" on the short \"t\", not as numbers of \
+                 its type, and holds 40000, where 40000 is no value of its type, so it is not \
+                 used"
+                    .to_string()
+            )]
+        );
+        assert!(CfUnpacking::out_of_type(&short, &out).is_empty());
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&short, &out).valid_range(),
+            None
+        );
+        // A sentinel list of which one is used is a repair, and the other
+        // is an entry of its own.
+        let some = [Attribute::text("missing_value", "5 40000")];
+        assert_eq!(listed(&some)[0].1, Some(vec![5.0, 40000.0]));
+        let entries = CfUnpacking::out_of_type(&short, &some);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].stated(), 40000.0);
+        // Under `_Unsigned`, a text sentinel is read as the stored value it
+        // stands for.
+        let unsigned = [
+            Attribute::text("_Unsigned", "true"),
+            Attribute::text("_FillValue", "65535"),
+        ];
+        let repairs = CfUnpacking::unsigned_sentinels(&short, &unsigned);
+        assert_eq!(repairs.len(), 1);
+        assert_eq!((repairs[0].stated(), repairs[0].stored()), (65535.0, -1.0));
+        assert!(CfUnpacking::from_typed_attributes(&short, &unsigned).is_fill(-1.0));
+        assert!(
+            CfUnpacking::stated_as_text(&short, &unsigned)[0]
+                .read_as()
+                .is_some()
+        );
+        // A text range does not make a netCDF byte unsigned: its 255 is no
+        // byte, so the range is not used, and the text's entry says so.
+        let byte = ElementType::Int(8);
+        let range = [Attribute::text("valid_range", "0 255")];
+        let rule = CfUnpacking::from_nug_attributes(&byte, &range);
+        assert_eq!(rule.unsigned_type(), None);
+        assert_eq!(rule.valid_range(), None);
+        assert!(CfUnpacking::out_of_type_nug(&byte, &range).is_empty());
+        let text = CfUnpacking::stated_as_text_nug(&byte, &range);
+        assert_eq!(
+            text[0].finding("f", "byte", None).message(),
+            "valid_range is stated as the text \"0 255\" on the byte \"f\", not as numbers of its \
+             type, and holds 0, 255, where 255 is no value of its type, so it is not used"
+        );
+    }
+
+    #[test]
+    fn a_text_finding_names_the_text_and_what_is_read() {
+        let entries = CfUnpacking::stated_as_text(
+            &ElementType::Int(16),
+            &[
+                Attribute::text("valid_min", ""),
+                Attribute::text("valid_max", "7"),
+            ],
+        );
+        let ignored = entries[0].finding("", "int16", Some("-32767"));
+        assert_eq!(ignored.action(), crate::ReaderAction::Ignored);
+        assert_eq!(ignored.location().variable, None);
+        assert_eq!(ignored.found(), Some("an empty string"));
+        assert_eq!(ignored.used(), Some("-32767"));
+        assert_eq!(
+            ignored.message(),
+            "valid_min is stated as the text \"\" on the int16 array, not as numbers of its \
+             type, and holds no numbers alone, so it is not used; its default fill -32767 is \
+             masked in its place"
+        );
+        // A repair names no fill in its place.
+        let repaired = entries[1].finding("t", "int16", Some("-32767"));
+        assert_eq!(repaired.action(), crate::ReaderAction::Repaired);
+        assert_eq!(repaired.used(), Some("7"));
+        assert_eq!(repaired.expected(), Some("numbers of int16"));
+        assert!(!repaired.message().contains("default fill"));
+    }
+
+    #[test]
+    fn a_text_finding_shows_an_integer_as_stated() {
+        // 2^53 + 1, which no `f64` holds: shown as the text states it, not
+        // as the 2^53 it reads as.
+        let entries = CfUnpacking::stated_as_text(
+            &ElementType::Int(64),
+            &[Attribute::text(
+                "missing_value",
+                "[9007199254740993, 1.5e3]",
+            )],
+        );
+        let finding = entries[0].finding("t", "int64", None);
+        assert_eq!(finding.used(), Some("9007199254740993, 1500"));
+        assert!(
+            finding
+                .message()
+                .ends_with("read as the numbers it holds, 9007199254740993, 1500"),
+            "{}",
+            finding.message()
+        );
+        // Two that read as one `f64` are each shown as stated.
+        let two = CfUnpacking::stated_as_text(
+            &ElementType::Int(64),
+            &[Attribute::text(
+                "missing_value",
+                "9007199254740992 9007199254740993",
+            )],
+        );
+        assert_eq!(
+            two[0].finding("t", "int64", None).used(),
+            Some("9007199254740992, 9007199254740993")
+        );
+        // One past a 64-bit type is no value of it, though it is the `f64`
+        // the largest one widens to, so the rule does not use it.
+        for (element_type, text) in [
+            (ElementType::Int(64), "9223372036854775808"),
+            (ElementType::Uint(64), "18446744073709551616"),
+        ] {
+            let stated = [Attribute::text("_FillValue", text)];
+            let entries = CfUnpacking::stated_as_text(&element_type, &stated);
+            assert_eq!(entries[0].read_as(), None, "{text}");
+            assert!(CfUnpacking::out_of_type(&element_type, &stated).is_empty());
+            let rule = CfUnpacking::from_typed_attributes(&element_type, &stated);
+            assert!(rule.fill_values().is_empty(), "{text}: {rule:?}");
+        }
+        // The largest itself is one, beside it.
+        let both = [Attribute::text(
+            "missing_value",
+            "9223372036854775807 9223372036854775808",
+        )];
+        let entries = CfUnpacking::stated_as_text(&ElementType::Int(64), &both);
+        assert!(entries[0].read_as().is_some());
+        let unused = CfUnpacking::out_of_type(&ElementType::Int(64), &both);
+        assert_eq!(unused.len(), 1);
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&ElementType::Int(64), &both).fill_values(),
+            [9_223_372_036_854_775_807_i64 as f64]
+        );
+        // So is one of the numbers the rule does not use.
+        let some = CfUnpacking::stated_as_text(
+            &ElementType::Int(16),
+            &[Attribute::text("valid_range", "1 9007199254740993")],
+        );
+        let message = some[0].finding("t", "short", None).message().to_string();
+        assert!(
+            message.ends_with(
+                "holds 1, 9007199254740993, where 9007199254740993 is no value of its type, so \
+                 it is not used"
+            ),
+            "{message}"
+        );
     }
 }

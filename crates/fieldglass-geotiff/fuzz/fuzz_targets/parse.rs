@@ -142,7 +142,8 @@ fn arrays(tiff: Tiff, data: &[u8], unreadable: Option<usize>) {
         };
         let region = [0..bands, 0..ifd.height(), 0..ifd.width()];
         let _ = arrays.unpacking(name, &region);
-        // A reversed and an empty band range answer, never panic.
+        // A reversed band range is refused and an empty one reads nothing;
+        // neither panics.
         let _ = arrays.read_region(name, &[bands..0, 0..1, 0..1]);
         let _ = arrays.read_region_physical(name, &[bands..bands, 0..1, 0..1]);
         let _ = arrays.unpacking(name, &[0..1, 0..1, 0..1]);

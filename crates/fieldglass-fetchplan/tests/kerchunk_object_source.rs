@@ -2304,8 +2304,11 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
 /// reference: a dimension is as long as its longest axis, a coordinate's
 /// included, and an array shorter than it is on it at its length (#2694,
 /// #2746), where a directory lists the longer arrays on anonymous axes
-/// (#2459). Only `twice`, which names `z` for axes of two lengths, is on
-/// anonymous axes. Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
+/// (#2459). A name in the group `g` that the root declares is the root's
+/// dimension, as netCDF-4 scopes a dimension, so `g/r`'s 9 values make `x`
+/// 9 long, where a directory gives `g` an `x` of its own (#2751). Only
+/// `twice`, which names `z` for axes of two lengths, is on anonymous axes.
+/// Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
 /// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
 /// object is fetched.
@@ -2336,6 +2339,7 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
         ("g/q", vec!["t"], None, 600),
         ("grid", vec!["x", "y"], None, 100),
         ("g/p", vec!["t"], None, 500),
+        ("g/r", vec!["x"], None, 700),
         ("phony_named", vec!["phony_dim_0"], None, 200),
     ];
     let mut dims: Vec<_> = store
@@ -2351,7 +2355,7 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
             ("phony_dim_0", 7),
             ("phony_dim_1", 2),
             ("phony_dim_2", 3),
-            ("x", 5),
+            ("x", 9),
             ("y", 6)
         ]
     );
@@ -2360,7 +2364,7 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
         assert_eq!(array.dimensions, axes, "{name}");
         assert_eq!(store.attributes_not_read(name), want, "{name}");
         // Its own shape, which a short one's chunk grid keeps: `grid` is
-        // 3 x 4 there, listed 5 x 6, `x` 3, listed 5, and `g/p` 2, listed 4.
+        // 3 x 4 there, listed 9 x 6, `x` 3, listed 9, and `g/p` 2, listed 4.
         let shape = array.chunk_grid.as_ref().expect("chunked").shape().to_vec();
         let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
         let count: u64 = shape.iter().product();
@@ -2591,4 +2595,82 @@ fn an_empty_axis_reads_the_same_on_an_array_read_longer() {
     let region = [1..1, 0..99];
     assert_eq!(store.read_region("grid", &region).unwrap(), []);
     assert!(store.chunk_keys("grid", &region).unwrap().is_empty());
+}
+
+/// A range that starts after it ends, on any axis, is refused as the
+/// caller's request by every entry of a store over a reference document that
+/// takes a region (#2748): on an array read longer than its own shape,
+/// whose region is checked against the longer one, and on one read at its
+/// own. The plans of a document's own `chunks_covering` refuse it too, as
+/// the chunk grid does. A range that starts where it ends is still empty.
+#[test]
+#[allow(clippy::reversed_empty_ranges)]
+fn a_range_that_runs_backward_is_refused_on_any_axis() {
+    use fieldglass_core::array::ArrayError;
+    let text = include_str!("fixtures/zarr/clash_v2.kerchunk.json");
+    let refs = KerchunkRefs::parse(text).expect("the document parses");
+    let objects: KerchunkObjects<Vec<u8>> = KerchunkObjects::new(refs.clone());
+    let store = ZarrStore::open(objects).expect("a reference document is a store");
+    let every = |name: &str, region: &[std::ops::Range<u64>]| {
+        vec![
+            ("read_region", store.read_region(name, region).map(drop)),
+            (
+                "read_region_physical",
+                store.read_region_physical(name, region).map(drop),
+            ),
+            ("chunk_keys", store.chunk_keys(name, region).map(drop)),
+            ("shard_indexes", store.shard_indexes(name, region).map(drop)),
+            (
+                "inner_chunk_ranges",
+                store.inner_chunk_ranges(name, region).map(drop),
+            ),
+            ("unfetched_for", store.unfetched_for(name, region).map(drop)),
+            (
+                "unfetched_keys_for",
+                store.unfetched_keys_for(name, region).map(drop),
+            ),
+        ]
+    };
+    // `grid` is read 3 x 6 over its own 3 x 4; `wide` is on its own axes.
+    for name in ["grid", "wide"] {
+        for (region, axis) in [
+            ([2..1, 0..4], 0),
+            ([0..3, 3..1], 1),
+            ([1..1, 3..1], 1),
+            ([0..3, 9..8], 1),
+        ] {
+            let range = &region[axis];
+            let said = format!(
+                "the range {}..{} on axis {axis} runs backward",
+                range.start, range.end
+            );
+            for (entry, answer) in every(name, &region) {
+                let err = answer.expect_err(&format!("{entry} {name} {region:?}"));
+                match err.kind() {
+                    FieldglassError::InvalidRequest { detail, .. } => {
+                        assert!(detail.contains(&said), "{entry}: {detail}");
+                    }
+                    other => panic!("{entry} {name} {region:?}: {other:?}"),
+                }
+            }
+        }
+        for region in [[1..1, 0..4], [0..3, 2..2]] {
+            for (entry, answer) in every(name, &region) {
+                answer.unwrap_or_else(|e| panic!("{entry} {name} {region:?}: {e}"));
+            }
+            assert!(store.read_region(name, &region).unwrap().is_empty());
+        }
+    }
+    let meta = refs.array("wide").expect("the array's metadata is inline");
+    match refs.chunks_covering("wide", &meta, &[0..3, 3..1]) {
+        Err(FetchPlanError::Array(ArrayError::RangeRunsBackward {
+            axis, start, end, ..
+        })) => assert_eq!((axis, start, end), (1, 3, 1)),
+        other => panic!("not RangeRunsBackward: {other:?}"),
+    }
+    assert!(
+        refs.chunks_covering("wide", &meta, &[0..3, 2..2])
+            .unwrap()
+            .is_empty()
+    );
 }

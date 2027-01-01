@@ -168,7 +168,10 @@ impl VarView {
 /// reads from the element type and attributes (#2550). The rule reads a
 /// `_FillValue` or `missing_value` stated as the unsigned value of a stored
 /// one, such as 65535 on an `_Unsigned` `short`, as that stored value, as
-/// the decode does (#2596, #2718).
+/// the decode does (#2596, #2718). A 64-bit integer variable's
+/// `_FillValue` or `missing_value` stated as text is left out too: the
+/// decode masks it, as the number the text holds once read as an `f64`
+/// (#2719).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     let nc_type = NcType::from_element_type(&array.element_type);
     if !nc_type.is_some_and(is_wide_integer) {

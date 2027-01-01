@@ -185,6 +185,15 @@ export interface PageState {
   focused: string | null;
   /** `document.hasFocus()`: false when the window behind the page is not focused. */
   docHasFocus: boolean;
+  /** The focused element's ring as drawn: whether it matches
+   *  `:focus-visible`, and its computed outline. `null` with the focus on
+   *  the page itself (#2678). */
+  focusRing: { focusVisible: boolean; outlineStyle: string; outlineWidth: string; outlineColor: string } | null;
+  /** Every `focus()` made in the page, oldest first: the list row it was
+   *  made on, as its message index (`null` for anything else), the
+   *  element's id (`null` for none), and whether
+   *  it asked for the ring (#2678). */
+  focusCalls: Array<{ id: string | null; inventoryRow: string | null; focusVisible: boolean }>;
   /** The size of the PNG Copy Image last put on the clipboard, `null` before one. */
   copiedImageBytes: number | null;
   projection: string;
@@ -970,6 +979,15 @@ const DRIVER = `
     // new (a ResizeObserver loop is one, #1309).
     const pageErrors = [];
     window.addEventListener('error', (e) => pageErrors.push(String(e.message)));
+    // Every focus() the page makes, with whether it asked for the ring
+    // (#2678): after a click, the browser shows no ring for a script's
+    // focus unless it is asked to, and a test can't click.
+    const focusCalls = [];
+    const realFocus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (options) {
+      focusCalls.push({ id: this.id || null, inventoryRow: this.classList && this.classList.contains('inv-draw') ? (this.dataset.messageIndex ?? null) : null, focusVisible: !!(options && options.focusVisible) });
+      return realFocus.call(this, options);
+    };
     // The page keeps a dot with the text before it by a no-break space
     // (#1429); a test reads the text a user reads, with a plain space.
     const plain = (t) => (t == null ? t : String(t).replace(/\\u00a0/g, ' '));
@@ -1394,6 +1412,13 @@ const DRIVER = `
         controlShown: controlsBy((el) => el.getClientRects().length > 0),
         unavailable: unavailableLine(),
         docHasFocus: document.hasFocus(),
+        focusCalls: focusCalls.slice(),
+        focusRing: (() => {
+          const el = document.activeElement;
+          if (!el || el === document.body) return null;
+          const cs = getComputedStyle(el);
+          return { focusVisible: el.matches(':focus-visible'), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, outlineColor: cs.outlineColor };
+        })(),
         copiedImageBytes: document.body.dataset.copiedImageBytes ? Number(document.body.dataset.copiedImageBytes) : null,
         focused: document.activeElement ? describe(document.activeElement) + (document.activeElement.closest('#unavailable') ? ' in #unavailable' : '') : null,
         projection: picker.value,
@@ -2189,6 +2214,11 @@ const DRIVER = `
           if (!el) throw new Error('no ' + (a.selector || '#' + a.id));
           // A disclosure opens the way a click on its summary opens it.
           if ('open' in a) { if (el.open !== a.open) el.querySelector('summary').click(); continue; }
+          if ('pointerFocus' in a) {
+            window.focus();
+            el.focus({ focusVisible: false });
+            continue;
+          }
           if ('focus' in a) {
             // As the Tab key moves focus: the page has focus, and the focus is
             // keyboard-visible whatever the pointer did last, so a ring shows.
@@ -2367,6 +2397,10 @@ export interface RealPanel {
       checked?: boolean;
       open?: boolean;
       focus?: boolean;
+      /** Focus it as a click of the mouse leaves it: focused, with no ring,
+       *  as the browser keeps a ring for the keyboard (#2678). Where the
+       *  browser does not read `focusVisible`, this is `focus`. */
+      pointerFocus?: boolean;
       /** Click it, as a user presses a button. */
       click?: boolean;
       /** Press and release the left button at its middle, firing the press,

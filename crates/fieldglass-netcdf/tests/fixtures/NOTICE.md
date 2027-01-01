@@ -3868,3 +3868,36 @@ so the masks `tests/hdf5_mask_attributes.rs` expects are Fieldglass's rule
 netCDF4-python: `fill` and `committed` mask positions 0 and 2, `unsigned`
 3 and 4, `range` and `minmax` 0, and `none` 3. The test asserts each
 storage gives the same mask as the compact dataset in the plain file.
+
+## A sentinel stated as text (`text_sentinel_cdf5.nc`, `text_sentinel_netcdf4.nc`)
+
+Built by `tools/build_netcdf_text_sentinel_fixtures.py` with netCDF4-python
+1.7.4 (netCDF-C 4.9.3), for #2719. Each variable is on `x` (4) and has no
+`_FillValue` of its own.
+
+- `text_sentinel_cdf5.nc` (CDF-5, 508 bytes): `int64` `t` of 2^53,
+  2^53 + 1, 1 and 2, with `missing_value` the `NC_CHAR` text
+  `"9007199254740993"`, 2^53 + 1, which no `f64` holds; `int64` `p` of
+  2^63 - 1, 1, 2 and 3 with `missing_value` `"9223372036854775808"`
+  (2^63), and `uint64` `q` of 2^64 - 1, 1, 2 and 3 with
+  `"18446744073709551616"` (2^64), each one past its type and the `f64`
+  its largest value widens to.
+- `text_sentinel_netcdf4.nc` (NetCDF-4, 10517 bytes): the same `t` with its
+  `missing_value` as an `NC_STRING` (`setncattr_string`, an HDF5
+  variable-length string); `c`, the same as `NC_CHAR` (an HDF5
+  fixed-length string); `short` `u` of -50, 0, 5000 and 10000 with
+  `missing_value` the `NC_STRING` `"5000"`; `p` and `q` with theirs as
+  `NC_STRING`, and `pc` and `qc` as `NC_CHAR`.
+
+netCDF4-python masks nothing in `t`, `c` and `u` and warns
+"missing_value not used since it cannot be safely cast to variable data
+type"; reading `p`, `q`, `pc` or `qc` it raises `OverflowError: Python int
+too large to convert to C long`. Fieldglass
+reads a text that holds numbers alone as those numbers, says so in a
+`cf.attribute.value-of-type` finding, and masks them in the raw and the
+physical read alike, as `tests/text_cf_attributes.rs` asserts: the
+`int64`s read as 2^53, masked, 1 and 2, and `u` as -50, 0, masked and
+10000. The 2^53 + 1 is compared as the integer the text states, not as the
+`f64` it reads as, which is 2^53. So are 2^63 and 2^64, which are no value
+of their types, so nothing is masked and the finding says the text is not
+used.

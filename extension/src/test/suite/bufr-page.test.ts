@@ -12,6 +12,14 @@ import * as vscode from "vscode";
 
 import { FieldglassEditorProvider } from "../../provider";
 import { extensionPath, interceptHtml, type Msg, provider, waitUntil } from "./real-panel";
+import { awayAndBackByCtrl1, inThemesRead, pageHasFocus, waitForRead } from "./themed-panel";
+
+/** The two high-contrast themes, by name and the kind VS Code marks the
+ *  page's body with. */
+const HIGH_CONTRAST = [
+  ["Default High Contrast", "vscode-high-contrast"],
+  ["Default High Contrast Light", "vscode-high-contrast-light"],
+] as const;
 
 const FIXTURES = () => path.join(extensionPath(), "..", "crates", "fieldglass-bufr", "tests", "fixtures");
 
@@ -39,7 +47,27 @@ interface BufrState {
   focused: string;
   canvas: [number, number];
   tabStops: Array<{ what: string; name: string }>;
+  /** The theme the page is drawn in, as VS Code marks its body. */
+  themeKind: string;
+  /** Whether the page has the focus, `document.hasFocus()`. */
+  docHasFocus: boolean;
+  /** The focused element's ring: whether it matches `:focus-visible`, and
+   *  its computed outline. `null` with the focus on the page (#2678). */
+  focusRing: { focusVisible: boolean; outlineStyle: string; outlineWidth: string } | null;
   errors: string[];
+}
+
+/** The computed look of an element, as a `test:style` request reads it. */
+interface Look {
+  backgroundColor: string;
+  color: string;
+  borderTopColor: string;
+  borderTopWidth: string;
+  boxShadow: string;
+  outlineStyle: string;
+  outlineColor: string;
+  outlineWidth: string;
+  outlineOffset: string;
 }
 
 /** A client box's top and bottom. */
@@ -116,6 +144,14 @@ const DRIVER = `
       focused: describe(document.activeElement),
       canvas: [byId('map').width, byId('map').height],
       tabStops: stops,
+      themeKind: document.body.dataset.vscodeThemeKind || '',
+      docHasFocus: document.hasFocus(),
+      focusRing: (() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        const cs = getComputedStyle(el);
+        return { focusVisible: el.matches(':focus-visible'), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+      })(),
       errors: errors.slice(),
     };
   };
@@ -141,6 +177,50 @@ const DRIVER = `
         byId(m.id).dispatchEvent(new Event('change', { bubbles: true }));
       }
       if (m.type === 'test:focus') document.querySelector(m.selector).focus();
+      // Focused as a click of the mouse leaves it: with no ring, where the
+      // browser reads focusVisible (#2678).
+      if (m.type === 'test:pointerFocus') { window.focus(); document.querySelector(m.selector).focus({ focusVisible: false }); }
+      // The computed look of each selector's element, and of a probe given
+      // each of m.vars, so the test holds no copy of the theme's colors.
+      // With m.hover, as each element looks under the pointer: a test can't
+      // move it, so every :hover rule is copied in place, just after the
+      // original, for a class the element is given while it is read.
+      if (m.type === 'test:style') {
+        const added = [];
+        if (m.hover) {
+          for (const sheet of Array.from(document.styleSheets)) {
+            for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+              const rule = sheet.cssRules[i];
+              if (!rule.selectorText || !rule.selectorText.includes(':hover')) continue;
+              // A pseudo-element's rule (VS Code 1.85's scrollbar thumb)
+              // can't take a class after it, and is no button's.
+              try {
+                sheet.insertRule(rule.cssText.split(':hover').join('.test-hover'), i + 1);
+                added.push(sheet);
+              } catch (e) { /* not a rule an element can match */ }
+            }
+          }
+        }
+        reply.looks = (m.selectors || []).map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) throw new Error('no ' + sel);
+          if (m.hover) el.classList.add('test-hover');
+          const cs = getComputedStyle(el);
+          const look = { backgroundColor: cs.backgroundColor, color: cs.color, borderTopColor: cs.borderTopColor, borderTopWidth: cs.borderTopWidth,
+            boxShadow: cs.boxShadow, outlineStyle: cs.outlineStyle, outlineColor: cs.outlineColor, outlineWidth: cs.outlineWidth, outlineOffset: cs.outlineOffset };
+          el.classList.remove('test-hover');
+          return look;
+        });
+        for (const sheet of added) {
+          for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+            if (sheet.cssRules[i].selectorText && sheet.cssRules[i].selectorText.includes('.test-hover')) { sheet.deleteRule(i); break; }
+          }
+        }
+        const probe = document.createElement('span');
+        document.body.appendChild(probe);
+        reply.vars = (m.vars || []).map((v) => { probe.style.color = ''; probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; });
+        probe.remove();
+      }
       // The status line above the list written as the page writes it once
       // it knows more, such as for reports with no position (#2673).
       if (m.type === 'test:status') byId('status').textContent = m.text;
@@ -190,7 +270,7 @@ interface BufrPage {
   /** What the provider posted to the page, oldest first. */
   sent: Msg[];
   /** Send the page a `test:` request and wait for its answer. */
-  act(m: Record<string, unknown>): Promise<{ state: BufrState; pixel?: number[]; walk?: BufrWalkStop[] }>;
+  act(m: Record<string, unknown>): Promise<{ state: BufrState; pixel?: number[]; looks?: Look[]; vars?: string[]; walk?: BufrWalkStop[] }>;
   /** The page's state once it has handled everything posted so far. */
   read(): Promise<BufrState>;
   /** Wait for the provider's next reply of `type` from `from` on. */
@@ -251,7 +331,13 @@ async function openBufr(name: string, bytes: Uint8Array): Promise<BufrPage> {
     await panel.webview.postMessage({ ...m, tag: mine });
     const reply = await waitUntil(() => received.find((r) => r && r.type === "test:state" && r.tag === mine), `the page's answer ${mine}`);
     if (reply.error) throw new Error(`the page's answer ${mine} failed: ${reply.error}`);
-    return { state: reply.state as BufrState, pixel: reply.pixel as number[] | undefined, walk: reply.walk as BufrWalkStop[] | undefined };
+    return {
+      state: reply.state as BufrState,
+      pixel: reply.pixel as number[] | undefined,
+      looks: reply.looks as Look[] | undefined,
+      vars: reply.vars as string[] | undefined,
+      walk: reply.walk as BufrWalkStop[] | undefined,
+    };
   };
   return {
     sent,
@@ -634,6 +720,65 @@ suite("A BUFR file in the editor (#1998)", function () {
       assert.strictEqual(s.focused, "row 1");
       s = (await page.act({ type: "test:key", key: "End" })).state;
       assert.strictEqual(s.focused, `row ${s.rows.length - 1}`);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("high contrast: the subset shown is marked with the theme's contrast line (#2678)", async () => {
+    const page = await openBufr("synop_compressed.bufr", fixture("synop_compressed.bufr"));
+    try {
+      await page.next("report", 0);
+      const shownSel = 'button.subset[data-subset="0"]';
+      const otherSel = 'button.subset[data-subset="1"]';
+      assert.strictEqual((await page.read()).current, "Message 0, subset 0");
+      await inThemesRead(() => page.read(), () => {}, HIGH_CONTRAST, async (_state, theme) => {
+        const { looks, vars } = await page.act({ type: "test:style", selectors: [shownSel, otherSel], vars: ["--vscode-contrastActiveBorder"] });
+        const [shown, other] = looks!;
+        const [active] = vars!;
+        const at = `in ${theme}: shown ${JSON.stringify(shown)}, other ${JSON.stringify(other)}`;
+        // The line is the theme's own contrast color, on the shown subset alone.
+        assert.strictEqual(shown.borderTopColor, active, `the shown subset's border is the contrast active border ${at}`);
+        assert.notStrictEqual(other.borderTopColor, shown.borderTopColor, `another subset's border is not ${at}`);
+        // Doubled inside the border, so the mark is 2px and needs no outline,
+        // which the focus ring keeps.
+        assert.match(shown.boxShadow, /inset/, `the line is doubled inside the border ${at}`);
+        assert.strictEqual(other.boxShadow, "none", `another subset has no second line ${at}`);
+        assert.strictEqual(shown.outlineStyle, "none", `the mark is not an outline ${at}`);
+        // Under the pointer, the shown subset takes the theme's dashed line,
+        // clear of the 2px mark (border and inset line), so it shows.
+        const [hovered] = (await page.act({ type: "test:style", selectors: [shownSel], hover: true })).looks!;
+        const where = `in ${theme}: hovered ${JSON.stringify(hovered)}`;
+        assert.strictEqual(hovered.outlineStyle, "dashed", `the hovered shown subset has the dashed line ${where}`);
+        assert.notStrictEqual(hovered.outlineStyle, shown.outlineStyle, `which it has not unhovered ${where}`);
+        const offset = Number.parseFloat(hovered.outlineOffset);
+        const width = Number.parseFloat(hovered.outlineWidth);
+        assert.ok(offset >= 0 || offset + width <= -2, `the line is not drawn on the mark ${where}`);
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("Ctrl+1 gives the subset shown the focus back with its ring (#2678)", async () => {
+    const page = await openBufr("synop_compressed.bufr", fixture("synop_compressed.bufr"));
+    try {
+      await page.next("report", 0);
+      const subset = 'button.subset[data-subset="3"]';
+      const from = page.sent.length;
+      await page.act({ type: "test:click", selector: subset });
+      await page.next("report", from);
+      const has = async () => (await page.read()).docHasFocus;
+      await pageHasFocus(has, () => void vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup"), "the BUFR page");
+      let s = (await page.act({ type: "test:pointerFocus", selector: subset })).state;
+      assert.strictEqual(s.focused, "subset 0/3");
+      assert.strictEqual(s.current, "Message 0, subset 3");
+      await awayAndBackByCtrl1(has, "the BUFR page");
+      s = await waitForRead(() => page.read(), (x) => x.focused === "subset 0/3", "the focus back on subset 3");
+      const ring = s.focusRing;
+      assert.ok(ring && ring.focusVisible, `the subset's focus is keyboard-visible: ${JSON.stringify(ring)}`);
+      assert.notStrictEqual(ring.outlineStyle, "none", `its ring is drawn: ${JSON.stringify(ring)}`);
+      assert.notStrictEqual(ring.outlineWidth, "0px", `its ring has a width: ${JSON.stringify(ring)}`);
     } finally {
       await page.close();
     }

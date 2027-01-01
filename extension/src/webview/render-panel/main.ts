@@ -11,6 +11,7 @@
 
 import { counted } from "../../counted";
 import { pickerNote, pickerTooltip } from "../../reasons";
+import { keepFocusAcrossVisits } from "../focus-return";
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
@@ -49,6 +50,8 @@ import {
   coordinateTicks,
   datedAxis,
   defaultAnimationDim,
+  nearestMessageB,
+  nearestSliceB,
   displayAspect,
   displayUnits,
   DRAWER_HIDE_TITLE,
@@ -427,9 +430,16 @@ function withoutUndefined(state: ViewRecord): ViewRecord {
 // slice's Field B is held at the indices it names.
 if (DATA.seed && !api.getState()) {
   const seed = DATA.seed as { version?: unknown };
-  api.setState(seed.version === VIEW_SPEC_VERSION
+  const record = seed.version === VIEW_SPEC_VERSION
     ? withoutUndefined(recordOfView(seed as ViewSpec, DATA.slice ? DATA.slice.variables : undefined))
-    : DATA.seed);
+    : DATA.seed;
+  // A view file says nothing of whether Field B was picked (#2686). With
+  // Compare on, Field B is part of the picture the view saved, so it is
+  // kept, A itself included. With Compare off, the Field B it names is the
+  // page's guess, which follows A.
+  const compare = seed.version === VIEW_SPEC_VERSION ? (record as ViewRecord).compare : undefined;
+  if (compare) compare.picked = !!compare.op;
+  api.setState(record);
 } else if (!api.getState()) {
   // Any other page with no view of its own starts from the user's
   // settings (#1062), restored as a saved view is.
@@ -566,12 +576,63 @@ let unavailable = DATA.unavailable;
 let sliceState: SliceSpec | null = SLICE ? Object.assign({}, SLICE.initial, {
   sliceIndices: SLICE.initial.sliceIndices.slice(),
 }) : null;
-// Field B's held indices for the compare picker (#239). Starts equal to
-// Field A (a self-difference of zero) until the user steps it.
-let compareIndices = SLICE ? SLICE.initial.sliceIndices.slice() : [];
+// Field B's held indices for the compare picker (#239). Starts one step
+// from Field A, on another field of the variable (nearestSliceB, #2686),
+// and follows A until the user steps it.
+let compareIndices: number[] = [];
 
 function sliceVariable(idx: number) {
   return SLICE ? SLICE.variables.find((v) => v.index === idx) : undefined;
+}
+
+// Whether the user picked Field B (#2686): a GRIB message from its picker,
+// or a step of a slice panel's Field B steppers. Until then Field B is the
+// page's own guess, the field nearest A that is not A, and it moves with A.
+// A pick is kept: it does not follow A afterwards. A new variable starts
+// Field B afresh, as it resets A.
+let fieldBChosen = false;
+
+// Field B's indices for Field A's slice as the page now holds it: one step
+// from A along its time axis, else its first held axis of more than one
+// step (#2686).
+function nearestCompareIndices(): number[] {
+  if (!sliceState) return [];
+  const v = sliceVariable(sliceState.variableIndex);
+  if (!v) return sliceState.sliceIndices.slice();
+  return nearestSliceB(v.dims.map((d) => d.length), sliceState.yDim, sliceState.xDim, v.detectedTimeDim, sliceState.sliceIndices);
+}
+compareIndices = nearestCompareIndices();
+
+// Field B moved with Field A while the user has not picked it (#2686):
+// a slice panel's to the step nearest A's, its steppers with it. Whether it
+// moved.
+function followSliceB(): boolean {
+  if (!SLICE || fieldBChosen || !sliceState) return false;
+  const next = nearestCompareIndices();
+  if (next.length === compareIndices.length && next.every((x, i) => x === compareIndices[i])) return false;
+  compareIndices = next;
+  next.forEach((index, dim) => setStepper('#compare-dims', dim, index));
+  return true;
+}
+
+// A GRIB panel's Field B, moved to the message nearest A at message `a`
+// that is another field (#2686), while the user has not picked it. Each
+// option carries its message's parameter and grid group. Whether it moved.
+function followMessageB(a: number | null): boolean {
+  if (SLICE || fieldBChosen || a === null) return false;
+  const b = document.getElementById('compare-field-b');
+  if (!b) return false;
+  const group = (o: HTMLOptionElement, key: 'parameter' | 'grid') =>
+    o.dataset[key] !== undefined ? Number(o.dataset[key]) : undefined;
+  const fields = Array.from(b.options).map((o) => ({
+    index: Number(o.value),
+    parameterGroup: group(o, 'parameter'),
+    gridGroup: group(o, 'grid'),
+  }));
+  const next = nearestMessageB(fields, a);
+  if (next === null || b.value === String(next)) return false;
+  b.value = String(next);
+  return true;
 }
 
 
@@ -1092,6 +1153,8 @@ function syncSliceIndex(dim: number, value: number) {
   // A's container so it never touches Field B's steppers (which share
   // the same data-dim values).
   setStepper('#slice-dims', dim, clamped);
+  // Field B the user has not picked stays one step from A (#2686).
+  followSliceB();
   fillSliceCoordinates();
 }
 
@@ -1883,8 +1946,11 @@ function setupSlice() {
         xDim: v.defaultXDim,
         sliceIndices: v.dims.map(() => 0),
       };
-      // Field B follows the new variable's shape, reset alongside A.
-      compareIndices = v.dims.map(() => 0);
+      // Field B follows the new variable's shape, reset alongside A: the
+      // step nearest A's again, the user's pick of the old variable's
+      // ended (#2686).
+      fieldBChosen = false;
+      compareIndices = nearestCompareIndices();
       buildSliceAxes();
       buildCompareAxes();
       requestRender();
@@ -1904,6 +1970,9 @@ function setupSlice() {
     if (picked.yDim === sliceState!.yDim && picked.xDim === sliceState!.xDim) return;
     sliceState!.yDim = picked.yDim;
     sliceState!.xDim = picked.xDim;
+    // Field B the user has not picked steps along a held axis (#2686),
+    // which the swap can change.
+    followSliceB();
     buildSliceAxes();
     buildCompareAxes();
     requestRender();
@@ -1945,11 +2014,15 @@ function setupSlice() {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
       const index = typedIndex(t);
-      if (index !== null) syncCompareIndex(Number(t.dataset.dim), index);
+      if (index === null) return;
+      // The user's Field B, kept as A moves (#2686).
+      fieldBChosen = true;
+      syncCompareIndex(Number(t.dataset.dim), index);
     });
     cwrap.addEventListener('change', (ev) => {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
+      fieldBChosen = true;
       const dim = Number(t.dataset.dim);
       syncCompareIndex(dim, typedIndex(t) ?? compareIndices[dim]);
       requestRender();
@@ -3178,6 +3251,9 @@ function askedRequest(msg: { seq?: number }): DrawnRequest | null {
 // its focus and its scroll as they are. The newest pick wins, as any
 // newer render does.
 function postPickMessage(index: number) {
+  // Field B the user has not picked moves to the field nearest the message
+  // asked for (#2686), before the request names it.
+  followMessageB(index);
   const options = currentOptions(true);
   const rider: Rider = Object.assign({}, compareRequest(), { message: index });
   const seq = newAsk(options, rider, fieldKey(index));
@@ -6978,6 +7054,8 @@ function snapshotState() {
         return chosen ? readFingerprint(chosen.dataset.key) : undefined;
       })(),
       indicesB: compareIndices.slice(),
+      // Whether Field B is the user's (#2686): one that is not follows A.
+      picked: fieldBChosen,
     },
     animation: {
       // Only an axis the user picked: buildAnimationControls applies it
@@ -7262,15 +7340,30 @@ function restoreState() {
   setChk('reverse-colormap', colormap.reverse);
   setChk('scale-log', (s.scale || {}).log);
   setVal('compare-op', compare.op);
+  // Field B the user picked comes back as it was. One the page chose
+  // (`picked` false), or a view that names none, starts on the field
+  // nearest A again (#2686), below for a slice panel once A is restored. A
+  // view saved before #2686 says nothing of a pick: its Field B is kept,
+  // unless it is Field A itself, where the page used to start it, which
+  // counts as the page's choice.
+  const savedBeforePick = compare.picked === undefined;
+  const savedA = s.selection && s.selection.kind === 'message' ? String(s.selection.index) : String(DATA.messageIndex);
+  fieldBChosen = compare.picked !== false && (SLICE
+    ? Array.isArray(compare.indicesB)
+    : compare.fieldB !== undefined && !(savedBeforePick && compare.fieldB === savedA));
+  if (!SLICE && !fieldBChosen) {
+    const asked = restoringSelection();
+    followMessageB(asked && asked.kind === 'message' ? asked.index : DATA.messageIndex);
+  }
   // A Field B the changed file no longer holds once leaves Compare off,
   // with Field B to pick: an operation left on over no Field B named a
   // single field A − B (#1230).
-  if (restoreFieldB(compare.fieldB, compare.keyB)) {
+  if (fieldBChosen && restoreFieldB(compare.fieldB, compare.keyB)) {
     setVal('compare-op', '');
     dropped = true;
   }
   // Restore Field B's indices before setupSlice builds its steppers.
-  if (Array.isArray(compare.indicesB)) compareIndices = compare.indicesB.slice();
+  if (fieldBChosen && Array.isArray(compare.indicesB)) compareIndices = compare.indicesB.slice();
   setChk('flip-y', projection.flipY);
   setRadio('range-mode', range.mode);
   const shownRange = range.shown || {};
@@ -7384,13 +7477,21 @@ function restoreState() {
       xDim: at.xDim,
       sliceIndices: clampTo(v.dims, at.sliceIndices),
     };
+    // A view saved before #2686 with Field B on A's own slice: the page's
+    // choice, not the user's.
+    if (savedBeforePick && fieldBChosen && compareIndices.length === at.sliceIndices.length &&
+        compareIndices.every((x: number, i: number) => x === at.sliceIndices[i])) fieldBChosen = false;
     // Field B's indices are positions on the same dimensions.
-    compareIndices = clampTo(v.dims, compareIndices);
+    compareIndices = fieldBChosen ? clampTo(v.dims, compareIndices) : nearestCompareIndices();
     adopted = true;
     sliceRestored = true;
   }
-  // Field B's saved indices are for a variable this panel did not adopt.
-  if (SLICE && !adopted && sliceState) compareIndices = sliceState.sliceIndices.slice();
+  // Field B's saved indices are for a variable this panel did not adopt:
+  // it starts afresh with A, on the step nearest A's (#2686).
+  if (SLICE && !adopted && sliceState) {
+    fieldBChosen = false;
+    compareIndices = nearestCompareIndices();
+  }
   // The range playback stopped on, for the frame it stopped on: only
   // where that frame is the one restored, from the same file (the
   // same page number), on an automatic range (#1227). Anything else
@@ -7433,6 +7534,9 @@ function attachControls() {
   if (logToggle) logToggle.addEventListener('change', () => { rangeEdited(); requestRender(); });
   // Compare picker (#239): changing the operation or Field B re-renders
   // through the combined path (or back to single render when off).
+  // A Field B picked is the user's, kept as A moves (#2686).
+  const fieldBPicker = document.getElementById('compare-field-b');
+  if (fieldBPicker) fieldBPicker.addEventListener('change', () => { fieldBChosen = true; });
   ['compare-op', 'compare-field-b'].forEach((id) => {
     const el = document.getElementById(id);
     // A choice here is the page's own comparison, which ends one with
@@ -7940,40 +8044,15 @@ function openCompare(): string | null {
   return null;
 }
 
-// The element last focused in the page, as VS Code's own webview host
-// keeps it (lastFocusedElements). VS Code can drop a page's focus to its
-// body as it gives the webview the focus, and the reveal a command makes
-// to give it (ask, in panel-commands.ts) can land after the page has
-// focused something, or while it already has the focus (#2295). So when
-// the page gets the focus with nothing in it focused, the focus goes
-// back to that element. A press in the page ends it, and so does the
-// element going from the page or from the screen.
-let lastFocused: HTMLElement | null = null;
+// The element last focused in the page, given the focus back, with its
+// ring, when VS Code gives the page the focus and drops it to the body
+// (#2295, #2678; focus-return.ts).
+const focusReturn = keepFocusAcrossVisits();
 
 // Put the focus on `el` as a command does, and keep it there.
 function focusForCommand(el: HTMLElement) {
-  lastFocused = el;
-  el.focus();
+  focusReturn.focusForCommand(el);
 }
-
-// Forget the element last focused once it is gone from the page or
-// from the screen (a drawer put away, a control hidden), so it is not
-// given the focus when it comes back.
-function forgetLastFocusedIfGone() {
-  if (lastFocused && (!lastFocused.isConnected || lastFocused.getClientRects().length === 0)) lastFocused = null;
-}
-
-window.addEventListener('focus', () => {
-  forgetLastFocusedIfGone();
-  const now = document.activeElement;
-  if (lastFocused && (!now || now === document.body)) lastFocused.focus({ preventScroll: true });
-});
-document.addEventListener('focusin', (e) => {
-  if (e.target instanceof HTMLElement && e.target !== document.body) lastFocused = e.target;
-});
-document.addEventListener('mousedown', () => {
-  lastFocused = null;
-}, true);
 
 // The reading under the last click, as the readout's first line shows it.
 // Plain spaces, not the no-break ones the readout keeps its dots with
@@ -8050,7 +8129,7 @@ interface RunCommandMessage {
 function runCommand(msg: RunCommandMessage) {
   // A command run after the element last focused went from the screen
   // does not bring the focus back to it.
-  forgetLastFocusedIfGone();
+  focusReturn.forgetIfGone();
   const done = (answer: { refused?: string; text?: string; fields?: FieldChoice[] }) =>
     vscode.postMessage(Object.assign({ type: 'commandDone', id: msg.id, page: DATA.page }, answer));
   if (!PANEL_ACTIONS.includes(msg.action)) {

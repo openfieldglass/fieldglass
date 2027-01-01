@@ -1236,6 +1236,65 @@ the file read here, listed in the `fieldglass-zarr` crate docs.
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc` | 12968 | `6b668e996d9a84e0ec06b733ec3f597819ee651b5fc606691abe4ce1879e6d73` |
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json` | 798 | `88377ac965687535175a1c2ead2e83189a0387467c1871aa2ed5479465c7bb67` |
 
+## A kerchunk reference to a NetCDF-4 file with groups (#2751)
+
+`kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's
+`SingleHdf5ToZarr` reference to it are built by
+`tools/build_kerchunk_nested_groups_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 with
+netCDF-C 4.9.3 and libhdf5 1.14.6), reproducible byte for byte, with the
+settings of the section above. `tests/kerchunk_netcdf_dimensions.rs` reads
+them.
+
+The file is NetCDF-4 with the groups `g` and `g/h`:
+
+- the root: `t`, unlimited, and `x` (3); the coordinates `t` (10, 20),
+  written for 2 records, and `x` (1, 2, 3); `v` (t, x) written for 2
+  records (1 to 6);
+- `g`: `y` (2), with the coordinate `g/y` (100, 200), and `z` (4), which
+  has no coordinate variable; `q` (t) written for 3 records (7, 8, 9); `w`
+  (y, x) (11 to 16); `u` (z, x) (21 to 32);
+- `g/h`: `r` (y, t), on `g`'s `y` and the root's `t`, written for 3
+  records (41 to 46).
+
+kerchunk names an axis with a dimension scale attached after the scale's
+HDF5 path less its leading `/`, and a scale after its own path
+(`kerchunk/hdf.py`, `_get_array_dims`: `dset.dims[n][0].name[1:]`). It
+leaves out the scale netCDF-C writes for `z`, which holds no data (`if
+h5py.h5ds.is_scale(h5obj.id) and not cinfo: return`). Read under a 4 GiB
+memory cap (`_` is missing):
+
+```
+nested_group_dimensions.nc
+  netCDF4-python, the file         / t = 3 (unlimited), x = 3; /g y = 2, z = 4
+                                   t [10, 20, _], v on (/t, /x) [1 to 6, _ x 3]
+                                   g/q on /t [7, 8, 9]; g/w on (/g/y, /x); g/u on (/g/z, /x)
+                                   g/h/r on (/g/y, /t) [41 to 46]
+  kerchunk _ARRAY_DIMENSIONS       t [t] shape [2], v [t, x] shape [2, 3], x [x]
+                                   g/y [g/y], g/q [t] shape [3], g/w [g/y, x], g/u [g/z, x]
+                                   g/h/r [g/y, t] shape [2, 3]
+  xarray 2026.7.0, open_datatree   / t = 2, x = 3; /g lists none of its arrays, and no /g/h
+  Fieldglass, the file             dimensions t = 3, x = 3, g/y = 2, g/z = 4
+  Fieldglass, the reference        as the file, with a zarr.dimension.length finding
+                                   for t and for v; before #2751 eight dimensions:
+                                   t = 2, x = 3, g/t = 3, g/x = 3, g/g/y = 2, g/g/z = 4,
+                                   g/h/t = 3, g/h/g/y = 2
+```
+
+netCDF-C matches an attached scale to a dimension in the variable's own
+group or the nearest enclosing one (`libhdf5/hdf5open.c`,
+`rec_match_dimscales`), and finds a dimension by name in a group and then
+in each parent, a name starting with `/` being a full path
+(`libsrc4/nc4dim.c`, `NC4_inq_dimid`). Over a reference Fieldglass reads a
+name with a `/` as the path kerchunk wrote, and a name alone as the
+dimension of the nearest group that declares it. zarr-python and xarray are
+not followed.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/nested_group_dimensions.nc` | 24746 | `635a4264e065085fd9ba69a34f95292266d9ad20910e14c54971e5992fb516c9` |
+| `kerchunk_netcdf/nested_group_dimensions.nc.kerchunk.json` | 2801 | `5f9c1b45df3c1c8bd12436e5ecb3db5bb9bb72b7fcf22abe44de23f7b1deb2f6` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk
@@ -1319,6 +1378,70 @@ test builds that reference by hand.
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` | 9663 | `f0955ad4b5ad3a72d19cb9574d220e8bd4b6b9253b897d3ef0286d1d4acfe4ce` |
+
+## kerchunk references whose CF attributes kerchunk rewrote (#2719)
+
+`kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` and
+`kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` are kerchunk
+0.2.10's `NetCDF3ToZarr` output for the classic fixtures of those names in
+`fieldglass-netcdf/tests/fixtures` (their `NOTICE.md`), which are not copied
+here. Built by `tools/build_kerchunk_netcdf_text_attribute_fixtures.py` with
+the pre-commit venv's kerchunk 0.2.10, zarr 3.3.0 and netCDF4-python 1.7.4
+(netCDF-C 4.9.3), under a 4 GiB memory cap, reproducible byte for byte,
+with the same two settings as the references above: inline threshold 0, and
+the URL moved to a template `u` holding the bare file name.
+`tests/kerchunk_netcdf_text_attribute.rs` reads them.
+
+`NetCDF3ToZarr` writes each attribute but `scale_factor` and `add_offset`
+as `str()` of the value scipy read, and drops `_FillValue` and
+`missing_value`, putting the `missing_value`, or with none the
+`_FillValue`, in the array's `fill_value`:
+
+- `cf_packed_data.nc`'s `short` `temp` has `_FillValue` -9999,
+  `scale_factor` 0.0625, `add_offset` 250 and `valid_range` 0 to 10000. The
+  reference has `fill_value` -9999 and `valid_range` as the text
+  `"[    0 10000]"`.
+- `missing_value_classic.nc`'s `short` `temp` has `_FillValue` -9999 and
+  `missing_value` -8888. The reference has `fill_value` -8888 and neither
+  attribute.
+
+Measured 2026-12-31, read from the file by netCDF4-python 1.7.4 and xarray
+2026.7.0, through the reference by zarr-python 3.3.0 (kerchunk's own read,
+raw, as it applies no CF attribute) and xarray 2026.7.0, and by Fieldglass
+both ways (`_` is missing, raw values in brackets):
+
+```
+cf_packed_data.nc temp, stored [-50, 0, 2500, 10000, 15000, -9999, 5000, 9999, 1, 7500, 250, 10000]
+netCDF4-python, file        [_, 250, 406.25, 875, _, _, 562.5, 874.9375, 250.0625, 718.75, 265.625, 875]
+xarray, file and reference  [246.875, 250, 406.25, 875, 1187.5, _, 562.5, ...]
+Fieldglass, file            [_, 250, 406.25, 875, _, _, 562.5, ...]
+Fieldglass, reference       [_, 250, 406.25, 875, _, _, 562.5, ...]  (246.875 and 1187.5 before #2719)
+
+missing_value_classic.nc temp, stored [10, -9999, 20, -8888, 30, -8888]
+netCDF4-python and xarray, file            [10, _, 20, _, 30, _]
+zarr-python, reference                     [10, -9999, 20, -8888, 30, -8888] (fill_value -8888)
+xarray and Fieldglass, reference           [10, -9999, 20, _, 30, _]
+Fieldglass, file                           [10, _, 20, _, 30, _]
+```
+
+xarray applies no valid range, to the file or the reference. netCDF4-python
+1.7.4 does not use a `valid_range`, `valid_min`, `valid_max` or
+`missing_value` stated as text ("cannot be safely cast to variable data
+type"), and xarray 2026.7.0 keeps a text `missing_value` in the encoding and
+masks nothing by it; both measured on small classic and NetCDF-4 files with
+`valid_range` `"[    0 10000]"` and `"0 10000"`, `valid_min` `"0"` and
+`missing_value` `"5000"` on a `short`. Fieldglass reads a text that holds
+numbers alone as those numbers, a `cf.attribute.value-of-type` repair, so
+through the reference it masks what the file masks, and reports the one
+finding, which the file read does not list. The `_FillValue` dropped from
+`missing_value_classic.nc` cannot be recovered from the reference, and
+reading that cell as data is a known difference, listed in the
+`fieldglass-zarr` crate docs.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` | 1327 | `1e0e93953e8dbff455b739fae6e603a56a85482993246389a4b8e3cc222c0536` |
+| `kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` | 520 | `77eadc8cfddd966e8f53a7df995142616fb91e012b0e0a27806b8a4161771f21` |
 
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
