@@ -148,7 +148,7 @@ enum Entry {
 impl OutOfType {
     /// Every such entry of the variables of `vars`, in the view's order, as
     /// [`CfUnpacking::out_of_type_nug`] lists a variable's, after the
-    /// attributes it states as text, as [`CfUnpacking::stated_as_text`]
+    /// attributes it states as text, as [`CfUnpacking::stated_as_text_nug`]
     /// lists them (#2719). Read from the view alone, so it reads nothing
     /// from the file.
     pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
@@ -159,9 +159,10 @@ impl OutOfType {
             };
             let attributes = &var.array.attributes;
             let variable = crate::presented_name(var.name());
-            // A `_FillValue` stated as text holds no value the decode reads,
-            // so it masks the default fill, when the type has one.
-            for entry in CfUnpacking::stated_as_text(&var.array.element_type, attributes) {
+            // The decode reads a text `_FillValue` as the rule does, so when
+            // the rule does not use it, the decode masks the default fill in
+            // its place, when the type has one; the finding names it then.
+            for entry in CfUnpacking::stated_as_text_nug(&var.array.element_type, attributes) {
                 out.push(Self {
                     variable: variable.to_string(),
                     type_name: nc_type.name(),

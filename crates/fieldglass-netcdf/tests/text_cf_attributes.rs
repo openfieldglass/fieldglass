@@ -1,8 +1,10 @@
 //! A `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 //! `valid_range` a netCDF file states as text on a numeric variable is read
-//! as the numbers it holds, when it holds numbers alone, and is not used
-//! otherwise; either way it is a `cf.attribute.value-of-type` finding
-//! (#2719). Before, the text was passed over without a word.
+//! as the numbers it holds, when it holds as many as the attribute takes
+//! and nothing else, and is not used otherwise; either way it is one
+//! `cf.attribute.value-of-type` finding, a repair when the rule uses a
+//! number of it (#2719). Before, the text was passed over without a word.
+//! The raw read masks a text sentinel as the physical read does.
 //!
 //! netCDF4-python 1.7.4 uses none of these ("cannot be safely cast"), and
 //! xarray 2026.7.0 applies no valid range and masks no text sentinel. The
@@ -11,8 +13,8 @@
 //!
 //! The file is a minimal CDF-1 dataset built here and read through the real
 //! reader: on `x` (5), the `short`s `a` to `d` of -50, 0, 5000, 10000 and
-//! 15000, `e` of the same but -32767, netCDF's default `short` fill, for
-//! -50, and the `byte` `f` of 0, 1, -1, -128, 2.
+//! 15000, `e` and `g` of the same but -32767, netCDF's default `short`
+//! fill, for -50, and the `byte` `f` of 0, 1, -1, -128, 2.
 
 use fieldglass_core::ReaderAction;
 use fieldglass_core::array::ArraySource;
@@ -64,7 +66,7 @@ fn shorts(values: &[i16]) -> Vec<u8> {
 fn dataset() -> Vec<u8> {
     let stored = shorts(&[-50, 0, 5000, 10000, 15000]);
     let d = stored.clone();
-    let vars: [Var<'_>; 6] = [
+    let vars: [Var<'_>; 7] = [
         (
             "a",
             NC_SHORT,
@@ -85,6 +87,12 @@ fn dataset() -> Vec<u8> {
             NC_BYTE,
             &[("valid_range", "0 255")],
             vec![0, 1, 0xFF, 0x80, 2],
+        ),
+        (
+            "g",
+            NC_SHORT,
+            &[("_FillValue", "40000")],
+            shorts(&[-32767, 0, 5000, 10000, 15000]),
         ),
     ];
     // Each variable's data is padded to four bytes.
@@ -111,8 +119,8 @@ fn dataset() -> Vec<u8> {
         }
         out
     };
-    let mut begin = u32::try_from(header(&[0; 6]).len()).unwrap();
-    let mut begins = [0; 6];
+    let mut begin = u32::try_from(header(&[0; 7]).len()).unwrap();
+    let mut begins = [0; 7];
     for (slot, (_, _, _, bytes)) in begins.iter_mut().zip(&vars) {
         *slot = begin;
         begin += size(bytes);
@@ -161,17 +169,34 @@ fn a_text_cf_attribute_is_read_as_its_numbers_or_not_used_and_said() {
     );
     // Its number is no `short`, so it bounds nothing either.
     assert_eq!(physical("d"), physical("c"));
-    // The decode masks the default fill, as the text is no value it reads,
-    // and the rule the text's number.
+    // The text `_FillValue` is the fill, in place of the default.
     assert_eq!(
         physical("e"),
-        [None, Some(0.0), None, Some(10000.0), Some(15000.0)]
+        [
+            Some(-32767.0),
+            Some(0.0),
+            None,
+            Some(10000.0),
+            Some(15000.0)
+        ]
     );
     // 255 is no `byte`, so the range is not used and the bytes stay signed.
     assert_eq!(
         physical("f"),
         [Some(0.0), Some(1.0), Some(-1.0), Some(-128.0), Some(2.0)]
     );
+    // 40000 is no `short`, so the default fill is masked in its place.
+    assert_eq!(
+        physical("g"),
+        [None, Some(0.0), Some(5000.0), Some(10000.0), Some(15000.0)]
+    );
+    // The raw read masks each text sentinel as the physical read does.
+    for name in ["b", "e", "g"] {
+        let raw = arrays
+            .read_region(name, std::slice::from_ref(&(0..5)))
+            .expect("reads");
+        assert_eq!(raw, physical(name), "{name}: raw and physical");
+    }
 
     let found: Vec<_> = arrays
         .findings()
@@ -188,57 +213,65 @@ fn a_text_cf_attribute_is_read_as_its_numbers_or_not_used_and_said() {
             )
         })
         .collect();
-    let text = |var: &str, attribute: &str, text: &str, ty: &str, read: Option<&str>| {
+    let text = |var: &str, attribute: &str, text: &str, ty: &str, read: Result<&str, &str>| {
         let what = match read {
-            Some(numbers) => format!("; it is read as the numbers it holds, {numbers}"),
-            None => ", and holds no numbers alone, so it is not used".to_string(),
+            Ok(numbers) => format!("; it is read as the numbers it holds, {numbers}"),
+            Err(why) => format!(", and {why}, so it is not used"),
         };
         (
             var.to_string(),
-            if read.is_some() {
+            if read.is_ok() {
                 ReaderAction::Repaired
             } else {
                 ReaderAction::Ignored
             },
             format!("attribute \"{attribute}\""),
             text.to_string(),
-            read.map(str::to_string),
+            read.ok().map(str::to_string),
             format!(
                 "{attribute} is stated as the text \"{text}\" on the {ty} \"{var}\", not as \
                  numbers of its type{what}"
             ),
         )
     };
-    let unused = |var: &str, attribute: &str, value: &str, ty: &str, so: &str| {
-        (
-            var.to_string(),
-            ReaderAction::Ignored,
-            format!("attribute \"{attribute}\""),
-            value.to_string(),
-            None,
-            format!("{attribute} {value} on the {ty} \"{var}\" is no value of its type, so {so}"),
-        )
-    };
-    let mut fill = text("e", "_FillValue", "5000", "short", Some("5000"));
+    let mut fill = text(
+        "g",
+        "_FillValue",
+        "40000",
+        "short",
+        Err("holds 40000, where 40000 is no value of its type"),
+    );
+    fill.4 = Some("-32767".to_string());
     fill.5
-        .push_str("; its default fill -32767 is masked as well");
+        .push_str("; its default fill -32767 is masked in its place");
     assert_eq!(
         found,
         [
+            text("a", "valid_range", "[    0 10000]", "short", Ok("0, 10000")),
+            text("b", "missing_value", "5000", "short", Ok("5000")),
             text(
-                "a",
-                "valid_range",
-                "[    0 10000]",
+                "c",
+                "valid_min",
+                "zero",
                 "short",
-                Some("0, 10000")
+                Err("holds no numbers alone")
             ),
-            text("b", "missing_value", "5000", "short", Some("5000")),
-            text("c", "valid_min", "zero", "short", None),
-            text("d", "valid_max", "40000", "short", Some("40000")),
-            unused("d", "valid_max", "40000", "short", "it is not used"),
+            text(
+                "d",
+                "valid_max",
+                "40000",
+                "short",
+                Err("holds 40000, where 40000 is no value of its type")
+            ),
+            text("e", "_FillValue", "5000", "short", Ok("5000")),
+            text(
+                "f",
+                "valid_range",
+                "0 255",
+                "byte",
+                Err("holds 0, 255, where 255 is no value of its type")
+            ),
             fill,
-            text("f", "valid_range", "0 255", "byte", Some("0, 255")),
-            unused("f", "valid_range", "255", "byte", "the range is not used"),
         ]
     );
 }

@@ -184,8 +184,8 @@ fn a_latitude_at_the_first_missing_value_is_refused_as_before() {
 #[test]
 fn a_latitude_at_a_missing_value_stated_as_text_is_refused() {
     let arrays = arrays(dataset_stating(&[10.0, 20.0, 30.0], Value::Text("20")));
-    // The decode reads no number out of text, so the raw read keeps 20.
-    assert_eq!(latitudes(&arrays), [Some(10.0), Some(20.0), Some(30.0)]);
+    // The decode reads the text as the rule does, so the raw read masks it.
+    assert_eq!(latitudes(&arrays), [Some(10.0), None, Some(30.0)]);
     let message = slice_placement(&arrays, "t", 0, 1)
         .expect_err("refused")
         .to_string();

@@ -2474,9 +2474,10 @@ impl PhonyDimensions {
 ///
 /// Such an attribute stated as text on a numeric array, such as the
 /// `valid_range` of `"[    0 10000]"` kerchunk writes, is read by both
-/// typed rules as the numbers the text holds, when it holds numbers alone,
-/// and is not used otherwise ([`TextStatedEntry`], #2719); the numbers are
-/// then read as above. [`stated_as_text`](Self::stated_as_text) lists them.
+/// typed rules as the numbers the text holds, when it holds as many as the
+/// attribute takes and nothing else, and is not used otherwise
+/// ([`TextStatedEntry`], #2719); the numbers are then read as above.
+/// [`stated_as_text`](Self::stated_as_text) lists them.
 ///
 /// [`from_nug_attributes`](Self::from_nug_attributes), a netCDF reader's
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
@@ -2929,7 +2930,8 @@ const NUG_ATTRIBUTE_CONVENTIONS: crate::Reference = crate::Reference::new(
 /// says. netCDF4-python 1.7.4 does not use such an entry either, and warns
 /// that it "cannot be safely cast". An attribute stated as text on a
 /// numeric array is no value of its type either: it is read as the numbers
-/// it holds when it holds numbers alone, a repair, and ignored otherwise
+/// it holds, when it holds as many as the attribute takes and nothing
+/// else, a repair when the rule uses one of them, and ignored otherwise
 /// ([`TextStatedEntry`], #2719).
 pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
     "cf.attribute.value-of-type",
@@ -3217,22 +3219,42 @@ const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
 /// packed data, so text is no value of it. kerchunk 0.2.10's `NetCDF3ToZarr`
 /// writes each numeric attribute it keeps but `scale_factor` and
 /// `add_offset` as the text numpy prints, so a `short` `valid_range` of 0
-/// and 10000 arrives in a
-/// reference as `"[    0 10000]"`. A text that holds numbers and nothing
-/// else is read as those numbers by the rules
+/// and 10000 arrives in a reference as `"[    0 10000]"`.
+///
+/// A text that holds numbers and nothing else, as many as the attribute
+/// takes, is read as those numbers by the rules
 /// [`CfUnpacking::from_typed_attributes`] and
-/// [`CfUnpacking::from_nug_attributes`] build, which then check them as
-/// they check any stated number: one that is no value of the type is
-/// reported and handled as an [`OutOfTypeEntry`]. A text that holds
-/// anything else is not used. netCDF4-python 1.7.4 uses no such text
-/// ("cannot be safely cast"), and xarray 2026.7.0 masks nothing by a text
-/// `missing_value` and applies no valid range at all.
+/// [`CfUnpacking::from_nug_attributes`] build: two for `valid_range`, one
+/// for `valid_min`, `valid_max` and `_FillValue`, and one or more for
+/// `missing_value`. The rule then reads them as it reads any stated
+/// number ([`OutOfTypeEntry`]). When it uses at least one of them, the
+/// entry is a repair. When it uses none, because the text holds no number,
+/// holds another count, or holds no value of the type, the entry is
+/// ignored, and says why; a number of such a text that is no value of the
+/// type is then no [`OutOfTypeEntry`] of its own. netCDF4-python 1.7.4
+/// uses no such text ("cannot be safely cast"), and xarray 2026.7.0 masks
+/// nothing by a text `missing_value` and applies no valid range at all.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStatedEntry {
     attribute: &'static str,
     text: String,
-    read_as: Option<Vec<f64>>,
+    kind: TextKind,
+}
+
+/// What a rule does with a [`TextStatedEntry`].
+#[derive(Debug, Clone, PartialEq)]
+enum TextKind {
+    /// Read as these numbers, at least one of which the rule uses.
+    Read(Vec<f64>),
+    /// Not used: the text holds something other than numbers.
+    NoNumbers,
+    /// Not used: the text holds this many numbers, which the attribute
+    /// does not take.
+    Count(usize),
+    /// Not used: the text holds these numbers, and those of the second are
+    /// no value of the type, so the rule uses none.
+    NoValue(Vec<f64>, Vec<f64>),
 }
 
 impl TextStatedEntry {
@@ -3249,11 +3271,14 @@ impl TextStatedEntry {
         &self.text
     }
 
-    /// The numbers the rule reads the text as, in their order, or `None`
-    /// when the text is not used.
+    /// The numbers the rule reads the text as, in their order, when it uses
+    /// at least one of them; `None` when the text is not used.
     #[must_use]
     pub fn read_as(&self) -> Option<&[f64]> {
-        self.read_as.as_deref()
+        match &self.kind {
+            TextKind::Read(numbers) => Some(numbers),
+            _ => None,
+        }
     }
 
     /// The [`VALUE_OF_TYPE`] finding, located at `variable`, with the
@@ -3261,11 +3286,12 @@ impl TextStatedEntry {
     /// (`short`, `int16`). An empty `variable`, such as a Zarr array at a
     /// store's root, which has no name there, is at no variable. Its
     /// `found` is the text. A text read as numbers is a repair, whose `used`
-    /// is those numbers; any other is ignored. `in_place` is the value a
-    /// container masks as well, as the container writes it, such as netCDF's
-    /// default fill, which a netCDF decode masks for a `_FillValue` that
-    /// holds no value of its variable's type; the finding says so, and an
-    /// ignored one gives it as its `used`.
+    /// is those numbers; any other is ignored, and its message says why.
+    /// `in_place` is the value a container masks in place of a sentinel it
+    /// does not use, as the container writes it, such as netCDF's default
+    /// fill for a `_FillValue` that holds no value of its variable's type,
+    /// which an ignored finding gives as its `used`; a repair does not name
+    /// it.
     #[must_use]
     pub fn finding(
         &self,
@@ -3278,31 +3304,38 @@ impl TextStatedEntry {
         } else {
             format!(" {}", quoted(variable))
         };
-        let read = self.read_as.as_ref().map(|numbers| {
+        let shown = |numbers: &[f64]| {
             numbers
                 .iter()
                 .map(|&v| shown_number(v))
                 .collect::<Vec<_>>()
                 .join(", ")
-        });
-        let what = match &read {
-            Some(numbers) => format!("; it is read as the numbers it holds, {numbers}"),
-            None => ", and holds no numbers alone, so it is not used".to_string(),
+        };
+        let attribute = self.attribute;
+        let what = match &self.kind {
+            TextKind::Read(numbers) => {
+                format!("; it is read as the numbers it holds, {}", shown(numbers))
+            }
+            TextKind::NoNumbers => ", and holds no numbers alone, so it is not used".to_string(),
+            TextKind::Count(held) => format!(
+                ", and holds {held} numbers, where {attribute} takes {}, so it is not used",
+                takes_shown(attribute)
+            ),
+            TextKind::NoValue(held, unused) => format!(
+                ", and holds {}, where {} is no value of its type, so it is not used",
+                shown(held),
+                shown(unused)
+            ),
         };
         let mut message = format!(
             "{attribute} is stated as the text {text} on the {type_name}{named}, not as \
              numbers of its type{what}",
-            attribute = self.attribute,
             text = quoted(&self.text),
         );
-        match (in_place, &read) {
-            (Some(fill), Some(_)) => {
-                let _ = write!(message, "; its default fill {fill} is masked as well");
-            }
-            (Some(fill), None) => {
-                let _ = write!(message, "; its default fill {fill} is masked in its place");
-            }
-            (None, _) => {}
+        let read = self.read_as().map(shown);
+        let in_place = in_place.filter(|_| read.is_none());
+        if let Some(fill) = in_place {
+            let _ = write!(message, "; its default fill {fill} is masked in its place");
         }
         let finding = crate::Finding::new(
             &VALUE_OF_TYPE,
@@ -3329,6 +3362,25 @@ impl TextStatedEntry {
     }
 }
 
+/// How many numbers a CF numeric attribute takes: the least, and the most
+/// when there is one. A `_FillValue` is one value, as the conventions give
+/// it; a `missing_value` may be several.
+fn takes(attribute: &str) -> (usize, Option<usize>) {
+    match attribute {
+        "valid_range" => (2, Some(2)),
+        "missing_value" => (1, None),
+        _ => (1, Some(1)),
+    }
+}
+
+/// [`takes`], in words.
+fn takes_shown(attribute: &str) -> String {
+    match takes(attribute) {
+        (least, Some(most)) if least == most => least.to_string(),
+        (least, _) => format!("{least} or more"),
+    }
+}
+
 /// The numbers `text` holds and nothing else, or `None`: numbers split by
 /// white space or commas, the whole in one pair of square brackets or
 /// none, as numpy prints an array (`[    0 10000]`, `[0.  1.5]`) or a
@@ -3348,6 +3400,34 @@ fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
     (!numbers.is_empty()).then_some(numbers)
 }
 
+/// What a text stated as `attribute` is read as: its numbers, when it holds
+/// numbers alone, as many as the attribute takes; otherwise why not.
+fn read_text(attribute: &str, text: &str) -> Result<Vec<f64>, TextKind> {
+    let numbers = numbers_in_text(text).ok_or(TextKind::NoNumbers)?;
+    let (least, most) = takes(attribute);
+    if numbers.len() < least || most.is_some_and(|most| numbers.len() > most) {
+        return Err(TextKind::Count(numbers.len()));
+    }
+    Ok(numbers)
+}
+
+/// Not advertised API: shared with `fieldglass-netcdf`, whose decode masks
+/// a sentinel as the CF rule reads it.
+///
+/// The numbers a `_FillValue`, `missing_value`, `valid_range`, `valid_min`
+/// or `valid_max` stated as `text` on a numeric array is read as
+/// ([`TextStatedEntry`], #2719), or `None` when it is not read: it holds
+/// something other than numbers, or a count the attribute does not take,
+/// or `attribute` is none of the five.
+#[doc(hidden)]
+#[must_use]
+pub fn cf_text_numbers(attribute: &str, text: &str) -> Option<Vec<f64>> {
+    if !CF_NUMERIC_ATTRIBUTES.contains(&attribute) {
+        return None;
+    }
+    read_text(attribute, text).ok()
+}
+
 /// Whether an array of `element_type` holds numbers, so its CF numeric
 /// attributes are numbers of its type.
 fn is_numeric(element_type: &ElementType) -> bool {
@@ -3358,16 +3438,15 @@ fn is_numeric(element_type: &ElementType) -> bool {
 }
 
 /// `attributes`, with each CF numeric attribute stated as text on a numeric
-/// array read as the numbers it holds ([`TextStatedEntry`], #2719). Borrowed,
-/// so allocating nothing, when there is none to read.
+/// array read as the numbers it holds, when it holds as many as the
+/// attribute takes ([`TextStatedEntry`], #2719). Borrowed, so allocating
+/// nothing, when there is none to read.
 pub(crate) fn text_read<'a>(
     element_type: &ElementType,
     attributes: &'a [Attribute],
 ) -> std::borrow::Cow<'a, [Attribute]> {
     let read = |a: &Attribute| match &a.value {
-        AttributeValue::Text(text) if CF_NUMERIC_ATTRIBUTES.contains(&a.name.as_str()) => {
-            numbers_in_text(text)
-        }
+        AttributeValue::Text(text) => cf_text_numbers(&a.name, text),
         _ => None,
     };
     if !is_numeric(element_type) || !attributes.iter().any(|a| read(a).is_some()) {
@@ -3446,8 +3525,9 @@ impl CfUnpacking {
     /// integer array that states
     /// `_Unsigned = "true"`, the unsigned view of its values and of its
     /// sentinels and bounds (see the type's section on `_Unsigned`). On a
-    /// numeric array, a sentinel or bound stated as text that holds numbers
-    /// alone is read as those numbers ([`TextStatedEntry`], #2719).
+    /// numeric array, a sentinel or bound stated as text that holds as many
+    /// numbers as it takes, and nothing else, is read as those numbers
+    /// ([`TextStatedEntry`], #2719).
     pub fn from_typed_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         Self::typed(element_type, attributes, false)
     }
@@ -3518,8 +3598,9 @@ impl CfUnpacking {
     /// Every `_FillValue`, `missing_value`, `valid_min`, `valid_max` and
     /// `valid_range` entry stated on an array of `element_type` that is no
     /// value of that type (#2570), in that order, each once, the numbers of
-    /// one stated as text included ([`stated_as_text`](Self::stated_as_text),
-    /// #2719). What
+    /// one stated as text included, but for a text of which the rule uses
+    /// no number, whose [`TextStatedEntry`] says so instead
+    /// ([`stated_as_text`](Self::stated_as_text), #2719). What
     /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
     /// is on [`OutOfTypeEntry`]. Empty for an array that states none.
     ///
@@ -3565,7 +3646,26 @@ impl CfUnpacking {
         Self::entries(element_type, attributes, true)
     }
 
+    /// The entries [`raw_entries`](Self::raw_entries) lists, less each of a
+    /// text the [`TextStatedEntry`] of which reports it, as no number of
+    /// the text is used (#2719).
     fn entries(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        nug: bool,
+    ) -> Vec<OutOfTypeEntry> {
+        let raw = Self::raw_entries(element_type, attributes, nug);
+        let text = Self::text_entries(element_type, attributes, &raw);
+        let unused = |name: &str| {
+            text.iter()
+                .any(|t| t.attribute == name && matches!(t.kind, TextKind::NoValue(..)))
+        };
+        raw.into_iter().filter(|e| !unused(e.attribute)).collect()
+    }
+
+    /// Every entry of the attributes, once any stated as text is read as
+    /// its numbers, that is no value of the type.
+    fn raw_entries(
         element_type: &ElementType,
         attributes: &[Attribute],
         nug: bool,
@@ -3655,30 +3755,81 @@ impl CfUnpacking {
     /// order, the first of each name, when the type is a number's: an
     /// integer or a float (#2719). A text array's `_FillValue` is text of
     /// its type, and is not listed. What
-    /// [`from_typed_attributes`](Self::from_typed_attributes) and
-    /// [`from_nug_attributes`](Self::from_nug_attributes) do with each is
-    /// on [`TextStatedEntry`]: a text holding numbers alone is read as them,
-    /// and those numbers are then checked as any stated number is, by
-    /// [`out_of_type`](Self::out_of_type) and
-    /// [`unsigned_sentinels`](Self::unsigned_sentinels). Empty for an array
-    /// that states none.
+    /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
+    /// is on [`TextStatedEntry`]: a text holding as many numbers as the
+    /// attribute takes, and nothing else, is read as them, and those numbers
+    /// are then read as any stated number is. One of which the rule uses
+    /// none is ignored, and its numbers are not listed by
+    /// [`out_of_type`](Self::out_of_type) as well. Empty for an array that
+    /// states none.
     #[must_use]
     pub fn stated_as_text(
         element_type: &ElementType,
         attributes: &[Attribute],
+    ) -> Vec<TextStatedEntry> {
+        let raw = Self::raw_entries(element_type, attributes, false);
+        Self::text_entries(element_type, attributes, &raw)
+    }
+
+    /// [`stated_as_text`](Self::stated_as_text) for the rule
+    /// [`from_nug_attributes`](Self::from_nug_attributes) reads, as
+    /// [`out_of_type_nug`](Self::out_of_type_nug) is for
+    /// [`out_of_type`](Self::out_of_type).
+    #[must_use]
+    pub fn stated_as_text_nug(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<TextStatedEntry> {
+        let raw = Self::raw_entries(element_type, attributes, true);
+        Self::text_entries(element_type, attributes, &raw)
+    }
+
+    /// The text entries of `attributes`, `raw` being its
+    /// [`raw_entries`](Self::raw_entries) under the same rule.
+    fn text_entries(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        raw: &[OutOfTypeEntry],
     ) -> Vec<TextStatedEntry> {
         if !is_numeric(element_type) {
             return Vec::new();
         }
         CF_NUMERIC_ATTRIBUTES
             .into_iter()
-            .filter_map(|name| match attribute(attributes, name)? {
-                AttributeValue::Text(text) => Some(TextStatedEntry {
+            .filter_map(|name| {
+                let AttributeValue::Text(text) = attribute(attributes, name)? else {
+                    return None;
+                };
+                let kind = match read_text(name, text) {
+                    Err(kind) => kind,
+                    Ok(numbers) => {
+                        let unused: Vec<f64> = raw
+                            .iter()
+                            .filter(|e| {
+                                e.attribute == name
+                                    && matches!(e.kind, EntryKind::Unused | EntryKind::RangeUnused)
+                            })
+                            .map(|e| e.stated)
+                            .collect();
+                        // A range is used whole or not at all; a list of
+                        // sentinels is used when any of them is.
+                        let none_used = if name == "valid_range" {
+                            !unused.is_empty()
+                        } else {
+                            unused.len() == numbers.len()
+                        };
+                        if none_used {
+                            TextKind::NoValue(numbers, unused)
+                        } else {
+                            TextKind::Read(numbers)
+                        }
+                    }
+                };
+                Some(TextStatedEntry {
                     attribute: name,
                     text: text.clone(),
-                    read_as: numbers_in_text(text),
-                }),
-                _ => None,
+                    kind,
+                })
             })
             .collect()
     }
@@ -5875,6 +6026,21 @@ mod phony_tests {
 mod text_stated_tests {
     use super::*;
 
+    /// Each entry of `attributes` on a `short`: its attribute, whether the
+    /// rule reads it, and its finding's message.
+    fn listed(attributes: &[Attribute]) -> Vec<(&'static str, Option<Vec<f64>>, String)> {
+        CfUnpacking::stated_as_text(&ElementType::Int(16), attributes)
+            .into_iter()
+            .map(|e| {
+                (
+                    e.attribute(),
+                    e.read_as().map(<[f64]>::to_vec),
+                    e.finding("t", "short", None).message().to_string(),
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn a_text_holds_numbers_as_numpy_prints_them_or_none() {
         let read = |text: &str| numbers_in_text(text);
@@ -5890,6 +6056,49 @@ mod text_stated_tests {
         ] {
             assert_eq!(read(none), None, "{none:?}");
         }
+    }
+
+    #[test]
+    fn a_text_of_another_count_than_its_attribute_takes_is_not_read() {
+        let message = |attribute: &str, text: &str, held: usize, takes: &str| {
+            format!(
+                "{attribute} is stated as the text \"{text}\" on the short \"t\", not as numbers \
+                 of its type, and holds {held} numbers, where {attribute} takes {takes}, so it \
+                 is not used"
+            )
+        };
+        let cases = [
+            ("valid_range", "5", 1, "2"),
+            ("valid_range", "0 10 20", 3, "2"),
+            ("valid_min", "0,5", 2, "1"),
+            ("_FillValue", "1 2", 2, "1"),
+        ];
+        for (attribute, text, held, takes) in cases {
+            let attributes = [Attribute::text(attribute, text)];
+            assert_eq!(
+                listed(&attributes),
+                [(
+                    CF_NUMERIC_ATTRIBUTES
+                        .into_iter()
+                        .find(|&n| n == attribute)
+                        .unwrap(),
+                    None,
+                    message(attribute, text, held, takes)
+                )],
+                "{attribute} {text:?}"
+            );
+            let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(16), &attributes);
+            assert!(rule.is_identity(), "{attribute} {text:?}: {rule:?}");
+            assert!(CfUnpacking::out_of_type(&ElementType::Int(16), &attributes).is_empty());
+        }
+        // A `missing_value` takes one or more.
+        let several = [Attribute::text("missing_value", "1 2 3")];
+        assert_eq!(listed(&several)[0].1, Some(vec![1.0, 2.0, 3.0]));
+        let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(16), &several);
+        assert_eq!(rule.fill_values(), [1.0, 2.0, 3.0]);
+        assert_eq!(cf_text_numbers("valid_range", "5"), None);
+        assert_eq!(cf_text_numbers("units", "5"), None);
+        assert_eq!(cf_text_numbers("_FillValue", "[5]"), Some(vec![5.0]));
     }
 
     #[test]
@@ -5921,11 +6130,17 @@ mod text_stated_tests {
         let rule = CfUnpacking::from_typed_attributes(&short, &attributes);
         assert_eq!(rule.valid_range(), Some([0.0, 10.0]));
         assert_eq!(rule.fill_values(), [-1.0]);
-        // A text array's `_FillValue` is text of its type.
-        assert!(CfUnpacking::stated_as_text(&ElementType::Text, &attributes).is_empty());
-        assert!(
-            CfUnpacking::stated_as_text(&ElementType::Other("x".into()), &attributes).is_empty()
-        );
+        // A text array's `_FillValue` is text of its type: listed and read
+        // by no rule.
+        for other in [ElementType::Text, ElementType::Other("x".into())] {
+            assert!(CfUnpacking::stated_as_text(&other, &attributes).is_empty());
+            let fill = [Attribute::text("_FillValue", "5")];
+            assert!(
+                CfUnpacking::from_typed_attributes(&other, &fill)
+                    .fill_values()
+                    .is_empty()
+            );
+        }
         // The untyped rule reads no text, as before.
         assert_eq!(
             CfUnpacking::from_attributes(&attributes).valid_range(),
@@ -5934,17 +6149,34 @@ mod text_stated_tests {
     }
 
     #[test]
-    fn a_text_cf_attribute_is_read_in_every_typed_rule() {
+    fn a_text_of_no_value_of_the_type_is_one_ignored_entry() {
         let short = ElementType::Int(16);
-        // Its number is then checked as any stated number is.
         let out = [Attribute::text("valid_max", "40000")];
-        let entries = CfUnpacking::out_of_type(&short, &out);
-        assert_eq!(entries.len(), 1);
         assert_eq!(
-            (entries[0].attribute(), entries[0].stated()),
-            ("valid_max", 40000.0)
+            listed(&out),
+            [(
+                "valid_max",
+                None,
+                "valid_max is stated as the text \"40000\" on the short \"t\", not as numbers of \
+                 its type, and holds 40000, where 40000 is no value of its type, so it is not \
+                 used"
+                    .to_string()
+            )]
         );
-        // And read as the stored value it stands for under `_Unsigned`.
+        assert!(CfUnpacking::out_of_type(&short, &out).is_empty());
+        assert_eq!(
+            CfUnpacking::from_typed_attributes(&short, &out).valid_range(),
+            None
+        );
+        // A sentinel list of which one is used is a repair, and the other
+        // is an entry of its own.
+        let some = [Attribute::text("missing_value", "5 40000")];
+        assert_eq!(listed(&some)[0].1, Some(vec![5.0, 40000.0]));
+        let entries = CfUnpacking::out_of_type(&short, &some);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].stated(), 40000.0);
+        // Under `_Unsigned`, a text sentinel is read as the stored value it
+        // stands for.
         let unsigned = [
             Attribute::text("_Unsigned", "true"),
             Attribute::text("_FillValue", "65535"),
@@ -5953,16 +6185,25 @@ mod text_stated_tests {
         assert_eq!(repairs.len(), 1);
         assert_eq!((repairs[0].stated(), repairs[0].stored()), (65535.0, -1.0));
         assert!(CfUnpacking::from_typed_attributes(&short, &unsigned).is_fill(-1.0));
+        assert!(
+            CfUnpacking::stated_as_text(&short, &unsigned)[0]
+                .read_as()
+                .is_some()
+        );
         // A text range does not make a netCDF byte unsigned: its 255 is no
-        // byte, so the range is not used.
+        // byte, so the range is not used, and the text's entry says so.
         let byte = ElementType::Int(8);
         let range = [Attribute::text("valid_range", "0 255")];
         let rule = CfUnpacking::from_nug_attributes(&byte, &range);
         assert_eq!(rule.unsigned_type(), None);
         assert_eq!(rule.valid_range(), None);
-        let entries = CfUnpacking::out_of_type_nug(&byte, &range);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].stated(), 255.0);
+        assert!(CfUnpacking::out_of_type_nug(&byte, &range).is_empty());
+        let text = CfUnpacking::stated_as_text_nug(&byte, &range);
+        assert_eq!(
+            text[0].finding("f", "byte", None).message(),
+            "valid_range is stated as the text \"0 255\" on the byte \"f\", not as numbers of its \
+             type, and holds 0, 255, where 255 is no value of its type, so it is not used"
+        );
     }
 
     #[test]
@@ -5985,9 +6226,11 @@ mod text_stated_tests {
              type, and holds no numbers alone, so it is not used; its default fill -32767 is \
              masked in its place"
         );
-        let repaired = entries[1].finding("t", "int16", None);
+        // A repair names no fill in its place.
+        let repaired = entries[1].finding("t", "int16", Some("-32767"));
         assert_eq!(repaired.action(), crate::ReaderAction::Repaired);
         assert_eq!(repaired.used(), Some("7"));
         assert_eq!(repaired.expected(), Some("numbers of int16"));
+        assert!(!repaired.message().contains("default fill"));
     }
 }

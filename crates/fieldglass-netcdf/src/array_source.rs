@@ -258,12 +258,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// findings of each variable in turn: first one for each `_FillValue`,
     /// `missing_value`, `valid_min`, `valid_max` or `valid_range` a numeric
     /// variable states as text, as
-    /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
-    /// lists them (#2719): a repair when the text holds numbers alone, which
-    /// are then read as stated numbers, and ignored otherwise. For a
-    /// `_FillValue`, of a type that has a default fill, the finding names
-    /// that default fill, which the decode masks, as the text is no value it
-    /// reads. Then one for each `_FillValue`, `missing_value`, `valid_min`,
+    /// [`CfUnpacking::stated_as_text_nug`](fieldglass_core::array::CfUnpacking::stated_as_text_nug)
+    /// lists them (#2719): a repair when the rule uses a number the text
+    /// holds, and ignored otherwise, when the finding says why. An ignored
+    /// `_FillValue`, of a type that has a default fill, names that default
+    /// fill, which the decode masks in its place. Then one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry that is no value of the variable's
     /// stored type once that repair is made, as
     /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
@@ -362,6 +361,9 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// signed range, so a `missing_value` of 255 on such a byte masks the
     /// stored -1 (#2596). On a `float`, each that is no `float` but rounds
     /// to one, such as a `double` 1e20, masks that nearest `float` (#2700).
+    /// A sentinel stated as text is masked as the number it holds when the
+    /// CF rule reads it so, so this and the physical read mask the same
+    /// cells (#2719).
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest

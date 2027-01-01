@@ -169,9 +169,9 @@ impl VarView {
 /// `_FillValue` or `missing_value` stated as the unsigned value of a stored
 /// one, such as 65535 on an `_Unsigned` `short`, as that stored value, as
 /// the decode does (#2596, #2718). A 64-bit integer variable's
-/// `_FillValue` or `missing_value` stated as text, which the decode does
-/// not read, is kept, so the rule reads it as the number the text holds,
-/// compared in `f64` (#2719).
+/// `_FillValue` or `missing_value` stated as text is left out too: the
+/// decode masks it, as the number the text holds once read as an `f64`
+/// (#2719).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     let nc_type = NcType::from_element_type(&array.element_type);
     if !nc_type.is_some_and(is_wide_integer) {
@@ -180,12 +180,7 @@ pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     let kept: Vec<Attribute> = array
         .attributes
         .iter()
-        // One stated as text is no value the decode reads, so the rule
-        // reads it, as the number the text holds (#2719).
-        .filter(|a| {
-            !matches!(a.name.as_str(), "_FillValue" | "missing_value")
-                || matches!(a.value, AttributeValue::Text(_))
-        })
+        .filter(|a| a.name != "_FillValue" && a.name != "missing_value")
         .cloned()
         .collect();
     CfUnpacking::from_nug_attributes(&array.element_type, &kept)
@@ -552,27 +547,5 @@ mod tests {
             v.unpack(&[Some(bound), Some(-1.0), Some(-2.0), Some(-3.0)]),
             vec![Some(bound), None, None, Some(-3.0)]
         );
-    }
-
-    /// A 64-bit integer variable's sentinels are the decode's, but for one
-    /// stated as text, which the decode reads no value from: the rule reads
-    /// it as the number the text holds (#2719).
-    #[test]
-    fn a_wide_integers_text_sentinel_is_left_to_the_rule() {
-        use fieldglass_core::array::{ArrayDescription, Attribute, ElementType};
-        let array = |attributes: Vec<Attribute>| ArrayDescription {
-            name: "t".to_string(),
-            element_type: ElementType::Int(64),
-            dimensions: vec!["x".to_string()],
-            attributes,
-            chunk_grid: None,
-        };
-        let rule = super::cf_rule(&array(vec![
-            Attribute::number("_FillValue", 7.0),
-            Attribute::text("missing_value", "5"),
-        ]));
-        assert_eq!(rule.fill_values(), [5.0]);
-        let rule = super::cf_rule(&array(vec![Attribute::number("missing_value", 5.0)]));
-        assert!(rule.fill_values().is_empty());
     }
 }

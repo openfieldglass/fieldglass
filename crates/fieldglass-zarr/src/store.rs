@@ -1062,8 +1062,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `missing_value`, `valid_min`, `valid_max` or `valid_range` a numeric
     /// array states as a JSON string, as
     /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
-    /// lists them (#2719), a repair when the text holds numbers alone,
-    /// which are then read as stated numbers, and ignored otherwise. Then
+    /// lists them (#2719): a repair when the rule uses a number the text
+    /// holds, and ignored otherwise, when the finding says why; a number of
+    /// an ignored text is no entry of the next kind as well. Then
     /// one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
     /// is no value of its data type, as

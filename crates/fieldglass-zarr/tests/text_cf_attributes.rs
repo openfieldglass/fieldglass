@@ -1,6 +1,7 @@
 //! A `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 //! `valid_range` a Zarr array states as a JSON string is read as the
-//! numbers the text holds, when it holds numbers alone, and is not used
+//! numbers the text holds, when it holds as many as the attribute takes and
+//! nothing else, and is not used
 //! otherwise; either way it is a `cf.attribute.value-of-type` finding
 //! (#2719). kerchunk 0.2.10's `NetCDF3ToZarr` writes every such attribute
 //! as the text numpy prints (`"[    0 10000]"`); its real output is read in
@@ -11,8 +12,8 @@
 //! - `a`, an `<i2` of -1, 0, 10, 11 with a `valid_range` of `"[0 10]"`;
 //! - `b`, an `<f4` of 1, 1.5, 2, 3 with a `missing_value` of `"1.5"`;
 //! - `c`, an `<i2` with a `valid_min` of `"[0"`, which is no list;
-//! - `d`, an `<i2` with a `valid_min` of `" 1, 2 "`, whose first number is
-//!   read, as for a `valid_min` of two numbers;
+//! - `d`, an `<i2` with a `valid_min` of `" 1, 2 "`, two numbers where a
+//!   `valid_min` takes one, so it is not read;
 //! - `s`, a `<U1` text array with a `_FillValue` of `"5"`, which is text of
 //!   its type and no finding.
 
@@ -70,7 +71,7 @@ fn a_zarr_cf_attribute_stated_as_text_is_read_as_its_numbers_or_not_used_and_sai
         physical("c"),
         [Some(-1.0), Some(0.0), Some(10.0), Some(11.0)]
     );
-    assert_eq!(physical("d"), [None, None, Some(10.0), Some(11.0)]);
+    assert_eq!(physical("d"), physical("c"));
 
     let found: Vec<_> = store
         .findings()
@@ -107,7 +108,50 @@ fn a_zarr_cf_attribute_stated_as_text_is_read_as_its_numbers_or_not_used_and_sai
             row("a", "valid_range", "[0 10]", "int16", Some("0, 10")),
             row("b", "missing_value", "1.5", "float32", Some("1.5")),
             row("c", "valid_min", "[0", "int16", None),
-            row("d", "valid_min", " 1, 2 ", "int16", Some("1, 2")),
+            row("d", "valid_min", " 1, 2 ", "int16", None),
         ]
     );
+}
+
+/// A coordinate's `missing_value` stated as text is read as the number it
+/// holds, as the data's rule reads it, so a latitude at it is no position
+/// (#2719). A Zarr read masks nothing before the CF rule, so placement
+/// reads the text itself.
+#[test]
+fn a_latitude_at_a_missing_value_stated_as_text_is_refused() {
+    let doubles = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let zarray = |shape: &str| {
+        format!(
+            r#"{{"zarr_format": 2, "shape": {shape}, "chunks": {shape}, "dtype": "<f8",
+                "compressor": null, "fill_value": null, "filters": null, "order": "C"}}"#
+        )
+        .into_bytes()
+    };
+    let objects = MemoryObjects::from_iter([
+        (".zgroup".to_owned(), br#"{"zarr_format": 2}"#.to_vec()),
+        ("lat/.zarray".to_owned(), zarray("[3]")),
+        (
+            "lat/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["lat"], "units": "degrees_north", "missing_value": "20"}"#
+                .to_vec(),
+        ),
+        ("lat/0".to_owned(), doubles(&[10.0, 20.0, 30.0])),
+        ("lon/.zarray".to_owned(), zarray("[4]")),
+        (
+            "lon/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["lon"], "units": "degrees_east"}"#.to_vec(),
+        ),
+        ("lon/0".to_owned(), doubles(&[0.0, 90.0, 180.0, 270.0])),
+        ("t/.zarray".to_owned(), zarray("[3, 4]")),
+        (
+            "t/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["lat", "lon"]}"#.to_vec(),
+        ),
+        ("t/0.0".to_owned(), doubles(&[0.0; 12])),
+    ]);
+    let store = ZarrStore::open(&objects).expect("the store opens");
+    let message = fieldglass_core::cf::slice_placement(&store, "t", 0, 1)
+        .expect_err("refused")
+        .to_string();
+    assert!(message.contains("a fill value at index 1"), "{message}");
 }
