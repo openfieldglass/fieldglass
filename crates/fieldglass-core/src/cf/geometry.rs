@@ -446,9 +446,12 @@ pub(crate) struct Entry<'g> {
     /// The path of the group holding it, empty for the root.
     pub(crate) group: String,
     pub(crate) array: &'g ArrayDescription,
-    /// Its axes in declared order, each named as its group qualifies it and
-    /// sized from that group's dimensions (`0` for one the group does not
-    /// declare, as the NetCDF view always did).
+    /// Its axes in declared order, each named as the group that declares it
+    /// qualifies it and sized from that group's dimensions: its own group,
+    /// or the nearest enclosing one that declares the name, as netCDF-4
+    /// scopes a dimension (#2751). One that no such group declares is named
+    /// as its own group qualifies it, `0` long, as the NetCDF view always
+    /// did.
     pub(crate) dims: Vec<Dimension>,
 }
 
@@ -491,33 +494,70 @@ const INDEXED_FROM: usize = 64;
 
 impl<'g> Catalog<'g> {
     pub(crate) fn new(root: &'g Group) -> Self {
-        fn walk<'g>(group: &'g Group, path: &str, out: &mut Vec<Entry<'g>>) {
-            // The first of a name the group declares, as a search of its
-            // dimensions in turn finds it: through a map when there are many,
-            // rather than a search per axis (#2495).
-            let lengths: Option<HashMap<&str, u64>> = (group.dimensions.len() >= INDEXED_FROM)
-                .then(|| {
-                    let mut lengths = HashMap::with_capacity(group.dimensions.len());
-                    for d in &group.dimensions {
-                        lengths.entry(d.name.as_str()).or_insert(d.length);
-                    }
-                    lengths
-                });
-            let length = |name: &str| match &lengths {
-                Some(lengths) => lengths.get(name).copied(),
-                None => group
-                    .dimensions
-                    .iter()
-                    .find(|d| d.name == name)
-                    .map(|d| d.length),
+        /// One group of the walk, with the path it is qualified by and the
+        /// group enclosing it. The chain lives on the stack, so a walk whose
+        /// names are all in their own group allocates nothing for it.
+        struct Scope<'s, 'g> {
+            path: &'s str,
+            group: &'g Group,
+            /// The first of a name the group declares, as a search of its
+            /// dimensions in turn finds it: through a map when there are
+            /// many, rather than a search per axis (#2495).
+            lengths: Option<HashMap<&'g str, u64>>,
+            up: Option<&'s Scope<'s, 'g>>,
+        }
+        impl<'s, 'g> Scope<'s, 'g> {
+            fn length(&self, name: &str) -> Option<u64> {
+                match &self.lengths {
+                    Some(lengths) => lengths.get(name).copied(),
+                    None => self
+                        .group
+                        .dimensions
+                        .iter()
+                        .find(|d| d.name == name)
+                        .map(|d| d.length),
+                }
+            }
+        }
+        fn walk<'g>(
+            group: &'g Group,
+            path: &str,
+            up: Option<&Scope<'_, 'g>>,
+            out: &mut Vec<Entry<'g>>,
+        ) {
+            let lengths = (group.dimensions.len() >= INDEXED_FROM).then(|| {
+                let mut lengths = HashMap::with_capacity(group.dimensions.len());
+                for d in &group.dimensions {
+                    lengths.entry(d.name.as_str()).or_insert(d.length);
+                }
+                lengths
+            });
+            let scope = Scope {
+                path,
+                group,
+                lengths,
+                up,
             };
             for array in &group.arrays {
                 let dims = array
                     .dimensions
                     .iter()
-                    .map(|name| Dimension {
-                        name: qualify(path, name),
-                        length: length(name).unwrap_or(0),
+                    .map(|name| {
+                        // Its own group's, or the nearest enclosing group's
+                        // that declares the name, as netCDF-4 scopes a
+                        // dimension (#2751); its own, `0` long, when none
+                        // does. The groups above are looked at only for a
+                        // name its own group lacks.
+                        let (home, length) = match scope.length(name) {
+                            Some(length) => (path, length),
+                            None => std::iter::successors(scope.up, |s| s.up)
+                                .find_map(|s| Some((s.path, s.length(name)?)))
+                                .unwrap_or((path, 0)),
+                        };
+                        Dimension {
+                            name: qualify(home, name),
+                            length,
+                        }
                     })
                     .collect();
                 out.push(Entry {
@@ -533,11 +573,11 @@ impl<'g> Catalog<'g> {
                 } else {
                     qualify(path, &child.name)
                 };
-                walk(child, &child_path, out);
+                walk(child, &child_path, Some(&scope), out);
             }
         }
         let mut entries = Vec::new();
-        walk(root, "", &mut entries);
+        walk(root, "", None, &mut entries);
         Self {
             entries,
             globals: &root.attributes,
@@ -740,7 +780,9 @@ pub struct RenderableArray {
     /// Its element type.
     pub element_type: ElementType,
     /// Its axes in declared (C) order — the order `detected_y_dim` and
-    /// `detected_x_dim` index into — named as its group qualifies them.
+    /// `detected_x_dim` index into — each named as the group that declares
+    /// it qualifies it: the array's own, or the nearest enclosing group that
+    /// declares the name (#2751).
     pub dims: Vec<Dimension>,
     /// Position of the latitude axis within `dims`.
     pub detected_y_dim: Option<usize>,
@@ -1685,6 +1727,45 @@ mod tests {
             }],
             ..Group::default()
         }
+    }
+
+    /// A name an array's own group lacks is the dimension of the nearest
+    /// group enclosing it that declares it, not of a farther one (#2751):
+    /// `g/h/a`'s `t` is `g`'s, 5 long, not the root's, 2 long.
+    #[test]
+    fn a_name_its_group_lacks_is_the_nearest_enclosing_groups() {
+        let dim = |name: &str, length| Dimension {
+            name: name.to_string(),
+            length,
+        };
+        let f32 = ElementType::Float(32);
+        let root = Group {
+            dimensions: vec![dim("t", 2)],
+            groups: vec![Group {
+                name: "g".into(),
+                dimensions: vec![dim("t", 5)],
+                groups: vec![Group {
+                    name: "h".into(),
+                    dimensions: vec![dim("x", 3)],
+                    arrays: vec![array("a", f32, &["t", "x"])],
+                    ..Group::default()
+                }],
+                ..Group::default()
+            }],
+            ..Group::default()
+        };
+        let catalog = Catalog::new(&root);
+        let entry = catalog
+            .entries
+            .iter()
+            .find(|e| e.name == "g/h/a")
+            .expect("g/h/a is listed");
+        let dims: Vec<(&str, u64)> = entry
+            .dims
+            .iter()
+            .map(|d| (d.name.as_str(), d.length))
+            .collect();
+        assert_eq!(dims, [("g/t", 5), ("g/h/x", 3)]);
     }
 
     /// Once sorted, the catalog finds what a search in turn does: the first

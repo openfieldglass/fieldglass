@@ -23,8 +23,10 @@ Group ``g``, which has no coordinate:
 
   * ``g/p`` — 2 values on ``t`` (base 500); ``g/q`` — 4 on ``t`` (base 600).
     Neither is a coordinate, so the first by path, ``g/p``, gives ``t``.
-  * ``g/r`` — 9 values on ``x`` (base 700). Dimensions are shared within a
-    group, so this ``x`` is not the root's.
+  * ``g/r`` — 9 values on ``x`` (base 700). In a store of its own,
+    dimensions are shared within a group, so this ``x`` is not the root's.
+    Through the reference document it is, as a name in a group is the
+    dimension of that name in a group above it (#2751).
   * ``g/u`` — 1 value on ``s`` (base 800); ``g/v`` — 2 on ``s`` (base 900),
     for the note's "1 value".
   * ``g/w`` — 8 values with no names (base 1000). It sorts after ``g/q``,

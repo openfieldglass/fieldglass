@@ -1058,6 +1058,10 @@ pub struct ArrayDescription {
     /// Its element type.
     pub element_type: ElementType,
     /// Its axes, by dimension name, in the container's declared order.
+    ///
+    /// A name is a dimension of the array's own group, or, when that group
+    /// declares none of the name, of the nearest group enclosing it that
+    /// does, as netCDF-4 scopes a dimension (#2751).
     pub dimensions: Vec<String>,
     /// Its own attributes.
     pub attributes: Vec<Attribute>,
@@ -1081,7 +1085,9 @@ pub struct Group {
     pub attributes: Vec<Attribute>,
     /// Its dimensions. An axis is shared by every array in the group that names
     /// it, which is what lets a host offer one time slider for a file rather
-    /// than one per array.
+    /// than one per array. An array of a group inside this one shares it too
+    /// when it names it and no group between declares that name
+    /// ([`ArrayDescription::dimensions`]).
     pub dimensions: Vec<Dimension>,
     /// The arrays directly in it.
     pub arrays: Vec<ArrayDescription>,

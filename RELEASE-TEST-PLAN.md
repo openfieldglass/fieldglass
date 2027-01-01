@@ -3140,6 +3140,12 @@ is the real click and the real Ctrl+1 key.
   `no_dimension_scales.h5` and `short_time_coordinate.nc` directly and
   through their references, and holds the two to the same dimensions, axes,
   shapes and values.
+- **#2751, a variable in a group on a dimension of a group above it,
+  through a reference.** The editor opens no kerchunk reference as a store,
+  as for #2694. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs`
+  reads `nested_group_dimensions.nc` directly and through its reference, and
+  holds the two to the same dimensions, axes, shapes and values, and the
+  same `Session::dimensions` and `Session::variables`.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
