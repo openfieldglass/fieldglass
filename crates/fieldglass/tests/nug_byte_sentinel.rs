@@ -107,18 +107,12 @@ fn check(name: &str, file: &[u8]) -> NetcdfArrays {
         ]),
         "{name}: nb physical"
     );
-    // The decode masks the first `missing_value`, 254 (-2), and the CF
-    // rule the rest it can: 128 (-128). 300 is no byte and masks nothing.
+    // The decode masks every `missing_value` entry it can, as the CF rule
+    // does: 254 (-2) and 128 (-128) (#2782). 300 is no byte and masks
+    // nothing.
     assert_eq!(
         raw(&source, "nbm"),
-        cells([
-            none,
-            some(-128.0),
-            some(-1.0),
-            some(0.0),
-            some(1.0),
-            some(2.0)
-        ]),
+        cells([none, none, some(-1.0), some(0.0), some(1.0), some(2.0)]),
         "{name}: nbm raw"
     );
     assert_eq!(
