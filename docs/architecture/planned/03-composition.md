@@ -425,7 +425,8 @@ controls, for the box targets (#465, landed). Without it, `warp` stays at the
 source `ni × nj`, and the render targets keep the sizing they derive: that
 shape raised to at least a 720-pixel long edge (#514), or the window's shape
 for a coordinate-lookup grid (#515), and on Equirectangular for a rotated or
-projected grid (#2683). The azimuthal and world targets keep the
+projected grid (#2683) or a lat/lon or Gaussian grid whose cells are not
+square (#2706). The azimuthal and world targets keep the
 aspect their projection fixes and ignore the pair, and so does `"source"`. The
 extension doesn't set it yet. Exporting a figure at a chosen size, the consumer
 half, has been untracked since #403 closed without it. It also has to

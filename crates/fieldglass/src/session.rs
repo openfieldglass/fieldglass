@@ -6148,7 +6148,9 @@ impl Session {
     /// target's 720-pixel display floor, since these are values for the host
     /// to draw (#2688):
     ///
-    /// - A lat/lon or Gaussian grid with no window is its `ni × nj`. Over a
+    /// - A lat/lon or Gaussian grid of square cells, whose step between
+    ///   columns is within 0.1% of its step between rows (for a Gaussian
+    ///   grid, 90° over its `N`), with no window is its `ni × nj`. Over a
     ///   [`WarpOptions::bounds`] window it is the grid columns the window
     ///   covers, by the share of the grid's own longitude span it spans, at
     ///   least one and at most `ni`, with the rows the window's shape gives
@@ -6160,8 +6162,9 @@ impl Session {
     ///   one column would otherwise be that column at the rows its shape
     ///   gives it, and 0.01° by 50° is 1 × 200 on that grid, not 1 × 5007
     ///   (#2703). A grid with a single row is held to its `max(ni, nj)`.
-    /// - Any other array grid, rotated or projected, with no window is its
-    ///   `ni × nj` too. Its `ni × nj` is not its shape in degrees, so over a
+    /// - Any other array grid, rotated or projected, or a lat/lon or
+    ///   Gaussian grid whose cells are not square (#2706), with no window is
+    ///   its `ni × nj` too. Its `ni × nj` is not its shape in degrees, so over a
     ///   window it takes the window's shape in degrees, as the render path
     ///   draws it (#2683): about its `ni × nj` cells over its own window, and
     ///   the share of those columns a window covers. HRRR's 1799 × 1059 is
@@ -7143,7 +7146,8 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // for would cost linear memory the browser host never gets back. So an
     // array grid's default is the render rule with the floor off: a lat/lon
     // or Gaussian grid's columns a named window covers, in that window's
-    // shape; any other array grid in the window's shape, at its `ni × nj`
+    // shape, when its cells are square; any other array grid in the
+    // window's shape, at its `ni × nj`
     // cells over its own window. With no window every grid keeps its
     // `ni × nj` (`render::warp_default_dims`). A raster other than the field's own
     // `ni × nj` is held to the budget a raster the engine derives is held to

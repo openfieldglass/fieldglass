@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Five known differences from reading a netCDF file directly. A classic or
+//! Six known differences from reading a netCDF or HDF5 file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -61,7 +61,8 @@
 //! file masks the default fill in its place, and the reference does not.
 //! kerchunk 0.2.10 writes a NetCDF-4 variable's `_FillValue` as the array's
 //! `fill_value`, cast to its data type, so that 1e-46 reaches the reference
-//! as 0, which masks every stored zero.
+//! as 0, which masks every stored zero, with the `zarr.reference.fill-value`
+//! finding below.
 //!
 //! A classic variable that states both a `_FillValue` and a
 //! `missing_value` loses its `_FillValue` through a reference from kerchunk
@@ -72,6 +73,29 @@
 //! reads as data. Nothing is reported: the reference no longer holds the
 //! value, so no reader of it can recover it. kerchunk's own read and
 //! xarray 2026.7.0 read the reference the same way.
+//!
+//! A plain HDF5 dataset, one that is no netCDF variable, reads a stored
+//! value equal to its HDF5 fill value as missing through a kerchunk
+//! reference, where the file keeps it (#2777). HDF5's fill value is what
+//! an element nobody wrote holds, all zero bytes unless the file sets
+//! another, and marks no value missing: opened with `fieldglass-netcdf`
+//! the value is data, as netCDF4-python 1.7.4 reads it. kerchunk 0.2.10
+//! writes the fill as the array's `fill_value` and states no `_FillValue`,
+//! so for a dataset h5py wrote with no fill of its own a stored 0 is
+//! missing, but in a coordinate, which such a fill does not mask (#1305).
+//! The reference is read as it states, as xarray 2026.7.0 reads it, and
+//! each array whose `fill_value` of 0 is read as its `_FillValue`, and
+//! whose first chunk the reference reads out of part of the file or holds
+//! inline, has a `zarr.reference.fill-value` finding. An array whose file
+//! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
+//! writes a NetCDF-4 variable's `_FillValue` the same way, so the
+//! reference cannot tell the two apart. For the same reason a netCDF
+//! variable whose fill is 0 is listed too, though the file masks its
+//! zeros as well: a NetCDF-4 one whose `_FillValue` is 0, and a classic
+//! one whose `_FillValue` or `missing_value` is 0, which `NetCDF3ToZarr`
+//! moves into the `fill_value`. A reference that points each chunk at a
+//! whole object, as kerchunk's `single_zarr` does for a Zarr store, is not
+//! listed: its chunks read as the store's own do.
 //!
 //! A `double` `_FillValue` or `missing_value` on a `float` that is no
 //! `float`, such as 0.1, is no difference: both read it as the nearest
@@ -202,6 +226,23 @@
 //! `tests/fixtures/zips/bool_fill_v2.zarr.zip`. A numeric v2 array's fill
 //! is its `_FillValue` when its attributes state none, as xarray reads it,
 //! and a v3 array's is never one.
+//!
+//! A Zarr v2 array that states a `_FillValue` attribute other than its
+//! `fill_value` has the attribute's value masked in a physical read, and a
+//! chunk the store never wrote holds the `fill_value` (#2692). The v2 spec
+//! gives `fill_value` as the value for "uninitialized portions of the
+//! array", and the CF conventions give `_FillValue` as the value that
+//! marks a stored one missing, so each is read as its spec says, which is
+//! how netCDF-C 4.9.3 reads such a store. xarray 2026.7.0 takes a v2
+//! `fill_value` as the `_FillValue` whatever the attribute says, so it
+//! masks the `fill_value` and reads the attribute's value as data. netCDF-C
+//! writes the two with one value, and xarray writes a v2 array's
+//! `_FillValue` as its `fill_value` alone, so a store whose two differ was
+//! written another way, and a reader cannot tell which was meant: the
+//! store lists a `zarr.attributes.fill-value` finding that names the array
+//! and both values. A `bool` array's `_FillValue` of 0 or 1 is masked too,
+//! though its `fill_value` is not. The case is
+//! `tests/fixtures/zips/fill_value_attribute_v2.zarr.zip`.
 //!
 //! An `_Unsigned = "true"` `int16` or `int32` array whose `_FillValue` is
 //! stated as the unsigned value of a stored one, 65535 or 4294967295, has

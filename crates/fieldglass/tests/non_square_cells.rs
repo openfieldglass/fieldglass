@@ -1,0 +1,614 @@
+//! A lat/lon or Gaussian grid whose cells are not square takes the shape of
+//! its window in degrees on Equirectangular (#2706).
+//!
+//! Such a grid was drawn as a 1:1 copy at `ni × nj` (#515), which is its
+//! shape in degrees only when its cells are square. MERRA-2's 576 × 361
+//! cells are 0.625° × 0.5°, so the copy is 1.60:1 over a window of 2:1, 20%
+//! too narrow. An octahedral Gaussian grid reaches the renderer as its
+//! regular sibling, `4N + 16` columns over `2N` rows, so O32's 144 × 64 is
+//! 2.25:1 over a window of 2.05:1. It is now drawn as a rotated or projected
+//! grid is (#2683): with about the pixels its floored copy had, in its
+//! window's shape, raised to the 720 floor again where that leaves it short.
+//!
+//! The expected shape is worked from the window `render::project` reports,
+//! so the check does not read the engine's sizing back.
+
+#![cfg(all(feature = "render", feature = "grib2"))]
+
+use fieldglass::render::{Projected, RenderOptions, project};
+use fieldglass::{
+    DecodeOptions, Field, GridGeometry, Projection, Resampling, Scan, Session, Source, WarpOptions,
+};
+use fieldglass_core::LatLonParams;
+
+const GRIB2: &str = "../fieldglass-grib2/tests/fixtures";
+#[cfg(feature = "netcdf")]
+const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
+
+/// Every committed GRIB2 fixture on a lat/lon or Gaussian grid whose cells
+/// are not square, with its cell width over height: the octahedral O32 0.90,
+/// a band of N8 rows cut at 45° columns 2.06, the three second-order
+/// fixtures 0.40, and `i_negative_latlon` 11. That last one's real cells are
+/// 2° by 2°, scanning east to west; it is misplaced over 330° until
+/// east-to-west placement lands, and reads as 22° by 2° cells until then.
+const GRIB2_FIXTURES: &[&str] = &[
+    "octahedral_gaussian_o32.grib2",
+    "band_cut_gaussian_n8.grib2",
+    "i_negative_latlon.grib2",
+    "spd1_mvm1_seed_missing.grib2",
+    "spd2_bitmap_leading_masked.grib2",
+    "spd2_mvm1_seeds_missing.grib2",
+];
+
+/// The NetCDF and HDF5 fixtures on such a grid, by variable: cells 10 and 9
+/// times as wide as tall.
+#[cfg(feature = "netcdf")]
+const NETCDF_FIXTURES: &[(&str, &str)] = &[
+    ("hdf5_external_storage.h5", "field"),
+    ("hdf5_virtual_dataset.h5", "field"),
+    ("netcdf4_dimscale.nc", "temperature"),
+    ("non_finite_coordinates.nc", "placed"),
+];
+
+/// Square-cell fixtures, which keep their floored `ni × nj` copy: a global
+/// 0.25° grid, a 16 × 31 grid of 2° cells whose copy is 3% wider than its
+/// window, a regular N32 Gaussian grid, the reduced N32 one widened to its
+/// regular sibling, and a global 2.5° grid.
+const SQUARE_FIXTURES: &[(&str, (u32, u32))] = &[
+    ("ecmwf_ccsds_latlon.grib2", (1440, 721)),
+    ("regular_latlon_surface.grib2", (372, 720)),
+    ("regular_gaussian_f32.grib2", (720, 360)),
+    ("reduced_gaussian_pressure_level.grib2", (720, 360)),
+    ("gfs_c255_latlon.grib2", (720, 365)),
+];
+
+fn open(path: &str) -> Session {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    Session::open(bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// The first field of a GRIB2 fixture.
+fn grib2(name: &str) -> Field {
+    open(&format!("{GRIB2}/{name}"))
+        .decode(0, &DecodeOptions::default())
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The first plane of a NetCDF variable, on its two trailing axes.
+#[cfg(feature = "netcdf")]
+fn netcdf(name: &str, variable: &str) -> Field {
+    let session = open(&format!("{NETCDF}/{name}"));
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == variable)
+        .unwrap_or_else(|| panic!("{name}: {variable} is listed"));
+    let last = v.dims.len() as u32 - 1;
+    let first =
+        fieldglass::Selection::from_indices(&v.dims, &[last - 1, last], &vec![0; v.dims.len()])
+            .expect("one index per axis");
+    session
+        .decode_slice(v.index, last - 1, last, &first, &DecodeOptions::default())
+        .unwrap_or_else(|e| panic!("{name}#{variable}: {e}"))
+}
+
+/// Every non-square-cell fixture as `(label, field)`.
+fn fixtures() -> Vec<(String, Field)> {
+    let mut out: Vec<(String, Field)> = GRIB2_FIXTURES
+        .iter()
+        .map(|name| (name.to_string(), grib2(name)))
+        .collect();
+    #[cfg(feature = "netcdf")]
+    out.extend(
+        NETCDF_FIXTURES
+            .iter()
+            .map(|(name, variable)| (format!("{name}#{variable}"), netcdf(name, variable))),
+    );
+    out
+}
+
+/// The field's cells as `project` takes them.
+fn cells(field: &Field) -> Vec<Option<f64>> {
+    (0..field.mask.len())
+        .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
+        .collect()
+}
+
+fn options(bounds: Option<[f64; 4]>) -> RenderOptions {
+    options_on(Projection::Equirectangular, bounds)
+}
+
+fn options_on(projection: Projection, bounds: Option<[f64; 4]>) -> RenderOptions {
+    let mut o = RenderOptions::new(projection, Resampling::Nearest);
+    if let Some([lat_min, lat_max, lon_min, lon_max]) = bounds {
+        o.bounds_lat_min = Some(lat_min);
+        o.bounds_lat_max = Some(lat_max);
+        o.bounds_lon_min = Some(lon_min);
+        o.bounds_lon_max = Some(lon_max);
+    }
+    o
+}
+
+/// Draw `field` on Equirectangular, over `bounds` when given.
+fn draw(field: &Field, bounds: Option<[f64; 4]>) -> Projected {
+    project(&field.source(), &cells(field), &options(bounds)).expect("the grid draws")
+}
+
+/// MERRA-2's grid: 576 × 361 points of 0.625° by 0.5°, global.
+fn merra2() -> GridGeometry {
+    GridGeometry::LatLon(LatLonParams {
+        ni: 576,
+        nj: 361,
+        lat_first: 90.0,
+        lon_first: -180.0,
+        lat_last: -90.0,
+        lon_last: 179.375,
+    })
+}
+
+/// Draw `geometry` with each cell holding its index, over `bounds` when given.
+fn draw_synthetic(geometry: &GridGeometry, bounds: Option<[f64; 4]>) -> Projected {
+    draw_synthetic_on(geometry, Projection::Equirectangular, bounds)
+}
+
+/// [`draw_synthetic`] on `projection`.
+fn draw_synthetic_on(
+    geometry: &GridGeometry,
+    projection: Projection,
+    bounds: Option<[f64; 4]>,
+) -> Projected {
+    let (ni, nj) = geometry.dims().expect("the grid states its shape");
+    let source = Source {
+        geometry: Ok(geometry),
+        ni,
+        nj,
+        scan: Scan::north_down(),
+        family: "latlon",
+        points_per_row: None,
+    };
+    let cells: Vec<Option<f64>> = (0..ni * nj).map(|k| Some(f64::from(k))).collect();
+    project(&source, &cells, &options_on(projection, bounds)).expect("projects")
+}
+
+/// The cells of an `ni`-column grid drawn by [`draw_synthetic_on`] that are
+/// on some pixel, and the distinct rows among them.
+fn cells_shown(map: &Projected, ni: u32) -> (usize, usize) {
+    let mut cells = std::collections::BTreeSet::new();
+    for (v, m) in map.values.iter().zip(&map.mask) {
+        if *m == 1 {
+            cells.insert(*v as u64);
+        }
+    }
+    let rows: std::collections::BTreeSet<u64> = cells.iter().map(|k| k / u64::from(ni)).collect();
+    (cells.len(), rows.len())
+}
+
+/// A global strip of `ni × nj` cells, `dlat` tall, from the equator north.
+fn global_strip(ni: u32, nj: u32, dlat: f64) -> GridGeometry {
+    global_band(ni, nj, dlat, 0.0)
+}
+
+/// A global band of `ni × nj` cells, `dlat` tall, its southern row at
+/// `south`, stored north to south.
+fn global_band(ni: u32, nj: u32, dlat: f64, south: f64) -> GridGeometry {
+    let dlon = 360.0 / f64::from(ni);
+    GridGeometry::LatLon(LatLonParams {
+        ni,
+        nj,
+        lat_first: south + dlat * f64::from(nj - 1),
+        lon_first: dlon / 2.0,
+        lat_last: south,
+        lon_last: 360.0 - dlon / 2.0,
+    })
+}
+
+/// Width : height of `[lat_min, lat_max, lon_min, lon_max]` in degrees.
+fn degree_aspect([lat_min, lat_max, lon_min, lon_max]: [f64; 4]) -> f64 {
+    (lon_max - lon_min) / (lat_max - lat_min)
+}
+
+/// The drawn raster's width : height over its window's, in degrees.
+fn shape_ratio(map: &Projected) -> f64 {
+    let window = map.bounds.expect("a lat/lon box");
+    (f64::from(map.width) / f64::from(map.height)) / degree_aspect(window)
+}
+
+/// The acceptance criterion: with no Bounds, each non-square-cell fixture's
+/// raster is within 1% of its window's shape in degrees. On master O32 was
+/// 1.098 of it, the N8 band 0.388, `i_negative_latlon` 0.094 and the three
+/// second-order fixtures 2.368.
+#[test]
+fn a_grid_of_non_square_cells_takes_its_windows_shape_in_degrees() {
+    for (label, field) in fixtures() {
+        let map = draw(&field, None);
+        let ratio = shape_ratio(&map);
+        assert!(
+            (ratio - 1.0).abs() < 0.01,
+            "{label}: {} × {} over {:?} is {ratio:.4} of its shape",
+            map.width,
+            map.height,
+            map.bounds,
+        );
+    }
+}
+
+/// MERRA-2's shape is within 1% of its window, at the 324,720 pixels its
+/// floored 720 × 451 copy had: that count over a 2:1 window is 806 × 403, so
+/// it keeps a pixel for each of its 576 columns and 361 rows. On master it
+/// was 720 × 451, 0.798 of its shape.
+#[test]
+fn merra2_takes_its_windows_shape_in_degrees() {
+    let map = draw_synthetic(&merra2(), None);
+    let ratio = shape_ratio(&map);
+    assert!((ratio - 1.0).abs() < 0.01, "{ratio}");
+    assert_eq!((map.width, map.height), (806, 403));
+}
+
+/// The zoom invariant: a Bounds box over the grid's own window draws the
+/// raster it has without one, pixel for pixel, so the panel's first zoom
+/// tick, which sets one, does not move the map.
+#[test]
+fn a_bounds_box_over_its_own_window_draws_its_auto_raster() {
+    let mut cases: Vec<(String, Projected, Projected)> = fixtures()
+        .into_iter()
+        .map(|(label, field)| {
+            let auto = draw(&field, None);
+            let own = draw(&field, auto.bounds);
+            (label, auto, own)
+        })
+        .collect();
+    let auto = draw_synthetic(&merra2(), None);
+    let own = draw_synthetic(&merra2(), auto.bounds);
+    cases.push(("MERRA-2".into(), auto, own));
+    for (label, auto, own) in cases {
+        assert_eq!(
+            (own.width, own.height, own.bounds),
+            (auto.width, auto.height, auto.bounds),
+            "{label}"
+        );
+        assert_eq!(own.mask, auto.mask, "{label}");
+        let same = own
+            .values
+            .iter()
+            .zip(&auto.values)
+            .zip(&own.mask)
+            .all(|((a, b), m)| *m == 0 || a.to_bits() == b.to_bits());
+        assert!(same, "{label}: the values differ");
+    }
+}
+
+/// A grid of square cells does not move: it is still its `ni × nj` copy,
+/// raised to the 720 floor where it is coarser (#515).
+#[test]
+fn a_grid_of_square_cells_keeps_its_copy() {
+    for (name, want) in SQUARE_FIXTURES {
+        let map = draw(&grib2(name), None);
+        assert_eq!((map.width, map.height), *want, "{name}");
+    }
+}
+
+/// A grid of square cells whose corner is rounded, as GRIB1 rounds corners
+/// to the millidegree, keeps its copy: 11 × 11 points of 0.1° with the last
+/// longitude 0.0005° east, cells 0.05% wide of square. At 0.002° east, 0.2%,
+/// the cells are not square and the grid is drawn in its window's shape.
+#[test]
+fn a_rounded_corner_does_not_move_a_square_grid() {
+    let grid = |east: f64| {
+        GridGeometry::LatLon(LatLonParams {
+            ni: 11,
+            nj: 11,
+            lat_first: 11.0,
+            lon_first: 0.0,
+            lat_last: 10.0,
+            lon_last: 1.0 + east,
+        })
+    };
+    let map = draw_synthetic(&grid(0.0005), None);
+    assert_eq!((map.width, map.height), (720, 720));
+    let map = draw_synthetic(&grid(0.002), None);
+    assert_eq!((map.width, map.height), (721, 720));
+}
+
+/// `Session::warp` with no window keeps the field's own `ni × nj`; over its
+/// own window named as a window it takes that window's shape, with no
+/// floor, at about one value a cell (#2688): the 20 × 10 second-order
+/// fixture's 200 cells over its 38° by 45° window are 13 × 15.
+#[test]
+fn a_warp_over_its_own_window_takes_its_shape() {
+    let name = "spd1_mvm1_seed_missing.grib2";
+    let session = open(&format!("{GRIB2}/{name}"));
+    let field = session
+        .decode(0, &DecodeOptions::default())
+        .expect("decodes");
+    let options = WarpOptions::new(Resampling::Nearest);
+    let none = session.warp(&field, &options).expect("warps");
+    assert_eq!((none.width, none.height), (20, 10));
+    let mut options = WarpOptions::new(Resampling::Nearest);
+    options.bounds = Some(none.bounds);
+    let own = session.warp(&field, &options).expect("warps");
+    assert_eq!((own.width, own.height), (13, 15));
+}
+
+/// A strip keeps every line of its data (#2706): a lat/lon grid keeps a
+/// raster row for each of its rows in view, and one with fewer columns in
+/// view than the 720 display floor a raster column for each, and the other
+/// edge follows from the window's shape. One pixel a cell in the window's
+/// shape drew the global 720 × 2 strip of 0.5° by 0.25° cells, 1440 pixels
+/// over a 360° by 0.25° window, at 1440 × 1, and one of its rows was on no
+/// pixel. It is 2880 × 2. The 1440 × 3 strip of 0.25° by 0.125° cells was
+/// 2494 × 2, and is 4320 × 3. A grid with fewer columns in view keeps a
+/// raster column for each the same way: 2 × 700 cells of 0.05° by 0.25°,
+/// 1440 pixels over a 0.05° by 174.75° window, was 1 × 1440 and lost a
+/// column; it is 2 × 6990. Every cell of each is on some pixel.
+#[test]
+fn a_strip_keeps_every_row_and_column() {
+    let strip = |ni: u32, nj: u32, dlat: f64| {
+        let dlon = 360.0 / f64::from(ni);
+        GridGeometry::LatLon(LatLonParams {
+            ni,
+            nj,
+            lat_first: dlat * f64::from(nj - 1),
+            lon_first: dlon / 2.0,
+            lat_last: 0.0,
+            lon_last: 360.0 - dlon / 2.0,
+        })
+    };
+    let column = GridGeometry::LatLon(LatLonParams {
+        ni: 2,
+        nj: 700,
+        lat_first: 87.375,
+        lon_first: 0.0,
+        lat_last: -87.375,
+        lon_last: 0.05,
+    });
+    for (grid, want) in [
+        (strip(720, 2, 0.25), (2880, 2)),
+        (strip(1440, 3, 0.125), (4320, 3)),
+        (column, (2, 6990)),
+    ] {
+        let (ni, nj) = grid.dims().expect("a shape");
+        let map = draw_synthetic(&grid, None);
+        assert_eq!((map.width, map.height), want, "{ni} × {nj}");
+        let mut seen = vec![false; (ni * nj) as usize];
+        for (v, m) in map.values.iter().zip(&map.mask) {
+            if *m == 1 {
+                seen[*v as usize] = true;
+            }
+        }
+        assert!(
+            seen.iter().all(|s| *s),
+            "{ni} × {nj}: a cell is on no pixel"
+        );
+        // The zoom invariant holds for the raised raster too.
+        let own = draw_synthetic(&grid, map.bounds);
+        assert_eq!((own.width, own.height), want, "{ni} × {nj} under Bounds");
+    }
+}
+
+/// Under Bounds a strip keeps the rows in view, not all of its rows: 720 × 20
+/// cells of 0.5° by 0.25° over 0 to 4.75°N, with Bounds from 0 to 0.5°N
+/// round the globe, span two of its row steps and so touch 3 rows, the
+/// one at 0.25°N wholly inside and half of each beside it. One pixel a
+/// cell draws that 1045 × 1; it keeps the 3 rows the box touches, at the
+/// window's 720:1, 2160 × 3, and not the 14400 × 20 its whole 20 rows
+/// would ask for.
+#[test]
+fn a_strip_under_bounds_keeps_the_rows_in_view() {
+    let grid = GridGeometry::LatLon(LatLonParams {
+        ni: 720,
+        nj: 20,
+        lat_first: 4.75,
+        lon_first: 0.25,
+        lat_last: 0.0,
+        lon_last: 359.75,
+    });
+    let map = draw_synthetic(&grid, Some([0.0, 0.5, 0.0, 360.0]));
+    assert_eq!((map.width, map.height), (2160, 3));
+}
+
+/// Where the rows a strip wants do not fit the 720 × 720 bound, it keeps as
+/// many as fit rather than none, so a band with more rows never shows fewer
+/// (#2706). Bands of 7200 columns of 0.05° by 0.025° cells: 7200 × 30 keeps
+/// all 30 rows. 7200 × 35 wants 35 rows over a 423.5:1 window, 14,824 ×
+/// 35 pixels, past the bound; the most that fits is 34 rows, where giving
+/// up drew one pixel a cell's 24. Every band from 30 to 100 rows shows at
+/// least as many rows as the one before it.
+#[test]
+fn a_band_past_the_bound_keeps_as_many_rows_as_fit() {
+    let mut last = 0;
+    for nj in [30, 32, 34, 35, 36, 40, 50, 70, 100] {
+        let map = draw_synthetic(&global_strip(7200, nj, 0.025), None);
+        let (_, rows) = cells_shown(&map, 7200);
+        assert!(
+            rows >= last,
+            "7200 × {nj}: {} × {} shows {rows} rows, fewer than the {last} of a band with fewer",
+            map.width,
+            map.height
+        );
+        if nj == 30 {
+            assert_eq!(rows, 30, "7200 × 30 keeps every row");
+        }
+        if nj == 35 {
+            assert_eq!(
+                (map.height, rows),
+                (34, 34),
+                "7200 × 35 keeps as many as fit"
+            );
+        }
+        last = rows;
+    }
+}
+
+/// A Bounds box taller than the strip keeps each of the strip's rows on a
+/// pixel (#2706): its rows are counted at their density over the whole
+/// window, not capped at the rows it has. The global 720 × 2 strip of 0.5°
+/// by 0.25° cells, from 0 to 0.25°N, under Bounds from 0.25°S to 0.5°N
+/// has both its edges inside the box. Each edge row is drawn over the half
+/// of its cell inside the strip, 0.125°, so the 0.75° box takes 6 of those
+/// steps, 7 pixel rows from edge to edge, 3360 × 7, where counting only its
+/// 2 rows drew 1440 × 3, one pixel row on the strip.
+#[test]
+fn a_bounds_box_taller_than_a_strip_keeps_its_rows() {
+    let map = draw_synthetic(&global_strip(720, 2, 0.25), Some([-0.25, 0.5, 0.0, 360.0]));
+    assert_eq!((map.width, map.height), (3360, 7));
+    assert_eq!(cells_shown(&map, 720), (1440, 2));
+}
+
+/// Web Mercator keeps every row of a strip too (#2706). It drew one at the
+/// columns the window covers, which drops a row even where the cells are
+/// square: the global 720 × 2 strip of 0.5° by 0.25° cells was 720 × 1,
+/// and the 1440 × 2 strip of 0.25° cells 1440 × 1. Each now keeps both
+/// rows, and every cell is on a pixel, with or without Bounds over its own
+/// window.
+#[test]
+fn a_strip_keeps_every_row_on_web_mercator() {
+    for (ni, dlat) in [(720, 0.25), (1440, 0.25)] {
+        let grid = global_strip(ni, 2, dlat);
+        let map = draw_synthetic_on(&grid, Projection::WebMercator, None);
+        assert_eq!(map.height, 2, "{ni} × 2 is {} × {}", map.width, map.height);
+        assert_eq!(cells_shown(&map, ni), (2 * ni as usize, 2), "{ni} × 2");
+        let own = draw_synthetic_on(&grid, Projection::WebMercator, map.bounds);
+        assert_eq!(
+            (own.width, own.height),
+            (map.width, map.height),
+            "{ni} × 2 under Bounds"
+        );
+    }
+}
+
+/// A grid [`every_row_wholly_inside_a_bounds_box_is_drawn`] scans: its
+/// target, rows, southern row, the latitudes its short boxes start from,
+/// and the signs its tall boxes reach toward from the equator.
+type ScanGrid = (Projection, u32, f64, &'static [f64], &'static [f64]);
+
+/// Every row wholly inside a Bounds box over a strip is on a pixel (#2706).
+/// The map's first and last pixel rows sit on the box's edges, so `h` rows
+/// sample it at `h - 1` steps; counted to the nearest line, a box from 0 to
+/// 0.5°N over the 0.25° rows below drew 2 pixel rows, at its two edges,
+/// and missed the row at 0.25°N, the one cell wholly inside it. Boxes from
+/// 2 to 6 rows tall at every 0.05° offset.
+///
+/// Web Mercator spaces its pixel rows evenly in `y`, where the grid's rows
+/// are closest at the equator. Over a 720 × 321 grid of 0.5° by 0.25° cells
+/// from 80°N to the equator, counting rows at their mean step in `y` drew a
+/// box from 0 to 0.75°N at 1440 × 3 and missed a row. Boxes 2 to 6 rows
+/// tall near the equator and near 75°N, and tall boxes from the equator,
+/// where the rows' step in `y` doubles across the box and only the step
+/// nearest the equator keeps every row, over the same grid north of the
+/// equator, south of it, and across it.
+///
+/// A grid's north and south rows are drawn over only the half of their
+/// cell inside the grid, so a box reaching past that edge must sample the
+/// half step: over the 720 × 2 strip at 0 and 0.25°N, the box from 0.2°S
+/// to 0.55°N showed only one row on Equirectangular, and 0.25°S to 0.5°N
+/// only one on Web Mercator. Boxes past each edge of every grid here, by
+/// 0.05° to 0.3°, reaching 0.1° to 0.8° into it.
+#[test]
+fn every_row_wholly_inside_a_bounds_box_is_drawn() {
+    use Projection::{Equirectangular, WebMercator};
+    let ni = 720;
+    let dlat = 0.25;
+    // (target, rows, southern row, short boxes at these latitudes, tall
+    // boxes from the equator north, south, or both)
+    let grids: [ScanGrid; 6] = [
+        (Equirectangular, 2, 0.0, &[], &[]),
+        (Equirectangular, 20, 0.0, &[0.0], &[]),
+        (WebMercator, 2, 0.0, &[], &[]),
+        (WebMercator, 321, 0.0, &[0.0, 74.0], &[1.0]),
+        (WebMercator, 321, -80.0, &[-1.5, -75.5], &[-1.0]),
+        (WebMercator, 321, -40.0, &[-0.75], &[1.0, -1.0]),
+    ];
+    for (projection, nj, south, short_at, tall_toward) in grids {
+        let north = south + dlat * f64::from(nj - 1);
+        let grid = global_band(ni, nj, dlat, south);
+        let mut boxes = Vec::new();
+        for base in short_at {
+            for start in 0..=20 {
+                for tall in 10..=30 {
+                    let lat_min = base + f64::from(start) * 0.05;
+                    boxes.push((lat_min, lat_min + f64::from(tall) * 0.05));
+                }
+            }
+        }
+        // Tall boxes from the equator, or across it to 10° the other way
+        // where the grid spans it, reaching 5° to 40° toward `sign`.
+        let across = if south < 0.0 && north > 0.0 {
+            10.0
+        } else {
+            0.0
+        };
+        for sign in tall_toward {
+            for reach in (5..=40).step_by(5) {
+                let (a, b) = (sign * f64::from(reach), -sign * across);
+                boxes.push((a.min(b).max(south), a.max(b).min(north)));
+            }
+        }
+        for past in 1..=6 {
+            for into in 2..=16 {
+                let (past, into) = (f64::from(past) * 0.05, f64::from(into) * 0.05);
+                boxes.push((south - past, south + into));
+                boxes.push((north - into, north + past));
+            }
+        }
+        for (lat_min, lat_max) in boxes {
+            let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
+            let map = draw_synthetic_on(&grid, projection, bounds);
+            assert_rows_in_box_shown(&map, (ni, nj, dlat, south), lat_min, lat_max, projection);
+        }
+    }
+}
+
+/// Every row of a [`global_band`] of `ni × nj` rows `dlat` tall from
+/// `south` wholly inside `lat_min..lat_max` is on a pixel of `map`.
+fn assert_rows_in_box_shown(
+    map: &Projected,
+    (ni, nj, dlat, south): (u32, u32, f64, f64),
+    lat_min: f64,
+    lat_max: f64,
+    projection: Projection,
+) {
+    let mut shown = std::collections::BTreeSet::new();
+    for (v, m) in map.values.iter().zip(&map.mask) {
+        if *m == 1 {
+            shown.insert(*v as u32 / ni);
+        }
+    }
+    for j in 0..nj {
+        // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall.
+        let center = south + dlat * f64::from(nj - 1 - j);
+        if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
+            assert!(
+                shown.contains(&j),
+                "{projection:?} {nj} rows from {south}: box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
+                map.width,
+                map.height
+            );
+        }
+    }
+}
+
+/// Rows shown never drop as a grid gains rows, on either box target (#2706).
+/// Bands of 720 columns of 0.5° by 0.05° rows from the equator north, under
+/// a box reaching 5° past both edges: a rule for strips under 720 rows in
+/// view alone showed 206 rows on Web Mercator at 719 rows, 1933 × 268, and
+/// 77 at 720, 720 × 100, where it stopped applying.
+#[test]
+fn rows_shown_never_drop_as_a_grid_gains_rows() {
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let mut last = 0;
+        for nj in 700..=740 {
+            let grid = global_band(720, nj, 0.05, 0.0);
+            let north = 0.05 * f64::from(nj - 1);
+            let bounds = Some([-5.0, north + 5.0, 0.0, 360.0]);
+            let map = draw_synthetic_on(&grid, projection, bounds);
+            let (_, rows) = cells_shown(&map, 720);
+            assert!(
+                rows >= last,
+                "{projection:?} 720 × {nj}: {} × {} shows {rows} rows, fewer than the {last} of a band with fewer",
+                map.width,
+                map.height
+            );
+            last = rows;
+        }
+    }
+}
