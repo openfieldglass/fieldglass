@@ -3099,6 +3099,26 @@ is the real click and the real Ctrl+1 key.
 
 ---
 
+## 62. An HDF5 dataset with no dimension scales is on the axes netCDF-C gives it (#2752)
+
+`crates/fieldglass-netcdf/tests/hdf5_phony_groups.rs` compares every
+dimension and every variable's axes in four files with what netCDF-C reads
+back, across groups and beside real dimensions, and reads the values of a
+nested and a joined variable. What no test judges is how the editor's file
+page lists a nested group's unnamed axes.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_phony_groups.h5`**
+
+- [ ] **Each group's axes are its own, numbered across the file.** Open the
+      file. The file page's Dimensions section lists `g/h/phony_dim_0` 3,
+      `g/h/phony_dim_1` 4, `g/phony_dim_2` 5, `g/phony_dim_3` 3 and
+      `phony_dim_4` 3, each once. `g/h/d` is on the first two and draws a
+      ramp 4 cells wide and 3 high, from 1 to 12. Failure looks like
+      `phony_dim_0` to `phony_dim_2` listed without a group, or `a` and
+      `g/c` on one axis.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.

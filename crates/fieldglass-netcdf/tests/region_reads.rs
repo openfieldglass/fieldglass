@@ -283,8 +283,20 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_paged_fixed_array.h5"),
     ),
     (
+        "hdf5_phony_beside_scales.h5",
+        include_bytes!("fixtures/hdf5_phony_beside_scales.h5"),
+    ),
+    (
         "hdf5_phony_dims.h5",
         include_bytes!("fixtures/hdf5_phony_dims.h5"),
+    ),
+    (
+        "hdf5_phony_groups.h5",
+        include_bytes!("fixtures/hdf5_phony_groups.h5"),
+    ),
+    (
+        "hdf5_phony_join_rules.h5",
+        include_bytes!("fixtures/hdf5_phony_join_rules.h5"),
     ),
     (
         "hdf5_shared_attribute_storage.h5",
@@ -524,6 +536,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf4_phony_name_taken_same_length.nc",
         include_bytes!("fixtures/netcdf4_phony_name_taken_same_length.nc"),
+    ),
+    (
+        "netcdf4_phony_past_dimids.nc",
+        include_bytes!("fixtures/netcdf4_phony_past_dimids.nc"),
     ),
     (
         "netcdf4_string_attributes.nc",

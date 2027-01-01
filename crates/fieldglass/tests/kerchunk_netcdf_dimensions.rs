@@ -283,7 +283,7 @@ fn a_reference_reads_a_short_fixed_scale_as_an_unlimited_one() {
     let store = ZarrStore::open(objects(&FIXED_SCALE)).expect("the reference opens");
     assert_eq!(
         dimensions(file.group()),
-        [("phony_dim_0".to_string(), 5), ("x".to_string(), 3)]
+        [("phony_dim_1".to_string(), 5), ("x".to_string(), 3)]
     );
     assert!(file.attributes_not_read("d").is_some());
     assert_eq!(dimensions(store.group()), [("x".to_string(), 5)]);

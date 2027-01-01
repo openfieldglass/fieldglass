@@ -117,12 +117,13 @@
 //! xarray 2026.7.0 refuses such a reference, for conflicting sizes of the
 //! dimension, and zarr-python reads the shorter array at its own length.
 //!
-//! Nor is an HDF5 dataset with no dimension scale (#2746). kerchunk 0.2.10
+//! Nor is an HDF5 dataset with no dimension scale, in a file of one group
+//! and no dimension scales (#2746). kerchunk 0.2.10
 //! names such an axis `phony_dim_N` after its position `N`, so the first
 //! axis of every such dataset of a group has one name whatever its length,
 //! and keeps nothing else that says the axis has no scale. Over a
 //! reference, axis `N` named `phony_dim_N` is read as unnamed, and named by
-//! extent as the file read names it in the root group, unless its group
+//! extent as the file read names it in such a file, unless its group
 //! proves the name real. netCDF-C, nccopy and xarray name real dimensions
 //! so when they convert an HDF5 file with no dimension scales. An array of
 //! the group that states the name on another axis than `N`, which kerchunk
@@ -133,6 +134,17 @@
 //! dimension, holding a whole chunk's worth of records or more, that no
 //! array states on another axis. An axis of that dimension of another
 //! length is then read as a placeholder of its own.
+//!
+//! In any other file such an axis is named differently (#2752). Opened
+//! with `fieldglass-netcdf`, it is named as netCDF-C names it: numbered
+//! across the whole file, each group's child groups before its own
+//! datasets, from past every dimension id, and put on a dimension of its
+//! group that has its length and agrees about growing, a dimension scale
+//! included. Over a reference, each group's anonymous axes are numbered
+//! on their own, from the lowest number the group's named dimensions leave
+//! free, and none is put on a named dimension: the reference keeps no
+//! dimension ids and no maximum extents, and does not say which arrays had
+//! no scale.
 //!
 //! Nor is a variable of a group on a dimension of a group enclosing it
 //! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the

@@ -56164,15 +56164,15 @@
           "defaultYDim": 0,
           "detectedTimeDim": null,
           "detectedXDim": null,
-          "detectedYDim": null,
+          "detectedYDim": 0,
           "dims": [
             {
               "length": 4,
-              "name": "phony_dim_0"
+              "name": "y"
             },
             {
               "length": 3,
-              "name": "phony_dim_1"
+              "name": "phony_dim_2"
             }
           ],
           "dtype": "float",
@@ -56269,15 +56269,15 @@
           "defaultYDim": 0,
           "detectedTimeDim": null,
           "detectedXDim": null,
-          "detectedYDim": null,
+          "detectedYDim": 0,
           "dims": [
             {
               "length": 4,
-              "name": "phony_dim_0"
+              "name": "y"
             },
             {
               "length": 3,
-              "name": "phony_dim_1"
+              "name": "phony_dim_2"
             }
           ],
           "dtype": "float",

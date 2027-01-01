@@ -2634,8 +2634,9 @@ mod declared_tests {
     }
 
     /// A `DIMENSION_LIST` past the heap-object cap is the attribute skipped
-    /// (#997): `t` keeps its values and falls back to an anonymous axis, as a
-    /// variable with no `DIMENSION_LIST` does. It stays listed (#1681), and
+    /// (#997): `t` keeps its values and gets the axis a variable with no
+    /// `DIMENSION_LIST` does, here the scale `x` of its length, as netCDF-C
+    /// puts such an axis (#2752). It stays listed (#1681), and
     /// the report says it lacks an attribute whose name was not read, so a
     /// host can say why its axis is anonymous (#1569, #1604).
     #[test]
@@ -2649,7 +2650,7 @@ mod declared_tests {
         );
         assert!(meta.unsupported.is_empty(), "{:?}", meta.unsupported);
         let t = meta.variables.iter().find(|v| v.name == "t").unwrap();
-        assert_eq!(t.dimensions, ["phony_dim_0"]);
+        assert_eq!(t.dimensions, ["x"]);
         assert!(!names(&t.attributes).contains(&"comment"));
         assert_eq!(
             unread.variable("t"),
