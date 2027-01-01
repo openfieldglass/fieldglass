@@ -3195,6 +3195,18 @@ the readout the panel shows.
   for that keeping as many rows as fit, and `Session::warp` over the
   grid's own window. The
   same strip in the panel is `thin-slice.test.ts` (#1251).
+- **#2778, a thin strip on a Mercator-projection grid keeps every row in
+  view.** No manual check: no committed GRIB Mercator sample is a strip.
+  `crates/fieldglass/tests/non_square_cells.rs` scans Bounds boxes over
+  Mercator-projection strips of 2 and 3 rows at the equator and 60°N,
+  coarse grids to 80°N and a 720 × 321 grid to 70°N on both box targets,
+  with every row wholly inside a box on a pixel, and
+  `rows_shown_never_drop_as_a_mercator_grid_gains_rows`.
+- **#2792, a Bounds box thinner than a grid row is not drawn tens of
+  thousands of pixels wide.** No manual check: the same file pins a global
+  0.25° grid under 0.005°S to 0.005°N round the world at 1440 columns with
+  its row shown on both box targets, a grid finer than a pixel left at its
+  size, and no raised edge past 16,384 pixels over a sweep of thin boxes.
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are

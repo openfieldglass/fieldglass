@@ -691,7 +691,9 @@ fn assert_cells_in_box_shown(
 /// its step of latitude. Left out of the rule, a 3-row strip from 0 to
 /// 0.5°N drew 1247 × 2 under Auto and lost its middle row. Strips of 3 and
 /// 2 rows from the equator and from
-/// 60°N under Auto, and a 720 × 321 grid from the equator to 70°N: boxes
+/// 60°N under Auto, coarse grids of 2 rows from 60 to 80°N and 9 rows from
+/// 40 to 80°N, whose steps of latitude shrink by a third across the grid,
+/// and a 720 × 321 grid from the equator to 70°N: boxes
 /// past each edge, 2 to 6 rows tall, and on the large grid tall boxes from
 /// the equator and from 50°N. That grid's own window is past the size
 /// limit: its rows close to 0.11° at 70°N, so the whole 70° at 5.1:1 would
@@ -702,11 +704,13 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
     use Projection::{Equirectangular, WebMercator};
     let ni = 720;
     // (rows, south, north)
-    let grids: [(u32, f64, f64); 5] = [
+    let grids: [(u32, f64, f64); 7] = [
         (3, 0.0, 0.5),
         (3, 60.0, 60.5),
         (2, 0.0, 0.25),
         (2, 60.0, 60.5),
+        (2, 60.0, 80.0),
+        (9, 40.0, 80.0),
         (321, 0.0, 70.0),
     ];
     let mut largest = 0;
@@ -717,7 +721,12 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
             let label = format!("{projection:?} Mercator {nj} rows {south}..{north}");
             let step = (north - south) / f64::from(nj - 1);
             let mut boxes = scan_boxes(south, north, step);
-            if nj > 3 {
+            if nj == 9 {
+                for base in [40.0, 60.0, 74.0] {
+                    boxes.extend(short_boxes(base, 2.0));
+                }
+            }
+            if nj > 9 {
                 for base in [0.0, 68.0] {
                     boxes.extend(short_boxes(base, step));
                 }
@@ -832,4 +841,118 @@ fn rows_shown_never_drop_as_a_grid_gains_rows() {
             last = rows;
         }
     }
+}
+
+/// A Bounds box thinner than a grid row, over a full turn of longitude, is
+/// not raised for the one row in view (#2792). The strip rule asked for two
+/// pixel rows where the box sees one row, and the window's shape made them
+/// 71,900 pixels wide on Equirectangular and 72,000 on Web Mercator for a
+/// global 0.25° grid under 0.005°S to 0.005°N, past the 32,767 a browser
+/// canvas takes; 0.1°S to 0.1°N drew 3595 × 2. Each now keeps the 1440
+/// columns it had and shows its row. A box that sees one row of a strip
+/// from inside that row to past the strip's edge is held to two pixel
+/// rows, so its bottom one is on the row: over the 720 × 2 strip at 0 and
+/// 0.25°N, a box from 0.2 to 0.3°N drawn one pixel row tall would put it
+/// on the box's north edge, past the strip.
+#[test]
+fn a_box_thinner_than_a_row_is_not_raised() {
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let strip = global_strip(720, 2, 0.25);
+        let map = draw_synthetic_on(&strip, projection, Some([0.2, 0.3, 0.0, 360.0]));
+        let (_, rows) = cells_shown(&map, 720);
+        assert_eq!(
+            (map.height, rows),
+            (2, 1),
+            "{projection:?} strip under 0.2..0.3: {} × {}",
+            map.width,
+            map.height
+        );
+    }
+    let grid = GridGeometry::LatLon(LatLonParams {
+        ni: 1440,
+        nj: 721,
+        lat_first: 90.0,
+        lon_first: 0.0,
+        lat_last: -90.0,
+        lon_last: 359.75,
+    });
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        for half in [0.005, 0.1] {
+            let map = draw_synthetic_on(&grid, projection, Some([-half, half, 180.0, 540.0]));
+            let (_, rows) = cells_shown(&map, 1440);
+            assert!(
+                map.width <= 1440 && rows == 1,
+                "{projection:?} ±{half}°: {} × {} shows {rows} rows",
+                map.width,
+                map.height
+            );
+        }
+    }
+}
+
+/// A grid far finer than the box's pixels is not raised where no more of it
+/// would show (#2792): 3 × 2 points over 0.001° under a box 0.6° tall round
+/// the world was drawn 15,727 × 32 with none of its cells on a pixel, where
+/// 720 × 1 draws the same.
+#[test]
+fn a_grid_finer_than_a_pixel_is_not_raised() {
+    let grid = GridGeometry::LatLon(LatLonParams {
+        ni: 3,
+        nj: 2,
+        lat_first: 0.001,
+        lon_first: 0.0,
+        lat_last: 0.0,
+        lon_last: 0.002,
+    });
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let map = draw_synthetic_on(&grid, projection, Some([-0.3, 0.3, -180.0, 180.0]));
+        assert!(
+            map.width <= 1440 && map.height <= 2,
+            "{projection:?}: {} × {}",
+            map.width,
+            map.height
+        );
+    }
+}
+
+/// No raster the strip rule raises has an edge past 16,384 pixels, half what
+/// a browser canvas takes (#2792), over boxes 0.0001° to 0.05° tall round
+/// the world at offsets across a row, over a global 0.25° grid, the 720 × 2
+/// strip and a 3-row Mercator strip, on both targets.
+#[test]
+fn no_raised_edge_passes_the_limit() {
+    let global = GridGeometry::LatLon(LatLonParams {
+        ni: 1440,
+        nj: 721,
+        lat_first: 90.0,
+        lon_first: 0.0,
+        lat_last: -90.0,
+        lon_last: 359.75,
+    });
+    let grids = [
+        global,
+        global_strip(720, 2, 0.25),
+        mercator_band(720, 3, 0.0, 0.5),
+    ];
+    let mut longest = 0;
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        for grid in &grids {
+            for tall in [0.0001, 0.001, 0.005, 0.01, 0.02, 0.05] {
+                for at in 0..10 {
+                    let lat_min = -0.06 + f64::from(at) * 0.03;
+                    let bounds = Some([lat_min, lat_min + tall, 180.0, 540.0]);
+                    let map = draw_synthetic_on(grid, projection, bounds);
+                    longest = longest.max(map.width.max(map.height));
+                    assert!(
+                        map.width <= 16_384 && map.height <= 16_384,
+                        "{projection:?} box {lat_min}..{}: {} × {}",
+                        lat_min + tall,
+                        map.width,
+                        map.height
+                    );
+                }
+            }
+        }
+    }
+    println!("longest edge over the thin boxes: {longest}");
 }

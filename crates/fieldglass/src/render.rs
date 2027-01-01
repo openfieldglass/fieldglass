@@ -1916,7 +1916,7 @@ fn strip_rows(
     own: LonLatBox,
     window: LonLatBox,
     span: &dyn Fn(f64, f64) -> f64,
-) -> Option<f64> {
+) -> Option<RowWish> {
     if !rows_are_latitude_circles(geometry) || !lon_ranges_meet(window, own) {
         return None;
     }
@@ -1967,6 +1967,13 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
 ///   last pixel row lands on it, and where the grid's edge is the window's,
 ///   as over its own window, so does its edge pixel; neither needs it.
 ///
+/// A window that sees one row only, where the grid's inverse reads the same
+/// row at both of its edges inside the grid, asks for no rows where its
+/// north edge is inside the grid, since the top pixel row shows that row,
+/// and for two where only its south edge is, so the bottom one does
+/// (#2792). A box thinner than a row asked for two pixel rows, which over a
+/// full turn drew a 0.25° grid's one row at 71,900 × 2.
+///
 /// The work is a search for the rows in view and a pass over them, so a
 /// small window on a tall grid reads only its own rows.
 ///
@@ -1975,8 +1982,13 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
 /// in `y` toward the pole. A grid of one row, or of no span, is taken at
 /// its `nj`.
 ///
-/// `None` where the window holds none of the grid's rows, or where the
-/// geometry places no latitude for its end rows. A grid of any size asks: a
+/// The answer carries the share of the window's height on the map the
+/// grid's rows in view take, for [`keep_grid_lines`] to tell whether a
+/// raise held short of the rows shows any more of them.
+///
+/// `None` where the window holds none of the grid's rows or sees one only
+/// (above), where the geometry places no latitude for its end rows, or
+/// where the window has no finite span on the map. A grid of any size asks: a
 /// large one is held to the bound in [`keep_grid_lines`] with the rest, so a
 /// grid with more rows never shows fewer of them, where a rule for strips
 /// alone dropped from 206 rows shown to 77 at 720 rows in view.
@@ -1993,7 +2005,7 @@ fn row_lines(
     own: LonLatBox,
     window: LonLatBox,
     span: &dyn Fn(f64, f64) -> f64,
-) -> Option<f64> {
+) -> Option<RowWish> {
     let own_down = own.lat_max - own.lat_min;
     let (lo, hi) = (
         own.lat_min.max(window.lat_min),
@@ -2002,7 +2014,10 @@ fn row_lines(
     // False for a NaN as well as for no span.
     let has_span = own_down > 0.0;
     if nj < 2 || !has_span {
-        return Some(f64::from(nj));
+        return Some(RowWish {
+            lines: f64::from(nj),
+            grid_share: 1.0,
+        });
     }
     let rows_in_view = hi >= lo;
     if !rows_in_view {
@@ -2032,10 +2047,6 @@ fn row_lines(
     let pairs = search(nj - 1, &|k| lat(k + 1).is_none_or(|l| l <= lo))..search(nj - 1, &|k| {
         lat(k).is_some_and(|l| l < hi)
     });
-    let in_view = f64::from(
-        search(nj, &|k| lat(k).is_some_and(|l| l <= hi))
-            - search(nj, &|k| lat(k).is_some_and(|l| l < lo)),
-    );
     let on_map = |a: f64, b: f64| Some(span(a, b)).filter(|s| *s > 0.0 && s.is_finite());
     let mut smallest = f64::INFINITY;
     for k in pairs {
@@ -2043,8 +2054,30 @@ fn row_lines(
             smallest = on_map(a, b).map_or(smallest, |s| smallest.min(s));
         }
     }
-    // An edge row's half cell, where the grid's edge is inside the window.
     let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
+    // A window that sees one row only, no turn from one row to the next
+    // inside it, shows that row on any pixel in the grid (#2792). The top
+    // pixel row is on the window's north edge, and the bottom one, of a
+    // raster two rows tall or more, on its south edge. So a box thinner than
+    // a row is not raised to two rows, which over a full turn of longitude
+    // drew a 0.25° grid's one row at 71,900 × 2.
+    let inverse = geometry.inverse_at();
+    let lon = place(0, row(0))?.1;
+    let row_at = |l: f64| inverse(l, lon).map(|g| g.j.round());
+    if let (Some(a), Some(b)) = (row_at(lo), row_at(hi))
+        && a == b
+    {
+        if window.lat_max < own.lat_max - slack {
+            return None;
+        }
+        if window.lat_min > own.lat_min + slack {
+            return Some(RowWish {
+                lines: 2.0,
+                grid_share: 1.0,
+            });
+        }
+    }
+    // An edge row's half cell, where the grid's edge is inside the window.
     if own.lat_min > window.lat_min + slack
         && let Some((edge, toward)) = half_row(geometry, &place, row(0), row(1))
     {
@@ -2056,9 +2089,26 @@ fn row_lines(
         smallest = on_map(toward, edge).map_or(smallest, |s| smallest.min(s));
     }
     let down = span(window.lat_min, window.lat_max);
-    Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0)
-        .filter(|l| l.is_finite())
-        .or(Some(in_view))
+    let grid_share = span(lo, hi) / down;
+    Some(RowWish {
+        lines: (down / smallest - 1e-9).ceil().max(0.0) + 1.0,
+        grid_share,
+    })
+    .filter(|w| w.lines.is_finite() && w.grid_share.is_finite())
+}
+
+/// The pixel rows [`row_lines`] asks of a raster, and the share of the
+/// window's height on the map the grid's rows in view take, from which
+/// [`keep_grid_lines`] tells whether a raise short of them shows any more
+/// (#2792).
+#[cfg(feature = "render")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RowWish {
+    /// Pixel rows that put each of the grid's rows in view on one.
+    lines: f64,
+    /// The grid's extent in view over the window's, in map units: 1 where
+    /// two pixel rows are enough to show what a raise can.
+    grid_share: f64,
 }
 
 /// The latitude of edge row `j` of a grid whose rows are circles of
@@ -2093,13 +2143,20 @@ fn half_row(
     Some((edge, within + (past - within) / 2.0))
 }
 
+/// The longest edge [`keep_grid_lines`] raises a raster to, in pixels: half
+/// the 32,767 a Chromium canvas takes on a side, where the panel draws it
+/// (#2792). A raster already longer keeps its size.
+#[cfg(feature = "render")]
+const RAISED_EDGE_LIMIT: u32 = 16_384;
+
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
 /// or Web Mercator, raised so a grid whose rows are rows of the map keeps a
 /// pixel row for each of its rows in the window, and one with fewer than
 /// [`MIN_REPROJECTED_LONG_EDGE`] columns to draw a raster column for each
-/// (#2706), as far as the bound below allows. `rows` are the pixel rows
+/// (#2706), as far as the bounds below allow. `rows` are the pixel rows
 /// that put each of the grid's rows in the window on one, `None` for a grid
-/// whose rows are not ([`strip_rows`]), and `columns` the grid's columns at
+/// whose rows are not or where no rows need keeping ([`strip_rows`]), and
+/// `columns` the grid's columns at
 /// its own density over the window ([`lines_over`]). The other edge
 /// follows from `aspect`.
 ///
@@ -2128,12 +2185,19 @@ fn half_row(
 /// make a raster of their lines times the window's shape. A rotated or
 /// projected grid's rows need not run east, so it keeps no rows here, only
 /// columns, which are read against the window's longitude all the same.
+/// Each edge of a raise is also held to [`RAISED_EDGE_LIMIT`], since a box
+/// a fraction of a degree tall round the world is thousands of times wider
+/// than tall, and 720 × 720 pixels of that shape are one row 700,000
+/// across (#2792). A raise held short of the rows, which would put fewer
+/// than two pixel rows on the grid's rows in view, shows no more of them
+/// and is not made: a grid 0.001° tall under a box 0.6° tall round the
+/// world was drawn 15,727 × 32 with no cell on a pixel.
 /// `None` for `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
 fn keep_grid_lines(
     dims: (u32, u32),
     aspect: Option<f64>,
-    rows: Option<f64>,
+    rows: Option<RowWish>,
     columns: f64,
 ) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
@@ -2150,13 +2214,34 @@ fn keep_grid_lines(
     // The height each wish asks for, held to the tallest raster of this
     // shape inside the budget: `height² × aspect` pixels for the rows, and
     // for the columns the widest, `width² / aspect` pixels.
+    // Each edge is held to `RAISED_EDGE_LIMIT` too, so a raster of a very
+    // wide window is not made tens of thousands of pixels across (#2792).
+    let limit = f64::from(RAISED_EDGE_LIMIT);
     let mut height = h;
-    if let Some(rows) = rows {
-        let fit = (budget / aspect).sqrt().floor();
-        height = height.max(lines(rows).min(fit));
+    if let Some(RowWish {
+        lines: rows,
+        grid_share,
+    }) = rows
+    {
+        let fit = (budget / aspect)
+            .sqrt()
+            .min(limit / aspect)
+            .min(limit)
+            .floor();
+        let raised = lines(rows).min(fit);
+        // A raise that puts fewer than two pixel rows on the grid's rows in
+        // view shows no more of them: a grid 0.001° tall under a 0.6° box
+        // was drawn 15,727 × 32 with no cell on a pixel.
+        if grid_share * (raised - 1.0) >= 1.0 - 1e-9 {
+            height = height.max(raised);
+        }
     }
     if columns < floor {
-        let fit = (budget * aspect).sqrt().floor();
+        let fit = (budget * aspect)
+            .sqrt()
+            .min(limit)
+            .min(limit * aspect)
+            .floor();
         let want = lines(columns).min(fit);
         // Only a raise: a raster already that wide keeps its height, so a
         // window narrower than a column is not made as tall as its shape
@@ -10344,7 +10429,10 @@ mod plus_y_tests {
         let strip = latlon(720, 2, (0.25, 0.0), (0.25, 359.75));
         let own = geometry_render_window(&strip);
         let over = LonLatBox::new(-0.25, 0.5, 0.0, 360.0);
-        assert_eq!(strip_rows(&strip, 2, own, over, &flat), Some(7.0));
+        assert_eq!(
+            strip_rows(&strip, 2, own, over, &flat).map(|w| w.lines),
+            Some(7.0)
+        );
         let gaussian = global_gaussian(128, 32);
         let own_g = geometry_render_window(&gaussian);
         assert!(strip_rows(&gaussian, 64, own_g, own_g, &flat).is_some());
