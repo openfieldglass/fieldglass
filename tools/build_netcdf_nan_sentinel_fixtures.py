@@ -13,7 +13,9 @@ NaN, as the physical read and netCDF4-python do. These files pin it:
   * and in the NETCDF4 file, on the unlimited `t`, `float` `full` holding
     1, 2, 3, 4 and `float` `part` with `_FillValue = NaN`, written for the
     first two records only (1, 2), so a read of all four reads past its
-    dataset's extent as the fill, NaN.
+    dataset's extent as the fill, NaN; and `double` `lat` (3) with
+    `_FillValue = NaN` holding 10, NaN, 30, `double` `lon` (2) holding 0, 1,
+    and `float` `field` on them, all ones.
 
 It prints what netCDF4-python reads of each, for NOTICE.md.
 
@@ -56,6 +58,19 @@ def build(path: Path, fmt: str) -> None:
             part = f.createVariable("part", "f4", ("t",), fill_value=np.float32(np.nan), chunksizes=(4,))
             part.set_auto_maskandscale(False)
             part[0:2] = np.array([1.0, 2.0], dtype="f4")
+            # A latitude axis whose fill is NaN, as xarray writes a float
+            # coordinate, holding a NaN: a slice on it is refused.
+            f.createDimension("lat", 3)
+            f.createDimension("lon", 2)
+            lat = f.createVariable("lat", "f8", ("lat",), fill_value=np.float64(np.nan))
+            lat.set_auto_maskandscale(False)
+            lat.setncattr("units", "degrees_north")
+            lat[:] = np.array([10.0, np.nan, 30.0])
+            lon = f.createVariable("lon", "f8", ("lon",))
+            lon.setncattr("units", "degrees_east")
+            lon[:] = np.array([0.0, 1.0])
+            field = f.createVariable("field", "f4", ("lat", "lon"))
+            field[:] = np.ones((3, 2), dtype="f4")
 
 
 def main() -> None:
@@ -75,7 +90,7 @@ def main() -> None:
                     read = v[0:4]
                 else:
                     read = v[:]
-                cells = ["--" if m else x for x, m in zip(read.data.tolist(), np.ma.getmaskarray(read))]
+                cells = ["--" if m else x for x, m in zip(read.data.ravel().tolist(), np.ma.getmaskarray(read).ravel())]
                 attrs = {a: v.getncattr(a) for a in v.ncattrs()}
                 print(f"  {var} {v.dtype} {attrs} -> {cells}")
 

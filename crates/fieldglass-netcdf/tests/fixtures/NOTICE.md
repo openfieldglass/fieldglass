@@ -4088,7 +4088,7 @@ the first entry.
 Built by `tools/build_netcdf_nan_sentinel_fixtures.py` with netCDF4-python
 1.7.4 (netCDF-C 4.9.3), for #2788, reproducible byte for byte.
 `nan_sentinel_classic.nc` (308 bytes) is NETCDF3_CLASSIC and
-`nan_sentinel_netcdf4.nc` (13740 bytes) NETCDF4. On `x` (4):
+`nan_sentinel_netcdf4.nc` (17336 bytes) NETCDF4. On `x` (4):
 
 - `float` `fv` with `_FillValue` NaN, holding 1, NaN, 3, 4;
 - `double` `mv` with `missing_value` NaN and no `_FillValue`, holding 1,
@@ -4098,7 +4098,11 @@ Built by `tools/build_netcdf_nan_sentinel_fixtures.py` with netCDF4-python
 The NETCDF4 file also has, on the unlimited `t`, `float` `full` holding 1,
 2, 3, 4, which makes `t` 4 long, and `float` `part` with `_FillValue` NaN,
 written for records 0 and 1 only, in chunks of 4. Its dataset is 2 long, so
-records 2 and 3 are read past its extent as its fill, NaN.
+records 2 and 3 are read past its extent as its fill, NaN. It also has
+`double` `lat` (3) with `_FillValue` NaN holding 10, NaN, 30, as xarray
+writes a float coordinate, `double` `lon` (2) holding 0, 1, and `float`
+`field` on them, all ones, whose slice `crates/fieldglass/tests/non_finite_coordinates.rs`
+checks is refused as a latitude at a fill value.
 
 netCDF4-python 1.7.4 with auto mask-and-scale on reads both files alike,
 `--` being a masked cell:
@@ -4110,6 +4114,8 @@ mv    [1.0, --, 3.0, 4.0]
 nn    [1.0, nan, 3.0, --]
 full  [1.0, 2.0, 3.0, 4.0]
 part  [1.0, 2.0, --, --]
+lat   [10.0, --, 30.0]
+lon   [0.0, 1.0]
 ```
 
 A NaN sentinel masks every NaN cell, and a NaN cell is data when no
