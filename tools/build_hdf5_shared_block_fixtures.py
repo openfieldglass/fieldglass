@@ -34,6 +34,12 @@ block once per object unless a listing refuses the second reference.
     taken out and 8 zero bytes put at the end of the message, which keeps
     its size, and each header's checksum remade. Each of the 601 groups is
     reported, and a finding shows a path by its end.
+  * ``hdf5_deep_group_chain_float_attributes.h5`` (``libver="latest"``):
+    the untracked chain, each group with a ``float32`` attribute ``a`` whose
+    datatype message, version 1, is patched to set byte-order bit 6, which
+    version 3 first defines, and each header's checksum remade. Each of the
+    600 attributes is reported as read past, and a finding shows a path by
+    its end.
   * ``hdf5_hard_linked_dense_attributes.h5`` (``libver="latest"``): dataset
     ``v`` with twelve attributes in dense storage, also linked as ``w``. A
     valid file, not patched: one object reached by two names is still one
@@ -314,30 +320,65 @@ def drop_link_order(raw: bytearray, body: int, size: int) -> None:
     raw[body + 2 : body + size] = rest + bytes(8)
 
 
-def drop_link_orders(raw: bytearray, at: int) -> int:
-    """Patch every Link message in the header at `at`, its continuation
-    chunks included, to state no creation order; return how many."""
+def patch_messages(raw: bytearray, at: int, mtype: int, patch) -> int:
+    """Call `patch(raw, body, size)` on every message of type `mtype` in the
+    version-2 header at `at`, its continuation chunks included, remake the
+    checksums, and return how many it was called on."""
     header = Ohdr(raw, at)
     prefix = 6 if raw[at + 5] & 0x04 else 4
     patched = 0
-    for mtype, _, body, size in header.messages:
-        if mtype == 0x06:
-            drop_link_order(raw, body, size)
+    for kind, _, body, size in header.messages:
+        if kind == mtype:
+            patch(raw, body, size)
             patched += 1
-        elif mtype == 0x10:
+        elif kind == 0x10:
             chunk, length = struct.unpack_from("<QQ", raw, body)
             assert raw[chunk : chunk + 4] == b"OCHK", hex(chunk)
             pos, end = chunk + 4, chunk + length - 4
             while pos + prefix <= end:
                 ctype = raw[pos]
                 csize = struct.unpack_from("<H", raw, pos + 1)[0]
-                if ctype == 0x06:
-                    drop_link_order(raw, pos + prefix, csize)
+                if ctype == mtype:
+                    patch(raw, pos + prefix, csize)
                     patched += 1
                 pos += prefix + csize
             struct.pack_into("<I", raw, end, lookup3(bytes(raw[chunk:end])))
     header.reseal()
     return patched
+
+
+def drop_link_orders(raw: bytearray, at: int) -> int:
+    """Patch every Link message in the header at `at`, its continuation
+    chunks included, to state no creation order; return how many."""
+    return patch_messages(raw, at, 0x06, drop_link_order)
+
+
+def set_float_bit_6(raw: bytearray, body: int, size: int) -> None:
+    """Set byte-order bit 6 of the version-1 float datatype of the version-3
+    Attribute message at `body`."""
+    del size
+    assert raw[body] == 3, raw[body]
+    name_size = struct.unpack_from("<H", raw, body + 2)[0]
+    datatype = body + 9 + name_size
+    assert raw[datatype] == 0x11, hex(raw[datatype])
+    raw[datatype + 1] |= 0x40
+
+
+def deep_group_chain_float_attributes(path: Path, scale: int) -> None:
+    depth = 600 * scale
+    addrs: list[int] = []
+
+    with h5py.File(path, "w", libver="latest") as f:
+        g = f
+        for i in range(depth):
+            g = g.create_group(f"{i:05d}" + "g" * 195)
+            g.attrs["a"] = np.float32(i)
+            addrs.append(addr(g))
+        g.create_dataset("v", data=np.arange(4, dtype="f4"), track_times=False)
+    raw = bytearray(path.read_bytes())
+    patched = sum(patch_messages(raw, at, 0x0C, set_float_bit_6) for at in addrs)
+    assert patched == depth, patched
+    path.write_bytes(bytes(raw))
 
 
 def deep_group_chain_unordered(path: Path, scale: int) -> None:
@@ -418,6 +459,7 @@ BUILDERS = {
     "hdf5_deep_group_chain.h5": deep_group_chain,
     "hdf5_deep_group_chain_tracked.h5": deep_group_chain_tracked,
     "hdf5_deep_group_chain_unordered.h5": deep_group_chain_unordered,
+    "hdf5_deep_group_chain_float_attributes.h5": deep_group_chain_float_attributes,
     "hdf5_hard_linked_dense_attributes.h5": hard_linked_dense_attributes,
     "hdf5_deep_group_chain_past_name_cap.h5": deep_chain_past_name_cap,
     "hdf5_btree_in_two_roles.h5": btree_in_two_roles,

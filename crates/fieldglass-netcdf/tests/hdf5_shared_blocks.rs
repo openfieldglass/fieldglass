@@ -45,6 +45,10 @@ const CHAIN: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain.h5");
 const CHAIN_TRACKED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5");
 /// The tracked chain, each group's one link stating no creation order.
 const CHAIN_UNORDERED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_unordered.h5");
+/// The untracked chain, each group with a `float32` attribute `a` that sets
+/// byte-order bit 6 in a version-1 datatype message.
+const CHAIN_FLOAT_ATTRIBUTES: &[u8] =
+    include_bytes!("fixtures/hdf5_deep_group_chain_float_attributes.h5");
 /// One dataset with twelve attributes in dense storage, linked as `v` and `w`.
 const HARD_LINKED: &[u8] = include_bytes!("fixtures/hdf5_hard_linked_dense_attributes.h5");
 /// 100 nested groups named with 360 characters, and one dataset with 2,001
@@ -398,6 +402,39 @@ fn the_findings_of_a_deep_unordered_chain_cost_no_path_per_group() {
     );
     assert!(findings.iter().all(|f| f.message().len() < 600));
     assert_eq!(findings[99].unlisted(), 501);
+    assert!(peak < 4 * MB, "peak {peak}");
+}
+
+/// A repaired attribute on every group of a deep chain is reported, and
+/// its findings cost no more than the listing: a repair keeps its group's
+/// path cut to its last 256 bytes, and the walk holds one path. Keeping
+/// each full path took 586 MB over 2,400 levels (#2752).
+#[test]
+fn the_findings_of_a_deep_chain_of_repaired_attributes_cost_no_path_per_group() {
+    use fieldglass_core::array::ArraySource;
+    let (peak, findings) = peak_while(|| {
+        let reader = NetcdfReader::from_bytes(CHAIN_FLOAT_ATTRIBUTES.to_vec()).unwrap();
+        let arrays = fieldglass_netcdf::NetcdfArrays::open(reader).unwrap();
+        arrays.findings()
+    });
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.rule().id() == "hdf5.datatype.float-byte-order")
+        .collect();
+    assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+    assert_eq!(findings[99].unlisted(), 500);
+    let first = format!("/00000{}", "g".repeat(195));
+    assert_eq!(
+        findings[0].object(),
+        Some(format!("{first} attribute \"a\"").as_str())
+    );
+    let deep = findings[99].object().unwrap();
+    assert!(deep.starts_with('…') && deep.len() < 300, "{deep}");
+    assert!(
+        deep.ends_with(&format!("/00099{} attribute \"a\"", "g".repeat(195))),
+        "{deep}"
+    );
+    assert!(findings.iter().all(|f| f.message().len() < 600));
     assert!(peak < 4 * MB, "peak {peak}");
 }
 

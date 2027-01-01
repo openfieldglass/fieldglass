@@ -148,8 +148,8 @@
 //! put on a named dimension: the reference keeps no dimension ids and no
 //! maximum extents, and does not say which arrays had no scale.
 //!
-//! Nor is a variable of a group on a dimension of a group enclosing it
-//! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
+//! A variable of a group can also be on a dimension of a group enclosing
+//! it (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
 //! scale's HDF5 path less its leading `/`: `t` for the root's, and `g/y`
 //! for the group `g`'s, from `g` and from every group inside it. Over a
 //! reference, a name with a `/` is read as that path, and a name alone as

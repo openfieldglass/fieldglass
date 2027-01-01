@@ -775,7 +775,13 @@ impl<S: ByteSource> NetcdfReader<S> {
         let mut repairs = Vec::new();
         // The attributes on the object at `address`, read as the listing
         // reads them, that were read past a fault.
-        let on_object = |address: u64, owner: &Owner, repairs: &mut Vec<Repair>| {
+        // The signature names the one lifetime a repair keeps: the view's,
+        // which its variable names borrow. A group's path is the walk's, and
+        // borrowed only for the call.
+        fn for_owners<'v, F: Fn(u64, &Owner<'v, '_>, &mut Vec<Repair<'v>>)>(f: F) -> F {
+            f
+        }
+        let on_object = for_owners(|address, owner, repairs| {
             let mut claimed = hdf5::source::ClaimedRanges::default();
             if let Ok(bodies) =
                 hdf5::attribute::message_bodies_in(&file, address, probe, &mut claimed)
@@ -787,7 +793,7 @@ impl<S: ByteSource> NetcdfReader<S> {
                     repairs.extend(Repair::each(owner, Some(&name), &datatype, found));
                 }
             }
-        };
+        });
         for var in vars {
             let Some(&address) = datasets.get(var.decode_index) else {
                 continue;

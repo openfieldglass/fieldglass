@@ -1972,6 +1972,7 @@ netcdf/hdf5_damaged_chunk_arrays.h5#fa_header	render/source/nearest	err: parse e
 netcdf/hdf5_damaged_heap_blocks.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_damaged_shared_heap_block.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_deep_group_chain_float_attributes.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_past_name_cap.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_tracked.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_unordered.h5	file	parsed=true fields=0	fc2e409795c31cf7

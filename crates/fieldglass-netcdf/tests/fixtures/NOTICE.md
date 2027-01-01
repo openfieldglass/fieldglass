@@ -396,7 +396,7 @@ of the second shape, 8,192 references to one `SNOD`, made a 197 KB file use
 3.85 GB. `tests/hdf5_shared_snod.rs` checks both refusals through a
 recording source.
 
-## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_deep_group_chain_unordered.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
+## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_deep_group_chain_unordered.h5`, `hdf5_deep_group_chain_float_attributes.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
 
 Seven files for #921 and one for #1005, built by `tools/build_hdf5_shared_block_fixtures.py`
 (reproducible byte for byte) from h5py 3.16.0 files (libhdf5 2.0.0). In the
@@ -443,6 +443,15 @@ shapes with `K` times the objects, for measuring.
   `hdf5.link.creation-order`, 100 listed and the rest counted, and a listed
   path is shown by its last 256 bytes. Building every path up front cost
   177 MB over 1,200 levels (#2752).
+- `hdf5_deep_group_chain_float_attributes.h5` (212,863 bytes,
+  `libver='latest'`): the 600-level chain, untracked, each group with a
+  `float32` attribute `a` holding its level, whose datatype message
+  (version 1) is patched to set byte-order bit 6, which version 3 first
+  defines, and each header's checksum remade. h5dump reads it and h5py reads
+  `a` as `float32`. Each of the 600 attributes is reported under
+  `hdf5.datatype.float-byte-order`, 100 listed and the rest counted, and a
+  listed path is shown by its last 256 bytes. Keeping each full path cost
+  586 MB over 2,400 levels (#2752).
 - `hdf5_hard_linked_dense_attributes.h5` (3,088 bytes, `libver='latest'`):
   dataset `v`, `[0, 1, 2, 3]` with twelve `int32` attributes `a00` to `a11` in
   dense storage, also linked as `w`. A valid file, not patched; h5py lists the

@@ -159,6 +159,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_deep_group_chain.h5"),
     ),
     (
+        "hdf5_deep_group_chain_float_attributes.h5",
+        include_bytes!("fixtures/hdf5_deep_group_chain_float_attributes.h5"),
+    ),
+    (
         "hdf5_deep_group_chain_tracked.h5",
         include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5"),
     ),

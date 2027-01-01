@@ -300,50 +300,61 @@ impl GroupTable {
         Some(self.by_name[at])
     }
 
-    /// The HDF5 path of the group at `at` as a finding shows it: `/` for
-    /// the root, `/G/H` below, or, past [`SHOWN_PATH_BYTES`], its last
-    /// bytes after `…`. A deep chain's path grows with the square of its
-    /// depth across its groups, so a finding for each would not be bounded
-    /// otherwise (#921); this reads only the names it keeps.
-    fn shown_path(&self, mut at: u32) -> String {
-        let mut names = Vec::new();
-        let mut len = 0;
-        let mut cut = false;
-        while let Some(group) = self.groups.get(at as usize) {
-            let name = &*group.name;
-            if len + 1 + name.len() > SHOWN_PATH_BYTES {
-                let room = SHOWN_PATH_BYTES.saturating_sub(len + 1).min(name.len());
-                let mut from = name.len() - room;
-                while !name.is_char_boundary(from) {
-                    from += 1;
-                }
-                names.push(&name[from..]);
-                cut = true;
-                break;
-            }
-            names.push(name);
-            len += 1 + name.len();
-            at = group.parent;
-        }
-        if names.is_empty() {
-            return "/".to_string();
-        }
-        let mut path = String::with_capacity(len + 4);
-        for (i, name) in names.iter().rev().enumerate() {
-            if i == 0 && cut {
-                path.push('…');
-            } else {
-                path.push('/');
-            }
-            path.push_str(name);
-        }
-        path
+    /// The HDF5 path of the group at `at` as [`shown_path`] gives it,
+    /// read from the names it keeps.
+    fn shown_path(&self, at: u32) -> String {
+        let groups = std::iter::successors(self.groups.get(at as usize), |g| {
+            self.groups.get(g.parent as usize)
+        });
+        shown_path(groups.map(|g| &*g.name))
     }
 }
 
-/// The most bytes of a group's path that [`Children::shown_group_path`]
-/// keeps.
+/// The most bytes of a group's path that [`shown_path`] keeps.
 const SHOWN_PATH_BYTES: usize = 256;
+
+/// A group's HDF5 path as a finding shows it, from its names leaf first:
+/// `/` for the root, `/G/H` below, or, past [`SHOWN_PATH_BYTES`], its last
+/// bytes after `…`, cut on a character. A deep chain's paths grow with the
+/// square of its depth across its groups, so a finding for each would not
+/// be bounded otherwise (#921); this reads only the names it keeps.
+pub(crate) fn shown_path<'a>(leaf_first: impl IntoIterator<Item = &'a str>) -> String {
+    let mut names = Vec::new();
+    let mut len = 0;
+    let mut cut = false;
+    for name in leaf_first {
+        if len + 1 + name.len() > SHOWN_PATH_BYTES {
+            let room = SHOWN_PATH_BYTES.saturating_sub(len + 1).min(name.len());
+            let mut from = name.len() - room;
+            while !name.is_char_boundary(from) {
+                from += 1;
+            }
+            names.push(&name[from..]);
+            cut = true;
+            break;
+        }
+        names.push(name);
+        len += 1 + name.len();
+    }
+    if names.is_empty() {
+        return "/".to_string();
+    }
+    let mut path = String::with_capacity(len + 4);
+    for (i, name) in names.iter().rev().enumerate() {
+        if i == 0 && cut {
+            path.push('…');
+        } else {
+            path.push('/');
+        }
+        path.push_str(name);
+    }
+    path
+}
+
+/// [`shown_path`] of a group's full HDF5 path, `/` or `/G/H`.
+pub(crate) fn shown_path_of(path: &str) -> String {
+    shown_path(path.rsplit('/').filter(|name| !name.is_empty()))
+}
 
 /// Two listings are equal when they list the same objects, whether or not
 /// either has kept where its slots are.
@@ -1599,6 +1610,11 @@ mod tests {
         };
         let shown = one.shown_path(0);
         assert_eq!(shown, format!("…{}", "é".repeat(SHOWN_PATH_BYTES / 2 - 1)));
+        // A path given whole is shown as the table shows it.
+        let whole: String = (0..40).map(|i| format!("/é{i:02}ggg")).collect();
+        assert_eq!(shown_path_of(&whole), table.shown_path(39));
+        assert_eq!(shown_path_of("/é00ggg/é01ggg"), "/é00ggg/é01ggg");
+        assert_eq!(shown_path_of("/"), "/");
     }
 
     #[test]
