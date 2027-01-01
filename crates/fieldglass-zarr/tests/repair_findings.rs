@@ -176,9 +176,12 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         // the repairs, and a consolidated store with damaged entries (#2511).
         // And one whose byte bounds of 255 are no byte, each a finding, which
         // `crates/fieldglass/tests/reads_as.rs` holds (#2632).
+        // And one whose `fill_value` and `_FillValue` differ, which is no
+        // fault of the specification but is said (#2692).
         if name.starts_with("repairs_")
             || name == "left_out_consolidated_v3"
             || name == "reads_as_v2"
+            || name == "fill_value_attribute_v2"
         {
             continue;
         }
