@@ -1476,12 +1476,12 @@ fn build_warp_target(
                 let dims =
                     array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On);
                 // A strip keeps every line it draws (#2706): its rows at
-                // their density in `y` over the window's span in `y`, and its
-                // columns at theirs in longitude.
+                // their closest spacing in `y` in the window, and its columns
+                // at their density in longitude.
                 keep_grid_lines(
                     dims,
                     on_the_map,
-                    row_lines(nj, own_y, down),
+                    mercator_row_lines(nj, own, window, down),
                     lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
                 )
             };
@@ -1910,6 +1910,52 @@ fn row_lines(n: u32, own_span: f64, span: f64) -> f64 {
     )
     .filter(|l| own_span > 0.0 && l.is_finite())
     .unwrap_or(f64::from(n))
+}
+
+/// [`row_lines`] on Web Mercator: the pixel rows a grid of `nj` rows, even
+/// in latitude over its own window `own`, needs over a `window` that is
+/// `down` tall in Mercator `y`, for each row wholly in it to land on one
+/// (#2706). The map places its pixel rows edge to edge, even in `y`, as
+/// Equirectangular does in latitude. The grid's rows are not even in `y`:
+/// a step of latitude is `Δφ / cos φ` of it, closest at the equator. So the
+/// rows are counted at the step in `y` of the pair of adjacent rows in the
+/// window nearest the equator, the pair that straddles or touches it where
+/// the window spans it. Over the grid's own window that is `nj` for a strip,
+/// and more for a grid whose rows spread in `y` toward the pole.
+///
+/// `y` is `ln(tan(π/4 + φ/2))`, as `fieldglass-core`'s Web Mercator target
+/// spaces its rows, with latitudes held to its ±85.0511° band. A grid of one
+/// row, or a window holding none of its rows, is taken at [`row_lines`]'s
+/// reading.
+#[cfg(feature = "render")]
+fn mercator_row_lines(nj: u32, own: LonLatBox, window: LonLatBox, down: f64) -> f64 {
+    const MAX_LAT: f64 = 85.051_128_779_806_59;
+    let y = |lat: f64| {
+        let lat = lat.clamp(-MAX_LAT, MAX_LAT).to_radians();
+        (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln()
+    };
+    let own_down = own.lat_max - own.lat_min;
+    let fallback = row_lines(nj, y(own.lat_max) - y(own.lat_min), down);
+    let (lo, hi) = (
+        own.lat_min.max(window.lat_min),
+        own.lat_max.min(window.lat_max),
+    );
+    // False for a NaN as well as for no span or no rows in view.
+    let has_rows_in_view = own_down > 0.0 && hi >= lo;
+    if nj < 2 || !has_rows_in_view {
+        return fallback;
+    }
+    let step = own_down / f64::from(nj - 1);
+    // The row pair holding the window's latitude nearest the equator.
+    let nearest = 0.0_f64.clamp(lo, hi);
+    let k = ((nearest - own.lat_min) / step)
+        .floor()
+        .clamp(0.0, f64::from(nj - 2));
+    let first = own.lat_min + k * step;
+    let min_step_y = (y(first + step) - y(first)).abs();
+    Some((down / min_step_y - 1e-9).ceil().max(0.0) + 1.0)
+        .filter(|l| min_step_y > 0.0 && l.is_finite())
+        .unwrap_or(fallback)
 }
 
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular

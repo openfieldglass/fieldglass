@@ -474,33 +474,70 @@ fn a_strip_keeps_every_row_on_web_mercator() {
 /// 0.5°N over the 0.25° rows below drew 2 pixel rows, at its two edges,
 /// and missed the row at 0.25°N, the one cell wholly inside it. Boxes from
 /// 2 to 4.4 rows tall at every 0.05° offset.
+///
+/// Web Mercator spaces its pixel rows evenly in `y`, where the grid's rows
+/// are closest at the equator. Over a 720 × 321 grid of 0.5° by 0.25° cells
+/// from 80°N to the equator, counting rows at their mean step in `y` drew a
+/// box from 0 to 0.75°N at 1440 × 3 and missed a row. Boxes 3 to 6 rows
+/// tall near the equator and near 75°N, and boxes from the equator to 5°N
+/// through 60°N, where the rows' step in `y` doubles across the box and
+/// only the step nearest the equator keeps every row.
 #[test]
 fn every_row_wholly_inside_a_bounds_box_is_drawn() {
-    let (ni, nj, dlat) = (720, 20, 0.25);
-    let grid = global_strip(ni, nj, dlat);
-    for start in 0..=40 {
-        let lat_min = f64::from(start) * 0.05;
-        for tall in 10..=22 {
-            let lat_max = lat_min + f64::from(tall) * 0.05;
-            let map = draw_synthetic(&grid, Some([lat_min, lat_max, 0.0, 360.0]));
-            let mut shown = std::collections::BTreeSet::new();
-            for (v, m) in map.values.iter().zip(&map.mask) {
-                if *m == 1 {
-                    shown.insert(*v as u32 / ni);
+    let equirect = (Projection::Equirectangular, 20, (0..=40, 10..=22));
+    let mercator = (Projection::WebMercator, 321, (0..=20, 15..=30));
+    for (projection, nj, (starts, talls)) in [equirect, mercator] {
+        let (ni, dlat) = (720, 0.25);
+        let grid = global_strip(ni, nj, dlat);
+        let bases: &[f64] = if nj > 100 { &[0.0, 74.0] } else { &[0.0] };
+        for base in bases {
+            for start in starts.clone() {
+                let lat_min = base + f64::from(start) * 0.05;
+                for tall in talls.clone() {
+                    let lat_max = lat_min + f64::from(tall) * 0.05;
+                    let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
+                    let map = draw_synthetic_on(&grid, projection, bounds);
+                    assert_rows_in_box_shown(&map, ni, nj, dlat, lat_min, lat_max);
                 }
             }
-            for j in 0..nj {
-                // Row `j` is centered at `dlat × (nj - 1 - j)` and `dlat` tall.
-                let center = dlat * f64::from(nj - 1 - j);
-                if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
-                    assert!(
-                        shown.contains(&j),
-                        "box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}, showing {shown:?}",
-                        map.width,
-                        map.height
-                    );
-                }
+        }
+        if projection == Projection::WebMercator {
+            for top in (5..=60).step_by(5) {
+                let lat_max = f64::from(top);
+                let bounds = Some([0.0, lat_max, 0.0, 360.0]);
+                let map = draw_synthetic_on(&grid, projection, bounds);
+                assert_rows_in_box_shown(&map, ni, nj, dlat, 0.0, lat_max);
             }
+        }
+    }
+}
+
+/// Every row of a [`global_strip`] wholly inside `lat_min..lat_max` is on a
+/// pixel of `map`.
+fn assert_rows_in_box_shown(
+    map: &Projected,
+    ni: u32,
+    nj: u32,
+    dlat: f64,
+    lat_min: f64,
+    lat_max: f64,
+) {
+    let mut shown = std::collections::BTreeSet::new();
+    for (v, m) in map.values.iter().zip(&map.mask) {
+        if *m == 1 {
+            shown.insert(*v as u32 / ni);
+        }
+    }
+    for j in 0..nj {
+        // Row `j` is centered at `dlat × (nj - 1 - j)` and `dlat` tall.
+        let center = dlat * f64::from(nj - 1 - j);
+        if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
+            assert!(
+                shown.contains(&j),
+                "box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
+                map.width,
+                map.height
+            );
         }
     }
 }
