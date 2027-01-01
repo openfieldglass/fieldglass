@@ -868,10 +868,7 @@ fn pair_degrees(
         AxisKind::Latitude => rule.value(v),
         AxisKind::Longitude => Some(scaled(v)),
     };
-    // A sentinel stated as text is read as its numbers, as the rule reads
-    // it (#2719).
-    let attributes = crate::array::text_read(&entry.array.element_type, &entry.array.attributes);
-    let presented = |name: &str| match attribute(&attributes, name) {
+    let presented = |name: &str| match attribute(&entry.array.attributes, name) {
         Some(value) if source.presents_attribute(&entry.name, name) => value.numbers(),
         _ => &[],
     };

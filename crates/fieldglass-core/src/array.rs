@@ -3215,17 +3215,18 @@ const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
 ///
 /// The conventions give each of these the type of its array, or of its
 /// packed data, so text is no value of it. kerchunk 0.2.10's `NetCDF3ToZarr`
-/// writes every attribute but `scale_factor` and `add_offset` as the text
-/// numpy prints, so a `short` `valid_range` of 0 and 10000 arrives in a
+/// writes each numeric attribute it keeps but `scale_factor` and
+/// `add_offset` as the text numpy prints, so a `short` `valid_range` of 0
+/// and 10000 arrives in a
 /// reference as `"[    0 10000]"`. A text that holds numbers and nothing
 /// else is read as those numbers by the rules
 /// [`CfUnpacking::from_typed_attributes`] and
 /// [`CfUnpacking::from_nug_attributes`] build, which then check them as
 /// they check any stated number: one that is no value of the type is
 /// reported and handled as an [`OutOfTypeEntry`]. A text that holds
-/// anything else is not used. netCDF4-python 1.7.4 uses neither ("cannot be
-/// safely cast"), and xarray 2026.7.0 masks by neither and applies no valid
-/// range at all.
+/// anything else is not used. netCDF4-python 1.7.4 uses no such text
+/// ("cannot be safely cast"), and xarray 2026.7.0 masks nothing by a text
+/// `missing_value` and applies no valid range at all.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStatedEntry {
@@ -3334,11 +3335,11 @@ impl TextStatedEntry {
 /// scalar (`-9999`, `1e+20`, `nan`). `None` for a text holding no number.
 fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
     let text = text.trim();
-    let inner = match (text.strip_prefix('['), text.ends_with(']')) {
-        (Some(rest), true) => &rest[..rest.len() - 1],
-        (None, false) => text,
-        _ => return None,
-    };
+    // A lone bracket is left in a number, which then does not parse.
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
     let numbers = inner
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|token| !token.is_empty())

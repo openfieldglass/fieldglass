@@ -730,8 +730,7 @@ impl<O: ObjectSource> ZarrStore<O> {
                 .chain(value.into_iter().map(Entry::Value));
             for entry in entries {
                 // The presented `fill_value` is no attribute the array
-                // states; a v2 array with a `_FillValue` attribute is not
-                // given one (#2619).
+                // states.
                 if let Entry::Value(entry) = &entry
                     && stored.presented_fill
                     && entry.attribute() == "_FillValue"
