@@ -408,24 +408,26 @@ mod tests {
         format!("{bits:?} {:?}", &c.seg_lengths[..])
     }
 
-    /// Every op, for every pair of fields `open` reads, gives the same
-    /// probe at each of `pixels` and the same zonal mean with `b` on the
-    /// map's own handle as with `b` read from a second handle over the same
-    /// bytes (#2769), so the one-handle combine and the combine across two
-    /// files cannot drift. The map and its isolines are compared too, on each
+    /// Every op, for every pair, gives the same probe at each of `pixels`
+    /// and the same zonal mean with both fields on `one` as with `a` read
+    /// from handle `a` and `b` from handle `b` (#2769), so the one-handle
+    /// combine and the combine across two files cannot drift. A pair is
+    /// `a`'s field, `b`'s on `one`, and the same `b` as handle `b` numbers
+    /// it: `b` is another file, whose fields are in another order, so a
+    /// field read from the wrong handle is another field. The map and its isolines are compared too, on each
     /// of `views`: the first pair's under every op, the others' under
     /// `a_minus_b`.
     fn assert_parity(
         label: &str,
-        open: impl Fn() -> Handle,
-        pairs: &[(serde_json::Value, serde_json::Value)],
+        (one, a, b): (&Handle, &Handle, &Handle),
+        pairs: &[(serde_json::Value, serde_json::Value, serde_json::Value)],
         views: &[&str],
         pixels: &[(&str, u32, u32)],
     ) {
-        let (one, a, b) = (open(), open(), open());
-        for (n, (field_a, field_b)) in pairs.iter().enumerate() {
+        for (n, (field_a, field_b, in_b)) in pairs.iter().enumerate() {
             for op in fieldglass::combine_ops() {
                 let target = json!({ "a": field_a, "b": field_b, "op": op.value });
+                let across_target = json!({ "a": field_a, "b": in_b, "op": op.value });
                 let what = format!("{label} {target}");
                 // The map and its isolines under every op for the first
                 // pair, and under one op for the rest, which is enough to
@@ -439,7 +441,7 @@ mod tests {
                 for &projection in views {
                     let within = answer(one.render_grid(target.clone(), opts(projection)), drawn);
                     let across = answer(
-                        a.render_grid_with(Some(&b), target.clone(), opts(projection)),
+                        a.render_grid_with(Some(b), across_target.clone(), opts(projection)),
                         drawn,
                     );
                     assert!(
@@ -451,7 +453,12 @@ mod tests {
                         traced,
                     );
                     let across = answer(
-                        a.project_contours_with(Some(&b), target.clone(), opts(projection), None),
+                        a.project_contours_with(
+                            Some(b),
+                            across_target.clone(),
+                            opts(projection),
+                            None,
+                        ),
                         traced,
                     );
                     assert!(within == across, "{what} {projection}: contours");
@@ -462,13 +469,19 @@ mod tests {
                         |p| format!("{p:?}"),
                     );
                     let across = answer(
-                        a.probe_pixel_with(Some(&b), target.clone(), opts(projection), px, py),
+                        a.probe_pixel_with(
+                            Some(b),
+                            across_target.clone(),
+                            opts(projection),
+                            px,
+                            py,
+                        ),
                         |p| format!("{p:?}"),
                     );
                     assert_eq!(within, across, "{what} {projection} ({px}, {py}): probe");
                 }
                 let within = answer(one.zonal_mean(target.clone()), |z| format!("{z:?}"));
-                let across = answer(a.zonal_mean_with(Some(&b), target.clone()), |z| {
+                let across = answer(a.zonal_mean_with(Some(b), across_target.clone()), |z| {
                     format!("{z:?}")
                 });
                 assert_eq!(within, across, "{what}: zonal mean");
@@ -489,70 +502,105 @@ mod tests {
             ("source", 0, 0),
             ("equirectangular", 359, 180),
         ];
+        // File A and the one-handle file hold T383 then T63; file B holds
+        // them the other way round, so `b`'s index there is `1 - i`.
         let messages = [
-            (json!(0), json!(1)),
-            (json!(1), json!(0)),
-            (json!(0), json!(0)),
-            (json!(1), json!(1)),
+            (json!(0), json!(1), json!(0)),
+            (json!(1), json!(0), json!(1)),
+            (json!(0), json!(0), json!(1)),
+            (json!(1), json!(1), json!(0)),
         ];
-        for (edition, bytes) in [
-            ("grib2", spectral_pair(T383, T63)),
-            ("grib1", spectral_pair(T383_GRIB1, T63_GRIB1)),
-        ] {
-            assert_parity(
-                edition,
-                || Handle::from_vec(bytes.clone()).expect("opens"),
-                &messages,
-                &["source"],
-                &pixels,
+        let open = |bytes: Vec<u8>| Handle::from_vec(bytes).expect("opens");
+        for (edition, t383, t63) in [("grib2", T383, T63), ("grib1", T383_GRIB1, T63_GRIB1)] {
+            let (one, a, b) = (
+                open(spectral_pair(t383, t63)),
+                open(spectral_pair(t383, t63)),
+                open(spectral_pair(t63, t383)),
             );
+            assert_parity(edition, (&one, &a, &b), &messages, &["source"], &pixels);
         }
-        // And the probe the extension shows does carry it, so the parity
-        // above is not two empty readouts agreeing.
-        let bytes = spectral_pair(T383, T63);
-        let (a, b) = (
-            Handle::from_vec(bytes.clone()).expect("opens"),
-            Handle::from_vec(bytes).expect("opens"),
+        // And the readout holds the right value, so the parity above is not
+        // one wrong rule agreeing with itself: A - B at full detail is each
+        // side's full-detail value where it has one, and the value its map
+        // shows where it has none.
+        let (one, a, b) = (
+            open(spectral_pair(T383, T63)),
+            open(spectral_pair(T383, T63)),
+            open(spectral_pair(T63, T383)),
         );
-        for (field_a, field_b) in &messages[..3] {
+        let single = |i: u32| {
+            one.probe_pixel(json!(i), opts("source"), 240, 89)
+                .expect("probes")
+                .expect("on the raster")
+        };
+        let (t383, t63) = (single(0), single(1));
+        let (full, shown) = (
+            t383.full_detail_value.expect("full detail"),
+            t63.value.expect("a value"),
+        );
+        assert!((full - shown).abs() > 1.0, "{full} and {shown} differ");
+        for ((field_a, _, in_b), expected) in
+            messages[..3].iter().zip([full - shown, shown - full, 0.0])
+        {
             let p = a
                 .probe_pixel_with(
                     Some(&b),
-                    json!({ "a": field_a, "b": field_b, "op": "a_minus_b" }),
+                    json!({ "a": field_a, "b": in_b, "op": "a_minus_b" }),
                     opts("source"),
                     240,
                     89,
                 )
                 .expect("probes")
                 .expect("on the raster");
+            let value = p.full_detail_value.expect("full detail");
             assert!(
-                p.full_detail_value.is_some(),
-                "{field_a} - {field_b}: {p:?}"
+                (value - expected).abs() <= 1e-9 * expected.abs().max(1.0),
+                "{field_a} - {in_b}: {value} vs {expected}"
             );
-            assert_eq!(p.full_detail_truncation, Some(383), "{field_a} - {field_b}");
+            assert_eq!(p.full_detail_truncation, Some(383), "{field_a} - {in_b}");
         }
+        // `fileB` may be the map's own handle.
+        let target = json!({ "a": 0, "b": 1, "op": "a_minus_b" });
+        assert_eq!(
+            format!(
+                "{:?}",
+                a.probe_pixel_with(Some(&a), target.clone(), opts("source"), 240, 89)
+                    .expect("probes")
+            ),
+            format!(
+                "{:?}",
+                one.probe_pixel(target, opts("source"), 240, 89)
+                    .expect("probes")
+            ),
+        );
     }
 
     /// And a slice pair, whose probe has no full detail to carry.
     #[test]
     fn two_files_combine_slices_as_one_file_for_every_op_and_every_call() {
-        let (_, _, sst, ssta) = two_files();
-        let slices = [
-            (sst.clone(), ssta.clone()),
-            (ssta, sst.clone()),
-            (sst.clone(), sst),
+        // File B is ERSST with `ssta` doubled (`two_files`), and the one
+        // handle holds file B: a pair whose `a` is `sst`, which the two files
+        // share, is B's own pair, and a `b` read from file A would read A's
+        // `ssta`, which is not B's.
+        let (a, b, sst, ssta) = two_files();
+        let one = Handle::from_vec(doubled()).expect("opens");
+        let net = ["source", "equirectangular"];
+        let pixels = [
+            ("source", 90, 45),
+            ("source", 0, 0),
+            ("equirectangular", 359, 180),
         ];
-        assert_parity(
-            "netcdf",
-            || Handle::from_vec(ERSST.to_vec()).expect("opens"),
-            &slices,
-            &["source", "equirectangular"],
-            &[
-                ("source", 90, 45),
-                ("source", 0, 0),
-                ("equirectangular", 359, 180),
-            ],
-        );
+        let slices = [
+            (sst.clone(), ssta.clone(), ssta.clone()),
+            (sst.clone(), sst.clone(), sst.clone()),
+        ];
+        assert_parity("netcdf", (&one, &a, &b), &slices, &net, &pixels);
+        // With `ssta` as `a`, which the two files do not share, over one
+        // file's bytes.
+        let open = || Handle::from_vec(ERSST.to_vec()).expect("opens");
+        let (one, a, b) = (open(), open(), open());
+        let slices = [(ssta.clone(), sst.clone(), sst)];
+        assert_parity("netcdf", (&one, &a, &b), &slices, &net, &pixels);
         let store = || Handle::from_store(CF_V3.to_string()).expect("opens");
         let index = store()
             .variables()
@@ -562,11 +610,14 @@ mod tests {
             .map(|v| v.index)
             .expect("t");
         // `t` is `lat × lon`.
+        // Three handles over one store: this checks the Zarr arms of both
+        // paths, and the NetCDF pair above checks which handle `b` is read
+        // from.
         let t = json!({ "variable": index, "yDim": 0, "xDim": 1, "selection": {} });
         assert_parity(
             "zarr",
-            store,
-            &[(t.clone(), t)],
+            (&store(), &store(), &store()),
+            &[(t.clone(), t.clone(), t)],
             &["source", "equirectangular"],
             &[("source", 1, 1), ("equirectangular", 359, 180)],
         );
