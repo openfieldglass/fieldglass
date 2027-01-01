@@ -4579,10 +4579,18 @@ export interface RenderOptions {
    */
   boundsLatMax?: number | null;
   /**
-   * South edge of a manual render window (degrees). All four must be `Some`
-   * and form a non-degenerate box, or the window falls back to the grid's
-   * own extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
-   * window that crosses the antimeridian.
+   * South edge of a manual render window (degrees). With all four `Some`
+   * the box is drawn; with any of them `None` the window is the grid's own
+   * extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
+   * window that crosses the antimeridian, and a `lon_max` below `lon_min`
+   * is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
+   * window `179` to `180.5` (#2695). The window is read by the
+   * `Projection::Equirectangular` and `Projection::WebMercator`
+   * targets only, and on those a box that encloses no area (a south edge
+   * not below the north one, a `lon_max` still not above `lon_min` after
+   * that turn, or an edge that is not finite) is refused as
+   * `Error::InvalidOption` rather than drawn as the grid's own window.
+   * Every other target ignores the four fields, whatever they hold.
    */
   boundsLatMin?: number | null;
   /**
@@ -6179,7 +6187,11 @@ export interface WarpOptions {
   /**
    * Output window `[lat_min, lat_max, lon_min, lon_max]`. `None` uses the
    * source grid's own extent, widened to enclose an area for a lookup grid
-   * with a single row or column whose cells do not (#2083).
+   * with a single row or column whose cells do not (#2083). A `lon_max`
+   * below `lon_min` names a box across the antimeridian and is read as
+   * `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
+   * `Warped::bounds` echoes (#2695). A box that encloses no area is
+   * refused as `Error::InvalidOption`.
    */
   bounds?: [number, number, number, number] | null;
   /**

@@ -5476,7 +5476,8 @@ const PROJECTIONS: ReadonlyArray<RenderOptions["projection"]> = [
  * round-tripping a value `ResolvedOptions::parse` would reject with an error
  * popup. `projectionPreset`, the free-form `centerLat`/`centerLon`, and the
  * manual lat/lon extent pass through untouched — native validates them, falls
- * back to its own defaults on a partial/inverted box, and refuses an unknown preset.
+ * back to its own defaults on a partial box, reads a lonMax below lonMin as
+ * crossing the date line, and refuses a box with no area or an unknown preset.
  *
  * Pinned by `render.test.ts`: every projection the picker offers must survive
  * this clamp. The original two-value clamp here (source/equirectangular) was

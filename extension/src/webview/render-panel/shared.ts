@@ -2338,6 +2338,21 @@ export interface MapWindow {
   lonMax: number;
 }
 
+/** The window four Bounds edges name, read as Rust's `asked_window` reads
+ *  them, or null for edges that enclose no area.
+ *
+ *  Longitude runs east from `lonMin`, so a `lonMax` below it names a box
+ *  across the antimeridian and moves a turn east: `179` to `-179.5` is `179`
+ *  to `180.5` (#2695). Null when an edge is not finite, the south edge is not
+ *  below the north one, or the two longitudes are equal or a turn or more
+ *  apart the wrong way, which Rust refuses. */
+export function boundsWindow(latMin: number, latMax: number, lonMin: number, lonMax: number): MapWindow | null {
+  if (![latMin, latMax, lonMin, lonMax].every(Number.isFinite)) return null;
+  const east = lonMax < lonMin ? lonMax + 360 : lonMax;
+  if (!(latMax > latMin && east > lonMin)) return null;
+  return { latMin, latMax, lonMin, lonMax: east };
+}
+
 /** Zoom `window` by `factor` about the point `(fx, fy)` of the image, so the
  *  place under the pointer stays under it.
  *

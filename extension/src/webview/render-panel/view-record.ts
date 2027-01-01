@@ -35,7 +35,7 @@ import type {
   ViewSelection as SpecSelection,
   ViewSpec,
 } from "../../api.generated";
-import { isWorldProjection, type MapDefaults } from "./shared";
+import { boundsWindow, isWorldProjection, type MapDefaults, type MapWindow } from "./shared";
 
 /** The record version this build writes and reads. */
 export const VIEW_RECORD_VERSION = 1;
@@ -672,13 +672,15 @@ function namesOf(selection: Extract<ViewSelection, { kind: "variable" }>, variab
   return v ? dimensionKeys(v) : Object.keys(selection.indices);
 }
 
-/** Whether the Bounds fields of `camera` form a window the renderer draws:
- *  all four edges, each south and west edge below its north and east edge,
- *  as `typedMapWindow` in main.ts and Rust's `manual_render_window` ask. A
- *  manual box that is not one draws the grid's own window. */
-function drawnWindow(camera: NonNullable<ViewRecord["camera"]>): boolean {
+/** The window the Bounds fields of `camera` name, as `typedMapWindow` in
+ *  main.ts reads them with `boundsWindow`: all four edges enclosing an area,
+ *  a box across the date line (`179` to `-179.5`) as the window east from
+ *  its west edge (`179` to `180.5`, #2695). Null for any other box, which the
+ *  page does not draw as a window. */
+function drawnWindow(camera: NonNullable<ViewRecord["camera"]>): MapWindow | null {
   const [latMin, latMax, lonMin, lonMax] = [camera.latMin, camera.latMax, camera.lonMin, camera.lonMax].map(numberOf);
-  return latMin !== null && latMax !== null && lonMin !== null && lonMax !== null && latMax > latMin && lonMax > lonMin;
+  if (latMin === null || latMax === null || lonMin === null || lonMax === null) return null;
+  return boundsWindow(latMin, latMax, lonMin, lonMax);
 }
 
 /** `record` as the ViewSpec a view is shared as (#1528): the same groups,
@@ -697,8 +699,9 @@ function drawnWindow(camera: NonNullable<ViewRecord["camera"]>): boolean {
  *  - The page's `coastline` layer is `coastlines` and its `vectors` are
  *    `arrows`, as the theme colors name them (#2149).
  *  - A manual window whose Bounds fields form no box the renderer draws
- *    ({@link drawnWindow}) is `auto`, which is what the page draws, so the
- *    view is one a reader takes (#2153).
+ *    ({@link drawnWindow}) is `auto`, as the page draws no window for it,
+ *    so the view is one a reader takes (#2153). One across the date line
+ *    is written with its east edge past 180 (#2695).
  *  - Field B and the arrows' U and V are named by index and identity; on
  *    a slice panel, Field B is the same variable at its held indices, and
  *    U and V are their variables at the map's, by dimension name.
@@ -735,12 +738,15 @@ export function viewSpecOf(record: ViewRecord, fieldglass: string | null, variab
     spec.projection = out;
   }
   if (camera) {
+    // A manual window is written as the box drawn, so one typed across the
+    // date line keeps its east edge past 180, which is how a view states it.
+    const drawn = camera.mode === "manual" ? drawnWindow(camera) : null;
     spec.camera = {
-      mode: camera.mode === "manual" && drawnWindow(camera) ? "manual" : "auto",
+      mode: drawn ? "manual" : "auto",
       latMin: numberOf(camera.latMin),
       latMax: numberOf(camera.latMax),
       lonMin: numberOf(camera.lonMin),
-      lonMax: numberOf(camera.lonMax),
+      lonMax: drawn ? drawn.lonMax : numberOf(camera.lonMax),
     };
   }
   if (overlays) {
