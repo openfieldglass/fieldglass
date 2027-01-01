@@ -4898,8 +4898,18 @@ fn read<O: ObjectSource>(
             decoder.decode_grib_in(&stored, grib, Some(key), || objects.range_origin(key))?
         } else if decoder.is_sharded() {
             shard_block(&decoder, &stored, chunk_shape, fill, sentinels)?
+        } else if let Some(sentinels) = sentinels {
+            decoder
+                .dtype()
+                .read_masked(&decoder.decode(&stored)?, sentinels)?
         } else {
-            element_values(decoder.dtype(), &decoder.decode(&stored)?, sentinels)?
+            // The decoded bytes are freed before the values are wrapped, so
+            // the chunk is held twice at most, not three times (#743).
+            decoder
+                .decode_raw_values(&stored)?
+                .into_iter()
+                .map(Some)
+                .collect()
         };
         if block.len() != chunk_len {
             return Err(FieldglassError::Parse(format!(
