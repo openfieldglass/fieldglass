@@ -363,7 +363,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// to one, such as a `double` 1e20, masks that nearest `float` (#2700).
     /// A sentinel stated as text is masked as the numbers it holds when the
     /// CF rule reads it so (#2719), and every entry of a `missing_value` is
-    /// masked (#2782), so this and the physical read mask the same cells.
+    /// masked (#2782), as the physical read masks them.
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest

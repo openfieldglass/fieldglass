@@ -636,12 +636,13 @@ pub(crate) fn is_wide_integer(nc_type: NcType) -> bool {
 /// branch, a fill (the `_FillValue`, or the type's default fill in its
 /// place) and the first `missing_value`, an absent one held as `NaN`, which
 /// equals nothing. The per-element test is the same two comparisons
-/// whatever a variable declares, and building it allocates nothing. Every
-/// further sentinel, the later entries of a multi-valued `missing_value`
-/// or `_FillValue`, is held in `rest`, which a decode applies to each slab
-/// it has decoded ([`Self::mask_rest`]), so the CF rule of the physical
-/// read masks none that the raw read leaves (#2782). A `NaN`
-/// sentinel masks nothing, as before: no `NaN` equals another.
+/// whatever a variable declares. Every further sentinel, the later entries
+/// of a multi-valued `missing_value` or `_FillValue`, is held in `rest`,
+/// which a decode applies to each slab once it is decoded
+/// ([`Self::mask_rest`]), so the raw read masks every entry the CF rule of
+/// the physical read masks (#2782), but a `NaN`. Building it allocates only
+/// for such a variable. A `NaN` sentinel masks nothing here, as before: no
+/// `NaN` equals another. The CF rule masks it (#1980).
 ///
 /// A 64-bit integer variable is compared in its own domain, by
 /// [`contains_bits`](Self::contains_bits): widened to `f64`, `i64::MIN`,
@@ -811,9 +812,10 @@ impl Masked {
             .is_ok()
     }
 
-    /// Mask in `decoded`, values a decode has masked by [`Self::in_pair`],
-    /// each that equals a further sentinel. The common variable has none,
-    /// so this is one test per slab, not per element.
+    /// Mask each value in `decoded`, which a decode has already masked by
+    /// [`Self::in_pair`], that equals a further sentinel. The common
+    /// variable has none, so this costs it one test per slab, not one per
+    /// element.
     pub(crate) fn mask_rest(&self, decoded: &mut [Option<f64>]) {
         if self.rest.is_empty() {
             return;
