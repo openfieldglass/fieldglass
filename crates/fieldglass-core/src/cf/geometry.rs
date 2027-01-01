@@ -1729,6 +1729,45 @@ mod tests {
         }
     }
 
+    /// A name an array's own group lacks is the dimension of the nearest
+    /// group enclosing it that declares it, not of a farther one (#2751):
+    /// `g/h/a`'s `t` is `g`'s, 5 long, not the root's, 2 long.
+    #[test]
+    fn a_name_its_group_lacks_is_the_nearest_enclosing_groups() {
+        let dim = |name: &str, length| Dimension {
+            name: name.to_string(),
+            length,
+        };
+        let f32 = ElementType::Float(32);
+        let root = Group {
+            dimensions: vec![dim("t", 2)],
+            groups: vec![Group {
+                name: "g".into(),
+                dimensions: vec![dim("t", 5)],
+                groups: vec![Group {
+                    name: "h".into(),
+                    dimensions: vec![dim("x", 3)],
+                    arrays: vec![array("a", f32, &["t", "x"])],
+                    ..Group::default()
+                }],
+                ..Group::default()
+            }],
+            ..Group::default()
+        };
+        let catalog = Catalog::new(&root);
+        let entry = catalog
+            .entries
+            .iter()
+            .find(|e| e.name == "g/h/a")
+            .expect("g/h/a is listed");
+        let dims: Vec<(&str, u64)> = entry
+            .dims
+            .iter()
+            .map(|d| (d.name.as_str(), d.length))
+            .collect();
+        assert_eq!(dims, [("g/t", 5), ("g/h/x", 3)]);
+    }
+
     /// Once sorted, the catalog finds what a search in turn does: the first
     /// of a name, the first of a name that is a coordinate, and nothing for
     /// a name it does not hold (#2495).
