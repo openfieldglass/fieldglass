@@ -257,3 +257,80 @@ fn a_huge_fill_value_attribute_gives_a_short_finding() {
         padded.message()
     );
 }
+
+/// The `zarr.attributes.fill-value` and `cf.attribute.value-of-type`
+/// findings of one v2 array `a` of `dtype` with a `fill_value` of 0 and
+/// the attributes `zattrs`.
+fn one_array(dtype: &str, zattrs: &serde_json::Value) -> Vec<fieldglass_core::Finding> {
+    use fieldglass_core::bytes::MemoryObjects;
+    let zarray = serde_json::json!({
+        "zarr_format": 2, "shape": [4], "chunks": [4], "dtype": dtype, "compressor": null,
+        "fill_value": 0, "filters": null, "order": "C",
+    });
+    let objects = MemoryObjects::from_iter([
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("a/.zarray".to_string(), zarray.to_string().into_bytes()),
+        ("a/.zattrs".to_string(), zattrs.to_string().into_bytes()),
+    ]);
+    let store = ZarrStore::open(objects).expect("opens");
+    store
+        .findings()
+        .into_iter()
+        .filter(|f| {
+            ["zarr.attributes.fill-value", "cf.attribute.value-of-type"].contains(&f.rule().id())
+        })
+        .collect()
+}
+
+/// A `_FillValue` that is no value of the array's type masks nothing, so
+/// it is not said to differ from the `fill_value`: its
+/// `cf.attribute.value-of-type` finding is the one that says so.
+#[test]
+fn a_fill_value_attribute_of_no_value_of_the_type_is_said_once() {
+    for (dtype, stated) in [("<i2", 40000.0), ("<f4", 1e300)] {
+        let findings = one_array(dtype, &serde_json::json!({ "_FillValue": stated }));
+        let rules: Vec<_> = findings.iter().map(|f| f.rule().id()).collect();
+        assert_eq!(rules, ["cf.attribute.value-of-type"], "{dtype} {stated}");
+    }
+    // Beside a value of the type, only that one is said to be masked.
+    let findings = one_array("<i2", &serde_json::json!({ "_FillValue": [40000, -1] }));
+    let differ = findings
+        .iter()
+        .find(|f| f.rule().id() == "zarr.attributes.fill-value")
+        .expect("listed");
+    assert_eq!(differ.used(), Some("-1"));
+}
+
+/// At most four values are shown whole, and a text of up to 64
+/// characters is quoted.
+#[test]
+fn a_fill_value_attribute_at_the_shown_bounds_is_shown_whole() {
+    let used = |zattrs: serde_json::Value| -> (String, String) {
+        let found = one_array("<f4", &zattrs);
+        let differ = found
+            .iter()
+            .find(|f| f.rule().id() == "zarr.attributes.fill-value")
+            .expect("listed");
+        (
+            differ.used().unwrap_or_default().to_string(),
+            differ.message().to_string(),
+        )
+    };
+    assert_eq!(
+        used(serde_json::json!({ "_FillValue": [1, 2, 3, 4] })).0,
+        "1, 2, 3, 4"
+    );
+    assert_eq!(
+        used(serde_json::json!({ "_FillValue": [1, 2, 3, 4, 5] })).0,
+        "1, 2, 3, 4 and 1 more"
+    );
+    let sixty_four = format!("5{}", " ".repeat(63));
+    let (_, message) = used(serde_json::json!({ "_FillValue": sixty_four }));
+    assert!(
+        message.contains(&format!("_FillValue attribute, \"{sixty_four}\";")),
+        "{message}"
+    );
+    let sixty_five = format!("5{}", " ".repeat(64));
+    let (_, message) = used(serde_json::json!({ "_FillValue": sixty_five }));
+    assert!(message.contains("a text of 65 characters;"), "{message}");
+}

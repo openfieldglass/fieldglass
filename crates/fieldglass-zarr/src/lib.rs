@@ -61,7 +61,7 @@
 //! file masks the default fill in its place, and the reference does not.
 //! kerchunk 0.2.10 writes a NetCDF-4 variable's `_FillValue` as the array's
 //! `fill_value`, cast to its data type, so that 1e-46 reaches the reference
-//! as 0, which masks every stored zero, with the `hdf5.fill-value.unwritten`
+//! as 0, which masks every stored zero, with the `zarr.reference.fill-value`
 //! finding below.
 //!
 //! A classic variable that states both a `_FillValue` and a
@@ -81,15 +81,21 @@
 //! another, and marks no value missing: opened with `fieldglass-netcdf`
 //! the value is data, as netCDF4-python 1.7.4 reads it. kerchunk 0.2.10
 //! writes the fill as the array's `fill_value` and states no `_FillValue`,
-//! so for a dataset h5py wrote with no fill of its own every stored 0 is
-//! missing. The reference is read as it states, as xarray 2026.7.0 reads
-//! it, and each array whose `fill_value` of 0 is read as its `_FillValue`
-//! has an `hdf5.fill-value.unwritten` finding. An array whose file sets
-//! another fill, such as h5py's `fillvalue=-1`, has none: kerchunk writes
-//! a NetCDF-4 variable's `_FillValue` the same way, so the reference
-//! cannot tell the two apart. For the same reason a NetCDF-4 variable
-//! whose `_FillValue` is 0 is listed too, though the file masks its zeros
-//! as well.
+//! so for a dataset h5py wrote with no fill of its own a stored 0 is
+//! missing, but in a coordinate, which such a fill does not mask (#1305).
+//! The reference is read as it states, as xarray 2026.7.0 reads it, and
+//! each array whose `fill_value` of 0 is read as its `_FillValue`, and
+//! whose first chunk the reference reads out of part of the file or holds
+//! inline, has a `zarr.reference.fill-value` finding. An array whose file
+//! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
+//! writes a NetCDF-4 variable's `_FillValue` the same way, so the
+//! reference cannot tell the two apart. For the same reason a netCDF
+//! variable whose fill is 0 is listed too, though the file masks its
+//! zeros as well: a NetCDF-4 one whose `_FillValue` is 0, and a classic
+//! one whose `_FillValue` or `missing_value` is 0, which `NetCDF3ToZarr`
+//! moves into the `fill_value`. A reference that points each chunk at a
+//! whole object, as kerchunk's `single_zarr` does for a Zarr store, is not
+//! listed: its chunks read as the store's own do.
 //!
 //! A `double` `_FillValue` or `missing_value` on a `float` that is no
 //! `float`, such as 0.1, is no difference: both read it as the nearest

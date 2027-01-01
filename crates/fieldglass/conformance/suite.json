@@ -75814,22 +75814,6 @@
           "title": "Byte-order bit 6 of a floating-point datatype is defined from datatype message version 3"
         },
         {
-          "id": "hdf5.fill-value.unwritten",
-          "references": [
-            {
-              "edition": "HDF5 file format specification version 4.0",
-              "label": "HDF5 file format specification 4.0, IV.A.3.f The Data Storage - Fill Value Message: the value returned when an uninitialized element is read, all zero bytes when no message is present",
-              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_fvmessage"
-            },
-            {
-              "edition": "Zarr storage specification version 2",
-              "label": "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the array, or null",
-              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
-            }
-          ],
-          "title": "An HDF5 dataset's fill value is the value an element never written reads as, all zero bytes unless the file sets one, and marks no stored value missing"
-        },
-        {
           "id": "netcdf.attribute.unsigned-sentinel",
           "references": [
             {
@@ -76101,6 +76085,22 @@
             }
           ],
           "title": "A metadata document states zarr_format, the edition its file name is written by: 2 for a .zarray or .zgroup, 3 for a zarr.json"
+        },
+        {
+          "id": "zarr.reference.fill-value",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the array, or null",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
+            },
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.f The Data Storage - Fill Value Message: the value returned when an uninitialized element is read, all zero bytes when no message is present",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_fvmessage"
+            }
+          ],
+          "title": "A kerchunk reference's fill_value of 0, read as the array's _FillValue, marks a stored 0 missing, where the file it points into may keep it as a value"
         },
         {
           "id": "zip.name.separator",

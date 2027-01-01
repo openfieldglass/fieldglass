@@ -4820,9 +4820,10 @@ is the real click and the real Ctrl+1 key.
 - **#2777, a kerchunk reference to a plain HDF5 file whose fill is 0.** No
   manual check: the values read are unchanged, and the editor does not
   show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
-  reads kerchunk's reference to `plain_hdf5_fill.h5` against the file,
-  through a store and a `Session`, and pins the
-  `hdf5.fill-value.unwritten` findings.
+  reads kerchunk's references to `plain_hdf5_fill.h5` and
+  `classic_missing_zero.nc` against the files, through a store and a
+  `Session`, and pins the
+  `zarr.reference.fill-value` findings.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

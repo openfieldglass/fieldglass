@@ -7,8 +7,8 @@
 //! `_FillValue` when it states none, as xarray reads it, so through the
 //! reference every stored 0 is missing, where the file keeps it as a value,
 //! as netCDF4-python 1.7.4 reads it. The reference keeps following its own
-//! `fill_value`, as xarray does, and says so with an
-//! `hdf5.fill-value.unwritten` finding on each such array. The crate docs
+//! `fill_value`, as xarray does, and says so with a
+//! `zarr.reference.fill-value` finding on each such array. The crate docs
 //! of `fieldglass-zarr` list the difference.
 //!
 //! `plain_hdf5_fill.h5` and its reference are built by
@@ -29,6 +29,10 @@ use fieldglass_zarr::ZarrStore;
 const NAME: &str = "plain_hdf5_fill.h5";
 const FILE: &[u8] = include_bytes!("fixtures/kerchunk_netcdf/plain_hdf5_fill.h5");
 const REFS: &str = include_str!("fixtures/kerchunk_netcdf/plain_hdf5_fill.h5.kerchunk.json");
+const CLASSIC_NAME: &str = "classic_missing_zero.nc";
+const CLASSIC: &[u8] = include_bytes!("fixtures/kerchunk_netcdf/classic_missing_zero.nc");
+const CLASSIC_REFS: &str =
+    include_str!("fixtures/kerchunk_netcdf/classic_missing_zero.nc.kerchunk.json");
 
 /// The reference, with the file under the template's name.
 fn objects() -> KerchunkObjects<Vec<u8>> {
@@ -59,7 +63,7 @@ fn default_fill_findings(source: &dyn ArraySource) -> Vec<(Option<String>, Optio
     source
         .findings()
         .into_iter()
-        .filter(|f| f.rule().id() == "hdf5.fill-value.unwritten")
+        .filter(|f| f.rule().id() == "zarr.reference.fill-value")
         .map(|f| {
             assert_eq!(f.action(), ReaderAction::ReadAsWritten);
             assert_eq!(f.found(), Some("0"));
@@ -98,17 +102,18 @@ fn a_stored_zero_of_a_plain_hdf5_dataset_is_missing_through_its_reference_and_sa
     let message = store
         .findings()
         .into_iter()
-        .find(|f| f.rule().id() == "hdf5.fill-value.unwritten")
+        .find(|f| f.rule().id() == "zarr.reference.fill-value")
         .expect("listed")
         .message()
         .to_string();
     assert_eq!(
         message,
         "the fill_value 0 in \"g/b/.zarray\" of the int32 \"g/b\" is read as the array's \
-         _FillValue, as xarray reads it, so every stored 0 is missing. kerchunk writes 0 there \
-         for an HDF5 dataset that sets no fill value, as 0 is HDF5's default, and a plain HDF5 \
-         file keeps those zeros as values; it writes a NetCDF-4 variable's _FillValue there \
-         too, cast to the array's type, which the file may mask as well"
+         _FillValue, as xarray reads it, so a stored 0 reads as missing unless the array is a \
+         coordinate, which such a fill does not mask. The file this reference points into may \
+         keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no \
+         fill value, as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
+         missing_value there too, cast to the array's type, which the file masks as well"
     );
 
     // A host reads it from a `Session` too.
@@ -116,7 +121,7 @@ fn a_stored_zero_of_a_plain_hdf5_dataset_is_missing_through_its_reference_and_sa
     let rules: Vec<_> = session
         .findings()
         .into_iter()
-        .filter(|f| f.rule() == "hdf5.fill-value.unwritten")
+        .filter(|f| f.rule() == "zarr.reference.fill-value")
         .map(|f| f.object().map(str::to_string))
         .collect();
     assert_eq!(
@@ -185,4 +190,44 @@ fn a_dataset_fill_value_that_is_not_the_default_is_masked_through_the_reference_
     let (file, reference) = both("z", &[0..4]);
     assert_eq!(file, reference);
     assert_eq!(file[0], None);
+}
+
+/// A classic netCDF variable whose `missing_value` is 0 reaches the
+/// reference as a `fill_value` of 0, as `NetCDF3ToZarr` moves it there and
+/// drops the attribute. The file masks the stored 0 too, so the two read
+/// the same; the reference cannot tell it from an HDF5 default fill, so it
+/// is listed, with a message that covers it.
+#[test]
+fn a_classic_missing_value_of_zero_is_listed_and_read_as_the_file_reads_it() {
+    let refs = KerchunkRefs::parse(CLASSIC_REFS).expect("the committed reference parses");
+    let mut objects = KerchunkObjects::new(refs);
+    objects.insert(CLASSIC_NAME, CLASSIC.to_vec());
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    let direct = NetcdfArrays::open(NetcdfReader::from_bytes(CLASSIC.to_vec()).expect("opens"))
+        .expect("lists");
+    let read = [None, Some(1.0), Some(2.0), Some(3.0)];
+    assert_eq!(
+        direct.read_region_physical("m", &[0..4]).expect("reads"),
+        read
+    );
+    assert_eq!(
+        store.read_region_physical("m", &[0..4]).expect("reads"),
+        read
+    );
+    assert_eq!(
+        default_fill_findings(&store),
+        [(Some("m".to_string()), Some("m/.zarray".to_string()))]
+    );
+    let message = store
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == "zarr.reference.fill-value")
+        .expect("listed")
+        .message()
+        .to_string();
+    assert!(
+        message.contains("netCDF variable's _FillValue or missing_value")
+            && message.contains("which the file masks as well"),
+        "{message}"
+    );
 }

@@ -698,22 +698,38 @@ fn with_no_root_only_repairs_are_listed() {
     assert_eq!(ids(&refs.findings()), []);
 }
 
-/// Over a reference, a v2 `fill_value` of 0 read as the `_FillValue` is
-/// HDF5's default fill, and said (#2777); one that only rounds to 0, such
-/// as 1e-46, is said once, by the walk (#2663), as no HDF5 file's default.
+/// Over a reference, a v2 `fill_value` of 0, or -0, read as the
+/// `_FillValue` is listed when the array's first chunk is part of another
+/// object or inline (#2777); one that only rounds to 0, such as 1e-46, is
+/// said once, by the walk (#2663). A whole object, `[url]`, as kerchunk's
+/// `single_zarr` refers to a Zarr store's chunks, reads as that store does,
+/// and an array whose first chunk the reference does not hold is not
+/// listed.
 #[test]
 fn a_reference_fill_of_zero_is_said_once() {
-    let rules = |fill: &str| -> Vec<&'static str> {
+    let rules = |fill: &str, chunk: Option<serde_json::Value>| -> Vec<&'static str> {
         let document = V2_ARRAY.replace(r#""fill_value":null"#, &format!(r#""fill_value":{fill}"#));
-        as_store(inline_refs(&[V2_ROOT, ("a/.zarray", &document)]))
+        let mut refs = serde_json::json!({ V2_ROOT.0: V2_ROOT.1, "a/.zarray": document });
+        if let Some(chunk) = chunk {
+            refs["a/0"] = chunk;
+        }
+        let doc = serde_json::json!({ "version": 1, "refs": refs });
+        as_store(KerchunkRefs::parse(&doc.to_string()).expect("the document parses"))
             .findings
             .iter()
             .map(|f| f.rule().id())
             .collect()
     };
-    assert_eq!(rules("0"), ["hdf5.fill-value.unwritten"]);
-    assert_eq!(rules("1e-46"), ["zarr.metadata.fill-value"]);
-    assert_eq!(rules("1"), Vec::<&str>::new());
+    let ranged = || Some(serde_json::json!(["file.nc", 100, 8]));
+    let inline = || Some(serde_json::json!("base64:AAAAAAAAgD8="));
+    let whole = || Some(serde_json::json!(["store.zarr/a/0"]));
+    assert_eq!(rules("0", ranged()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("0", inline()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("-0.0", ranged()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("0", whole()), Vec::<&str>::new());
+    assert_eq!(rules("0", None), Vec::<&str>::new());
+    assert_eq!(rules("1e-46", ranged()), ["zarr.metadata.fill-value"]);
+    assert_eq!(rules("1", ranged()), Vec::<&str>::new());
 }
 
 /// The documents, under one root, that state no `zarr_format` in `names`.
@@ -741,7 +757,7 @@ fn agreed_findings(documents: &[(String, String)]) -> Vec<Finding> {
         .findings
         .into_iter()
         .filter(|f| {
-            !["zarr.attributes.fill-value", "hdf5.fill-value.unwritten"].contains(&f.rule().id())
+            !["zarr.attributes.fill-value", "zarr.reference.fill-value"].contains(&f.rule().id())
         })
         .collect();
     assert_eq!(found, walked);

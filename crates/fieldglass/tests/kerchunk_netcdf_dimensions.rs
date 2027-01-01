@@ -116,9 +116,9 @@ fn findings(source: &dyn ArraySource) -> Vec<(String, Option<String>)> {
 }
 
 /// The arrays of a reference to a plain HDF5 file whose `fill_value` is
-/// HDF5's default 0, each with an `hdf5.fill-value.unwritten` finding
+/// HDF5's default 0, each with an `zarr.reference.fill-value` finding
 /// (#2777). No value of these fixtures is 0, so none reads differently.
-const DEFAULT_FILL: &str = "hdf5.fill-value.unwritten";
+const DEFAULT_FILL: &str = "zarr.reference.fill-value";
 
 /// A finding as [`findings`] lists it: its rule and its variable.
 type Listed = (String, Option<String>);

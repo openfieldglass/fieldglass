@@ -256,32 +256,38 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
     &[V2_FILL_VALUE, CF_FILL_VALUE],
 );
 
-/// An HDF5 dataset's fill value is the value an element never written
-/// reads as, all zero bytes unless the file sets one, and marks no stored
-/// value missing (#2777).
+/// A kerchunk reference's `fill_value` of 0, read as the array's
+/// `_FillValue`, masks every stored 0 of the file it points into, which
+/// that file may keep as a value (#2777).
 ///
-/// kerchunk 0.2.10 writes a plain HDF5 dataset's fill value as the array's
-/// `fill_value`, 0 for one that sets none, as h5py writes every dataset by
-/// default, and states no `_FillValue`. A v2 array's `fill_value` is read
-/// as its `_FillValue` when it states none, as xarray reads it, so through
-/// the reference every stored 0 is missing, where the file keeps it as a
-/// value, as netCDF4-python 1.7.4 reads it. Read as written: the reference
-/// states the `fill_value`, and a NetCDF-4 variable whose `_FillValue` is
-/// 0 reaches it the same way, as kerchunk moves the attribute into the
-/// `fill_value`, and masks its zeros in the file too; so does one whose
-/// `_FillValue` only rounds to 0 in its type, such as 1e-46 on a `float`,
-/// which kerchunk casts to 0 where the file masks no stored 0. So listed only over a
-/// kerchunk reference, for a `fill_value` of 0 read as the array's
-/// `_FillValue`. A dataset that sets another fill value is not listed: the
-/// reference cannot tell it from a NetCDF-4 `_FillValue`. Nor is a
-/// `fill_value` the reference states as a number that rounds to 0, such
-/// as 1e-46: the walk's [`FILL_VALUE`] finding says it masks every stored
-/// zero.
-pub(crate) static HDF5_FILL_VALUE: Rule = Rule::new(
-    "hdf5.fill-value.unwritten",
-    "An HDF5 dataset's fill value is the value an element never written reads as, all zero \
-     bytes unless the file sets one, and marks no stored value missing",
+/// kerchunk 0.2.10 writes the fill of the file it reads as the array's
+/// `fill_value` and states no `_FillValue`. For a plain HDF5 dataset that
+/// is its fill value, the value an element never written reads as: all
+/// zero bytes unless the file sets one, as h5py writes every dataset by
+/// default, and it marks no stored value missing. netCDF4-python 1.7.4
+/// reads those zeros as values. For a NetCDF-4 variable it is the
+/// `_FillValue`, cast to the array's type, and for a classic netCDF
+/// variable the `_FillValue` or `missing_value`, the attribute dropped;
+/// the file masks those zeros too, but one whose `_FillValue` only rounds
+/// to 0 in its type, such as 1e-46 on a `float`, which kerchunk casts to
+/// 0. A v2 array's `fill_value` is read as its `_FillValue` when it states
+/// none, as xarray reads it, so a reference cannot tell these apart. Read
+/// as written: the reference states the `fill_value`.
+///
+/// So listed only over a kerchunk reference whose first chunk of the
+/// array is part of another object, `[url, offset, length]`, or inline,
+/// for a `fill_value` of 0 read as the array's `_FillValue`. A whole
+/// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
+/// read as that store is. A fill value of another number is not listed:
+/// the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
+/// the reference states as a number that rounds to 0, such as 1e-46: the
+/// walk's [`FILL_VALUE`] finding says it masks every stored zero.
+pub(crate) static REFERENCE_FILL_VALUE: Rule = Rule::new(
+    "zarr.reference.fill-value",
+    "A kerchunk reference's fill_value of 0, read as the array's _FillValue, marks a stored 0 \
+     missing, where the file it points into may keep it as a value",
     &[
+        V2_FILL_VALUE,
         Reference::new(
             "HDF5 file format specification 4.0, IV.A.3.f The Data Storage - Fill Value \
              Message: the value returned when an uninitialized element is read, all zero \
@@ -290,7 +296,6 @@ pub(crate) static HDF5_FILL_VALUE: Rule = Rule::new(
             "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
              #subsubsec_fmt4_dataobject_hdr_msg_fvmessage",
         ),
-        V2_FILL_VALUE,
     ],
 );
 
@@ -332,21 +337,26 @@ pub(crate) fn fill_attribute_finding(
     .with_used(used)
 }
 
-/// The [`HDF5_FILL_VALUE`] finding for the array `array` of `type_name`
-/// of a kerchunk reference, whose document `key` states a `fill_value` of
-/// 0 that it is read as the `_FillValue` of.
-pub(crate) fn hdf5_fill_finding(key: &DocKey, array: Option<&str>, type_name: &str) -> Finding {
+/// The [`REFERENCE_FILL_VALUE`] finding for the array `array` of
+/// `type_name` of a kerchunk reference, whose document `key` states a
+/// `fill_value` of 0 that it is read as the `_FillValue` of.
+pub(crate) fn reference_fill_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    type_name: &str,
+) -> Finding {
     finding_in(
-        &HDF5_FILL_VALUE,
+        &REFERENCE_FILL_VALUE,
         ReaderAction::ReadAsWritten,
         key.object(),
         array,
         format!(
             "the fill_value 0 in {doc} of {array} is read as the array's _FillValue, as \
-             xarray reads it, so every stored 0 is missing. kerchunk writes 0 there for an \
-             HDF5 dataset that sets no fill value, as 0 is HDF5's default, and a plain HDF5 \
-             file keeps those zeros as values; it writes a NetCDF-4 variable's _FillValue \
-             there too, cast to the array's type, which the file may mask as well",
+             xarray reads it, so a stored 0 reads as missing unless the array is a \
+             coordinate, which such a fill does not mask. The file this reference points into may keep those zeros as \
+             values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
+             as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
+             missing_value there too, cast to the array's type, which the file masks as well",
             doc = key.shown(),
             array = typed_array(type_name, array),
         ),
@@ -568,7 +578,7 @@ pub static RULES: &[&Rule] = &[
     &NODE_TYPE,
     &FILL_VALUE,
     &FILL_VALUE_ATTRIBUTE,
-    &HDF5_FILL_VALUE,
+    &REFERENCE_FILL_VALUE,
     &DIMENSION_LENGTH,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,
@@ -963,8 +973,7 @@ mod tests {
     }
 
     /// Ids are unique, lowercase and start with the format, or with `cf.`
-    /// for core's CF rule (#2570), or with `hdf5.` for the HDF5 fill value
-    /// a kerchunk reference states as its `fill_value` (#2777). The one other is core's
+    /// for core's CF rule (#2570). The one other is core's
     /// `UNSIGNED_SENTINEL`, named for netCDF's `_Unsigned` convention, which
     /// a Zarr array follows when it states it (#2718), so a core rule with
     /// another stray prefix still fails here. Every rule cites a document,
@@ -983,7 +992,6 @@ mod tests {
                     || rule.id().starts_with("zarr.")
                     || rule.id().starts_with("zip.")
                     || rule.id().starts_with("cf.")
-                    || rule.id().starts_with("hdf5.")
                     || std::ptr::eq(*rule, &fieldglass_core::array::UNSIGNED_SENTINEL),
                 "{}",
                 rule.id()
