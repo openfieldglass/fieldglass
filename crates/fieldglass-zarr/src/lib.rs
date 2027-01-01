@@ -118,7 +118,8 @@
 //! dimension, and zarr-python reads the shorter array at its own length.
 //!
 //! Nor is an HDF5 dataset with no dimension scale, in a file of one group
-//! and no dimension scales (#2746). kerchunk 0.2.10
+//! and no dimension scales where no growing axis has a fixed axis's length
+//! (#2746). kerchunk 0.2.10
 //! names such an axis `phony_dim_N` after its position `N`, so the first
 //! axis of every such dataset of a group has one name whatever its length,
 //! and keeps nothing else that says the axis has no scale. Over a
@@ -140,11 +141,12 @@
 //! across the whole file, each group's child groups before its own
 //! datasets, from past every dimension id, and put on a dimension of its
 //! group that has its length and agrees about growing, a dimension scale
-//! included. Over a reference, each group's anonymous axes are numbered
-//! on their own, from the lowest number the group's named dimensions leave
-//! free, and none is put on a named dimension: the reference keeps no
-//! dimension ids and no maximum extents, and does not say which arrays had
-//! no scale.
+//! included, so a growing and a fixed axis of one length are two
+//! dimensions. Over a reference, each
+//! group's anonymous axes are numbered on their own, from the lowest number
+//! the group's named dimensions leave free, by length alone, and none is
+//! put on a named dimension: the reference keeps no dimension ids and no
+//! maximum extents, and does not say which arrays had no scale.
 //!
 //! Nor is a variable of a group on a dimension of a group enclosing it
 //! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
