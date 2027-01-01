@@ -336,7 +336,7 @@ Written by `tools/build_zstd_wide_window_fixtures.py`, reproducibly.
 
 Twenty-two ZIP archives, each a whole store in one file as zarr-python's
 `ZipStore` keeps it. All but the two `repairs_` archives, the two `left_out_`
-archives, the four `clash_` archives, `reads_as_v2`, `bool_fill_v2`, `fill_value_attribute_v2` and the two `wide_sentinel_` archives, which are built by hand (below), are written by `tools/build_zarr_fixtures.py --zips-only` with
+archives, the four `clash_` archives, `reads_as_v2`, `bool_fill_v2`, `fill_value_attribute_v2`, which are built by hand, and the two `wide_sentinel_` archives, which zarr-python writes from their own script (all below), are written by `tools/build_zarr_fixtures.py --zips-only` with
 zarr-python 3.3.0 and numcodecs 0.16.5, through Python 3.12's `zipfile` (which
 `ZipStore` writes with).
 

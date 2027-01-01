@@ -229,3 +229,60 @@ fn a_variable_held_at_a_64_bit_time_one_f64_from_its_sentinel_is_held_there() {
         ])
     );
 }
+
+#[test]
+fn a_2d_64_bit_latitude_one_f64_from_its_missing_value_is_a_position() {
+    // A curvilinear `lat(y, x)`, `int64`, `scale_factor` 1e-18 and
+    // `missing_value` `i64::MAX`, storing `i64::MAX - 1`, `i64::MAX`, 0 and
+    // 10^18. Only the second is missing. Before, the placement of a 2-D
+    // coordinate applied the rule again after masking, and its `f64`
+    // compare masked the first as well.
+    let ints = |v: &[i64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let doubles = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let zarray = |dtype: &str| {
+        format!(
+            r#"{{"zarr_format": 2, "shape": [2, 2], "chunks": [2, 2], "dtype": "{dtype}",
+                "compressor": null, "fill_value": null, "filters": null, "order": "C"}}"#
+        )
+        .into_bytes()
+    };
+    let objects = fieldglass_core::MemoryObjects::from_iter([
+        (".zgroup".to_owned(), br#"{"zarr_format": 2}"#.to_vec()),
+        ("lat/.zarray".to_owned(), zarray("<i8")),
+        (
+            "lat/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["y", "x"], "units": "degrees_north",
+                "scale_factor": 1e-18, "missing_value": 9223372036854775807}"#
+                .to_vec(),
+        ),
+        (
+            "lat/0.0".to_owned(),
+            ints(&[i64::MAX - 1, i64::MAX, 0, 1_000_000_000_000_000_000]),
+        ),
+        ("lon/.zarray".to_owned(), zarray("<f8")),
+        (
+            "lon/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["y", "x"], "units": "degrees_east"}"#.to_vec(),
+        ),
+        ("lon/0.0".to_owned(), doubles(&[0.0, 1.0, 0.0, 1.0])),
+        ("t/.zarray".to_owned(), zarray("<f8")),
+        (
+            "t/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["y", "x"], "coordinates": "lat lon"}"#.to_vec(),
+        ),
+        ("t/0.0".to_owned(), doubles(&[0.0; 4])),
+    ]);
+    let store = ZarrStore::open(&objects).expect("the store opens");
+    let physical = store
+        .read_region_physical("lat", &[0..2, 0..2])
+        .expect("reads");
+    assert_eq!(physical[1], None);
+    let plane = fieldglass_core::cf::coordinate_plane(&store, "lat").expect("placed");
+    assert_eq!(plane.len(), 4);
+    assert!(
+        (plane[0] - (i64::MAX - 1) as f64 * 1e-18).abs() < 1e-12,
+        "{plane:?}"
+    );
+    assert!(plane[1].is_nan(), "{plane:?}");
+    assert_eq!(&plane[2..], [0.0, 1.0]);
+}

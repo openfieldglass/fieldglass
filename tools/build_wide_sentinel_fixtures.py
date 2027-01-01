@@ -7,7 +7,7 @@ Widened to a double, ``i64::MAX`` and ``i64::MAX - 1`` are both 2^63, and
 sentinel in ``f64`` masks both; one that compares the stored integer masks
 only the sentinel's own cell.
 
-Three files come out of one run:
+Four files come out of one run:
 
 * ``crates/fieldglass-zarr/tests/fixtures/zips/wide_sentinel_v2.zarr.zip``
   and ``wide_sentinel_v3.zarr.zip``, written by zarr-python 3.3.0

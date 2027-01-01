@@ -1277,10 +1277,16 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let exact = self.exact_sentinels(array);
-        let masking = exact.as_ref().map(|(sentinels, fill)| Exact {
-            sentinels,
-            fill: *fill,
-        });
+        // With no sentinel to compare, the chunks are read as any other
+        // array's, without the copy a masked read holds (#743); the rule is
+        // still applied without its sentinels, which are past the type.
+        let masking = exact
+            .as_ref()
+            .filter(|(sentinels, _)| !sentinels.is_empty())
+            .map(|(sentinels, fill)| Exact {
+                sentinels,
+                fill: *fill,
+            });
         let raw = self.read_masked(array, region, masking)?;
         let rule = self
             .unpacking(array, region)

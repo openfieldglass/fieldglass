@@ -863,7 +863,21 @@ fn pair_degrees(
     entry: &Entry<'_>,
     kind: AxisKind,
 ) -> Result<PairDegrees, FieldglassError> {
+    // On an `int64` or `uint64` latitude, `masked` has masked each stated
+    // sentinel as the container's physical read compares it, as integers
+    // (#2772); the rule would compare it again in `f64`, where `i64::MAX`
+    // and the value below it are one number, and mask the neighbor it kept.
+    // Any other type keeps the rule's sentinels: they mask a NaN `_FillValue`
+    // on a `float` latitude, which `masked` does not.
     let rule = stated_rule(source, entry);
+    let rule = if matches!(
+        entry.array.element_type,
+        ElementType::Int(64) | ElementType::Uint(64)
+    ) {
+        rule.without_sentinels()
+    } else {
+        rule
+    };
     let scaled = coordinate_scale(source, entry);
     let unpacked = |v: f64| match kind {
         AxisKind::Latitude => rule.value(v),
