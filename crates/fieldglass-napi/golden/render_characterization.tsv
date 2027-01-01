@@ -1974,6 +1974,7 @@ netcdf/hdf5_damaged_shared_heap_block.h5	file	parsed=true fields=0	fc2e409795c31
 netcdf/hdf5_deep_group_chain.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_past_name_cap.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_tracked.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_deep_group_chain_unordered.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_dense_attribute_scale.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_dimension_lists.h5	file	parsed=true fields=9	fc2e379795c30dac
 netcdf/hdf5_dimension_lists.h5#v0	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	738a01724b60653c

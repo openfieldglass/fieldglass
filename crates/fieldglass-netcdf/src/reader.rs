@@ -799,7 +799,7 @@ impl<S: ByteSource> NetcdfReader<S> {
             if children.unreadable(address).is_some() {
                 continue;
             }
-            let owner = Owner::Variable(var.name().to_string());
+            let owner = Owner::Variable(var.name());
             if let Ok(header) = probe.header(&file, address)
                 && let Some(Ok(body)) = hdf5::shared::find(
                     &file,
@@ -814,30 +814,26 @@ impl<S: ByteSource> NetcdfReader<S> {
             }
             on_object(address, &owner, &mut repairs);
         }
-        if let Ok(groups) = hdf5::group::list_groups(&file, probe) {
-            for (path, address) in groups {
-                on_object(address, &Owner::Group(path), &mut repairs);
-            }
-        }
+        // Visited rather than listed: a deep chain's paths are never all
+        // held at once (#2752).
+        let _ = hdf5::group::visit_groups(&file, probe, |path, address| {
+            on_object(address, &Owner::Group(path), &mut repairs);
+        });
         let mut findings = fieldglass_core::listed(
             &repairs,
             |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
             Repair::finding,
         );
-        let unordered: Vec<_> = children
-            .unordered_groups()
-            .into_iter()
-            .map(crate::rules::UnorderedGroup)
-            .collect();
+        // A path is built only for a finding that is listed.
         findings.extend(fieldglass_core::listed(
-            &unordered,
+            children.unordered_groups(),
             |_| {
                 (
                     &crate::rules::LINK_CREATION_ORDER,
                     fieldglass_core::ReaderAction::Repaired,
                 )
             },
-            crate::rules::UnorderedGroup::finding,
+            |&group| crate::rules::UnorderedGroup(children.shown_group_path(group)).finding(),
         ));
         (findings, complete())
     }

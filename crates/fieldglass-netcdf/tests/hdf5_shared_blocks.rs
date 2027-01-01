@@ -43,6 +43,8 @@ const LOCAL_HEAP: &[u8] = include_bytes!("fixtures/hdf5_shared_local_heap.h5");
 const CHAIN: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain.h5");
 /// The same chain, every group tracking the creation order of its links.
 const CHAIN_TRACKED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5");
+/// The tracked chain, each group's one link stating no creation order.
+const CHAIN_UNORDERED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_unordered.h5");
 /// One dataset with twelve attributes in dense storage, linked as `v` and `w`.
 const HARD_LINKED: &[u8] = include_bytes!("fixtures/hdf5_hard_linked_dense_attributes.h5");
 /// 100 nested groups named with 360 characters, and one dataset with 2,001
@@ -362,6 +364,40 @@ fn a_deep_chain_of_tracked_groups_lists_at_the_cost_of_its_path() {
     let variables = meta.unwrap();
     assert_eq!(variables.len(), 1);
     assert_eq!(variables[0].name, format!("{path}/v"));
+    assert!(peak < 4 * MB, "peak {peak}");
+}
+
+/// Every group of a deep chain that tracks creation order with links that
+/// state none is reported, and its findings cost no more than the listing:
+/// a path is built only for a finding that is listed, and shows its last
+/// bytes. Building all 601 paths up front took 177 MB of RSS over 1,200
+/// levels (#2752).
+#[test]
+fn the_findings_of_a_deep_unordered_chain_cost_no_path_per_group() {
+    use fieldglass_core::array::ArraySource;
+    let (peak, findings) = peak_while(|| {
+        let reader = NetcdfReader::from_bytes(CHAIN_UNORDERED.to_vec()).unwrap();
+        let arrays = fieldglass_netcdf::NetcdfArrays::open(reader).unwrap();
+        arrays.findings()
+    });
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.rule().id() == "hdf5.link.creation-order")
+        .collect();
+    assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+    assert_eq!(findings[0].object(), Some("/"));
+    assert_eq!(
+        findings[1].object(),
+        Some(format!("/00000{}", "g".repeat(195)).as_str())
+    );
+    let deep = findings[99].object().unwrap();
+    assert!(deep.starts_with('…') && deep.len() < 300, "{deep}");
+    assert!(
+        deep.ends_with(&format!("/00098{}", "g".repeat(195))),
+        "{deep}"
+    );
+    assert!(findings.iter().all(|f| f.message().len() < 600));
+    assert_eq!(findings[99].unlisted(), 501);
     assert!(peak < 4 * MB, "peak {peak}");
 }
 

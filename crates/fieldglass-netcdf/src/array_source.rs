@@ -249,7 +249,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// libhdf5 does not write: its links are read by name, and an axis of a
     /// dataset there with no dimension scale joins none of the group's
     /// dimensions (#2752). At no variable, with the group's HDF5 path, `/`
-    /// or `/g`, as its object.
+    /// or `/g`, as its object, or the last 256 bytes of a longer one after
+    /// `…`.
     ///
     /// After them, in a classic or a NetCDF-4 file alike, one finding for
     /// each `_FillValue` or `missing_value` entry of an `_Unsigned` signed

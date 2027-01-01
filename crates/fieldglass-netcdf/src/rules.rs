@@ -106,7 +106,8 @@ pub(crate) static LINK_CREATION_ORDER: Rule = Rule::new(
     &[LINK_INFO, LINK],
 );
 
-/// A group of [`LINK_CREATION_ORDER`] that is read by name: its HDF5 path.
+/// A group of [`LINK_CREATION_ORDER`] that is read by name: its HDF5 path,
+/// or the end of a long one after `…`.
 pub(crate) struct UnorderedGroup(pub(crate) String);
 
 impl UnorderedGroup {
@@ -118,14 +119,15 @@ impl UnorderedGroup {
         } else {
             format!("group {}", quoted(&self.0))
         };
+        // Also when no link states one: the group says they are tracked.
         Finding::new(
             &LINK_CREATION_ORDER,
             ReaderAction::Repaired,
             FieldglassErrorLocation::default(),
             format!(
-                "{group} records the creation order of only some of its links, so its links \
-                 are read by name, and an axis of a dataset in it with no dimension scale \
-                 joins none of its dimensions"
+                "not every link in {group} states its creation order, which the group says it \
+                 tracks, so its links are read by name, and an axis of a dataset in it with no \
+                 dimension scale joins none of its dimensions"
             ),
         )
         .with_object(self.0.clone())
@@ -275,12 +277,13 @@ impl OutOfType {
 }
 
 /// What a repaired datatype belongs to.
-pub(crate) enum Owner {
+pub(crate) enum Owner<'a> {
     /// A listed variable, by its name in the view: `v`, or `/group/v` when
     /// nested.
-    Variable(String),
+    Variable(&'a str),
     /// A group, by its HDF5 path: `/` for the root, `/group` for another.
-    Group(String),
+    /// Borrowed, so a group with nothing repaired costs no copy of it.
+    Group(&'a str),
 }
 
 /// One repair of a datatype: whose it is, the attribute when it is an
@@ -346,7 +349,7 @@ impl Repair {
             }
             Owner::Group(path) => OwnerName {
                 variable: None,
-                path: path.clone(),
+                path: (*path).to_string(),
             },
         };
         bits.into_iter()

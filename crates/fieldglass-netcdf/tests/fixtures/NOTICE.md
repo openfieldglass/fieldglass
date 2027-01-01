@@ -396,7 +396,7 @@ of the second shape, 8,192 references to one `SNOD`, made a 197 KB file use
 3.85 GB. `tests/hdf5_shared_snod.rs` checks both refusals through a
 recording source.
 
-## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
+## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_deep_group_chain_unordered.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
 
 Seven files for #921 and one for #1005, built by `tools/build_hdf5_shared_block_fixtures.py`
 (reproducible byte for byte) from h5py 3.16.0 files (libhdf5 2.0.0). In the
@@ -434,6 +434,15 @@ shapes with `K` times the objects, for measuring.
   every group netCDF-C writes does. A valid file, not patched. Listing it
   keeps each group's order by its name and parent, not by its path, which
   cost 36 MB of path copies (#2752).
+- `hdf5_deep_group_chain_unordered.h5` (254,923 bytes, `libver='latest'`):
+  the tracked chain, with each group's one Link message, in a continuation
+  chunk, patched to state no creation order: flag bit 2 cleared, the 8-byte
+  field taken out, 8 zero bytes at the end to keep its size, and each
+  chunk's checksum remade. libhdf5 never writes such a group; h5dump reads
+  it and h5py visits all 601 objects. All 601 groups are reported under
+  `hdf5.link.creation-order`, 100 listed and the rest counted, and a listed
+  path is shown by its last 256 bytes. Building every path up front cost
+  177 MB over 1,200 levels (#2752).
 - `hdf5_hard_linked_dense_attributes.h5` (3,088 bytes, `libver='latest'`):
   dataset `v`, `[0, 1, 2, 3]` with twelve `int32` attributes `a00` to `a11` in
   dense storage, also linked as `w`. A valid file, not patched; h5py lists the

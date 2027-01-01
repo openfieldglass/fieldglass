@@ -276,7 +276,7 @@ fn a_group_with_a_link_of_no_creation_order_is_read_by_name_and_reported() {
     assert!(
         findings[0]
             .message()
-            .starts_with("the root group records the creation order of only some of its links"),
+            .starts_with("not every link in the root group states its creation order"),
         "{}",
         findings[0].message()
     );
