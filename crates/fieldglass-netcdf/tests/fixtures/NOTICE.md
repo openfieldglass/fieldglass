@@ -4044,6 +4044,42 @@ physical read alike, as `tests/text_cf_attributes.rs` asserts: the
 of their types, so nothing is masked and the finding says the text is not
 used.
 
+## CF attributes stated as strings (`string_array_cf_attributes.nc`)
+
+Built by `tools/build_netcdf4_string_array_cf_attribute_fixtures.py` with
+netCDF4-python 1.7.4 (netCDF-C 4.9.3) and h5py 3.16.0, for #2783,
+reproducible byte for byte. `string_array_cf_attributes.nc` (NetCDF-4,
+20609 bytes) holds on `x` (4) the `short`s -50, 0, 1 and 2, with no
+`_FillValue`, as each of:
+
+- `m`, with `missing_value` the `NC_STRING`s "1" and "2";
+- `r`, with `valid_range` the `NC_STRING`s "0" and "1";
+- `lo`, with `valid_min` the `NC_STRING`s "1" and "2";
+- `hi`, with `valid_max` the `NC_STRING`s "0" and "1";
+- `s`, with `scale_factor` the one `NC_STRING` "0.5";
+- `sa`, with `scale_factor` the `NC_STRING`s "0.5" and "0.25";
+- `o`, with `add_offset` the `NC_CHAR` text "10".
+
+netCDF-C refuses to write a `_FillValue` of `NC_STRING`s on a `short`
+("NetCDF: Invalid argument"). So h5py adds one, the strings "1" and "2",
+to a last `short` `f` of -50, 0, 1 and -32767, netCDF's default `short`
+fill, which netCDF4-python wrote.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on masks nothing in `m`, `r`,
+`lo` and `hi`, and warns "<attribute> not used since it cannot be safely
+cast to variable data type" for each. It warns the same for `f` and masks
+its default fill, -32767. It does no unpacking of `sa` ("invalid
+scale_factor or add_offset attribute, no unpacking done..."), and fails
+on a read of `s` (`TypeError`, numpy's string multiply) and of `o`
+(`UFuncTypeError`). Fieldglass uses none of these attributes either: it
+reads every cell as stored, masks `f`'s default fill in the raw and the
+physical read alike, and lists each attribute as one ignored
+`cf.attribute.value-of-type` finding, as
+`tests/string_array_cf_attributes.rs` asserts. The conventions give each of
+them a numeric type. It does not read each string as a number, as it reads
+one text that holds numbers alone (#2719), because neither reference reads
+them and the CF and NUG text gives these attributes no string form.
+
 ## A `missing_value` of more than one value (`multi_missing_value_classic.nc`, `multi_missing_value_netcdf4.nc`)
 
 Built by `tools/build_netcdf_multi_missing_value_fixtures.py` with

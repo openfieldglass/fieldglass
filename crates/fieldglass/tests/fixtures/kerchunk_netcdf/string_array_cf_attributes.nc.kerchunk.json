@@ -1,0 +1,59 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "hi/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "hi/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"valid_max\":[\"0\",\"1\"]}",
+  "hi/0": [
+   "{{u}}",
+   6168,
+   8
+  ],
+  "lo/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "lo/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"valid_min\":[\"1\",\"2\"]}",
+  "lo/0": [
+   "{{u}}",
+   6160,
+   8
+  ],
+  "m/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "m/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"missing_value\":[\"1\",\"2\"]}",
+  "m/0": [
+   "{{u}}",
+   6144,
+   8
+  ],
+  "o/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "o/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"add_offset\":\"10\"}",
+  "o/0": [
+   "{{u}}",
+   6192,
+   8
+  ],
+  "r/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "r/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"valid_range\":[\"0\",\"1\"]}",
+  "r/0": [
+   "{{u}}",
+   6152,
+   8
+  ],
+  "s/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "s/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":\"0.5\"}",
+  "s/0": [
+   "{{u}}",
+   6176,
+   8
+  ],
+  "sa/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "sa/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":[\"0.5\",\"0.25\"]}",
+  "sa/0": [
+   "{{u}}",
+   6184,
+   8
+  ]
+ },
+ "templates": {
+  "u": "string_array_cf_attributes.nc"
+ },
+ "version": 1
+}

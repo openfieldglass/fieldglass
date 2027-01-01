@@ -718,6 +718,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/rtofs_tripolar_fold.nc"),
     ),
     (
+        "string_array_cf_attributes.nc",
+        include_bytes!("fixtures/string_array_cf_attributes.nc"),
+    ),
+    (
         "text_byte_range_classic.nc",
         include_bytes!("fixtures/text_byte_range_classic.nc"),
     ),

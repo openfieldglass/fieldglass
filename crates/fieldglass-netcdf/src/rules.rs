@@ -191,6 +191,7 @@ impl<'a> UnsignedSentinel<'a> {
 
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 /// `valid_range` entry of a variable that is no value of its stored type,
+/// or a `scale_factor` or `add_offset` that is no number (#2783),
 /// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). An entry the
 /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL) repair
 /// reads as a stored value is not one.
@@ -208,8 +209,8 @@ pub(crate) struct OutOfType<'a> {
     in_place: Option<String>,
 }
 
-/// What an [`OutOfType`] is about: an attribute stated as text (#2719), or
-/// an entry that is no value of the type.
+/// What an [`OutOfType`] is about: an attribute stated as text (#2719) or
+/// as several strings (#2783), or an entry that is no value of the type.
 enum Entry {
     Text(TextStatedEntry),
     Value(OutOfTypeEntry),

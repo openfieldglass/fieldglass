@@ -1089,7 +1089,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
     /// lists them (#2719): a repair when the rule uses a number the text
     /// holds, and ignored otherwise, when the finding says why; a number of
-    /// an ignored text is no entry of the next kind as well. Then
+    /// an ignored text is no entry of the next kind as well. Each of these
+    /// stated as a JSON value that is neither numbers nor one string, such
+    /// as a list of strings, is ignored too, and after them a
+    /// `scale_factor` and then an `add_offset` stated as anything but
+    /// numbers, which unpacks nothing (#2783). Then
     /// one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
     /// is no value of its data type, as
