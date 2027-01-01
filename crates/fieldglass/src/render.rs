@@ -1896,18 +1896,19 @@ fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
 
 /// [`row_lines`] for a grid on `geometry`, where its rows are rows of the
 /// map: `None`, no rows to keep, unless its rows are circles of latitude
-/// spaced evenly in it and `window` meets the grid's own window `own` in
-/// longitude as well as latitude (#2706).
+/// and `window` meets the grid's own window `own` in longitude as well as
+/// latitude (#2706).
 ///
-/// That is a lat/lon or Gaussian grid ([`rows_are_latitude_circles`]). A
-/// Mercator grid's rows are circles of latitude too, but spaced evenly in
-/// Mercator `y`, not in latitude, which [`row_lines`] reads them as. A
+/// That is a lat/lon, Gaussian or Mercator grid
+/// ([`rows_are_latitude_circles`]), each read at its own row latitudes, so a
+/// Mercator grid's rows, even in Mercator `y`, and a Gaussian grid's, which
+/// are not quite even, keep their pixels as a lat/lon grid's do (#2778). A
 /// rotated or projected grid's rows cross latitudes, so its `nj` against the
 /// window's latitude counts nothing the map draws: under a world window it
-/// raised the raster of UKV, a Lambert grid and WRF's Mercator domain, and
-/// showed no more of their rows, and one of WRF's windows holds none of it.
-/// They keep the raster they had. A box over the grid's latitudes but
-/// beside it in longitude holds none of its rows either.
+/// raised the raster of UKV, a Lambert grid and WRF's Lambert domain, and
+/// showed no more of their rows. They keep the raster they had. A box over
+/// the grid's latitudes but beside it in longitude holds none of its rows
+/// either.
 #[cfg(feature = "render")]
 fn strip_rows(
     geometry: &GridGeometry,
@@ -1916,12 +1917,10 @@ fn strip_rows(
     window: LonLatBox,
     span: &dyn Fn(f64, f64) -> f64,
 ) -> Option<f64> {
-    let evenly_in_latitude =
-        rows_are_latitude_circles(geometry) && !matches!(geometry, GridGeometry::Mercator(_));
-    if !evenly_in_latitude || !lon_ranges_meet(window, own) {
+    if !rows_are_latitude_circles(geometry) || !lon_ranges_meet(window, own) {
         return None;
     }
-    row_lines(nj, own, window, span)
+    row_lines(geometry, nj, own, window, span)
 }
 
 /// Whether the longitudes of `a` and `b` meet, a turn apart or not: a box
@@ -1939,41 +1938,49 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
     b_start <= a.lon_max || b_start + b_span >= a.lon_min + 360.0
 }
 
-/// The pixel rows a grid of `nj` rows, even in latitude over its own window
-/// `own`, needs over a `window` for each of its rows wholly in the window
-/// to land on one (#2706). `span(a, b)` is the extent on the map between
-/// latitudes `a < b`: the latitude itself on Equirectangular, Mercator `y`
-/// on Web Mercator.
+/// The pixel rows a grid of `nj` rows on `geometry`, each a circle of
+/// latitude, over its own window `own`, needs over a `window` for each of
+/// its rows wholly in the window to land on one (#2706, #2778). `span(a, b)`
+/// is the extent on the map between latitudes `a < b`: the latitude itself
+/// on Equirectangular, Mercator `y` on Web Mercator.
 ///
 /// Both maps place their first and last pixel rows on the window's two
 /// edges, `down / (h - 1)` apart (`span_step` in `fieldglass-core`'s
 /// `warp`), so `h` rows sample the window at `h - 1` steps. A row is on a
 /// pixel wherever those steps are no longer than the extent it is drawn
 /// over, so `h` is the window's span over the smallest such extent in it,
-/// rounded up, plus one:
+/// rounded up, plus one. The rows are read at the latitudes the grid places
+/// them at, so no spacing is assumed: a lat/lon grid's are even in latitude,
+/// a Mercator grid's in Mercator `y`, and a Gaussian grid's nearly even.
 ///
-/// - A row inside the grid is drawn over one step of latitude. On Web
-///   Mercator that step is `Δφ / cos φ` of `y`, closest at the equator, so
-///   the step taken is that of the pair of adjacent rows holding the
-///   window's latitude nearest the equator, the pair that straddles or
-///   touches it where the window spans it.
-/// - A row on the grid's north or south edge is drawn over only the half
-///   step inside the grid. Where that edge is inside the window, the half
-///   step is the smallest extent to cover. Where the window's edge cuts the
-///   half step instead, its first or last pixel row lands on it, and where
-///   the grid's edge is the window's, as over its own window, so does its
-///   edge pixel; neither needs the half step.
+/// - A row inside the grid is drawn over about the step to each neighbor.
+///   The smallest is the least `span` between a pair of adjacent rows with
+///   a row in view, or between them, the pair across the window's edge
+///   counted too: on Web Mercator a lat/lon grid's rows are closest nearest
+///   the equator, and on Equirectangular a Mercator grid's nearest the pole.
+/// - A row on the grid's north or south edge is drawn over only the half of
+///   its cell inside the grid, from its center to the latitude where the
+///   grid's own inverse reaches half a row toward its neighbor. On a
+///   Mercator grid that is half a step of `y`, not of latitude. Where that
+///   edge is inside the window, the half cell is the smallest extent to
+///   cover. Where the window's edge cuts the half cell instead, its first or
+///   last pixel row lands on it, and where the grid's edge is the window's,
+///   as over its own window, so does its edge pixel; neither needs it.
 ///
-/// Over the grid's own window that is `nj` on Equirectangular, and on Web
-/// Mercator for a strip, more for a grid whose rows spread in `y` toward
-/// the pole. A grid of one row, or of no span, is taken at its `nj`.
+/// The work is a search for the rows in view and a pass over them, so a
+/// small window on a tall grid reads only its own rows.
 ///
-/// `None` where the window holds none of the grid's rows. A grid of any
-/// size asks: a large one is held to the bound in [`keep_grid_lines`] with
-/// the rest, so a grid with more rows never shows fewer of them, where a
-/// rule for strips alone dropped from 206 rows shown to 77 at 720 rows in
-/// view. [`strip_rows`] asks it only of a grid whose rows are circles of
-/// latitude.
+/// Over the grid's own window that is `nj` on Equirectangular for a lat/lon
+/// grid, and on Web Mercator for a strip, more for a grid whose rows spread
+/// in `y` toward the pole. A grid of one row, or of no span, is taken at
+/// its `nj`.
+///
+/// `None` where the window holds none of the grid's rows, or where the
+/// geometry places no latitude for its end rows. A grid of any size asks: a
+/// large one is held to the bound in [`keep_grid_lines`] with the rest, so a
+/// grid with more rows never shows fewer of them, where a rule for strips
+/// alone dropped from 206 rows shown to 77 at 720 rows in view.
+/// [`strip_rows`] asks it only of a grid whose rows are circles of latitude.
 ///
 /// Columns take [`lines_over`]: a window carried a full turn spaces its
 /// pixel columns `span / w` apart, one a column, and a narrower one is held
@@ -1981,6 +1988,7 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
 /// columns this way would undo.
 #[cfg(feature = "render")]
 fn row_lines(
+    geometry: &GridGeometry,
     nj: u32,
     own: LonLatBox,
     window: LonLatBox,
@@ -2000,36 +2008,89 @@ fn row_lines(
     if !rows_in_view {
         return None;
     }
-    let step = own_down / f64::from(nj - 1);
-    // The grid's own rows in the window, taken where no extent reads.
-    let in_view = ((hi - lo) / step + 1e-9).floor() + 1.0;
-    // The row pair holding the window's latitude nearest the equator.
-    let nearest = 0.0_f64.clamp(lo, hi);
-    let k = ((nearest - own.lat_min) / step)
-        .floor()
-        .clamp(0.0, f64::from(nj - 2));
-    let first = own.lat_min + k * step;
-    let mut smallest = span(first, first + step);
-    // An edge row's half step, where the grid's edge is inside the window.
-    let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
-    if own.lat_min > window.lat_min + slack {
-        smallest = smallest.min(
-            Some(span(own.lat_min, own.lat_min + step / 2.0))
-                .filter(|h| *h > 0.0)
-                .unwrap_or(f64::INFINITY),
-        );
+    let place = geometry.forward_at();
+    let (first, last) = (place(0, 0)?.0, place(0, nj - 1)?.0);
+    // Row `k` counted from the south, whichever way the grid is stored.
+    let row = |k: u32| if first > last { nj - 1 - k } else { k };
+    let lat = |k: u32| place(0, row(k)).map(|(lat, _)| lat);
+    // The first `k` in `0..n` for which `below(k)` is false, `below` being
+    // true up to some `k` and false after it, as the latitudes rise with it.
+    let search = |n: u32, below: &dyn Fn(u32) -> bool| {
+        let (mut a, mut b) = (0, n);
+        while a < b {
+            let mid = a + (b - a) / 2;
+            if below(mid) {
+                a = mid + 1;
+            } else {
+                b = mid;
+            }
+        }
+        a
+    };
+    // The pairs `(k, k + 1)` with a row in view or the window between them:
+    // the north one past `lo`, the south one short of `hi`.
+    let pairs = search(nj - 1, &|k| lat(k + 1).is_none_or(|l| l <= lo))..search(nj - 1, &|k| {
+        lat(k).is_some_and(|l| l < hi)
+    });
+    let in_view = f64::from(
+        search(nj, &|k| lat(k).is_some_and(|l| l <= hi))
+            - search(nj, &|k| lat(k).is_some_and(|l| l < lo)),
+    );
+    let on_map = |a: f64, b: f64| Some(span(a, b)).filter(|s| *s > 0.0 && s.is_finite());
+    let mut smallest = f64::INFINITY;
+    for k in pairs {
+        if let (Some(a), Some(b)) = (lat(k), lat(k + 1)) {
+            smallest = on_map(a, b).map_or(smallest, |s| smallest.min(s));
+        }
     }
-    if own.lat_max < window.lat_max - slack {
-        smallest = smallest.min(
-            Some(span(own.lat_max - step / 2.0, own.lat_max))
-                .filter(|h| *h > 0.0)
-                .unwrap_or(f64::INFINITY),
-        );
+    // An edge row's half cell, where the grid's edge is inside the window.
+    let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
+    if own.lat_min > window.lat_min + slack
+        && let Some((edge, toward)) = half_row(geometry, &place, row(0), row(1))
+    {
+        smallest = on_map(edge, toward).map_or(smallest, |s| smallest.min(s));
+    }
+    if own.lat_max < window.lat_max - slack
+        && let Some((edge, toward)) = half_row(geometry, &place, row(nj - 1), row(nj - 2))
+    {
+        smallest = on_map(toward, edge).map_or(smallest, |s| smallest.min(s));
     }
     let down = span(window.lat_min, window.lat_max);
     Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0)
-        .filter(|l| smallest > 0.0 && l.is_finite())
+        .filter(|l| l.is_finite())
         .or(Some(in_view))
+}
+
+/// The latitude of edge row `j` of a grid whose rows are circles of
+/// latitude, and the latitude toward its neighbor row `next` where the
+/// grid's own inverse reaches half a row from it: where the nearest sampler
+/// turns from one row to the other, so the edge row is drawn between the
+/// two (#2778). Halfway in latitude on a lat/lon grid, and halfway in
+/// Mercator `y` on a Mercator grid, which lies poleward of it. Found by
+/// halving the interval, so it holds for any spacing the inverse reads.
+/// `None` where either row has no place or the inverse does not answer
+/// between them.
+#[cfg(feature = "render")]
+fn half_row(
+    geometry: &GridGeometry,
+    place: &ForwardAt<'_>,
+    j: u32,
+    next: u32,
+) -> Option<(f64, f64)> {
+    let (edge, lon) = place(0, j)?;
+    let (toward, _) = place(0, next)?;
+    let inverse = geometry.inverse_at();
+    let (mut within, mut past) = (edge, toward);
+    // 64 halvings take the interval to the last bit of an f64.
+    for _ in 0..64 {
+        let mid = within + (past - within) / 2.0;
+        if (inverse(mid, lon)?.j - f64::from(j)).abs() < 0.5 {
+            within = mid;
+        } else {
+            past = mid;
+        }
+    }
+    Some((edge, within + (past - within) / 2.0))
 }
 
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
@@ -10272,8 +10333,9 @@ mod plus_y_tests {
         assert!(cells_are_square(&shifted(0.5), sliver));
     }
 
-    /// A strip's rows are kept only where they are rows of the map: a lat/lon
-    /// or Gaussian grid, under a box that meets it in longitude (#2706). A
+    /// A strip's rows are kept only where they are rows of the map: a lat/lon,
+    /// Gaussian or Mercator grid, under a box that meets it in longitude
+    /// (#2706, #2778). A
     /// projected grid's `nj` read against latitude counts nothing the map
     /// draws, and a box beside the grid holds none of its rows.
     #[test]
@@ -10290,8 +10352,8 @@ mod plus_y_tests {
         let own_p = geometry_render_window(&projected);
         let world = LonLatBox::new(-90.0, 90.0, -180.0, 180.0);
         assert_eq!(strip_rows(&projected, 20, own_p, world, &flat), None);
-        // A Mercator grid's rows are circles of latitude even in `y`, not in
-        // latitude, which the count reads them as.
+        // A Mercator grid's rows are circles of latitude, even in `y`, and are
+        // read at their own latitudes (#2778).
         let mercator = GridGeometry::Mercator(fieldglass_core::MercatorParams {
             ni: 100,
             nj: 100,
@@ -10301,7 +10363,7 @@ mod plus_y_tests {
             lon_last: -60.0,
         });
         let own_m = geometry_render_window(&mercator);
-        assert_eq!(strip_rows(&mercator, 100, own_m, world, &flat), None);
+        assert!(strip_rows(&mercator, 100, own_m, world, &flat).is_some());
         let regional = latlon(20, 20, (50.0, 40.0), (0.0, 10.0));
         let own_r = geometry_render_window(&regional);
         let beside = LonLatBox::new(40.0, 50.0, 20.0, 30.0);

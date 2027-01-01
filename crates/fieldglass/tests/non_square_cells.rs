@@ -19,7 +19,7 @@ use fieldglass::render::{Projected, RenderOptions, project};
 use fieldglass::{
     DecodeOptions, Field, GridGeometry, Projection, Resampling, Scan, Session, Source, WarpOptions,
 };
-use fieldglass_core::LatLonParams;
+use fieldglass_core::{GaussianParams, LatLonParams, MercatorParams, gaussian_latitudes};
 
 const GRIB2: &str = "../fieldglass-grib2/tests/fixtures";
 #[cfg(feature = "netcdf")]
@@ -200,6 +200,79 @@ fn global_band(ni: u32, nj: u32, dlat: f64, south: f64) -> GridGeometry {
         lat_last: south,
         lon_last: 360.0 - dlon / 2.0,
     })
+}
+
+/// A global band on a GRIB Mercator projection (template 3.10) of `ni × nj`
+/// rows from `south` to `north`, stored north to south, whose rows are even
+/// in Mercator `y`, not in latitude.
+fn mercator_band(ni: u32, nj: u32, south: f64, north: f64) -> GridGeometry {
+    let dlon = 360.0 / f64::from(ni);
+    GridGeometry::Mercator(MercatorParams {
+        ni,
+        nj,
+        lat_first: north,
+        lon_first: dlon / 2.0,
+        lat_last: south,
+        lon_last: 360.0 - dlon / 2.0,
+    })
+}
+
+/// The Mercator ordinate of a latitude, and its inverse, worked here so the
+/// scan does not read the engine's own back.
+fn mercator_y(lat: f64) -> f64 {
+    (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0)
+        .tan()
+        .ln()
+}
+
+fn mercator_lat(y: f64) -> f64 {
+    (2.0 * y.exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees()
+}
+
+/// The latitudes row `j` of a [`mercator_band`] covers: half a step of `y`
+/// each side of its center.
+fn mercator_cell(nj: u32, south: f64, north: f64) -> impl Fn(u32) -> (f64, f64) {
+    let (y_n, y_s) = (mercator_y(north), mercator_y(south));
+    let dy = (y_n - y_s) / f64::from(nj - 1);
+    move |j| {
+        let y = y_n - dy * f64::from(j);
+        (mercator_lat(y - dy / 2.0), mercator_lat(y + dy / 2.0))
+    }
+}
+
+/// A band of the `nj` Gaussian latitudes of an N`n` grid from row `first`,
+/// `ni` columns round the globe, stored north to south, and the latitudes
+/// each row covers: to halfway to its neighbors, and half its one step past
+/// an edge row.
+fn gaussian_band(ni: u32, n: u32, first: usize, nj: u32) -> (GridGeometry, Vec<(f64, f64)>) {
+    let lats = gaussian_latitudes(n);
+    let rows = &lats[first..first + nj as usize];
+    let dlon = 360.0 / f64::from(ni);
+    let geometry = GridGeometry::Gaussian(GaussianParams {
+        ni,
+        nj,
+        lat_first: rows[0],
+        lon_first: dlon / 2.0,
+        lat_last: rows[rows.len() - 1],
+        lon_last: 360.0 - dlon / 2.0,
+        n_parallels: n,
+    });
+    let cells = (0..rows.len())
+        .map(|j| {
+            let north = if j == 0 {
+                rows[0] + (rows[0] - rows[1]) / 2.0
+            } else {
+                (rows[j - 1] + rows[j]) / 2.0
+            };
+            let south = if j + 1 == rows.len() {
+                rows[j] - (rows[j - 1] - rows[j]) / 2.0
+            } else {
+                (rows[j] + rows[j + 1]) / 2.0
+            };
+            (south, north)
+        })
+        .collect();
+    (geometry, cells)
 }
 
 /// Width : height of `[lat_min, lat_max, lon_min, lon_max]` in degrees.
@@ -503,6 +576,9 @@ type ScanGrid = (Projection, u32, f64, &'static [f64], &'static [f64]);
 /// to 0.55°N showed only one row on Equirectangular, and 0.25°S to 0.5°N
 /// only one on Web Mercator. Boxes past each edge of every grid here, by
 /// 0.05° to 0.3°, reaching 0.1° to 0.8° into it.
+///
+/// Then the same over grids on a GRIB Mercator projection, and a Gaussian
+/// band, read at their own row latitudes ([`scan_mercator_and_gaussian_grids`]).
 #[test]
 fn every_row_wholly_inside_a_bounds_box_is_drawn() {
     use Projection::{Equirectangular, WebMercator};
@@ -556,6 +632,8 @@ fn every_row_wholly_inside_a_bounds_box_is_drawn() {
             assert_rows_in_box_shown(&map, (ni, nj, dlat, south), lat_min, lat_max, projection);
         }
     }
+    let largest = scan_mercator_and_gaussian_grids();
+    println!("largest Mercator or Gaussian raster scanned: {largest} pixels");
 }
 
 /// Every row of a [`global_band`] of `ni × nj` rows `dlat` tall from
@@ -567,6 +645,25 @@ fn assert_rows_in_box_shown(
     lat_max: f64,
     projection: Projection,
 ) {
+    // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall.
+    let cell = |j: u32| {
+        let center = south + dlat * f64::from(nj - 1 - j);
+        (center - dlat / 2.0, center + dlat / 2.0)
+    };
+    let label = format!("{projection:?} {nj} rows from {south}");
+    assert_cells_in_box_shown(map, (ni, nj), &cell, lat_min, lat_max, &label);
+}
+
+/// Every row `j` of an `ni × nj` grid whose latitudes `cell(j)` are wholly
+/// inside `lat_min..lat_max` is on a pixel of `map`. Returns the pixels.
+fn assert_cells_in_box_shown(
+    map: &Projected,
+    (ni, nj): (u32, u32),
+    cell: &dyn Fn(u32) -> (f64, f64),
+    lat_min: f64,
+    lat_max: f64,
+    label: &str,
+) -> u64 {
     let mut shown = std::collections::BTreeSet::new();
     for (v, m) in map.values.iter().zip(&map.mask) {
         if *m == 1 {
@@ -574,15 +671,139 @@ fn assert_rows_in_box_shown(
         }
     }
     for j in 0..nj {
-        // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall.
-        let center = south + dlat * f64::from(nj - 1 - j);
-        if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
+        let (south, north) = cell(j);
+        if south >= lat_min - 1e-9 && north <= lat_max + 1e-9 {
             assert!(
                 shown.contains(&j),
-                "{projection:?} {nj} rows from {south}: box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
+                "{label}: box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
                 map.width,
                 map.height
             );
+        }
+    }
+    u64::from(map.width) * u64::from(map.height)
+}
+
+/// [`every_row_wholly_inside_a_bounds_box_is_drawn`] over grids on a GRIB
+/// Mercator projection, on both box targets (#2778). Their rows are even
+/// in Mercator `y`, not in latitude, so on Equirectangular they close up
+/// toward the pole, and a poleward edge row is drawn over less than half
+/// its step of latitude. Left out of the rule, a 3-row strip from 0 to
+/// 0.5°N drew 1247 × 2 under Auto and lost its middle row. Strips of 3 and
+/// 2 rows from the equator and from
+/// 60°N under Auto, and a 720 × 321 grid from the equator to 70°N: boxes
+/// past each edge, 2 to 6 rows tall, and on the large grid tall boxes from
+/// the equator and from 50°N. That grid's own window is past the size
+/// limit: its rows close to 0.11° at 70°N, so the whole 70° at 5.1:1 would
+/// take 660 pixel rows, where 720 × 720 holds 317. Also a band of 40
+/// Gaussian rows of N80 from 83.5°N, whose rows are not even, read at
+/// their own latitudes. Returns the most pixels a raster in it had.
+fn scan_mercator_and_gaussian_grids() -> u64 {
+    use Projection::{Equirectangular, WebMercator};
+    let ni = 720;
+    // (rows, south, north)
+    let grids: [(u32, f64, f64); 5] = [
+        (3, 0.0, 0.5),
+        (3, 60.0, 60.5),
+        (2, 0.0, 0.25),
+        (2, 60.0, 60.5),
+        (321, 0.0, 70.0),
+    ];
+    let mut largest = 0;
+    for projection in [Equirectangular, WebMercator] {
+        for (nj, south, north) in grids {
+            let grid = mercator_band(ni, nj, south, north);
+            let cell = mercator_cell(nj, south, north);
+            let label = format!("{projection:?} Mercator {nj} rows {south}..{north}");
+            let step = (north - south) / f64::from(nj - 1);
+            let mut boxes = scan_boxes(south, north, step);
+            if nj > 3 {
+                for base in [0.0, 68.0] {
+                    boxes.extend(short_boxes(base, step));
+                }
+                // Tall boxes, as tall as the size limit lets every row
+                // fit: rows 0.31° apart at the equator are 0.11° at 70°N.
+                for (from, reach) in [(0.0, 20), (50.0, 12)] {
+                    for reach in (2..=reach).step_by(2) {
+                        boxes.push((from, from + f64::from(reach)));
+                    }
+                }
+            }
+            for (lat_min, lat_max) in boxes {
+                let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
+                let map = draw_synthetic_on(&grid, projection, bounds);
+                let px = assert_cells_in_box_shown(&map, (ni, nj), &cell, lat_min, lat_max, &label);
+                largest = largest.max(px);
+            }
+            if nj <= 3 {
+                let auto = draw_synthetic_on(&grid, projection, None);
+                assert_cells_in_box_shown(&auto, (ni, nj), &cell, south, north, &label);
+            }
+        }
+        let (grid, cells) = gaussian_band(ni, 80, 5, 40);
+        let (north, south) = (cells[0].1, cells[39].0);
+        let cell = |j: u32| cells[j as usize];
+        let label = format!("{projection:?} Gaussian N80 rows 5..45");
+        let mut boxes = scan_boxes(south, north, 90.0 / 80.0);
+        for reach in (4..=40).step_by(4) {
+            boxes.push((north - f64::from(reach), north));
+        }
+        for (lat_min, lat_max) in boxes {
+            let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
+            let map = draw_synthetic_on(&grid, projection, bounds);
+            let px = assert_cells_in_box_shown(&map, (ni, 40), &cell, lat_min, lat_max, &label);
+            largest = largest.max(px);
+        }
+    }
+    largest
+}
+
+/// Boxes past each edge of a grid from `south` to `north` whose rows are
+/// about `step` apart, by a fifth of a step to 1.2 steps, reaching 0.4 to
+/// 3.2 steps into it, as the lat/lon scan's do for 0.25° rows.
+fn scan_boxes(south: f64, north: f64, step: f64) -> Vec<(f64, f64)> {
+    let mut boxes = Vec::new();
+    for past in 1..=6 {
+        for into in 2..=16 {
+            let (past, into) = (f64::from(past) * step / 5.0, f64::from(into) * step / 5.0);
+            boxes.push((south - past, (south + into).min(north + past)));
+            boxes.push(((north - into).max(south - past), north + past));
+        }
+    }
+    boxes
+}
+
+/// Boxes 2 to 6 steps tall from `base`, at every fifth of a step for four
+/// steps.
+fn short_boxes(base: f64, step: f64) -> Vec<(f64, f64)> {
+    let mut boxes = Vec::new();
+    for start in 0..=20 {
+        for tall in 10..=30 {
+            let lat_min = base + f64::from(start) * step / 5.0;
+            boxes.push((lat_min, lat_min + f64::from(tall) * step / 5.0));
+        }
+    }
+    boxes
+}
+
+/// Rows shown never drop as a grid on a GRIB Mercator projection gains rows,
+/// on either box target (#2778): bands of 720 columns from the equator to
+/// 35°N, of 700 to 740 rows, under a box reaching 2° past both edges.
+#[test]
+fn rows_shown_never_drop_as_a_mercator_grid_gains_rows() {
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let mut last = 0;
+        for nj in 700..=740 {
+            let grid = mercator_band(720, nj, 0.0, 35.0);
+            let map = draw_synthetic_on(&grid, projection, Some([-2.0, 37.0, 0.0, 360.0]));
+            let (_, rows) = cells_shown(&map, 720);
+            assert!(
+                rows >= last,
+                "{projection:?} Mercator 720 × {nj}: {} × {} shows {rows} rows, fewer than the {last} of a band with fewer",
+                map.width,
+                map.height
+            );
+            last = rows;
         }
     }
 }
