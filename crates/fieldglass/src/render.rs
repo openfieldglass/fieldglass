@@ -1255,7 +1255,11 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// Equirectangular over a Bounds window, takes the window's shape as that
 /// target draws it at its own width ([`array_raster_dims`], #2664), and so
 /// does a rotated or projected grid on Equirectangular without one, at the
-/// width [`reshaped_columns`] gives it (#2683); the
+/// width [`reshaped_columns`] gives it (#2683), and a lat/lon or Gaussian grid
+/// whose cells are not square (#2706). On both box targets a lat/lon or
+/// Gaussian grid keeps a raster row for each of its rows in view, and a grid
+/// with fewer columns to draw than the floor a raster column for each,
+/// within the raster's bound ([`keep_grid_lines`], #2706); the
 /// azimuthal discs use a square raster
 /// (`side = max(ni, nj)`) so the globe stays circular rather than elliptical.
 /// Every one of them is then floored by [`raise_to_min_raster`], so a coarse
@@ -1331,7 +1335,7 @@ fn build_warp_target(
     // Mercator. `array_dims` gives an array grid's raster, in the window's
     // shape ([`array_raster_dims`]) or at its own `ni × nj`, which is its
     // shape only in degrees, only over its own extent and only for a lat/lon
-    // or Gaussian grid. It is asked only of an array grid, so a lookup grid
+    // or Gaussian grid of square cells. It is asked only of an array grid, so a lookup grid
     // never computes its own window for it.
     let box_dims =
         |aspect: Option<f64>, array_dims: Option<&dyn Fn() -> (u32, u32)>| -> (u32, u32) {
@@ -1374,8 +1378,9 @@ fn build_warp_target(
             // An array grid's raster by the rule `Session::warp`'s default
             // shares, there without the display floor (#2688): a lat/lon or
             // Gaussian grid's `ni × nj` copy over its own extent and the
-            // columns a Bounds window covers (#515, #2664), any other array
-            // grid in the window's shape with or without one (#2683).
+            // columns a Bounds window covers (#515, #2664) when its cells are
+            // square, any other array grid in the window's shape with or
+            // without one (#2683, #2706).
             let array_dims = || {
                 equirect_array_dims(
                     geometry,
@@ -1469,7 +1474,23 @@ fn build_warp_target(
                 let own_y = span_y(own_across, own_map.aspect_ratio());
                 let down = span_y((lon_max - lon_min).to_radians(), on_the_map);
                 let max_height = rows_over(own_y * density, own_y, down, ni, nj);
-                array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On)
+                let dims =
+                    array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On);
+                // A strip keeps every line it draws (#2706): its rows at
+                // their closest spacing in `y` in the window, with core's
+                // formula and ±85.0511° clamp, and its columns at their
+                // density in longitude.
+                keep_grid_lines(
+                    dims,
+                    on_the_map,
+                    strip_rows(geometry, nj, own, window, &|a: f64, b: f64| {
+                        // The span in `y` between two latitudes, as the
+                        // map itself reads it, over 1° of longitude.
+                        let one_degree = WebMercator::new(0, 0, a, b, 0.0, 1.0, false);
+                        span_y(1.0_f64.to_radians(), one_degree.aspect_ratio())
+                    }),
+                    lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
+                )
             };
             let (width, height) = box_dims(on_the_map, Some(&mercator_dims));
             let merc = WebMercator::new(
@@ -1764,14 +1785,16 @@ impl DisplayFloor {
 /// with it off (#2688). `bounded` says whether `window` is a caller's Bounds
 /// rather than the grid's own window ([`geometry_render_window`]).
 ///
-/// A lat/lon or Gaussian grid over its own extent is a 1:1 copy at
-/// `ni × nj` (#515). Over a Bounds window of another shape that copy is
+/// A lat/lon or Gaussian grid whose cells are square
+/// ([`array_is_its_degree_shape`]) is a 1:1 copy at `ni × nj` over its own
+/// extent (#515). Over a Bounds window of another shape that copy is
 /// stretched: a global 1440 × 721 grid over 0 to 60°N by 0 to 10°E was drawn
 /// 2:1, so it takes the window's shape instead, at the columns the window
 /// covers ([`covered_columns`], [`bounds_array_aspect`], #2664).
 ///
 /// Any other array grid's `ni × nj` is not its shape in degrees even over
-/// its own extent: HRRR's 1799 × 1059 is 1.70:1, its window 2.32:1. So it
+/// its own extent: HRRR's 1799 × 1059 is 1.70:1, its window 2.32:1, and
+/// MERRA-2's 576 × 361 cells of 0.625° × 0.5° are 1.60:1 over 2:1 (#2706). So it
 /// takes the window's shape with or without Bounds, at the columns its own
 /// window is drawn at ([`reshaped_columns`]) and the share of them the
 /// window covers, so a Bounds box over its own window draws the raster it
@@ -1792,7 +1815,7 @@ pub(crate) fn equirect_array_dims(
     };
     // The height is held to the rows the grid's own density gives the
     // window (#2703): its `nj` rows over its own span of latitude for a
-    // lat/lon or Gaussian grid, and for any other the rows of its raster
+    // lat/lon or Gaussian grid of square cells, and for any other the rows of its raster
     // over its own window, no more than the pixels its copy had after the
     // floor, as [`list_raster_dims`] holds each edge of that raster. Held
     // to the cells alone, a grid under the floor drawn taller than 720 in
@@ -1800,19 +1823,33 @@ pub(crate) fn equirect_array_dims(
     // to 656 × 720.
     let down = window.lat_max - window.lat_min;
     let own_down = own.lat_max - own.lat_min;
-    if array_is_its_degree_shape(geometry) {
+    if array_is_its_degree_shape(geometry, own) {
         if !bounded {
             return (ni, nj);
         }
         let columns = covered_columns(ni, window, own);
-        return array_raster_dims(
+        let aspect = bounds_array_aspect(ni, nj, window, own);
+        let dims = array_raster_dims(
             ni,
             nj,
             columns,
-            bounds_array_aspect(ni, nj, window, own),
+            aspect,
             rows_over(f64::from(nj), own_down, down, ni, nj),
             floor,
         );
+        return match floor {
+            DisplayFloor::On => keep_grid_lines(
+                dims,
+                aspect,
+                strip_rows(geometry, nj, own, window, &|a, b| b - a),
+                lines_over(
+                    ni,
+                    own.lon_max - own.lon_min,
+                    window.lon_max - window.lon_min,
+                ),
+            ),
+            DisplayFloor::Off => dims,
+        };
     }
     let own_columns = reshaped_columns(ni, nj, own, floor);
     let (w, h) = floor.raise((ni, nj));
@@ -1821,14 +1858,261 @@ pub(crate) fn equirect_array_dims(
         (f64::from(own_columns) / aspect).min(own_cells)
     });
     let columns = covered_columns(own_columns, window, own);
-    array_raster_dims(
+    let dims = array_raster_dims(
         ni,
         nj,
         columns,
         degree_aspect(window),
         rows_over(own_rows, own_down, down, ni, nj),
         floor,
-    )
+    );
+    match floor {
+        DisplayFloor::On => keep_grid_lines(
+            dims,
+            degree_aspect(window),
+            strip_rows(geometry, nj, own, window, &|a, b| b - a),
+            lines_over(
+                ni,
+                own.lon_max - own.lon_min,
+                window.lon_max - window.lon_min,
+            ),
+        ),
+        DisplayFloor::Off => dims,
+    }
+}
+
+/// The lines a grid has at its own density, `n` over its own span
+/// `own_span`, across a window `span` wide in the same units: its rows or
+/// columns in view, and over a window wider than the grid the lines that
+/// density gives the whole window, so each of the grid's own keeps a pixel
+/// where the grid takes part of the raster (#2706). A grid with no span has
+/// no density, and is taken at its `n`.
+#[cfg(feature = "render")]
+fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
+    Some(f64::from(n) * span / own_span)
+        .filter(|l| own_span > 0.0 && l.is_finite())
+        .unwrap_or(f64::from(n))
+}
+
+/// [`row_lines`] for a grid on `geometry`, where its rows are rows of the
+/// map: `None`, no rows to keep, unless its rows are circles of latitude
+/// spaced evenly in it and `window` meets the grid's own window `own` in
+/// longitude as well as latitude (#2706).
+///
+/// That is a lat/lon or Gaussian grid ([`rows_are_latitude_circles`]). A
+/// Mercator grid's rows are circles of latitude too, but spaced evenly in
+/// Mercator `y`, not in latitude, which [`row_lines`] reads them as. A
+/// rotated or projected grid's rows cross latitudes, so its `nj` against the
+/// window's latitude counts nothing the map draws: under a world window it
+/// raised the raster of UKV, a Lambert grid and WRF's Mercator domain, and
+/// showed no more of their rows, and one of WRF's windows holds none of it.
+/// They keep the raster they had. A box over the grid's latitudes but
+/// beside it in longitude holds none of its rows either.
+#[cfg(feature = "render")]
+fn strip_rows(
+    geometry: &GridGeometry,
+    nj: u32,
+    own: LonLatBox,
+    window: LonLatBox,
+    span: &dyn Fn(f64, f64) -> f64,
+) -> Option<f64> {
+    let evenly_in_latitude =
+        rows_are_latitude_circles(geometry) && !matches!(geometry, GridGeometry::Mercator(_));
+    if !evenly_in_latitude || !lon_ranges_meet(window, own) {
+        return None;
+    }
+    row_lines(nj, own, window, span)
+}
+
+/// Whether the longitudes of `a` and `b` meet, a turn apart or not: a box
+/// that crosses the antimeridian is carried as one running past ±180°
+/// (#2695), so `170..190` meets a grid over `-180..-170`. A span of a full
+/// turn meets every other.
+#[cfg(feature = "render")]
+fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
+    let (a_span, b_span) = (a.lon_max - a.lon_min, b.lon_max - b.lon_min);
+    if a_span >= 360.0 || b_span >= 360.0 {
+        return true;
+    }
+    // `b` moved by whole turns to start within the turn east of `a`'s start.
+    let b_start = a.lon_min + (b.lon_min - a.lon_min).rem_euclid(360.0);
+    b_start <= a.lon_max || b_start + b_span >= a.lon_min + 360.0
+}
+
+/// The pixel rows a grid of `nj` rows, even in latitude over its own window
+/// `own`, needs over a `window` for each of its rows wholly in the window
+/// to land on one (#2706). `span(a, b)` is the extent on the map between
+/// latitudes `a < b`: the latitude itself on Equirectangular, Mercator `y`
+/// on Web Mercator.
+///
+/// Both maps place their first and last pixel rows on the window's two
+/// edges, `down / (h - 1)` apart (`span_step` in `fieldglass-core`'s
+/// `warp`), so `h` rows sample the window at `h - 1` steps. A row is on a
+/// pixel wherever those steps are no longer than the extent it is drawn
+/// over, so `h` is the window's span over the smallest such extent in it,
+/// rounded up, plus one:
+///
+/// - A row inside the grid is drawn over one step of latitude. On Web
+///   Mercator that step is `Δφ / cos φ` of `y`, closest at the equator, so
+///   the step taken is that of the pair of adjacent rows holding the
+///   window's latitude nearest the equator, the pair that straddles or
+///   touches it where the window spans it.
+/// - A row on the grid's north or south edge is drawn over only the half
+///   step inside the grid. Where that edge is inside the window, the half
+///   step is the smallest extent to cover. Where the window's edge cuts the
+///   half step instead, its first or last pixel row lands on it, and where
+///   the grid's edge is the window's, as over its own window, so does its
+///   edge pixel; neither needs the half step.
+///
+/// Over the grid's own window that is `nj` on Equirectangular, and on Web
+/// Mercator for a strip, more for a grid whose rows spread in `y` toward
+/// the pole. A grid of one row, or of no span, is taken at its `nj`.
+///
+/// `None` where the window holds none of the grid's rows. A grid of any
+/// size asks: a large one is held to the bound in [`keep_grid_lines`] with
+/// the rest, so a grid with more rows never shows fewer of them, where a
+/// rule for strips alone dropped from 206 rows shown to 77 at 720 rows in
+/// view. [`strip_rows`] asks it only of a grid whose rows are circles of
+/// latitude.
+///
+/// Columns take [`lines_over`]: a window carried a full turn spaces its
+/// pixel columns `span / w` apart, one a column, and a narrower one is held
+/// to the rows it has in view by [`rows_over`] (#2703), which counting
+/// columns this way would undo.
+#[cfg(feature = "render")]
+fn row_lines(
+    nj: u32,
+    own: LonLatBox,
+    window: LonLatBox,
+    span: &dyn Fn(f64, f64) -> f64,
+) -> Option<f64> {
+    let own_down = own.lat_max - own.lat_min;
+    let (lo, hi) = (
+        own.lat_min.max(window.lat_min),
+        own.lat_max.min(window.lat_max),
+    );
+    // False for a NaN as well as for no span.
+    let has_span = own_down > 0.0;
+    if nj < 2 || !has_span {
+        return Some(f64::from(nj));
+    }
+    let rows_in_view = hi >= lo;
+    if !rows_in_view {
+        return None;
+    }
+    let step = own_down / f64::from(nj - 1);
+    // The grid's own rows in the window, taken where no extent reads.
+    let in_view = ((hi - lo) / step + 1e-9).floor() + 1.0;
+    // The row pair holding the window's latitude nearest the equator.
+    let nearest = 0.0_f64.clamp(lo, hi);
+    let k = ((nearest - own.lat_min) / step)
+        .floor()
+        .clamp(0.0, f64::from(nj - 2));
+    let first = own.lat_min + k * step;
+    let mut smallest = span(first, first + step);
+    // An edge row's half step, where the grid's edge is inside the window.
+    let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
+    if own.lat_min > window.lat_min + slack {
+        smallest = smallest.min(
+            Some(span(own.lat_min, own.lat_min + step / 2.0))
+                .filter(|h| *h > 0.0)
+                .unwrap_or(f64::INFINITY),
+        );
+    }
+    if own.lat_max < window.lat_max - slack {
+        smallest = smallest.min(
+            Some(span(own.lat_max - step / 2.0, own.lat_max))
+                .filter(|h| *h > 0.0)
+                .unwrap_or(f64::INFINITY),
+        );
+    }
+    let down = span(window.lat_min, window.lat_max);
+    Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0)
+        .filter(|l| smallest > 0.0 && l.is_finite())
+        .or(Some(in_view))
+}
+
+/// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
+/// or Web Mercator, raised so a grid whose rows are rows of the map keeps a
+/// pixel row for each of its rows in the window, and one with fewer than
+/// [`MIN_REPROJECTED_LONG_EDGE`] columns to draw a raster column for each
+/// (#2706), as far as the bound below allows. `rows` are the pixel rows
+/// that put each of the grid's rows in the window on one, `None` for a grid
+/// whose rows are not ([`strip_rows`]), and `columns` the grid's columns at
+/// its own density over the window ([`lines_over`]). The other edge
+/// follows from `aspect`.
+///
+/// One pixel a cell in the window's shape drops rows where cells are wider
+/// than tall, and columns where they are taller than wide. On a large grid
+/// that is a share of them, and the raster still shows the field. On a strip
+/// it is a whole line of the data: a global 720 × 2 grid of 0.5° by 0.25°
+/// cells is 1440 pixels over a 1440:1 window, 1440 × 1 on Equirectangular,
+/// and one of its two rows is on no pixel, so it can be neither seen nor
+/// probed. It is now 2880 × 2. Web Mercator dropped a row of such a strip
+/// even where its cells are square, at the columns the window covers: a
+/// 1440 × 2 strip of 0.25° cells was 1440 × 1. A grid with at least 720
+/// columns to draw, whose rows are not rows of the map (`rows` is `None`,
+/// [`strip_rows`]), is left as it was.
+///
+/// Only where the display floor applies, on [`project`]'s map. With it off,
+/// as for `Session::warp`'s default, the raster stays at about one value a
+/// cell (#2688), so a warp of that strip over a window is still 1440 × 1.
+///
+/// The raise is held to the floor's own bound, 720 × 720 pixels, or the
+/// raster's own count where that is more. Where the lines wanted do not fit
+/// it, the raster takes as many as fit, the tallest (or widest) raster of
+/// the window's shape inside it, and never fewer than `dims` had, so a grid
+/// of more rows never shows fewer of them. Cells crafted far wider than
+/// tall, or a hairline grid's columns (`narrow_window_height.rs`), cannot
+/// make a raster of their lines times the window's shape. A rotated or
+/// projected grid's rows need not run east, so it keeps no rows here, only
+/// columns, which are read against the window's longitude all the same.
+/// `None` for `aspect` leaves `dims` alone.
+#[cfg(feature = "render")]
+fn keep_grid_lines(
+    dims: (u32, u32),
+    aspect: Option<f64>,
+    rows: Option<f64>,
+    columns: f64,
+) -> (u32, u32) {
+    let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
+        return dims;
+    };
+    let (w, h) = (f64::from(dims.0), f64::from(dims.1));
+    let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
+    let budget = (w * h).max(floor * floor);
+    // Lines to the nearest whole one: a window's share of a grid counts
+    // the grid's span from its first center to its last, so a share of
+    // 10.1 columns is the 10 the window holds, and a window narrower than
+    // one column holds one.
+    let lines = |n: f64| n.round().max(1.0);
+    // The height each wish asks for, held to the tallest raster of this
+    // shape inside the budget: `height² × aspect` pixels for the rows, and
+    // for the columns the widest, `width² / aspect` pixels.
+    let mut height = h;
+    if let Some(rows) = rows {
+        let fit = (budget / aspect).sqrt().floor();
+        height = height.max(lines(rows).min(fit));
+    }
+    if columns < floor {
+        let fit = (budget * aspect).sqrt().floor();
+        let want = lines(columns).min(fit);
+        // Only a raise: a raster already that wide keeps its height, so a
+        // window narrower than a column is not made as tall as its shape
+        // gives one column (#2703).
+        if want > w {
+            height = height.max(want / aspect);
+        }
+    }
+    if height <= h {
+        return dims;
+    }
+    let (width, height) = ((height * aspect).round().max(1.0), height.round().max(1.0));
+    if width * height > budget * (1.0 + 1e-9) + width.max(height) || !width.is_finite() {
+        return dims;
+    }
+    // In range: about the budget at most, which is at least 720 × 720.
+    (width as u32, height as u32)
 }
 
 /// The rows a grid drawn `own_rows` tall over its own span `own_down` has
@@ -1857,7 +2141,8 @@ fn rows_over(own_rows: f64, own_down: f64, down: f64, ni: u32, nj: u32) -> f64 {
 /// with the display floor off (#2688), held to [`MAX_DERIVED_RASTER_PIXELS`]
 /// unless it is the grid's own `ni × nj`, the raster the field already holds
 /// a value for each cell of. So a rotated or projected grid's own window
-/// named as a window is drawn in that window's shape, as render draws it,
+/// named as a window, or a lat/lon or Gaussian grid's whose cells are not
+/// square (#2706), is drawn in that window's shape, as render draws it,
 /// and not at the `ni × nj` it has with no window. A list of cells
 /// ([`lists_cells`]) takes [`list_raster_dims`] over the window, held to the
 /// same budget (#2083), and any other lookup grid its `ni × nj`.
@@ -1891,8 +2176,8 @@ pub(crate) fn warp_default_dims(
 
 /// Raster dims for an array grid drawn in a window's shape (#2664): on Web
 /// Mercator always, and on Equirectangular for a lat/lon or Gaussian grid
-/// over a Bounds window and for any other array grid with or without one
-/// (#2683).
+/// of square cells over a Bounds window and for any other array grid with
+/// or without one (#2683, #2706).
 ///
 /// The width is `columns`, the grid columns the window covers
 /// ([`covered_columns`]), so no column of longitude in view is dropped, short
@@ -1914,9 +2199,10 @@ pub(crate) fn warp_default_dims(
 /// same, and otherwise only for a degenerate grid. On Web Mercator that is
 /// one whose cells are more than twice as tall as wide, and one lying wholly
 /// beyond ±85.0511°, which the map draws none of and which is held to its
-/// `max(ni, nj)`. On Equirectangular it is a rotated or projected grid whose
-/// raster over its own window is taller than the pixels its floored copy
-/// had. A grid of a single row, with no span down to take a density from,
+/// `max(ni, nj)`. On Equirectangular it is a grid drawn in its window's
+/// shape without Bounds, a rotated or projected one or one whose cells are
+/// not square, whose raster over its own window is taller than the pixels
+/// its floored copy had. A grid of a single row, with no span down to take a density from,
 /// is held to its `max(ni, nj)` on either. For the narrow window, the height its shape gives that column grows without bound as
 /// the window narrows, and on a global 0.25° grid 60° tall by 0.001° wide
 /// was 1 × 60,083, and by 1e-7° the pixel budget, 1 × 67,108,864, about
@@ -3682,18 +3968,82 @@ fn has_forward_map(geometry: &GridGeometry) -> bool {
     }
 }
 
-/// Whether a grid's `ni × nj` is its shape in degrees over its own window:
-/// regular lat/lon and Gaussian grids, whose columns are meridians evenly
-/// spaced in longitude and whose rows are latitudes (Gaussian rows nearly
-/// evenly), and the reduced families, which reach here as their regular
-/// siblings (#2664). A Mercator grid's rows are even in Mercator `y`, not in
-/// latitude, and a rotated or projected grid's rows cross latitudes.
+/// Whether a grid's `ni × nj` is its shape in degrees over its own window
+/// `own`: a regular lat/lon or Gaussian grid whose cells are square in
+/// degrees ([`cells_are_square`]). Its columns are meridians evenly spaced in
+/// longitude and its rows are latitudes (Gaussian rows nearly evenly), and
+/// the reduced families reach here as their regular siblings (#2664). A
+/// Mercator grid's rows are even in Mercator `y`, not in latitude, and a
+/// rotated or projected grid's rows cross latitudes.
+///
+/// A lat/lon or Gaussian grid whose cells are not square is not its degree
+/// shape either, and is drawn in its window's shape as a rotated or projected
+/// grid is (#2706). MERRA-2's 576 × 361 cells are 0.625° × 0.5°, so its
+/// `ni × nj` is 1.60:1 over a window of 2:1. An octahedral Gaussian grid
+/// reaches here as its regular sibling, `4N + 16` columns over `2N` rows, so
+/// its cells are `N / (N + 4)` as wide as tall: O32 is 144 × 64, 2.25:1, over
+/// a window of 2.05:1.
 #[cfg(feature = "render")]
-fn array_is_its_degree_shape(geometry: &GridGeometry) -> bool {
+fn array_is_its_degree_shape(geometry: &GridGeometry, own: LonLatBox) -> bool {
     matches!(
         geometry,
         GridGeometry::LatLon(_) | GridGeometry::Gaussian(_)
-    )
+    ) && cells_are_square(geometry, own)
+}
+
+/// Whether a lat/lon or Gaussian grid's cells are square in degrees over its
+/// own window `own`, to one part in a thousand ([`cell_width_over_height`]).
+///
+/// The tolerance is for the corners a file rounds: GRIB1 states them to a
+/// millidegree, so a grid 1° across can be off by about that much. A grid
+/// whose cells are that close to square draws within 0.1% of its window's
+/// shape as a copy. O1280's regular sibling, whose cells are 0.3% narrower
+/// than tall, is not square, and is drawn in its window's shape.
+///
+/// A grid whose cell shape cannot be read, one of a single row or column or
+/// with a window of no extent, counts as square: it has no shape to correct,
+/// and keeps the `ni × nj` copy it had.
+#[cfg(feature = "render")]
+fn cells_are_square(geometry: &GridGeometry, own: LonLatBox) -> bool {
+    cell_width_over_height(geometry, own).is_none_or(|ratio| (ratio - 1.0).abs() <= 1e-3)
+}
+
+/// A lat/lon or Gaussian grid's cell width over its height in degrees, over
+/// its own window `own`: `None` for any other family, for a grid of a single
+/// row or column, and where the ratio is not finite and positive.
+///
+/// The width is the step between columns: `own`'s longitude span over the
+/// `ni` steps round the circle of a grid that closes on itself, whose window
+/// is carried a full turn ([`GridGeometry::render_window`]), or the `ni - 1`
+/// between the edge columns of any other. That is the reading the Web
+/// Mercator height cap takes (#2703).
+///
+/// The height of a lat/lon grid is the step between its rows, `own`'s
+/// latitude span over `nj - 1`. A Gaussian grid's rows are not evenly spaced,
+/// and its first row sits nearer the equator than half a step from the pole,
+/// so the step between its edge rows is not its cell: N32's 64 rows span
+/// 175.7°, 2.789° a step, where 2N rows share 180°. Its height is the step
+/// the `2N` rows of the whole grid share, `90 / N` degrees, so a regular
+/// Gaussian grid's `4N` columns are square at every N, and a band cut from
+/// one keeps the cell of the grid it was cut from.
+#[cfg(feature = "render")]
+fn cell_width_over_height(geometry: &GridGeometry, own: LonLatBox) -> Option<f64> {
+    let (ni, nj, height) = match geometry {
+        GridGeometry::LatLon(p) => (p.ni, p.nj, None),
+        GridGeometry::Gaussian(p) => (
+            p.ni,
+            p.nj,
+            (p.n_parallels > 0).then(|| 90.0 / f64::from(p.n_parallels)),
+        ),
+        _ => return None,
+    };
+    if ni < 2 || nj < 2 {
+        return None;
+    }
+    let steps_across = if geometry.is_periodic_x() { ni } else { ni - 1 };
+    let width = (own.lon_max - own.lon_min) / f64::from(steps_across);
+    let height = height.unwrap_or((own.lat_max - own.lat_min) / f64::from(nj - 1));
+    Some(width / height).filter(|r| r.is_finite() && *r > 0.0)
 }
 
 /// Whether every row of a grid is a circle of latitude, which is what
@@ -9830,12 +10180,150 @@ mod plus_y_tests {
         })
     }
 
-    /// Only a lat/lon or Gaussian grid's `ni × nj` is its shape in degrees,
-    /// so only those take a Bounds window's shape on Equirectangular (#2664).
+    /// Only the `ni × nj` of a lat/lon or Gaussian grid of square cells is its
+    /// shape in degrees, so only those take a Bounds window's shape on Equirectangular (#2664).
     #[test]
     fn only_a_lat_lon_or_gaussian_grid_is_its_degree_shape() {
-        assert!(array_is_its_degree_shape(&gaussian(60.0, -60.0)));
-        assert!(!array_is_its_degree_shape(&lambert(6_371_229.0, 3000.0)));
+        let is = |g: &GridGeometry| array_is_its_degree_shape(g, geometry_render_window(g));
+        assert!(is(&gaussian(60.0, -60.0)));
+        assert!(!is(&lambert(6_371_229.0, 3000.0)));
+    }
+
+    /// A regular lat/lon grid over `lats` by `lons`, first to last point.
+    fn latlon(ni: u32, nj: u32, lats: (f64, f64), lons: (f64, f64)) -> GridGeometry {
+        GridGeometry::LatLon(LatLonParams {
+            ni,
+            nj,
+            lat_first: lats.0,
+            lon_first: lons.0,
+            lat_last: lats.1,
+            lon_last: lons.1,
+        })
+    }
+
+    /// A global Gaussian grid of `ni` columns on its `2N` rows.
+    fn global_gaussian(ni: u32, n: u32) -> GridGeometry {
+        let lats = fieldglass_core::projection::gaussian_latitudes(n);
+        GridGeometry::Gaussian(GaussianParams {
+            ni,
+            nj: 2 * n,
+            lat_first: lats[0],
+            lon_first: 0.0,
+            lat_last: lats[lats.len() - 1],
+            lon_last: 360.0 - 360.0 / f64::from(ni),
+            n_parallels: n,
+        })
+    }
+
+    fn cell(g: &GridGeometry) -> Option<f64> {
+        cell_width_over_height(g, geometry_render_window(g))
+    }
+
+    /// A lat/lon grid's cell is its column step over its row step: `ni`
+    /// steps round the circle when it closes on itself, `ni - 1` between its
+    /// edge columns otherwise. A Gaussian grid's rows are read at `90 / N`,
+    /// so a regular one is square at every `N` and an octahedral one's
+    /// regular sibling is `N / (N + 4)` (#2706).
+    #[test]
+    fn a_grids_cell_is_read_step_for_step() {
+        let close = |got: Option<f64>, want: f64| {
+            let got = got.expect("a cell shape");
+            assert!((got - want).abs() < 1e-9, "{got} against {want}");
+        };
+        // MERRA-2: 0.625° by 0.5°, periodic.
+        close(
+            cell(&latlon(576, 361, (90.0, -90.0), (-180.0, 179.375))),
+            1.25,
+        );
+        // A 16 × 31 grid of 2° cells, not periodic: `ni - 1` steps.
+        close(cell(&latlon(16, 31, (60.0, 0.0), (0.0, 30.0))), 1.0);
+        // The 2N rows of N32 span 175.7°, 2.789° a step; read at 90 / N
+        // they are square.
+        close(cell(&global_gaussian(128, 32)), 1.0);
+        close(cell(&global_gaussian(144, 32)), 32.0 / 36.0);
+        close(cell(&global_gaussian(5136, 1280)), 1280.0 / 1284.0);
+        // A single row or column has no cell shape to read.
+        assert_eq!(cell(&latlon(16, 1, (10.0, 10.0), (0.0, 30.0))), None);
+        assert_eq!(cell(&latlon(1, 16, (0.0, 30.0), (10.0, 10.0))), None);
+        let mut single_row = global_gaussian(16, 8);
+        if let GridGeometry::Gaussian(p) = &mut single_row {
+            p.nj = 1;
+            p.lat_last = p.lat_first;
+        }
+        assert_eq!(cell(&single_row), None);
+        assert_eq!(cell(&lambert(6_371_229.0, 3000.0)), None);
+    }
+
+    /// Cells within one part in a thousand of square count as square, so a
+    /// corner a GRIB1 file rounds to the millidegree does not move a grid;
+    /// O1280's 0.3% does (#2706). A window of no extent reads no shape and
+    /// keeps the copy.
+    #[test]
+    fn cells_within_a_part_in_a_thousand_are_square() {
+        // 11 × 11 points over 10° × 10°, then the last column moved east.
+        let shifted = |east: f64| latlon(11, 11, (10.0, 0.0), (0.0, 10.0 + east));
+        let square = |g: &GridGeometry| cells_are_square(g, geometry_render_window(g));
+        assert!(square(&shifted(0.0)));
+        assert!(square(&shifted(0.0099)));
+        assert!(!square(&shifted(0.0101)));
+        assert!(!square(&global_gaussian(5136, 1280)));
+        assert!(square(&global_gaussian(5120, 1280)));
+        let sliver = LonLatBox::new(5.0, 5.0, 0.0, 10.0);
+        assert!(cells_are_square(&shifted(0.5), sliver));
+    }
+
+    /// A strip's rows are kept only where they are rows of the map: a lat/lon
+    /// or Gaussian grid, under a box that meets it in longitude (#2706). A
+    /// projected grid's `nj` read against latitude counts nothing the map
+    /// draws, and a box beside the grid holds none of its rows.
+    #[test]
+    fn only_a_grid_of_latitude_rows_under_a_box_it_meets_keeps_its_rows() {
+        let flat = |a: f64, b: f64| b - a;
+        let strip = latlon(720, 2, (0.25, 0.0), (0.25, 359.75));
+        let own = geometry_render_window(&strip);
+        let over = LonLatBox::new(-0.25, 0.5, 0.0, 360.0);
+        assert_eq!(strip_rows(&strip, 2, own, over, &flat), Some(7.0));
+        let gaussian = global_gaussian(128, 32);
+        let own_g = geometry_render_window(&gaussian);
+        assert!(strip_rows(&gaussian, 64, own_g, own_g, &flat).is_some());
+        let projected = lambert(6_371_229.0, 3000.0);
+        let own_p = geometry_render_window(&projected);
+        let world = LonLatBox::new(-90.0, 90.0, -180.0, 180.0);
+        assert_eq!(strip_rows(&projected, 20, own_p, world, &flat), None);
+        // A Mercator grid's rows are circles of latitude even in `y`, not in
+        // latitude, which the count reads them as.
+        let mercator = GridGeometry::Mercator(fieldglass_core::MercatorParams {
+            ni: 100,
+            nj: 100,
+            lat_first: 0.0,
+            lon_first: -100.0,
+            lat_last: 30.0,
+            lon_last: -60.0,
+        });
+        let own_m = geometry_render_window(&mercator);
+        assert_eq!(strip_rows(&mercator, 100, own_m, world, &flat), None);
+        let regional = latlon(20, 20, (50.0, 40.0), (0.0, 10.0));
+        let own_r = geometry_render_window(&regional);
+        let beside = LonLatBox::new(40.0, 50.0, 20.0, 30.0);
+        assert_eq!(strip_rows(&regional, 20, own_r, beside, &flat), None);
+        let across = LonLatBox::new(40.0, 50.0, 355.0, 365.0);
+        assert!(strip_rows(&regional, 20, own_r, across, &flat).is_some());
+    }
+
+    /// Longitudes meet a turn apart, and across the antimeridian as #2695
+    /// carries a box past ±180°.
+    #[test]
+    fn longitudes_meet_a_turn_apart() {
+        let lon = |min: f64, max: f64| LonLatBox::new(0.0, 1.0, min, max);
+        assert!(lon_ranges_meet(lon(170.0, 190.0), lon(-180.0, -170.0)));
+        assert!(lon_ranges_meet(lon(-180.0, -170.0), lon(170.0, 190.0)));
+        assert!(lon_ranges_meet(lon(0.0, 10.0), lon(355.0, 365.0)));
+        assert!(lon_ranges_meet(lon(0.0, 10.0), lon(-5.0, 5.0)));
+        assert!(lon_ranges_meet(lon(0.0, 360.0), lon(100.0, 101.0)));
+        assert!(lon_ranges_meet(lon(5.0, 5.0), lon(0.0, 10.0)));
+        assert!(!lon_ranges_meet(lon(0.0, 10.0), lon(20.0, 30.0)));
+        assert!(!lon_ranges_meet(lon(0.0, 10.0), lon(-40.0, -30.0)));
+        assert!(!lon_ranges_meet(lon(170.0, 175.0), lon(-180.0, -170.0)));
     }
 
     /// `+y` is read from the geometry wherever it states one, whatever the
