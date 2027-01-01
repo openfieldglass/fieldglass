@@ -17,7 +17,7 @@ import * as path from "path";
 import { loadNative } from "../../native";
 import { renderImagePanelHtml } from "../../render-panel";
 import { fakeWebview } from "./fake-webview";
-import { atWidth, below, HOSTS, openFile } from "./header-hosts";
+import { atWidth, below, HOSTS, openFile, unplaceable } from "./header-hosts";
 import { extensionPath, isType, type Msg, type PageState, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const FIXTURES = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures");
@@ -26,25 +26,6 @@ function fixture(name: string): Buffer {
   return fs.readFileSync(path.join(FIXTURES, name));
 }
 
-/** The polar stereographic fixture on an Earth of radius 80 km with 100 km
- *  cells, which nothing places, so the page lists what it can't use. */
-function unplaceable(): Buffer {
-  const bytes = Buffer.from(fixture("polar_stereographic_surface.grib2"));
-  let at = 16; // past §0
-  while (at + 5 <= bytes.length && bytes.toString("latin1", at, at + 4) !== "7777") {
-    if (bytes[at + 4] === 3) {
-      assert.strictEqual(bytes.readUInt16BE(at + 12), 20, "a §3.20 grid");
-      bytes[at + 14] = 1; // octet 15: shape of the Earth, radius given
-      bytes[at + 15] = 0; // octet 16: scale factor of the radius
-      bytes.writeUInt32BE(80_000, at + 16); // octets 17-20: R = 80 km
-      bytes.writeUInt32BE(100_000_000, at + 55); // octets 56-59: Dx, 10^-3 m
-      bytes.writeUInt32BE(100_000_000, at + 59); // octets 60-63: Dy
-      return bytes;
-    }
-    at += bytes.readUInt32BE(at);
-  }
-  throw new Error("no §3 in the fixture");
-}
 
 /** One of the two disclosures: its file, its element and the parts a test
  *  presses, and what the page reports of it. */
