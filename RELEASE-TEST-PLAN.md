@@ -2892,35 +2892,6 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
-## 56. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
-
-`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
-through `Session` over 179 to -179.5 and checks the raster is the 179 to
-180.5 one, bit for bit, and that a box zero wide or zero high is refused.
-`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
-the panel's Bounds fields. What no test judges is the map the panel shows.
-**Priority**: the gesture preview reads the typed window too, so zooming and
-panning from it is where a wrong reading shows.
-
-**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
-
-- [ ] **A box typed across the date line draws the strip either side of
-      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
-      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
-      around 180°, not the whole globe. Type 180.5 as the east edge instead:
-      the map does not change. Scroll to zoom in and out on it: the map
-      stays on the strip and follows the pointer. Failure looks like the
-      whole globe drawn with no message, or a jump when zooming starts.
-- [ ] **A box with no area is refused with a message.** Type longitude 10
-      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
-      panel says the window encloses no area, and does not draw the globe.
-      Failure looks like the whole globe drawn with no message.
-- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
-      press Save View…, close the panel and the editor, and open the
-      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
-      Manual and the east edge shown as 180.5. Failure looks like the view
-      opening on Auto over the whole globe.
-
 ---
 
 ## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
@@ -3008,6 +2979,88 @@ Tab presses in a real window, which the tests stand in for.
       and press Tab down to the last subset. The list scrolls; the map and
       the heading above it do not. Failure looks like the page moving up a
       few lines as the focus reaches the bottom of the list.
+
+---
+
+## 59. Compare's Field B starts on another field (#2686)
+
+`extension/src/test/suite/compare-start-b.test.ts` drives each rule through
+the real editor and panel: the GRIB order (A's parameter on A's grid, then
+A's grid, then any other message), the NetCDF step (the time axis first, the
+previous step on the last), Field B following A until it is picked, a pick
+kept through a step of A and a hide and show, an axis swap, a new variable,
+the panel's own saved state with and without a Field B (and one saved before
+#2686, whose Field B on A itself starts afresh), and a variable with one step
+on every held axis. Whether Field B was picked is kept only in the panel's own
+state, which a reload or a hide and show restores. A view file from Save View,
+Copy View or an exported PNG keeps the Field B it names when it has Compare
+on, and lets it follow A when Compare is off.
+What no test judges is whether the first difference looks like a useful
+guess.
+
+**`B: samples/0.6.0/ncep_air_daily_2024.nc`** (`air`, 366 days)
+
+- [ ] **priority. The first difference is not blank.** Open `air` and set
+      Compare to A − B without touching Field B. Field B's `time` stepper
+      reads step 2 of 366, the day after A, and the map is a day-to-day
+      change in blues and reds, not one color. Failure looks like Field B on
+      step 1 and a map in the bar's middle color.
+- [ ] **Field B follows A until you pick it.** Move A's `time` to step 100:
+      Field B reads step 101. Move A to step 366: Field B reads step 365.
+      Now move Field B to step 10, then A to step 50: Field B stays on step
+      10. Run *Developer: Reload Webviews*: Field B is still on step 10.
+      Pick another variable and come back to `air`: Field B is one step
+      after A again. Failure looks like a picked Field B that jumps with A,
+      or one left on A's step.
+
+**`B: samples/0.6.0/grib2_leads.grib2`** (TMP at 2 m, −6 h and +6 h)
+
+- [ ] **GRIB starts on the same parameter at another time.** Draw message 0
+      and set Compare to A − B: Field B reads `#1 · TMP · 2 · +6h`, and the
+      map is not one color. On `B: samples/0.6.0/six_fields.grib2`, draw
+      message 1 (TMP 2 m): Field B starts on message 2, the next TMP at 2 m,
+      not message 0 (PRES). On `F: crates/fieldglass/tests/fixtures/palette_defaults.grib2`,
+      draw message 3 (the spread of the average direction): Field B starts on
+      message 4, not message 5, the mean.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`** (`sst`, one
+month, one level)
+
+- [ ] **With nothing to step, Field B is A.** Set Compare to A − B: both of
+      Field B's steppers read step 1 of 1, and the ocean is one color, the
+      bar's middle (#2669), since there is no other field of `sst` to
+      compare with. Failure looks like an error, or steppers that can move.
+
+---
+
+## 60. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
+
+`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
+through `Session` over 179 to -179.5 and checks the raster is the 179 to
+180.5 one, bit for bit, and that a box zero wide or zero high is refused.
+`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
+the panel's Bounds fields. What no test judges is the map the panel shows.
+**Priority**: the gesture preview reads the typed window too, so zooming and
+panning from it is where a wrong reading shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
+
+- [ ] **A box typed across the date line draws the strip either side of
+      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
+      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
+      around 180°, not the whole globe. Type 180.5 as the east edge instead:
+      the map does not change. Scroll to zoom in and out on it: the map
+      stays on the strip and follows the pointer. Failure looks like the
+      whole globe drawn with no message, or a jump when zooming starts.
+- [ ] **A box with no area is refused with a message.** Type longitude 10
+      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
+      panel says the window encloses no area, and does not draw the globe.
+      Failure looks like the whole globe drawn with no message.
+- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
+      press Save View…, close the panel and the editor, and open the
+      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
+      Manual and the east edge shown as 180.5. Failure looks like the view
+      opening on Auto over the whole globe.
 
 ---
 

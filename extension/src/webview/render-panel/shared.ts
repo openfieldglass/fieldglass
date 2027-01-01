@@ -8,6 +8,7 @@ import type { PickerColormap } from "../../color-tables";
 import { nothingDrawable, NOTHING_TO_DRAW_ENTRY } from "../../reasons";
 import type { AxisValues, CoordinatesWithGaps, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin, Vertical } from "../../native";
 import type { CompareFieldOption, SlicePanelData } from "../../render-panel";
+import type { MessageListing } from "../../api.generated";
 import type { ViewSource } from "./view-record";
 
 /** What the provider tells the panel's page about the panel it wrote (#1809),
@@ -2240,6 +2241,93 @@ export function defaultAnimationDim(
   if (steppable.some((ok, i) => ok && i === timeDim)) return timeDim ?? null;
   const first = steppable.indexOf(true);
   return first < 0 ? null : first;
+}
+
+/** Where a slice panel's Compare Field B starts (#2686): Field A's held
+ *  indices `a`, one step along the axis {@link defaultAnimationDim} picks
+ *  (the time axis when it can be stepped, else the first held axis of more
+ *  than one step), so a first A − B is not a field minus itself. The
+ *  previous step where A is on the last one. Where no held axis has more than
+ *  one step, Field A's indices: there is no other field of the variable. */
+export function nearestSliceB(
+  dims: number[],
+  yDim: number,
+  xDim: number,
+  timeDim: number | null | undefined,
+  a: readonly number[],
+): number[] {
+  const dim = defaultAnimationDim(dims, yDim, xDim, timeDim);
+  return dims.map((length, i) => {
+    const held = a.find((_, k) => k === i) ?? 0;
+    if (i !== dim) return held;
+    const at = Math.min(Math.max(0, held), length - 1);
+    return at + 1 < length ? at + 1 : at - 1;
+  });
+}
+
+/** A GRIB message's parameter as one string (#2686): the fields of its
+ *  identity (`MessageInfo.fingerprint`) that say what is measured, and not
+ *  where, when, or which member. Two messages with the same key are one
+ *  parameter at another level, time or member, where Compare's Field B starts.
+ *
+ *  For GRIB2: the discipline, category and number, the center that defines a
+ *  local one, the derived forecast (an ensemble's mean and its spread are two
+ *  parameters), each statistical process over time without its length (a
+ *  maximum is not the field at an instant, and a 6 h accumulation is the same
+ *  parameter as a 12 h one), and the template octets the identity holds whole
+ *  (a probability's or percentile's threshold, or every octet of a template
+ *  the reader does not parse, which can hold the time too, so such a message
+ *  matches only one written alike). For GRIB1: the table version, the
+ *  parameter and the center that defines it. A GRIB1 center's ensemble mean
+ *  and spread, written in its PDS extension, share the key. */
+export function parameterKey(m: Pick<MessageListing, "fingerprint">): string {
+  const fp = m.fingerprint;
+  return fp.edition === "grib2"
+    ? JSON.stringify([
+      fp.edition,
+      fp.discipline,
+      fp.parameterCategory,
+      fp.parameterNumber,
+      fp.localCentre,
+      fp.derivedForecast,
+      fp.statistics.map((s) => s.process),
+      fp.productOctets,
+    ])
+    : JSON.stringify([fp.edition, fp.tableVersion, fp.parameter, fp.localCentre]);
+}
+
+/** A GRIB message as {@link nearestMessageB} reads it: its index, and which
+ *  parameter and grid it is on, as numbers that are equal for two messages
+ *  of one parameter or one grid. Either left out matches no other. */
+export interface MessageNeighbor {
+  index: number;
+  parameterGroup?: number;
+  gridGroup?: number;
+}
+
+/** Where a GRIB panel's Compare Field B starts for Field A at message `a`
+ *  (#2686), among `fields` in the order the picker lists them: the next one
+ *  after A of A's parameter on A's grid, so another time, level or member;
+ *  else the next on A's grid; else the first other message. Each time the
+ *  next after A, or where none follows, the nearest before it. `null` when
+ *  `fields` has no message but A. */
+export function nearestMessageB(fields: readonly MessageNeighbor[], a: number): number | null {
+  const at = fields.findIndex((f) => f.index === a);
+  const own = fields.find((f) => f.index === a);
+  const same = (x: number | undefined, y: number | undefined) => x !== undefined && x === y;
+  const nearest = (keep: (f: MessageNeighbor) => boolean): number | null => {
+    const after = fields.slice(at + 1).find((f) => f.index !== a && keep(f));
+    if (after) return after.index;
+    const before = fields.slice(0, Math.max(0, at)).filter((f) => f.index !== a && keep(f)).pop();
+    return before ? before.index : null;
+  };
+  if (own) {
+    const onGrid = (f: MessageNeighbor) => same(f.gridGroup, own.gridGroup);
+    const found = nearest((f) => onGrid(f) && same(f.parameterGroup, own.parameterGroup)) ?? nearest(onGrid);
+    if (found !== null) return found;
+  }
+  const first = fields.find((f) => f.index !== a);
+  return first ? first.index : null;
 }
 
 /** A geographic window in degrees: what the lat/lon targets render (#245). */

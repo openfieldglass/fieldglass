@@ -292,6 +292,9 @@ suite("Slice coordinates (#1041)", () => {
       const from = panel.sent.length;
       await panel.drive([{ id: "compare-op", value: "a_minus_b" }]);
       await panel.waitSent(drawn, from, "the difference map");
+      // Field B starts a time step after A (#2686): back on A's time, and
+      // on its own level.
+      await step(panel, 0, 0, true);
       state = await step(panel, 1, 2, true);
 
       const s = steppers(state);
@@ -448,7 +451,8 @@ suite("Slice coordinates (#1041)", () => {
       const s = steppers(state);
       assert.strictEqual(stepper(s.main, 0).index, "6", "the page is restored at index 5, the sixth level");
       assert.strictEqual(stepper(s.main, 0).coordinate, "500 millibar");
-      assert.strictEqual(stepper(s.fieldB, 0).coordinate, "1000 millibar", "Field B's stepper too");
+      // Field B, which the user did not pick, is one level after A (#2686).
+      assert.strictEqual(stepper(s.fieldB, 0).coordinate, "400 millibar", "Field B's stepper too");
       assert.strictEqual(state.animateLabel, "500 millibar (step 6 of 17)");
       assert.strictEqual(state.breadcrumb, `levels.nc › ${state.sliceVariable} › level 500 millibar`);
     } finally {
