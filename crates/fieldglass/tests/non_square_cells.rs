@@ -585,3 +585,29 @@ fn assert_rows_in_box_shown(
         }
     }
 }
+
+/// Rows shown never drop as a grid gains rows, on either box target (#2706).
+/// Bands of 720 columns of 0.5° by 0.05° rows from the equator north, under
+/// a box reaching 5° past both edges: a rule for strips under 720 rows in
+/// view alone showed 206 rows on Web Mercator at 719 rows, 1933 × 268, and
+/// 77 at 720, 720 × 100, where it stopped applying.
+#[test]
+fn rows_shown_never_drop_as_a_grid_gains_rows() {
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let mut last = 0;
+        for nj in 700..=740 {
+            let grid = global_band(720, nj, 0.05, 0.0);
+            let north = 0.05 * f64::from(nj - 1);
+            let bounds = Some([-5.0, north + 5.0, 0.0, 360.0]);
+            let map = draw_synthetic_on(&grid, projection, bounds);
+            let (_, rows) = cells_shown(&map, 720);
+            assert!(
+                rows >= last,
+                "{projection:?} 720 × {nj}: {} × {} shows {rows} rows, fewer than the {last} of a band with fewer",
+                map.width,
+                map.height
+            );
+            last = rows;
+        }
+    }
+}
