@@ -827,8 +827,30 @@ pub fn bare_text(text: &str) -> String {
     out
 }
 
+/// A container's rendering of a value that is no text, such as NetCDF's
+/// `"a", "b"` for several strings or a Zarr attribute's JSON, as a
+/// finding's `found` or a message gives it (#2783): [`bare_text`], but for
+/// `"` and `\`, which are the rendering's own and are kept as written.
+///
+/// For format crates building a [`Finding`]; not advertised API.
+#[doc(hidden)]
+#[must_use]
+pub fn bare_rendering(rendering: &str) -> String {
+    if rendering.is_empty() {
+        return "an empty string".to_string();
+    }
+    let mut out = String::with_capacity(rendering.len());
+    escape(&mut out, rendering, false);
+    out
+}
+
 /// [`quoted`]'s escaping of `name`, without the quotes, onto `out`.
 fn escape_into(out: &mut String, name: &str) {
+    escape(out, name, true);
+}
+
+/// [`escape_into`], escaping `"` and `\` only when `quotes` is set.
+fn escape(out: &mut String, name: &str, quotes: bool) {
     use std::fmt::Write as _;
     for (at, c) in name.chars().enumerate() {
         match c {
@@ -843,8 +865,8 @@ fn escape_into(out: &mut String, name: &str) {
             {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
+            '"' if quotes => out.push_str("\\\""),
+            '\\' if quotes => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),

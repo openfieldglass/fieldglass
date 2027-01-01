@@ -4,8 +4,10 @@ reference (#2783).
 
 A CF sentinel or bound stated as several `NC_STRING`s, and a `scale_factor`
 or `add_offset` stated as any string, is no number of the variable's type,
-and netCDF4-python uses none of them. Fieldglass ignores each as well and
-reports it as a `cf.attribute.value-of-type` finding. The file,
+and netCDF4-python uses none of them, nor unpacks by the other of a pair.
+Fieldglass ignores each as well and reports it as a
+`cf.attribute.value-of-type` finding, or `cf.attribute.packing-type` for a
+scale or offset. The file,
 `string_array_cf_attributes.nc` (NETCDF4), holds on `x` (4) the `short`s
 -50, 0, 1 and 2, as each variable:
 
@@ -15,7 +17,12 @@ reports it as a `cf.attribute.value-of-type` finding. The file,
   * `hi`: `valid_max` is the `NC_STRING`s "0" and "1";
   * `s`: `scale_factor` is the one `NC_STRING` "0.5";
   * `sa`: `scale_factor` is the `NC_STRING`s "0.5" and "0.25";
-  * `o`: `add_offset` is the `NC_CHAR` text "10".
+  * `o`: `add_offset` is the `NC_CHAR` text "10";
+  * `po`, `ps`, `pl`: `scale_factor` is the `float` 2, and `add_offset`
+    the `NC_CHAR` text "10", the one `NC_STRING` "10", or the `NC_STRING`s
+    "10" and "20";
+  * `pt`: `scale_factor` is the one `NC_STRING` "2", and `add_offset` the
+    `float` 10.
 
 netCDF-C refuses a `_FillValue` of `NC_STRING`s on a `short` ("NetCDF:
 Invalid argument"), which the builder checks on a file kept in memory. So
@@ -72,6 +79,23 @@ CASES = [
     ("sa", "scale_factor", ["0.5", "0.25"]),
     ("o", "add_offset", b"10"),
 ]
+# Variable, then a pair of a number and one stated as strings: a numeric
+# `scale_factor` 2 beside a text `add_offset`, and the other way round.
+PAIRS = [
+    ("po", ("scale_factor", np.float32(2.0)), ("add_offset", b"10")),
+    ("ps", ("scale_factor", np.float32(2.0)), ("add_offset", "10")),
+    ("pl", ("scale_factor", np.float32(2.0)), ("add_offset", ["10", "20"])),
+    ("pt", ("scale_factor", "2"), ("add_offset", np.float32(10.0))),
+]
+
+
+def state(v, attribute: str, value) -> None:
+    if isinstance(value, bytes):
+        v.setncattr(attribute, value.decode())
+    elif isinstance(value, (str, list)):
+        v.setncattr_string(attribute, value)
+    else:
+        v.setncattr(attribute, value)
 
 
 def build(path: Path) -> None:
@@ -81,10 +105,13 @@ def build(path: Path) -> None:
             v = f.createVariable(name, "i2", ("x",), fill_value=False)
             v.set_auto_maskandscale(False)
             v[:] = STORED
-            if isinstance(value, bytes):
-                v.setncattr(attribute, value.decode())
-            else:
-                v.setncattr_string(attribute, value)
+            state(v, attribute, value)
+        for name, *pair in PAIRS:
+            v = f.createVariable(name, "i2", ("x",), fill_value=False)
+            v.set_auto_maskandscale(False)
+            v[:] = STORED
+            for attribute, value in pair:
+                state(v, attribute, value)
     # netCDF-C refuses a `_FillValue` of strings on a number, so no file it
     # writes has one; checked on a file kept in memory.
     with netCDF4.Dataset("refused.nc", "w", format="NETCDF4", diskless=True, persist=False) as f:

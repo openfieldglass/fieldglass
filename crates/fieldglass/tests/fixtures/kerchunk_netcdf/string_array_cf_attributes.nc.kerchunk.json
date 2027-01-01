@@ -30,6 +30,34 @@
    6192,
    8
   ],
+  "pl/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "pl/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":2.0,\"add_offset\":[\"10\",\"20\"]}",
+  "pl/0": [
+   "{{u}}",
+   6216,
+   8
+  ],
+  "po/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "po/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":2.0,\"add_offset\":\"10\"}",
+  "po/0": [
+   "{{u}}",
+   6200,
+   8
+  ],
+  "ps/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "ps/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":2.0,\"add_offset\":\"10\"}",
+  "ps/0": [
+   "{{u}}",
+   6208,
+   8
+  ],
+  "pt/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "pt/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"scale_factor\":\"2\",\"add_offset\":10.0}",
+  "pt/0": [
+   "{{u}}",
+   6224,
+   8
+  ],
   "r/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
   "r/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"],\"valid_range\":[\"0\",\"1\"]}",
   "r/0": [

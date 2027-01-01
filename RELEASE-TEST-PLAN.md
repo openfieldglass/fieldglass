@@ -4928,8 +4928,10 @@ page lists a nested group's unnamed axes.
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2783, CF attributes stated as several strings, and a text scale
-  factor or offset.** No manual check: no sample has any, the values read
-  are unchanged, and the editor does not show findings.
+  factor or offset.** No manual check: no sample has any, and the editor
+  does not show findings. The one value change, a pair with one of its two
+  no number now unpacked by neither, is pinned on `po`, `ps`, `pl` and
+  `pt`.
   `crates/fieldglass-netcdf/tests/string_array_cf_attributes.rs` pins the
   cells and findings of `string_array_cf_attributes.nc`;
   `crates/fieldglass/tests/kerchunk_netcdf_string_array_attributes.rs`

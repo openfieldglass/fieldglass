@@ -1,6 +1,17 @@
 {
   "rules": [
     {
+      "id": "cf.attribute.packing-type",
+      "references": [
+        {
+          "edition": "CF Conventions 1.11",
+          "label": "CF Conventions, 8.1 Packed Data: scale_factor and add_offset of the type of the unpacked data, float or double",
+          "url": "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#packed-data"
+        }
+      ],
+      "title": "An array's scale_factor and add_offset are numbers of the type of its unpacked data"
+    },
+    {
       "id": "cf.attribute.value-of-type",
       "references": [
         {
@@ -12,14 +23,9 @@
           "edition": "netCDF-C 4.9.3 documentation",
           "label": "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value, valid_min, valid_max and valid_range",
           "url": "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html"
-        },
-        {
-          "edition": "CF Conventions 1.11",
-          "label": "CF Conventions, 8.1 Packed Data: scale_factor and add_offset of the type of the unpacked data, float or double",
-          "url": "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#packed-data"
         }
       ],
-      "title": "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of its stored type, and its scale_factor and add_offset are numbers"
+      "title": "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of its stored type"
     },
     {
       "id": "fieldglass.grib2.bifourier-limit",

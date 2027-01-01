@@ -1611,12 +1611,14 @@ such as `"missing_value": ["1", "2"]`, and each one string, `NC_STRING` or
 `f`, whose `_FillValue` of two strings h5py wrote: kerchunk quashes a
 `TypeError` from its fill encoding and drops the variable. zarr-python
 3.3.0 reads every other array through it as stored, -50, 0, 1 and 2.
-Fieldglass reads them so too, and lists each attribute as one ignored
-`cf.attribute.value-of-type` finding, as the file read does.
+Fieldglass reads them so too, the pairs `po`, `ps` and `pl` unpacked by
+neither of the two, and lists each attribute as one ignored
+`cf.attribute.value-of-type` or `cf.attribute.packing-type` finding, as the
+file read does.
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` | 2316 | `ce1c28ce29df6eeb4f062368e324ae5cb36a47c1cc44278e16ca0069fc440853` |
+| `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` | 3629 | `614c485b28f5faf473378190bab8b06c61e38e470b806204f51d171d732a5ca3` |
 
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
