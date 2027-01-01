@@ -82,6 +82,33 @@ fn drawn(geometry: &GridGeometry, projection: Projection, bounds: Option<[f64; 4
     (map.width, map.height)
 }
 
+/// [`drawn`], and the distinct grid rows the raster puts on pixels.
+fn drawn_rows(
+    geometry: &GridGeometry,
+    projection: Projection,
+    bounds: Option<[f64; 4]>,
+) -> (u32, u32, usize) {
+    let (ni, nj) = geometry.dims().expect("the grid states its shape");
+    let source = Source {
+        geometry: Ok(geometry),
+        ni,
+        nj,
+        scan: Scan::north_down(),
+        family: "latlon",
+        points_per_row: None,
+    };
+    let cells: Vec<Option<f64>> = (0..ni * nj).map(|k| Some(f64::from(k))).collect();
+    let map = project(&source, &cells, &options(projection, bounds)).expect("projects");
+    let rows: std::collections::BTreeSet<u32> = map
+        .values
+        .iter()
+        .zip(&map.mask)
+        .filter(|(_, m)| **m == 1)
+        .map(|(v, _)| *v as u32 / ni)
+        .collect();
+    (map.width, map.height, rows.len())
+}
+
 /// The global 0.25° grid, north to south, west to east from 0°E.
 fn global() -> GridGeometry {
     latlon(1440, 721, (90.0, -90.0), (0.0, 359.75))
@@ -108,8 +135,8 @@ fn global() -> GridGeometry {
 /// 1 × 1117. Its 641 rows in view are under the floor, so it keeps each of
 /// them on a pixel (#2706): its rows are closest in `y` at the equator,
 /// 0.25° of it, `4.8725 / 0.0043633 = 1116.7` steps over the box, so
-/// 1117 steps, 1 × 1118, where 1117 rows edge to edge are a hair further
-/// apart than those rows.
+/// 1117 steps, 1 × 1118. The 1117 rows it has already put all 641 on
+/// pixels, and a raise that lands no more of them is not made (#2792).
 #[test]
 fn a_box_narrower_than_a_column_is_held_to_the_rows_in_view() {
     let grid = global();
@@ -125,8 +152,8 @@ fn a_box_narrower_than_a_column_is_held_to_the_rows_in_view() {
     );
     assert_eq!(drawn(&grid, Projection::WebMercator, Some(tall)), (1, 720));
     assert_eq!(
-        drawn(&grid, Projection::WebMercator, Some(hairline)),
-        (1, 1118)
+        drawn_rows(&grid, Projection::WebMercator, Some(hairline)),
+        (1, 1117, 641)
     );
 }
 
@@ -260,7 +287,8 @@ fn a_degenerate_rotated_grid_is_held_to_its_cells() {
 
 /// The same under the floor: 2 × 30 such cells, whose copy the floor
 /// raised to 48 × 720, are held to that copy's 34,560 pixels, one column of
-/// them: 1 × 34,560, where the column's shape gave it `29 / 1e-6 = 2.9e7`.
+/// them, where the column's shape gave it `29 / 1e-6 = 2.9e7`; and that
+/// column to the 32,767 pixels a canvas takes on a side (#2792): 1 × 32,767.
 /// The pixels, not the 60 cells, bound it, because a grid under the floor
 /// reshaped to its window can be drawn taller than 720 with no more pixels
 /// than its copy had, as GOES-16's CMI is at 687 × 754.
@@ -277,7 +305,7 @@ fn a_degenerate_rotated_grid_under_the_floor_is_held_to_its_copys_pixels() {
         south_pole_lon: 0.0,
         angle_of_rotation: 0.0,
     });
-    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (1, 34_560));
+    assert_eq!(drawn(&grid, Projection::Equirectangular, None), (1, 32_767));
 }
 
 /// A grid of square cells far from the equator is drawn taller than its
@@ -309,18 +337,24 @@ fn a_high_latitude_grid_keeps_its_columns_on_web_mercator() {
 /// south rows are drawn over only the half of their cell inside the grid,
 /// 0.05°, so the box's pixel rows must be no further apart than that:
 /// `90 / 0.05 + 1 = 1801` rows on Equirectangular, 20 × 1801, where 909
-/// rows 0.099° apart could step over an edge row. On Web Mercator the half
-/// step at 40°N is `y(40.05°N) − y(40°N) = 0.00114` over the kept band's
-/// 3.1313 of `y`, 2758 rows, 15 × 2758. Both keep every column, and more.
+/// rows 0.099° apart could step over an edge row. Here they do not: the
+/// 909 rows already put all 100 rows on pixels, so that raise is not made
+/// (#2792) and it stays 10 × 909. On Web Mercator the half step at 40°N is
+/// `y(40.05°N) − y(40°N) = 0.00114` over the kept band's 3.1313 of `y`,
+/// 2758 rows, 15 × 2758, which its 1818 rows needed. Both keep every row
+/// and every column.
 #[test]
 fn a_window_taller_than_the_grid_keeps_its_columns() {
     let grid = latlon(100, 100, (49.9, 40.0), (0.0, 9.9));
     let bounds = Some([0.0, 90.0, 4.0, 5.0]);
     assert_eq!(
-        drawn(&grid, Projection::Equirectangular, bounds),
-        (20, 1801)
+        drawn_rows(&grid, Projection::Equirectangular, bounds),
+        (10, 909, 100)
     );
-    assert_eq!(drawn(&grid, Projection::WebMercator, bounds), (15, 2758));
+    assert_eq!(
+        drawn_rows(&grid, Projection::WebMercator, bounds),
+        (15, 2758, 100)
+    );
 }
 
 /// The same on a committed fixture: HRRR on Web Mercator under its own

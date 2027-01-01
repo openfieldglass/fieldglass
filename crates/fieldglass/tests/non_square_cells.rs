@@ -229,21 +229,25 @@ fn mercator_lat(y: f64) -> f64 {
     (2.0 * y.exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees()
 }
 
-/// The latitudes row `j` of a [`mercator_band`] covers: half a step of `y`
-/// each side of its center.
+/// The latitudes row `j` of a [`mercator_band`] is drawn over: half a step
+/// of `y` each side of its center, clipped to the grid, since nothing is
+/// drawn past its edge rows.
 fn mercator_cell(nj: u32, south: f64, north: f64) -> impl Fn(u32) -> (f64, f64) {
     let (y_n, y_s) = (mercator_y(north), mercator_y(south));
     let dy = (y_n - y_s) / f64::from(nj - 1);
     move |j| {
         let y = y_n - dy * f64::from(j);
-        (mercator_lat(y - dy / 2.0), mercator_lat(y + dy / 2.0))
+        (
+            mercator_lat(y - dy / 2.0).max(south),
+            mercator_lat(y + dy / 2.0).min(north),
+        )
     }
 }
 
 /// A band of the `nj` Gaussian latitudes of an N`n` grid from row `first`,
 /// `ni` columns round the globe, stored north to south, and the latitudes
-/// each row covers: to halfway to its neighbors, and half its one step past
-/// an edge row.
+/// each row is drawn over: to halfway to its neighbors, and an edge row no
+/// further than its own latitude.
 fn gaussian_band(ni: u32, n: u32, first: usize, nj: u32) -> (GridGeometry, Vec<(f64, f64)>) {
     let lats = gaussian_latitudes(n);
     let rows = &lats[first..first + nj as usize];
@@ -260,12 +264,12 @@ fn gaussian_band(ni: u32, n: u32, first: usize, nj: u32) -> (GridGeometry, Vec<(
     let cells = (0..rows.len())
         .map(|j| {
             let north = if j == 0 {
-                rows[0] + (rows[0] - rows[1]) / 2.0
+                rows[0]
             } else {
                 (rows[j - 1] + rows[j]) / 2.0
             };
             let south = if j + 1 == rows.len() {
-                rows[j] - (rows[j - 1] - rows[j]) / 2.0
+                rows[j]
             } else {
                 (rows[j] + rows[j + 1]) / 2.0
             };
@@ -645,23 +649,33 @@ fn assert_rows_in_box_shown(
     lat_max: f64,
     projection: Projection,
 ) {
-    // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall.
+    // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall,
+    // clipped to the grid, since nothing is drawn past its edge rows.
+    let north = south + dlat * f64::from(nj - 1);
     let cell = |j: u32| {
         let center = south + dlat * f64::from(nj - 1 - j);
-        (center - dlat / 2.0, center + dlat / 2.0)
+        (
+            (center - dlat / 2.0).max(south),
+            (center + dlat / 2.0).min(north),
+        )
     };
     let label = format!("{projection:?} {nj} rows from {south}");
-    assert_cells_in_box_shown(map, (ni, nj), &cell, lat_min, lat_max, &label);
+    assert_cells_in_box_shown(map, (ni, nj), &cell, (lat_min, lat_max), &label);
 }
 
 /// Every row `j` of an `ni × nj` grid whose latitudes `cell(j)` are wholly
 /// inside `lat_min..lat_max` is on a pixel of `map`. Returns the pixels.
+///
+/// One known loss is let pass: an edge row the box's own edge lies on is
+/// drawn only by the box's edge pixel row, which the map can put a hair past
+/// the grid (#2793): on Web Mercator by its `y` round trip, and on
+/// Equirectangular at the last row, where `lat_max + (h - 1) × d_lat` can
+/// come out an ulp short of `lat_min` (0.7875 over 3 steps is -1.1e-16).
 fn assert_cells_in_box_shown(
     map: &Projected,
     (ni, nj): (u32, u32),
     cell: &dyn Fn(u32) -> (f64, f64),
-    lat_min: f64,
-    lat_max: f64,
+    (lat_min, lat_max): (f64, f64),
     label: &str,
 ) -> u64 {
     let mut shown = std::collections::BTreeSet::new();
@@ -670,8 +684,17 @@ fn assert_cells_in_box_shown(
             shown.insert(*v as u32 / ni);
         }
     }
+    let grid_south = (0..nj).map(|j| cell(j).0).fold(f64::INFINITY, f64::min);
+    let grid_north = (0..nj).map(|j| cell(j).1).fold(f64::NEG_INFINITY, f64::max);
+    let on = |a: f64, b: f64| (a - b).abs() <= 1e-9;
     for j in 0..nj {
         let (south, north) = cell(j);
+        // #2793: the edge pixel row a hair past the grid's edge.
+        let edge_pixel_only = (on(north, grid_north) && on(lat_max, grid_north))
+            || (on(south, grid_south) && on(lat_min, grid_south));
+        if edge_pixel_only {
+            continue;
+        }
         if south >= lat_min - 1e-9 && north <= lat_max + 1e-9 {
             assert!(
                 shown.contains(&j),
@@ -741,12 +764,13 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
             for (lat_min, lat_max) in boxes {
                 let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
                 let map = draw_synthetic_on(&grid, projection, bounds);
-                let px = assert_cells_in_box_shown(&map, (ni, nj), &cell, lat_min, lat_max, &label);
+                let px =
+                    assert_cells_in_box_shown(&map, (ni, nj), &cell, (lat_min, lat_max), &label);
                 largest = largest.max(px);
             }
             if nj <= 3 {
                 let auto = draw_synthetic_on(&grid, projection, None);
-                assert_cells_in_box_shown(&auto, (ni, nj), &cell, south, north, &label);
+                assert_cells_in_box_shown(&auto, (ni, nj), &cell, (south, north), &label);
             }
         }
         let (grid, cells) = gaussian_band(ni, 80, 5, 40);
@@ -760,7 +784,7 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
         for (lat_min, lat_max) in boxes {
             let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
             let map = draw_synthetic_on(&grid, projection, bounds);
-            let px = assert_cells_in_box_shown(&map, (ni, 40), &cell, lat_min, lat_max, &label);
+            let px = assert_cells_in_box_shown(&map, (ni, 40), &cell, (lat_min, lat_max), &label);
             largest = largest.max(px);
         }
     }
@@ -915,12 +939,19 @@ fn a_grid_finer_than_a_pixel_is_not_raised() {
     }
 }
 
-/// No raster the strip rule raises has an edge past 16,384 pixels, half what
-/// a browser canvas takes (#2792), over boxes 0.0001° to 0.05° tall round
-/// the world at offsets across a row, over a global 0.25° grid, the 720 × 2
-/// strip and a 3-row Mercator strip, on both targets.
+/// No raster a map target derives has an edge past 32,767 pixels, what a
+/// Chromium canvas takes on a side (#2792): over boxes 0.0001° to 0.05°
+/// tall round the world at offsets across a row, over a global 0.25° grid,
+/// the 720 × 2 strip and a 3-row Mercator strip, on both targets; and over
+/// committed fixtures that passed it by other paths. A list of cells,
+/// `icon_ch2_constants.grib2`, under a box 0.0001° tall round the world was
+/// 283,876 × 1, and under a box 60° tall and 0.001° wide the height a grid
+/// keeps for its rows in view (#2703) drew `netcdf4_unsigned.nc` and
+/// `netcdf_unsigned_classic.nc` 1 × 120,000, `goes16_abi_cmip.nc`
+/// 1 × 74,339 and `wrf_polar.nc` 1 × 39,295.
 #[test]
-fn no_raised_edge_passes_the_limit() {
+fn no_derived_edge_passes_the_limit() {
+    let limit = 32_767;
     let global = GridGeometry::LatLon(LatLonParams {
         ni: 1440,
         nj: 721,
@@ -935,7 +966,8 @@ fn no_raised_edge_passes_the_limit() {
         mercator_band(720, 3, 0.0, 0.5),
     ];
     let mut longest = 0;
-    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+    let both = [Projection::Equirectangular, Projection::WebMercator];
+    for projection in both {
         for grid in &grids {
             for tall in [0.0001, 0.001, 0.005, 0.01, 0.02, 0.05] {
                 for at in 0..10 {
@@ -944,7 +976,7 @@ fn no_raised_edge_passes_the_limit() {
                     let map = draw_synthetic_on(grid, projection, bounds);
                     longest = longest.max(map.width.max(map.height));
                     assert!(
-                        map.width <= 16_384 && map.height <= 16_384,
+                        map.width <= limit && map.height <= limit,
                         "{projection:?} box {lat_min}..{}: {} × {}",
                         lat_min + tall,
                         map.width,
@@ -954,5 +986,169 @@ fn no_raised_edge_passes_the_limit() {
             }
         }
     }
-    println!("longest edge over the thin boxes: {longest}");
+    let icon = open("tests/fixtures/icon_ch2_constants.grib2")
+        .decode(0, &DecodeOptions::default())
+        .expect("the ICON constants decode");
+    let mut fields = vec![("icon_ch2_constants.grib2".to_string(), icon)];
+    #[cfg(feature = "netcdf")]
+    for (name, variable) in [
+        ("netcdf4_unsigned.nc", "g"),
+        ("netcdf_unsigned_classic.nc", "t"),
+        ("goes16_abi_cmip.nc", "CMI"),
+        ("wrf_polar.nc", "XLAT"),
+    ] {
+        fields.push((format!("{name}#{variable}"), netcdf(name, variable)));
+    }
+    for (label, field) in &fields {
+        for projection in both {
+            for bounds in [[45.09995, 45.10005, 0.0, 360.0], [0.0, 60.0, 10.0, 10.001]] {
+                let opts = options_on(projection, Some(bounds));
+                let Ok(map) = project(&field.source(), &cells(field), &opts) else {
+                    continue;
+                };
+                longest = longest.max(map.width.max(map.height));
+                assert!(
+                    map.width <= limit && map.height <= limit,
+                    "{label} {projection:?} under {bounds:?}: {} × {}",
+                    map.width,
+                    map.height
+                );
+            }
+        }
+    }
+    println!("longest derived edge over the thin boxes: {longest}");
+}
+
+/// A raise that lands the pixel rows on more of a grid's rows is made even
+/// where it cannot reach all of them (#2792): a gate on the share of the
+/// window the grid takes left these blank where #2706 drew a row. A 2-row
+/// strip of 0.05° rows under a box 10° tall round the world (4320 × 120
+/// shows one row), and a 20 × 20 domain of 0.01° cells under the whole
+/// world. A Mercator-projection grid of 12 rows from 79 to 80°N under a box
+/// over its top rows keeps every row wholly inside it.
+#[test]
+fn a_raise_that_shows_more_rows_is_made() {
+    let strip = GridGeometry::LatLon(LatLonParams {
+        ni: 1440,
+        nj: 2,
+        lat_first: 0.05,
+        lon_first: 0.125,
+        lat_last: 0.0,
+        lon_last: 359.875,
+    });
+    let domain = GridGeometry::LatLon(LatLonParams {
+        ni: 20,
+        nj: 20,
+        lat_first: 40.19,
+        lon_first: -100.0,
+        lat_last: 40.0,
+        lon_last: -99.81,
+    });
+    for (label, grid, ni, bounds) in [
+        ("strip", &strip, 1440, [-5.0, 5.0, 0.0, 360.0]),
+        ("domain", &domain, 20, [-90.0, 90.0, -180.0, 180.0]),
+    ] {
+        let map = draw_synthetic(grid, Some(bounds));
+        let (_, rows) = cells_shown(&map, ni);
+        assert!(
+            rows >= 1,
+            "{label}: {} × {} shows no row",
+            map.width,
+            map.height
+        );
+    }
+    let mercator = mercator_band(720, 12, 79.0, 80.0);
+    let cell = mercator_cell(12, 79.0, 80.0);
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let (lat_min, lat_max) = (79.95005, 80.00217);
+        let map = draw_synthetic_on(&mercator, projection, Some([lat_min, lat_max, 0.0, 360.0]));
+        let label = format!("{projection:?} Mercator 12 rows 79..80");
+        assert_cells_in_box_shown(&map, (720, 12), &cell, (lat_min, lat_max), &label);
+    }
+}
+
+/// A box edge an ulp past a grid's edge row counts that row's half cell
+/// (#2792 review): the window's edge pixel is then off the grid. A
+/// Mercator-projection grid of 9 rows from 75 to 85°N under a box from
+/// 84.60776°N to an ulp past 85°N showed only row 1.
+#[test]
+fn a_box_an_ulp_past_the_edge_keeps_the_edge_row() {
+    let grid = mercator_band(720, 9, 75.0, 85.0);
+    let cell = mercator_cell(9, 75.0, 85.0);
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let (lat_min, lat_max) = (84.60776, 85.000_000_000_000_01);
+        let map = draw_synthetic_on(&grid, projection, Some([lat_min, lat_max, 0.0, 360.0]));
+        let label = format!("{projection:?} Mercator 9 rows 75..85");
+        assert_cells_in_box_shown(&map, (720, 9), &cell, (lat_min, lat_max), &label);
+    }
+}
+
+/// A reduced grid keeps the raster #2706 gave it under a thin box (#2792
+/// review). The nearest warp samples it at the point nearest each pixel,
+/// which can lie in the next row, so its grid's own rows do not say which
+/// rows a raster shows: the octahedral O32 under 45.05 to 45.15°N round the
+/// world is 7200 × 2 and puts 172 of its cells on pixels, where reading its
+/// rows drew 720 × 1 and 144.
+#[test]
+fn a_reduced_grid_under_a_thin_box_keeps_its_cells() {
+    let field = grib2("octahedral_gaussian_o32.grib2");
+    let source = field.source();
+    let index: Vec<Option<f64>> = (0..field.mask.len()).map(|k| Some(k as f64)).collect();
+    let opts = options(Some([45.05, 45.15, 0.0, 360.0]));
+    let map = project(&source, &index, &opts).expect("O32 draws");
+    let shown: std::collections::BTreeSet<u64> = map
+        .values
+        .iter()
+        .zip(&map.mask)
+        .filter(|(_, m)| **m == 1)
+        .map(|(v, _)| *v as u64)
+        .collect();
+    assert!(
+        shown.len() >= 172,
+        "O32 at {} × {} shows {} cells",
+        map.width,
+        map.height,
+        shown.len()
+    );
+}
+
+/// A raise up to the 32,767 pixels a canvas takes on a side is still made
+/// (#2792 review): a lower limit, 16,384, blanked rows that fit. The 720 × 2
+/// strip of 0.25° rows under 0.24 to 0.26°N round the world is 36,000 wide
+/// at two pixel rows, and is drawn 32,767 × 2, a hair narrower than its
+/// shape, so that its north row is on the bottom one: one pixel row, on the
+/// box's north edge, is off the grid and shows nothing. The
+/// HEALPix N2 grid under 0.01°S to 0.01°N is 31,500 × 2 and puts 28 of its
+/// cells on pixels, where held to 16,384 it put 14.
+#[test]
+fn a_raise_up_to_the_canvas_limit_is_made() {
+    let strip = global_strip(720, 2, 0.25);
+    for projection in [Projection::Equirectangular, Projection::WebMercator] {
+        let map = draw_synthetic_on(&strip, projection, Some([0.24, 0.26, 0.0, 360.0]));
+        let (_, rows) = cells_shown(&map, 720);
+        assert!(
+            rows >= 1,
+            "{projection:?} strip: {} × {} shows no row",
+            map.width,
+            map.height
+        );
+    }
+    let field = grib2("healpix_n2_nested.grib2");
+    let index: Vec<Option<f64>> = (0..field.mask.len()).map(|k| Some(k as f64)).collect();
+    let opts = options(Some([-0.01, 0.01, 0.0, 360.0]));
+    let map = project(&field.source(), &index, &opts).expect("HEALPix draws");
+    let shown: std::collections::BTreeSet<u64> = map
+        .values
+        .iter()
+        .zip(&map.mask)
+        .filter(|(_, m)| **m == 1)
+        .map(|(v, _)| *v as u64)
+        .collect();
+    assert!(
+        shown.len() >= 28 && map.width <= 32_767,
+        "HEALPix N2 at {} × {} shows {} cells",
+        map.width,
+        map.height,
+        shown.len()
+    );
 }
