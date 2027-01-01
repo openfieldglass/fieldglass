@@ -691,7 +691,7 @@ impl ChunkDecoder {
     /// A compressed chunk that decodes to more than 256 MiB
     /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
     /// refused before it is decompressed, as
-    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge),
+    /// [`ArrayError::ChunkTooLarge`],
     /// the refusal the HDF5 reader gives it (#2804).
     pub fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, FieldglassError> {
         self.chain.decode(
@@ -831,7 +831,7 @@ impl ChunkDecoder {
     /// codecs at their worst, and the index. A shard decompressed whole so is
     /// held to the 256 MiB a chunk may decode to, as is each compressed inner
     /// chunk, and one past it is refused as
-    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge)
+    /// [`ArrayError::ChunkTooLarge`]
     /// before anything is decompressed (#2804).
     ///
     /// The inner grid and each inner chunk are in the array's own axis order,
