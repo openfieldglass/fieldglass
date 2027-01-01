@@ -3097,6 +3097,16 @@ Tab presses in a real window, which the tests stand in for.
   `crates/fieldglass-geotiff/tests/unknown_array.rs` and
   `crates/fieldglass-zarr/tests/unknown_array.rs`.
 
+- **#2748, a region with a range that runs backward is refused by every
+  reader.** No host reaches this refusal: no call of the editor, the npm
+  package or the addon takes a region, and the `Session` builds every
+  region it reads from checked indices and boxes, so nothing they throw
+  changes. The refusals are in
+  `crates/fieldglass-zarr/tests/backward_region.rs` (directory and zip),
+  `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs` (kerchunk),
+  `crates/fieldglass-geotiff/tests/backward_region.rs` and
+  `crates/fieldglass-netcdf/tests/caller_arguments.rs`.
+
 - **#2729, a name lookup of a left-out array is refused for its cause.**
   The editor never looks a variable up by name, and its axis and line
   reads go by index. `variable(name)` in the npm package and the addon is

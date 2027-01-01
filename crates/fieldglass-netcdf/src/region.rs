@@ -27,14 +27,16 @@ use fieldglass_core::array::{ArrayError, field_element_count};
 /// error.
 ///
 /// The region is the caller's, so each refusal is the kind a GeoTIFF or
-/// Zarr region read gives it (#2697): the wrong number of ranges is
-/// [`ArrayError::WrongRank`], a range that ends past its axis
-/// [`ArrayError::PointOutOfRange`], naming its end, and one that starts
-/// after it ends [`FieldglassError::InvalidRequest`].
+/// Zarr region read gives it (#2697, #2748): a range that starts after it
+/// ends, on any axis, is [`FieldglassError::InvalidRequest`] by the check
+/// they make, and comes first; then the wrong number of ranges is
+/// [`ArrayError::WrongRank`], and a range that ends past its axis
+/// [`ArrayError::PointOutOfRange`], naming its end.
 pub(crate) fn element_count(
     shape: &[u64],
     region: &[Range<u64>],
 ) -> Result<usize, FieldglassError> {
+    fieldglass_core::array::check_region_runs_forward(region)?;
     if region.len() != shape.len() {
         return Err(ArrayError::WrongRank {
             expected: shape.len(),
@@ -50,12 +52,6 @@ pub(crate) fn element_count(
                 extent,
             }
             .into());
-        }
-        if range.start > range.end {
-            return Err(FieldglassError::invalid_request(format!(
-                "region {}..{} of dimension {axis} runs backward",
-                range.start, range.end
-            )));
         }
     }
     let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();

@@ -1103,6 +1103,12 @@ impl From<FieldglassError> for Error {
             FieldglassError::InvalidRequest { detail, .. } => {
                 Self::invalid_option(with_place(detail, &location))
             }
+            // A range that runs backward, as the chunk grid words it: the
+            // caller's request, the code a reader's `InvalidRequest` for it
+            // gives (#2748).
+            refused @ FieldglassError::Array(
+                fieldglass_core::array::ArrayError::RangeRunsBackward { .. },
+            ) => Self::invalid_option(with_place(refused.to_string(), &location)),
             // An array name the container does not hold is the host's, the
             // same refusal a `Session` gives a name no variable has (#2697).
             FieldglassError::NoSuchArray { name, .. } => Self::no_such_variable(name),
@@ -1152,7 +1158,10 @@ impl From<fieldglass_fetchplan::FetchPlanError> for Error {
             | E::TooManyCandidates { .. }
             | E::TimeOutOfRange { .. }
             | E::OffsetPastEnd { .. }
-            | E::UnfetchableRange { .. } => Self::invalid_option(e.to_string()),
+            | E::UnfetchableRange { .. }
+            | E::Array(fieldglass_core::array::ArrayError::RangeRunsBackward { .. }) => {
+                Self::invalid_option(e.to_string())
+            }
             other => Self::decode(other.to_string()),
         }
     }
@@ -1268,6 +1277,33 @@ mod tests {
                 .starts_with("spectral synthesis: got 5 coefficient values"),
             "{api}"
         );
+    }
+
+    /// A range that runs backward is the caller's `invalid_option` in every
+    /// form it reaches a host (#2748): a reader's `InvalidRequest`, the chunk
+    /// grid's own `ArrayError`, and the planner's, in the same words.
+    #[test]
+    #[allow(clippy::reversed_empty_ranges)]
+    fn a_range_that_runs_backward_is_an_invalid_option() {
+        let said = "the range 5..2 on axis 1 runs backward: it starts after it ends";
+        let reader = fieldglass_core::array::check_region_runs_forward(&[0..1, 5..2]).unwrap_err();
+        let grid = fieldglass_core::ChunkGrid::new(vec![4, 6], vec![2, 3])
+            .unwrap()
+            .chunks_covering(&[0..1, 5..2])
+            .unwrap_err();
+        for api in [
+            Error::from(reader),
+            Error::from(FieldglassError::from(grid.clone())),
+        ] {
+            assert_eq!(api.code(), "invalid_option", "{api}");
+            assert_eq!(api.to_string(), said);
+        }
+        #[cfg(feature = "fetchplan")]
+        {
+            let api = Error::from(fieldglass_fetchplan::FetchPlanError::Array(grid));
+            assert_eq!(api.code(), "invalid_option", "{api}");
+            assert_eq!(api.to_string(), said);
+        }
     }
 
     /// Each reader error maps to its own code: a mutation of the mapping (a
