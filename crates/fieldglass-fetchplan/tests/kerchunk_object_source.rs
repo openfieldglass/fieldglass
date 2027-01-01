@@ -2304,10 +2304,10 @@ fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
 /// reference: a dimension is as long as its longest axis, a coordinate's
 /// included, and an array shorter than it is on it at its length (#2694,
 /// #2746), where a directory lists the longer arrays on anonymous axes
-/// (#2459). A name in the group `g` that the root declares is the root's
-/// dimension, as netCDF-4 scopes a dimension, so `g/r`'s 9 values make `x`
-/// 9 long, where a directory gives `g` an `x` of its own (#2751). Only
-/// `twice`, which names `z` for axes of two lengths, is on anonymous axes.
+/// (#2459). A name in the group `g` that the root declares at another
+/// length is `g`'s own, as a directory reads it, so `g/r`'s 9 values are on
+/// a `g/x` of 9 and the root's `x` stays 5 (#2751, #2776). Only `twice`,
+/// which names `z` for axes of two lengths, is on anonymous axes.
 /// Each reads its own values. The document is `tests/fixtures/zarr/clash_v2.kerchunk.json`,
 /// of `fieldglass-zarr`'s `clash_v2` store, written by
 /// `tools/build_zarr_dimension_clash_fixtures.py`, every chunk inline, so no
@@ -2355,16 +2355,19 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
             ("phony_dim_0", 7),
             ("phony_dim_1", 2),
             ("phony_dim_2", 3),
-            ("x", 9),
+            ("x", 5),
             ("y", 6)
         ]
     );
+    let tree = store.group().dimensions_qualified();
+    let g_x = tree.iter().find(|(name, _)| name == "g/x");
+    assert_eq!(g_x.map(|(_, d)| d.length), Some(9), "{tree:?}");
     for (name, axes, want, base) in cases {
         let array = store.array(name).expect("listed");
         assert_eq!(array.dimensions, axes, "{name}");
         assert_eq!(store.attributes_not_read(name), want, "{name}");
         // Its own shape, which a short one's chunk grid keeps: `grid` is
-        // 3 x 4 there, listed 9 x 6, `x` 3, listed 9, and `g/p` 2, listed 4.
+        // 3 x 4 there, listed 5 x 6, `x` 3, listed 5, and `g/p` 2, listed 4.
         let shape = array.chunk_grid.as_ref().expect("chunked").shape().to_vec();
         let region: Vec<_> = shape.iter().map(|n| 0..*n).collect();
         let count: u64 = shape.iter().product();
