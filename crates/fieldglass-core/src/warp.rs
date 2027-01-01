@@ -738,7 +738,7 @@ impl WarpPlan {
 
 /// Hoisted equirectangular map: row 0 at `lat_max`, stepping by `d_lat`
 /// (negative, north-up) and `d_lon` per pixel, with the last row on `lat_min`
-/// and, short of a full turn, the last column on `lon_max` ([`pinned_step`]).
+/// and, short of a full turn, the last column on `lon_max` (`pinned_step`).
 #[derive(Debug, Clone, Copy)]
 pub struct EquirectPrepared {
     lat_max: f64,
