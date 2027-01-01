@@ -296,10 +296,12 @@ pub(crate) fn list_numeric_attributes<S: ByteSource + ?Sized>(
     };
     let mut bodies = bodies_in(source, object_header_address, probe, &mut file, only)?;
     // Only a string can pass the text budget or be damaged in the global
-    // heap, and a value decode reads none, so what the listing reports left
-    // out here is nothing it would have used. A dense message past the cap
-    // on one heap object is the exception, and the full listing reports it:
-    // the view names it beside its variable (#1569, #1681).
+    // heap, and a value decode reads only the strings `VLEN_TEXT_READ`
+    // names. One of those whose heap reference is damaged is dropped here
+    // as in the full listing, which reports it; any other string left out
+    // is one the decode would not use. A dense message past the cap on one
+    // heap object is the exception, and the full listing reports it: the
+    // view names it beside its variable (#1569, #1681).
     Ok(bodies
         .parse(&mut HeapText::numbers_only(source, probe))?
         .attributes)

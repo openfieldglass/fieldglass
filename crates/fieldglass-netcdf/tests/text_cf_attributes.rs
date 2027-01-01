@@ -362,3 +362,46 @@ fn an_nc_string_sentinel_masks_as_its_finding_says() {
     assert_eq!(physical, expected, "physical");
     assert_eq!(found, [repaired("u", "short", "5000")]);
 }
+
+#[test]
+fn a_64_bit_text_sentinel_past_its_type_masks_nothing_and_says_so() {
+    // `p` is an `int64` of 2^63 - 1, 1, 2, 3 with `missing_value` the text
+    // "9223372036854775808", 2^63, and `q` a `uint64` of 2^64 - 1, 1, 2, 3
+    // with "18446744073709551616", 2^64: each one past its type, and the
+    // `f64` its largest value widens to. On CDF-5 the text is `NC_CHAR`;
+    // in the NetCDF-4 file `p` and `q` hold it as `NC_STRING`, and `pc`
+    // and `qc` as a fixed-length string. netCDF4-python raises
+    // `OverflowError` reading any of them.
+    let cdf5 = include_bytes!("fixtures/text_sentinel_cdf5.nc").as_slice();
+    let netcdf4 = include_bytes!("fixtures/text_sentinel_netcdf4.nc").as_slice();
+    #[expect(clippy::cast_precision_loss, reason = "as the reader widens them")]
+    let cases = [
+        ("p", "int64", i64::MAX as f64, (1_i128 << 63).to_string()),
+        ("q", "uint64", u64::MAX as f64, (1_i128 << 64).to_string()),
+    ];
+    for (name, ty, largest, text) in &cases {
+        for (file, label, var) in [
+            (cdf5, "CDF-5", name.to_string()),
+            (netcdf4, "NetCDF-4 NC_STRING", name.to_string()),
+            (netcdf4, "NetCDF-4 NC_CHAR", format!("{name}c")),
+        ] {
+            let (raw, physical, found) = read_wide(file, &var);
+            let expected = vec![Some(*largest), Some(1.0), Some(2.0), Some(3.0)];
+            assert_eq!(raw, expected, "{label} {var}: raw");
+            assert_eq!(physical, expected, "{label} {var}: physical");
+            assert_eq!(
+                found,
+                [(
+                    ReaderAction::Ignored,
+                    None,
+                    format!(
+                        "missing_value is stated as the text \"{text}\" on the {ty} \"{var}\", \
+                         not as numbers of its type, and holds {text}, where {text} is no value \
+                         of its type, so it is not used"
+                    )
+                )],
+                "{label} {var}"
+            );
+        }
+    }
+}
