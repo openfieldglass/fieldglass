@@ -1054,13 +1054,14 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `zarr.metadata.fill-value` finding for each array whose `fill_value`
     /// is no value of its data type, such as 40000 on an `int16`, which an
     /// absent chunk reads as missing in place of (#2619), or a float's bit
-    /// pattern of another width. After the walk's, in path order, a
-    /// `zarr.attributes.fill-value` finding for each v2 array that states a
-    /// `_FillValue` attribute none of whose values, as the CF rule reads
-    /// them, is its `fill_value`, naming both (#2692); and over a kerchunk
-    /// reference an `hdf5.fill-value.unwritten` finding for each v2 array
-    /// whose `fill_value` of 0, HDF5's default fill, is read as its
-    /// `_FillValue` (#2777). What this crate does not yet
+    /// pattern of another width. After the walk's own, in path order, a
+    /// `zarr.attributes.fill-value` finding for each v2 array with a
+    /// `fill_value` of its type that states a `_FillValue` attribute the CF
+    /// rule reads as one or more values, none of them that `fill_value`,
+    /// naming both (#2692); and over a kerchunk reference an
+    /// `hdf5.fill-value.unwritten` finding for each v2 array whose
+    /// `fill_value`, stated as 0, HDF5's default fill, and not as a number
+    /// that rounds to it, is read as its `_FillValue` (#2777). What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///

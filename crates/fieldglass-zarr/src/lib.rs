@@ -215,7 +215,7 @@
 //! `_FillValue` as its `fill_value` alone, so a store whose two differ was
 //! written another way, and a reader cannot tell which was meant: the
 //! store lists a `zarr.attributes.fill-value` finding that names the array
-//! and both values. A `bool` array's stated `_FillValue` is masked too,
+//! and both values. A `bool` array's `_FillValue` of 0 or 1 is masked too,
 //! though its `fill_value` is not. The case is
 //! `tests/fixtures/zips/fill_value_attribute_v2.zarr.zip`.
 //!
