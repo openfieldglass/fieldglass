@@ -687,6 +687,12 @@ impl ChunkDecoder {
     ///
     /// The bytes are in the array's stored byte order; [`Self::dtype`] says
     /// which. Use [`Self::decode_raw_values`] to get numbers.
+    ///
+    /// A compressed chunk that decodes to more than 256 MiB
+    /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
+    /// refused before it is decompressed, as
+    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge),
+    /// the refusal the HDF5 reader gives it (#2804).
     pub fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, FieldglassError> {
         self.chain.decode(
             stored,
@@ -822,7 +828,11 @@ impl ChunkDecoder {
     /// The bytes→bytes codecs after the sharding codec, such as a `gzip` over
     /// the whole shard, are undone first (#1303). Each is held to what the
     /// sharding codec can have written: every inner chunk grown by its own
-    /// codecs at their worst, and the index.
+    /// codecs at their worst, and the index. A shard decompressed whole so is
+    /// held to the 256 MiB a chunk may decode to, as is each compressed inner
+    /// chunk, and one past it is refused as
+    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge)
+    /// before anything is decompressed (#2804).
     ///
     /// The inner grid and each inner chunk are in the array's own axis order,
     /// also when a `transpose` before the sharding codec stored them in
@@ -845,7 +855,7 @@ impl ChunkDecoder {
             stored
         } else {
             let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
-            unwrapped = crate::codec::unwrap_shard(after, stored, bound)?;
+            unwrapped = crate::codec::unwrap_shard(after, stored, self.chunk_bytes()?, bound)?;
             &unwrapped
         };
         let shard = sharding.decode(stored, &outer, self.dtype.size)?;
