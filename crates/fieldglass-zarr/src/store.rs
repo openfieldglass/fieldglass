@@ -45,7 +45,11 @@
 //!   which `_FillValue` it presented
 //!   ([`ArraySource::presents_attribute`]), so CF placement can leave a
 //!   coordinate unmasked by it: zarr-python writes a `fill_value` of 0 by
-//!   default, and 0° is a real longitude (#1305). The fill value is the one
+//!   default, and 0° is a real longitude (#1305). An array that states a
+//!   `_FillValue` of its own keeps it, and its `fill_value` is then only
+//!   what an absent chunk holds, as netCDF-C reads such a store; where the
+//!   two differ xarray masks the `fill_value` instead, and the store lists
+//!   a `zarr.attributes.fill-value` finding (#2692). The fill value is the one
 //!   an absent chunk reads as, a value of the data type: a `float32`'s is
 //!   the nearest `float32` to the number stated (#2620), and one that is no
 //!   value of the type, such as 40000 on an `int16`, is no fill value, so an
@@ -1050,7 +1054,13 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `zarr.metadata.fill-value` finding for each array whose `fill_value`
     /// is no value of its data type, such as 40000 on an `int16`, which an
     /// absent chunk reads as missing in place of (#2619), or a float's bit
-    /// pattern of another width. What this crate does not yet
+    /// pattern of another width. After the walk's, in path order, a
+    /// `zarr.attributes.fill-value` finding for each v2 array that states a
+    /// `_FillValue` attribute none of whose values, as the CF rule reads
+    /// them, is its `fill_value`, naming both (#2692); and over a kerchunk
+    /// reference an `hdf5.fill-value.unwritten` finding for each v2 array
+    /// whose `fill_value` of 0, HDF5's default fill, is read as its
+    /// `_FillValue` (#2777). What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///
@@ -3626,6 +3636,20 @@ fn build(
                     continue;
                 }
             };
+        if edition == 2 {
+            let key = || shape_document(&prefix, edition, consolidated, &path);
+            let stated = StatedFill {
+                description: &description,
+                meta: &meta,
+                presented: presented_fill,
+                zeroed: matches!(
+                    crate::metadata::fill_problem(&document, 2),
+                    Some(crate::metadata::FillProblem::Zeroed { .. })
+                ),
+                path: &path,
+            };
+            stated_fill_findings(&stated, unlimited, &key, &mut notes.found);
+        }
         described.push(Described {
             path,
             description,
@@ -4079,6 +4103,125 @@ fn fill_is_presented<'a>(edition: u8, mut names: impl Iterator<Item = &'a str>) 
 /// about a presented fill is for a `float32` one that rounds to zero.
 fn fill_marks_unwritten(meta: &ArrayMetadata) -> bool {
     meta.zarr_format() == 2 && meta.dtype().kind == ScalarKind::Bool
+}
+
+/// One v2 array as [`stated_fill_findings`] reads it.
+struct StatedFill<'a> {
+    /// Its description, with its attributes as stated.
+    description: &'a ArrayDescription,
+    meta: &'a ArrayMetadata,
+    /// Whether its `fill_value` is presented as its `_FillValue`
+    /// ([`present_fill_value`]).
+    presented: bool,
+    /// Whether its `fill_value` is a number that rounds to zero, such as
+    /// 1e-46, which the walk's `zarr.metadata.fill-value` finding names
+    /// (#2663).
+    zeroed: bool,
+    /// The name the store lists it under.
+    path: &'a str,
+}
+
+/// The findings of how a v2 array's `fill_value` is read beside its
+/// attributes, which its document `key` states.
+///
+/// A `zarr.attributes.fill-value` finding when the array also states a
+/// `_FillValue` attribute and no value of it the CF rule uses is the fill
+/// (#2692). netCDF-C 4.9.3 reads such a store as a physical read here does,
+/// masking the attribute's value, and xarray 2026.7.0 masks the
+/// `fill_value` instead. The attribute is read as the rule reads it: a text
+/// number (#2719), a `float32`'s nearest value (#2700), and on an
+/// `_Unsigned` array the stored value an unsigned one stands for (#2718).
+///
+/// Over a kerchunk reference (`reference`), an `hdf5.fill-value.unwritten`
+/// finding when the `fill_value` presented as the `_FillValue` is 0, HDF5's
+/// default fill, which kerchunk writes for a plain HDF5 dataset that sets
+/// none (#2777), but one that only rounds to 0, which the walk reports.
+/// The reference still masks it, as xarray does.
+fn stated_fill_findings(
+    array: &StatedFill<'_>,
+    reference: bool,
+    key: &dyn Fn() -> DocKey,
+    found: &mut Found,
+) {
+    let StatedFill {
+        description,
+        meta,
+        presented,
+        zeroed,
+        path,
+    } = *array;
+    let Some(fill) = meta.fill_value() else {
+        return;
+    };
+    let type_name = meta.dtype().v3_name();
+    let located = crate::rules::array_named(path, true);
+    if presented {
+        // A fill that only rounds to 0 is no HDF5 default, and the walk
+        // already says it masks every stored zero.
+        if reference
+            && fill.to_bits() == 0
+            && !zeroed
+            && found.wants(&crate::rules::HDF5_FILL_VALUE)
+        {
+            found.push(crate::rules::hdf5_fill_finding(&key(), located, type_name));
+        }
+        return;
+    }
+    let Some(stated) = description
+        .attributes
+        .iter()
+        .find(|a| a.name == "_FillValue")
+    else {
+        return;
+    };
+    // Only what the CF rule reads the attribute with: `_Unsigned` says
+    // which stored value an unsigned `_FillValue` stands for.
+    let read: Vec<Attribute> = description
+        .attributes
+        .iter()
+        .filter(|a| a.name == "_FillValue" || a.name == "_Unsigned")
+        .cloned()
+        .collect();
+    let rule = fieldglass_core::array::CfUnpacking::from_typed_attributes(
+        &description.element_type,
+        &read,
+    );
+    let used = rule.fill_values();
+    let same = |value: f64| value == fill || (value.is_nan() && fill.is_nan());
+    if used.is_empty()
+        || used.iter().copied().any(same)
+        || !found.wants(&crate::rules::FILL_VALUE_ATTRIBUTE)
+    {
+        return;
+    }
+    let shown = |value: f64| match meta.dtype().kind {
+        ScalarKind::Bool if value == 0.0 => "false".to_string(),
+        ScalarKind::Bool if value == 1.0 => "true".to_string(),
+        _ => crate::rules::shown_number(value),
+    };
+    let stated = match &stated.value {
+        AttributeValue::Text(text) => quoted(text),
+        other => other
+            .numbers()
+            .iter()
+            .map(|&n| crate::rules::shown_number(n))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    let used = used
+        .iter()
+        .map(|&n| crate::rules::shown_number(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    found.push(crate::rules::fill_attribute_finding(
+        &key(),
+        located,
+        type_name,
+        &shown(fill),
+        &stated,
+        &used,
+        !fill_marks_unwritten(meta),
+    ));
 }
 
 /// What a chunk the store never wrote reads as: the array's fill value, or

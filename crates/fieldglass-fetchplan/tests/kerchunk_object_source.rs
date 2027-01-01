@@ -710,7 +710,8 @@ fn unstated(root: (&str, &str), file: &str, body: &str, names: &[String]) -> Vec
 }
 
 /// Both readers' findings for `documents`, which must be the same, in the
-/// same order.
+/// same order, but for the store's of how an array's `fill_value` is read
+/// beside its attributes, which it makes after the walk (#2692, #2777).
 fn agreed_findings(documents: &[(String, String)]) -> Vec<Finding> {
     let documents: Vec<(&str, &str)> = documents
         .iter()
@@ -718,7 +719,14 @@ fn agreed_findings(documents: &[(String, String)]) -> Vec<Finding> {
         .collect();
     let refs = inline_refs(&documents);
     let found = refs.findings();
-    assert_eq!(found, as_store(refs).findings);
+    let walked: Vec<Finding> = as_store(refs)
+        .findings
+        .into_iter()
+        .filter(|f| {
+            !["zarr.attributes.fill-value", "hdf5.fill-value.unwritten"].contains(&f.rule().id())
+        })
+        .collect();
+    assert_eq!(found, walked);
     found
 }
 
