@@ -115,7 +115,11 @@ fn cells(field: &Field) -> Vec<Option<f64>> {
 }
 
 fn options(bounds: Option<[f64; 4]>) -> RenderOptions {
-    let mut o = RenderOptions::new(Projection::Equirectangular, Resampling::Nearest);
+    options_on(Projection::Equirectangular, bounds)
+}
+
+fn options_on(projection: Projection, bounds: Option<[f64; 4]>) -> RenderOptions {
+    let mut o = RenderOptions::new(projection, Resampling::Nearest);
     if let Some([lat_min, lat_max, lon_min, lon_max]) = bounds {
         o.bounds_lat_min = Some(lat_min);
         o.bounds_lat_max = Some(lat_max);
@@ -144,6 +148,15 @@ fn merra2() -> GridGeometry {
 
 /// Draw `geometry` with each cell holding its index, over `bounds` when given.
 fn draw_synthetic(geometry: &GridGeometry, bounds: Option<[f64; 4]>) -> Projected {
+    draw_synthetic_on(geometry, Projection::Equirectangular, bounds)
+}
+
+/// [`draw_synthetic`] on `projection`.
+fn draw_synthetic_on(
+    geometry: &GridGeometry,
+    projection: Projection,
+    bounds: Option<[f64; 4]>,
+) -> Projected {
     let (ni, nj) = geometry.dims().expect("the grid states its shape");
     let source = Source {
         geometry: Ok(geometry),
@@ -154,7 +167,33 @@ fn draw_synthetic(geometry: &GridGeometry, bounds: Option<[f64; 4]>) -> Projecte
         points_per_row: None,
     };
     let cells: Vec<Option<f64>> = (0..ni * nj).map(|k| Some(f64::from(k))).collect();
-    project(&source, &cells, &options(bounds)).expect("projects")
+    project(&source, &cells, &options_on(projection, bounds)).expect("projects")
+}
+
+/// The cells of an `ni`-column grid drawn by [`draw_synthetic_on`] that are
+/// on some pixel, and the distinct rows among them.
+fn cells_shown(map: &Projected, ni: u32) -> (usize, usize) {
+    let mut cells = std::collections::BTreeSet::new();
+    for (v, m) in map.values.iter().zip(&map.mask) {
+        if *m == 1 {
+            cells.insert(*v as u64);
+        }
+    }
+    let rows: std::collections::BTreeSet<u64> = cells.iter().map(|k| k / u64::from(ni)).collect();
+    (cells.len(), rows.len())
+}
+
+/// A global strip of `ni × nj` cells, `dlat` tall, from the equator north.
+fn global_strip(ni: u32, nj: u32, dlat: f64) -> GridGeometry {
+    let dlon = 360.0 / f64::from(ni);
+    GridGeometry::LatLon(LatLonParams {
+        ni,
+        nj,
+        lat_first: dlat * f64::from(nj - 1),
+        lon_first: dlon / 2.0,
+        lat_last: 0.0,
+        lon_last: 360.0 - dlon / 2.0,
+    })
 }
 
 /// Width : height of `[lat_min, lat_max, lon_min, lon_max]` in degrees.
@@ -342,8 +381,8 @@ fn a_strip_keeps_every_row_and_column() {
 /// Under Bounds a strip keeps the rows in view, not all of its rows: 720 × 20
 /// cells of 0.5° by 0.25° over 0 to 4.75°N, with Bounds from 0 to 0.5°N
 /// round the globe, have 20 × 0.5 / 4.75 = 2.1 rows in view. One pixel a
-/// cell draws that 1045 × 1; it keeps 3 rows, at the window's 720:1,
-/// 2160 × 3, and not the 14400 × 20 its whole 20 rows would ask for.
+/// cell draws that 1045 × 1; it keeps 2 rows, at the window's 720:1,
+/// 1440 × 2, and not the 14400 × 20 its whole 20 rows would ask for.
 #[test]
 fn a_strip_under_bounds_keeps_the_rows_in_view() {
     let grid = GridGeometry::LatLon(LatLonParams {
@@ -355,5 +394,73 @@ fn a_strip_under_bounds_keeps_the_rows_in_view() {
         lon_last: 359.75,
     });
     let map = draw_synthetic(&grid, Some([0.0, 0.5, 0.0, 360.0]));
-    assert_eq!((map.width, map.height), (2160, 3));
+    assert_eq!((map.width, map.height), (1440, 2));
+}
+
+/// Where the rows a strip wants do not fit the 720 × 720 bound, it keeps as
+/// many as fit rather than none, so a band with more rows never shows fewer
+/// (#2706). Bands of 7200 columns of 0.05° by 0.025° cells: 7200 × 30 keeps
+/// all 30 rows. 7200 × 35 wants 35 rows over a 423.5:1 window, 14,824 ×
+/// 35 pixels, past the bound; the most that fits is 34 rows, where giving
+/// up drew one pixel a cell's 24. Every band from 30 to 100 rows shows at
+/// least as many rows as the one before it.
+#[test]
+fn a_band_past_the_bound_keeps_as_many_rows_as_fit() {
+    let mut last = 0;
+    for nj in [30, 32, 34, 35, 36, 40, 50, 70, 100] {
+        let map = draw_synthetic(&global_strip(7200, nj, 0.025), None);
+        let (_, rows) = cells_shown(&map, 7200);
+        assert!(
+            rows >= last,
+            "7200 × {nj}: {} × {} shows {rows} rows, fewer than the {last} of a band with fewer",
+            map.width,
+            map.height
+        );
+        if nj == 30 {
+            assert_eq!(rows, 30, "7200 × 30 keeps every row");
+        }
+        if nj == 35 {
+            assert_eq!(
+                (map.height, rows),
+                (34, 34),
+                "7200 × 35 keeps as many as fit"
+            );
+        }
+        last = rows;
+    }
+}
+
+/// A Bounds box taller than the strip keeps each of the strip's rows on a
+/// pixel (#2706): its rows are counted at their density over the whole
+/// window, not capped at the rows it has. The global 720 × 2 strip of 0.5°
+/// by 0.25° cells, from 0 to 0.25°N, under Bounds from 0.25°S to 0.5°N is
+/// 6 rows of the strip's density over that 0.75° tall, 2880 × 6, where
+/// counting only its 2 rows drew 1440 × 3, one pixel row on the strip.
+#[test]
+fn a_bounds_box_taller_than_a_strip_keeps_its_rows() {
+    let map = draw_synthetic(&global_strip(720, 2, 0.25), Some([-0.25, 0.5, 0.0, 360.0]));
+    assert_eq!((map.width, map.height), (2880, 6));
+    assert_eq!(cells_shown(&map, 720), (1440, 2));
+}
+
+/// Web Mercator keeps every row of a strip too (#2706). It drew one at the
+/// columns the window covers, which drops a row even where the cells are
+/// square: the global 720 × 2 strip of 0.5° by 0.25° cells was 720 × 1,
+/// and the 1440 × 2 strip of 0.25° cells 1440 × 1. Each now keeps both
+/// rows, and every cell is on a pixel, with or without Bounds over its own
+/// window.
+#[test]
+fn a_strip_keeps_every_row_on_web_mercator() {
+    for (ni, dlat) in [(720, 0.25), (1440, 0.25)] {
+        let grid = global_strip(ni, 2, dlat);
+        let map = draw_synthetic_on(&grid, Projection::WebMercator, None);
+        assert_eq!(map.height, 2, "{ni} × 2 is {} × {}", map.width, map.height);
+        assert_eq!(cells_shown(&map, ni), (2 * ni as usize, 2), "{ni} × 2");
+        let own = draw_synthetic_on(&grid, Projection::WebMercator, map.bounds);
+        assert_eq!(
+            (own.width, own.height),
+            (map.width, map.height),
+            "{ni} × 2 under Bounds"
+        );
+    }
 }

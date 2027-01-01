@@ -1256,7 +1256,9 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// target draws it at its own width ([`array_raster_dims`], #2664), and so
 /// does a rotated or projected grid on Equirectangular without one, at the
 /// width [`reshaped_columns`] gives it (#2683), and a lat/lon or Gaussian grid
-/// whose cells are not square (#2706); the
+/// whose cells are not square (#2706). On both box targets a grid with fewer
+/// rows or columns to draw than the floor keeps a raster line for each
+/// ([`keep_grid_lines`], #2706); the
 /// azimuthal discs use a square raster
 /// (`side = max(ni, nj)`) so the globe stays circular rather than elliptical.
 /// Every one of them is then floored by [`raise_to_min_raster`], so a coarse
@@ -1471,7 +1473,17 @@ fn build_warp_target(
                 let own_y = span_y(own_across, own_map.aspect_ratio());
                 let down = span_y((lon_max - lon_min).to_radians(), on_the_map);
                 let max_height = rows_over(own_y * density, own_y, down, ni, nj);
-                array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On)
+                let dims =
+                    array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On);
+                // A strip keeps every line it draws (#2706): its rows at
+                // their density in `y` over the window's span in `y`, and its
+                // columns at theirs in longitude.
+                keep_grid_lines(
+                    dims,
+                    on_the_map,
+                    lines_over(nj, own_y, down),
+                    lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
+                )
             };
             let (width, height) = box_dims(on_the_map, Some(&mercator_dims));
             let merc = WebMercator::new(
@@ -1809,14 +1821,28 @@ pub(crate) fn equirect_array_dims(
             return (ni, nj);
         }
         let columns = covered_columns(ni, window, own);
-        return array_raster_dims(
+        let aspect = bounds_array_aspect(ni, nj, window, own);
+        let dims = array_raster_dims(
             ni,
             nj,
             columns,
-            bounds_array_aspect(ni, nj, window, own),
+            aspect,
             rows_over(f64::from(nj), own_down, down, ni, nj),
             floor,
         );
+        return match floor {
+            DisplayFloor::On => keep_grid_lines(
+                dims,
+                aspect,
+                lines_over(nj, own_down, down),
+                lines_over(
+                    ni,
+                    own.lon_max - own.lon_min,
+                    window.lon_max - window.lon_min,
+                ),
+            ),
+            DisplayFloor::Off => dims,
+        };
     }
     let own_columns = reshaped_columns(ni, nj, own, floor);
     let (w, h) = floor.raise((ni, nj));
@@ -1825,16 +1851,6 @@ pub(crate) fn equirect_array_dims(
         (f64::from(own_columns) / aspect).min(own_cells)
     });
     let columns = covered_columns(own_columns, window, own);
-    // The grid's own rows and columns in view, which a strip keeps
-    // ([`keep_grid_lines`], #2706): its `nj` rows by the share of its span
-    // of latitude the window spans, and its `ni` columns by the share of its
-    // span of longitude, at most all of them.
-    let rows_in_view = if own_down > 0.0 {
-        f64::from(nj) * (down / own_down).min(1.0)
-    } else {
-        f64::from(nj)
-    };
-    let columns_in_view = covered_columns(ni, window, own);
     let dims = array_raster_dims(
         ni,
         nj,
@@ -1844,68 +1860,105 @@ pub(crate) fn equirect_array_dims(
         floor,
     );
     match floor {
-        DisplayFloor::On => {
-            keep_grid_lines(dims, degree_aspect(window), rows_in_view, columns_in_view)
-        }
+        DisplayFloor::On => keep_grid_lines(
+            dims,
+            degree_aspect(window),
+            lines_over(nj, own_down, down),
+            lines_over(
+                ni,
+                own.lon_max - own.lon_min,
+                window.lon_max - window.lon_min,
+            ),
+        ),
         DisplayFloor::Off => dims,
     }
 }
 
-/// `dims`, a raster drawn in its window's shape `aspect`
-/// ([`equirect_array_dims`]), raised so a grid with fewer rows in view than
-/// [`MIN_REPROJECTED_LONG_EDGE`] keeps a raster row for each of them, and one
-/// with fewer columns in view than that keeps a raster column for each
-/// (#2706). The other edge follows from the window's shape.
+/// The lines a grid has at its own density, `n` over its own span
+/// `own_span`, across a window `span` wide in the same units: its rows or
+/// columns in view, and over a window wider than the grid the lines that
+/// density gives the whole window, so each of the grid's own keeps a pixel
+/// where the grid takes part of the raster (#2706). A grid with no span has
+/// no density, and is taken at its `n`.
+#[cfg(feature = "render")]
+fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
+    Some(f64::from(n) * span / own_span)
+        .filter(|l| own_span > 0.0 && l.is_finite())
+        .unwrap_or(f64::from(n))
+}
+
+/// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
+/// or Web Mercator, raised so a grid with fewer than
+/// [`MIN_REPROJECTED_LONG_EDGE`] rows to draw keeps a raster row for each of
+/// them, and one with fewer columns than that a raster column for each
+/// (#2706). `rows` and `columns` are the grid's lines at its own density
+/// over the window ([`lines_over`]). The other edge follows from `aspect`.
 ///
 /// One pixel a cell in the window's shape drops rows where cells are wider
 /// than tall, and columns where they are taller than wide. On a large grid
 /// that is a share of them, and the raster still shows the field. On a strip
 /// it is a whole line of the data: a global 720 × 2 grid of 0.5° by 0.25°
-/// cells is 1440 pixels over a 1440:1 window, 1440 × 1, and one of its two
-/// rows is on no pixel, so it can be neither seen nor probed. It is now
-/// 2880 × 2. A grid whose lines in view reach the floor is left as it was.
+/// cells is 1440 pixels over a 1440:1 window, 1440 × 1 on Equirectangular,
+/// and one of its two rows is on no pixel, so it can be neither seen nor
+/// probed. It is now 2880 × 2. Web Mercator dropped a row of such a strip
+/// even where its cells are square, at the columns the window covers: a
+/// 1440 × 2 strip of 0.25° cells was 1440 × 1. A grid with at least 720
+/// lines to draw either way is left as it was.
 ///
 /// Only where the display floor applies, on [`project`]'s map. With it off,
 /// as for `Session::warp`'s default, the raster stays at about one value a
 /// cell (#2688), so a warp of that strip over a window is still 1440 × 1.
 ///
 /// The raise is held to the floor's own bound, 720 × 720 pixels, or the
-/// raster's own count where that is more: a raise past it is not made, so
-/// cells crafted far wider than tall, or a hairline grid's columns
-/// (`narrow_window_height.rs`), cannot make a raster of their lines times
-/// the window's shape. A rotated or projected grid's rows need not run
-/// east, so its `nj` is read against the window's latitude all the same;
-/// where its axes are crossed that can raise a raster it did not need to,
-/// within that bound. `None` for `aspect` leaves `dims` alone.
+/// raster's own count where that is more. Where the lines wanted do not fit
+/// it, the raster takes as many as fit, the tallest (or widest) raster of
+/// the window's shape inside it, and never fewer than `dims` had, so a grid
+/// of more rows never shows fewer of them. Cells crafted far wider than
+/// tall, or a hairline grid's columns (`narrow_window_height.rs`), cannot
+/// make a raster of their lines times the window's shape. A rotated or
+/// projected grid's rows need not run east, so its `nj` is read against the
+/// window's latitude all the same; where its axes are crossed that can
+/// raise a raster it did not need to, within that bound. `None` for
+/// `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
-fn keep_grid_lines(
-    dims: (u32, u32),
-    aspect: Option<f64>,
-    rows_in_view: f64,
-    columns_in_view: f64,
-) -> (u32, u32) {
-    let Some(aspect) = aspect else {
+fn keep_grid_lines(dims: (u32, u32), aspect: Option<f64>, rows: f64, columns: f64) -> (u32, u32) {
+    let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
         return dims;
     };
     let (w, h) = (f64::from(dims.0), f64::from(dims.1));
     let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
-    // A share that lands a hair past a whole line is that line.
-    let lines = |n: f64| (n - 1e-9).ceil().max(1.0);
+    let budget = (w * h).max(floor * floor);
+    // Lines to the nearest whole one: a window's share of a grid counts
+    // the grid's span from its first center to its last, so a share of
+    // 10.1 columns is the 10 the window holds, and a window narrower than
+    // one column holds one.
+    let lines = |n: f64| n.round().max(1.0);
+    // The height each wish asks for, held to the tallest raster of this
+    // shape inside the budget: `height² × aspect` pixels for the rows, and
+    // for the columns the widest, `width² / aspect` pixels.
     let mut height = h;
-    if rows_in_view < floor {
-        height = height.max(lines(rows_in_view));
+    if rows < floor {
+        let fit = (budget / aspect).sqrt().floor();
+        height = height.max(lines(rows).min(fit));
     }
-    if columns_in_view < floor {
-        height = height.max(lines(columns_in_view) / aspect);
+    if columns < floor {
+        let fit = (budget * aspect).sqrt().floor();
+        let want = lines(columns).min(fit);
+        // Only a raise: a raster already that wide keeps its height, so a
+        // window narrower than a column is not made as tall as its shape
+        // gives one column (#2703).
+        if want > w {
+            height = height.max(want / aspect);
+        }
     }
     if height <= h {
         return dims;
     }
-    let (width, height) = ((height * aspect).round().max(1.0), height.round());
-    if width * height > (w * h).max(floor * floor) || !width.is_finite() {
+    let (width, height) = ((height * aspect).round().max(1.0), height.round().max(1.0));
+    if width * height > budget * (1.0 + 1e-9) + width.max(height) || !width.is_finite() {
         return dims;
     }
-    // In range: at most 720 × 720 pixels or the raster's own count.
+    // In range: about the budget at most, which is at least 720 × 720.
     (width as u32, height as u32)
 }
 

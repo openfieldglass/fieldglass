@@ -539,6 +539,12 @@ suite("A lat/lon map keeps its own shape (#1226)", function () {
       assert.deepStrictEqual([grid.width, grid.height], [2880, 2], "the 720 × 2 map keeps both rows");
       assert.ok(d.height >= 6, `the map is ${d.height.toFixed(1)} px tall, too thin to see or click`);
       await assertMapClicksHit(panel, grid, d, "the 720 × 2 map", [720, 2]);
+      // Each row is on a pixel of its own: a click in the top third and one
+      // in the bottom third read different rows, where one pixel row for
+      // both would read the same.
+      const top = (await click(panel, 0.5, 1 / 6)).read;
+      const bottom = (await click(panel, 0.5, 5 / 6)).read;
+      assert.notStrictEqual(top.gridJ, bottom.gridJ, `both clicks read row ${top.gridJ}`);
     });
   });
 

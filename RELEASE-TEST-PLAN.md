@@ -3059,7 +3059,9 @@ Tab presses in a real window, which the tests stand in for.
   grid at 806 × 403 (was 720 × 451), a Bounds box over each one's own
   window drawing its Auto raster pixel for pixel, square-cell fixtures
   keeping their copy, a strip keeping every row (720 × 2 cells of 0.5° by
-  0.25° at 2880 × 2), and `Session::warp` over the grid's own window. The
+  0.25° at 2880 × 2) on Equirectangular and Web Mercator, a band too long
+  for that keeping as many rows as fit, and `Session::warp` over the
+  grid's own window. The
   same strip in the panel is `thin-slice.test.ts` (#1251).
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
