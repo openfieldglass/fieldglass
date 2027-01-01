@@ -286,3 +286,51 @@ fn a_2d_64_bit_latitude_one_f64_from_its_missing_value_is_a_position() {
     assert!(plane[1].is_nan(), "{plane:?}");
     assert_eq!(&plane[2..], [0.0, 1.0]);
 }
+
+#[test]
+fn a_64_bit_fill_value_of_zero_through_a_byte_range_is_said_once() {
+    // A reference to a file's `int64` chunk as a byte range, `fill_value` 0
+    // and no `_FillValue`, as kerchunk writes an HDF5 dataset with no fill
+    // (#2777, #2785). The fill is presented as the `_FillValue` and masks
+    // the stored 0 only, compared as an integer (#2772); the reference is
+    // said once, under `zarr.reference.fill-value`, and the 64-bit
+    // `zarr.attributes.fill-value` compare has nothing to say.
+    let refs = r#"{"version": 1, "refs": {
+        ".zgroup": "{\"zarr_format\": 2}",
+        "v/.zarray": "{\"zarr_format\": 2, \"shape\": [4], \"chunks\": [4], \"dtype\": \"<i8\", \"compressor\": null, \"fill_value\": 0, \"filters\": null, \"order\": \"C\"}",
+        "v/.zattrs": "{\"_ARRAY_DIMENSIONS\": [\"x\"]}",
+        "v/0": ["data.bin", 8, 32]
+    }}"#;
+    let mut file = vec![0xAA; 8];
+    for v in [0, 1, i64::MAX, i64::MAX - 1] {
+        file.extend_from_slice(&i64::to_le_bytes(v));
+    }
+    let mut objects = KerchunkObjects::new(KerchunkRefs::parse(refs).expect("parses"));
+    objects.insert("data.bin", file);
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    assert_eq!(
+        store.read_region_physical("v", &[0..4]).expect("reads"),
+        [
+            None,
+            Some(1.0),
+            Some(i64::MAX as f64),
+            Some((i64::MAX - 1) as f64)
+        ]
+    );
+    let findings: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id().contains("fill-value"))
+        .map(|f| (f.rule().id().to_string(), f.message().to_string()))
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].0, "zarr.reference.fill-value");
+    assert!(
+        findings[0].1.starts_with(
+            "the fill_value 0 in \"v/.zarray\" of the int64 \"v\" is read as the array's \
+             _FillValue, as xarray reads it"
+        ),
+        "{}",
+        findings[0].1
+    );
+}
