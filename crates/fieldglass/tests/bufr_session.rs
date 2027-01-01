@@ -557,7 +557,7 @@ fn a_flag_cell_says_the_state_of_each_flag_and_names_unlisted_bits() {
     let quality = "First 20 least significant bits correspond to the 20 values (one per data block containing: 0 = valid measurement, 1 = invalid). Bit 1 applies to the 20th data block";
     let radiometer = |b: [u8; 4]| {
         format!(
-            "Mode indicator (0 if mode 2, 1 if mode 1): {}; Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence) Bits 3 and 4 indicate active 23.8 GHz channel(s): {}; Channel 2 (0 if on, 1 if off): {}; Channel 3 (0 if on, 1 if off): {}",
+            "Mode indicator (0 if mode 2, 1 if mode 1): {}; Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence): {}; Channel 2 (0 if on, 1 if off): {}; Channel 3 (0 if on, 1 if off): {}",
             b[0], b[1], b[2], b[3]
         )
     };

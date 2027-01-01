@@ -172,3 +172,87 @@ fn the_entries_marked_as_giving_both_states_are_these() {
         ]
     );
 }
+
+/// 0 25 096 bit 2 says only what bit 2 means (#2770). BUFR4's cell for it
+/// runs on the heading "Bits 3 and 4 indicate active 23.8 GHz channel(s):"
+/// after two spaces. Left in bit 2's text, that heading took bit 2's state
+/// in a flag cell ("...channel(s): 0"), as if it were bits 3 and 4's. The
+/// generator splits it off into a heading row before bit 3, where BUFR4
+/// puts its other headings.
+#[test]
+fn a_heading_for_later_bits_is_not_part_of_an_entry() {
+    let radiometer = code_table(25096).expect("0 25 096, radiometer state flag");
+    let rows: Vec<((&str, u64, u64), &str)> = radiometer
+        .entries()
+        .iter()
+        .map(|e| (parts(e.figure()), e.name()))
+        .collect();
+    let bits = |bit| ("bits", bit, bit);
+    assert_eq!(
+        rows,
+        [
+            (bits(1), "Mode indicator (0 if mode 2, 1 if mode 1)"),
+            (
+                bits(2),
+                "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence)"
+            ),
+            (
+                ("heading", 0, 0),
+                "Bits 3 and 4 indicate active 23.8 GHz channel(s):"
+            ),
+            (bits(3), "Channel 2 (0 if on, 1 if off)"),
+            (bits(4), "Channel 3 (0 if on, 1 if off)"),
+            (("all_bits", 5, 5), "Missing value"),
+        ]
+    );
+}
+
+/// Every flag table entry whose text reads as a heading for other bits: it
+/// ends in a colon, or names a bit after its own (#2770). The one left is
+/// 0 33 113 bit 1, "General quality (0 if bits 2 to 11 are all 0, 1
+/// otherwise)", which is bit 1's own meaning. The generator stops on any
+/// other (`check_no_run_on_heading`); this holds the same list on the
+/// shipped tables.
+#[test]
+fn no_flag_entry_carries_a_heading_for_other_bits() {
+    let mut found = Vec::new();
+    for number in descriptors() {
+        let Some(table) = code_table(number) else {
+            continue;
+        };
+        for entry in table.entries() {
+            let ("bits", first, last) = parts(entry.figure()) else {
+                continue;
+            };
+            let name = entry.name();
+            let words: Vec<String> = name
+                .split(|c: char| !c.is_alphanumeric())
+                .map(str::to_lowercase)
+                .collect();
+            // A number in a "bit N", "bits N and M", "N to M" or "N, M" run.
+            let mut later = false;
+            let mut in_run = false;
+            for word in &words {
+                match word.as_str() {
+                    "bit" | "bits" => in_run = true,
+                    "and" | "to" | "" if in_run => {}
+                    number if in_run && number.chars().all(|c| c.is_ascii_digit()) => {
+                        later |= number.parse::<u64>().unwrap() > last;
+                    }
+                    _ => in_run = false,
+                }
+            }
+            if later || name.trim_end().ends_with(':') {
+                found.push((number, first, name));
+            }
+        }
+    }
+    assert_eq!(
+        found,
+        [(
+            33113,
+            1,
+            "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)"
+        )]
+    );
+}

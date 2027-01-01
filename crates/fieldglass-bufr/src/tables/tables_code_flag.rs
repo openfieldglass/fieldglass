@@ -3,7 +3,7 @@
 //! Do not edit: regenerate with `python3 tools/gen_wmo_bufr_tables.py`.
 //!
 //! Source: `wmo-im/BUFR4` v47 (MIT), the `BUFRCREX_CodeFlag_en_*.csv`
-//! files. 562 tables, 6253 entries. 12 more
+//! files. 562 tables, 6254 entries. 12 more
 //! elements are code tables WMO publishes elsewhere (the Common Code
 //! Tables, the satellite list) and have no entries here.
 
@@ -5532,7 +5532,8 @@ pub(super) static CODE_TABLES: &[(u32, &[CodeEntry])] = &[
     ]),
     (25096, &[
         both(Figure::Bits { first: 1, last: 1 }, "Mode indicator (0 if mode 2, 1 if mode 1)", &[]),
-        both(Figure::Bits { first: 2, last: 2 }, "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence) Bits 3 and 4 indicate active 23.8 GHz channel(s):", &[]),
+        both(Figure::Bits { first: 2, last: 2 }, "Mode 1 calibration sequence indicator (0 if normal data taking either mode 1 or 2, 1 if mode 1 calibration sequence)", &[]),
+        c(Figure::Heading, "Bits 3 and 4 indicate active 23.8 GHz channel(s):", &[]),
         both(Figure::Bits { first: 3, last: 3 }, "Channel 2 (0 if on, 1 if off)", &[]),
         both(Figure::Bits { first: 4, last: 4 }, "Channel 3 (0 if on, 1 if off)", &[]),
         c(Figure::AllBits(5), "Missing value", &[]),
