@@ -3304,10 +3304,23 @@ impl TextStatedEntry {
         } else {
             format!(" {}", quoted(variable))
         };
+        // The numbers the text holds, each shown as stated when it is an
+        // integer, so one past 2^53 is not shown as the `f64` it rounds to:
+        // all of them by position, and some of them by the value they read as.
+        let stated = stated_numbers(&self.text).unwrap_or_default();
         let shown = |numbers: &[f64]| {
+            let whole = |i: usize| {
+                if numbers.len() == stated.len() {
+                    stated[i].1
+                } else {
+                    let read = numbers[i].to_bits();
+                    stated.iter().find(|(v, _)| v.to_bits() == read)?.1
+                }
+            };
             numbers
                 .iter()
-                .map(|&v| shown_number(v))
+                .enumerate()
+                .map(|(i, &v)| whole(i).map_or_else(|| shown_number(v), |w| w.to_string()))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -3385,7 +3398,9 @@ fn takes_shown(attribute: &str) -> String {
 /// white space or commas, the whole in one pair of square brackets or
 /// none, as numpy prints an array (`[    0 10000]`, `[0.  1.5]`) or a
 /// scalar (`-9999`, `1e+20`, `nan`). `None` for a text holding no number.
-fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
+/// Each is the `f64` it reads as, with the integer it states when it is
+/// written as one, which an `f64` may not hold (`9007199254740993`).
+fn stated_numbers(text: &str) -> Option<Vec<(f64, Option<i128>)>> {
     let text = text.trim();
     // A lone bracket is left in a number, which then does not parse.
     let inner = text
@@ -3395,9 +3410,14 @@ fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
     let numbers = inner
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|token| !token.is_empty())
-        .map(|token| token.parse::<f64>().ok())
-        .collect::<Option<Vec<f64>>>()?;
+        .map(|token| Some((token.parse::<f64>().ok()?, token.parse::<i128>().ok())))
+        .collect::<Option<Vec<_>>>()?;
     (!numbers.is_empty()).then_some(numbers)
+}
+
+/// [`stated_numbers`], as the `f64`s they read as.
+fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
+    Some(stated_numbers(text)?.into_iter().map(|(v, _)| v).collect())
 }
 
 /// What a text stated as `attribute` is read as: its numbers, when it holds
@@ -3418,14 +3438,17 @@ fn read_text(attribute: &str, text: &str) -> Result<Vec<f64>, TextKind> {
 /// or `valid_max` stated as `text` on a numeric array is read as
 /// ([`TextStatedEntry`], #2719), or `None` when it is not read: it holds
 /// something other than numbers, or a count the attribute does not take,
-/// or `attribute` is none of the five.
+/// or `attribute` is none of the five. Each number comes with the integer
+/// its text states, when it is written as one: `9007199254740993` is that
+/// integer, which no `f64` holds.
 #[doc(hidden)]
 #[must_use]
-pub fn cf_text_numbers(attribute: &str, text: &str) -> Option<Vec<f64>> {
+pub fn cf_text_numbers(attribute: &str, text: &str) -> Option<Vec<(f64, Option<i128>)>> {
     if !CF_NUMERIC_ATTRIBUTES.contains(&attribute) {
         return None;
     }
-    read_text(attribute, text).ok()
+    read_text(attribute, text).ok()?;
+    stated_numbers(text)
 }
 
 /// Whether an array of `element_type` holds numbers, so its CF numeric
@@ -3446,7 +3469,8 @@ pub(crate) fn text_read<'a>(
     attributes: &'a [Attribute],
 ) -> std::borrow::Cow<'a, [Attribute]> {
     let read = |a: &Attribute| match &a.value {
-        AttributeValue::Text(text) => cf_text_numbers(&a.name, text),
+        AttributeValue::Text(text) => cf_text_numbers(&a.name, text)
+            .map(|numbers| numbers.into_iter().map(|(v, _)| v).collect::<Vec<_>>()),
         _ => None,
     };
     if !is_numeric(element_type) || !attributes.iter().any(|a| read(a).is_some()) {
@@ -6098,7 +6122,18 @@ mod text_stated_tests {
         assert_eq!(rule.fill_values(), [1.0, 2.0, 3.0]);
         assert_eq!(cf_text_numbers("valid_range", "5"), None);
         assert_eq!(cf_text_numbers("units", "5"), None);
-        assert_eq!(cf_text_numbers("_FillValue", "[5]"), Some(vec![5.0]));
+        assert_eq!(
+            cf_text_numbers("_FillValue", "[5]"),
+            Some(vec![(5.0, Some(5))])
+        );
+        assert_eq!(
+            cf_text_numbers("missing_value", "9007199254740993, 1.5 1e3"),
+            Some(vec![
+                (9_007_199_254_740_992.0, Some(9_007_199_254_740_993)),
+                (1.5, None),
+                (1000.0, None),
+            ])
+        );
     }
 
     #[test]
@@ -6232,5 +6267,52 @@ mod text_stated_tests {
         assert_eq!(repaired.used(), Some("7"));
         assert_eq!(repaired.expected(), Some("numbers of int16"));
         assert!(!repaired.message().contains("default fill"));
+    }
+
+    #[test]
+    fn a_text_finding_shows_an_integer_as_stated() {
+        // 2^53 + 1, which no `f64` holds: shown as the text states it, not
+        // as the 2^53 it reads as.
+        let entries = CfUnpacking::stated_as_text(
+            &ElementType::Int(64),
+            &[Attribute::text(
+                "missing_value",
+                "[9007199254740993, 1.5e3]",
+            )],
+        );
+        let finding = entries[0].finding("t", "int64", None);
+        assert_eq!(finding.used(), Some("9007199254740993, 1500"));
+        assert!(
+            finding
+                .message()
+                .ends_with("read as the numbers it holds, 9007199254740993, 1500"),
+            "{}",
+            finding.message()
+        );
+        // Two that read as one `f64` are each shown as stated.
+        let two = CfUnpacking::stated_as_text(
+            &ElementType::Int(64),
+            &[Attribute::text(
+                "missing_value",
+                "9007199254740992 9007199254740993",
+            )],
+        );
+        assert_eq!(
+            two[0].finding("t", "int64", None).used(),
+            Some("9007199254740992, 9007199254740993")
+        );
+        // So is one of the numbers the rule does not use.
+        let some = CfUnpacking::stated_as_text(
+            &ElementType::Int(16),
+            &[Attribute::text("valid_range", "1 9007199254740993")],
+        );
+        let message = some[0].finding("t", "short", None).message().to_string();
+        assert!(
+            message.ends_with(
+                "holds 1, 9007199254740993, where 9007199254740993 is no value of its type, so \
+                 it is not used"
+            ),
+            "{message}"
+        );
     }
 }

@@ -669,6 +669,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         "rtofs_tripolar_fold.nc",
         include_bytes!("fixtures/rtofs_tripolar_fold.nc"),
     ),
+    (
+        "text_sentinel_cdf5.nc",
+        include_bytes!("fixtures/text_sentinel_cdf5.nc"),
+    ),
+    (
+        "text_sentinel_netcdf4.nc",
+        include_bytes!("fixtures/text_sentinel_netcdf4.nc"),
+    ),
     ("wrf_lambert.nc", include_bytes!("fixtures/wrf_lambert.nc")),
     (
         "wrf_lambert_winds.nc",

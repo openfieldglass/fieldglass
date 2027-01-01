@@ -439,7 +439,10 @@ impl MaskSource<'_> {
     /// core's CF rule reads it as, when it reads it
     /// ([`fieldglass_core::array::cf_text_numbers`], #2719), so the decode
     /// masks what the rule masks. Each is the `f64` its text reads as, and
-    /// an integer when that is a whole number. (A `char` variable, whose
+    /// the integer its text states, or failing that the whole number the
+    /// `f64` is, so a 64-bit sentinel no `f64` holds masks itself and not
+    /// its neighbor. The text is an `NC_CHAR` or an `NC_STRING` attribute,
+    /// each of which a listing gives as `Char`. (A `char` variable, whose
     /// `_FillValue` is text of its type, has no values decoded.)
     fn entries(self) -> impl Iterator<Item = (f64, Option<i128>)> {
         // Every finite `f64` below 2^127 in magnitude converts exactly.
@@ -468,7 +471,7 @@ impl MaskSource<'_> {
             .chain(
                 stated_as_text
                     .into_iter()
-                    .map(move |value| (value, whole_of(value))),
+                    .map(move |(value, whole)| (value, whole.or_else(|| whole_of(value)))),
             )
     }
 }

@@ -14,7 +14,7 @@
 //! The file is a minimal CDF-1 dataset built here and read through the real
 //! reader: on `x` (5), the `short`s `a` to `d` of -50, 0, 5000, 10000 and
 //! 15000, `e` and `g` of the same but -32767, netCDF's default `short`
-//! fill, for -50, and the `byte` `f` of 0, 1, -1, -128, 2.
+//! fill, for -50, the `byte` `f` of 0, 1, -1, -128, 2, and `h` as `a`.
 
 use fieldglass_core::ReaderAction;
 use fieldglass_core::array::ArraySource;
@@ -66,7 +66,7 @@ fn shorts(values: &[i16]) -> Vec<u8> {
 fn dataset() -> Vec<u8> {
     let stored = shorts(&[-50, 0, 5000, 10000, 15000]);
     let d = stored.clone();
-    let vars: [Var<'_>; 7] = [
+    let vars: [Var<'_>; 8] = [
         (
             "a",
             NC_SHORT,
@@ -94,6 +94,7 @@ fn dataset() -> Vec<u8> {
             &[("_FillValue", "40000")],
             shorts(&[-32767, 0, 5000, 10000, 15000]),
         ),
+        ("h", NC_SHORT, &[("_FillValue", "5e3")], stored.clone()),
     ];
     // Each variable's data is padded to four bytes.
     let size = |bytes: &[u8]| u32::try_from(bytes.len().next_multiple_of(4)).unwrap();
@@ -119,8 +120,8 @@ fn dataset() -> Vec<u8> {
         }
         out
     };
-    let mut begin = u32::try_from(header(&[0; 7]).len()).unwrap();
-    let mut begins = [0; 7];
+    let mut begin = u32::try_from(header(&[0; 8]).len()).unwrap();
+    let mut begins = [0; 8];
     for (slot, (_, _, _, bytes)) in begins.iter_mut().zip(&vars) {
         *slot = begin;
         begin += size(bytes);
@@ -191,7 +192,10 @@ fn a_text_cf_attribute_is_read_as_its_numbers_or_not_used_and_said() {
         [None, Some(0.0), Some(5000.0), Some(10000.0), Some(15000.0)]
     );
     // The raw read masks each text sentinel as the physical read does.
-    for name in ["b", "e", "g"] {
+    // A fill written as a float is the whole number it reads as, a
+    // `short`, so it is the fill in place of the default.
+    assert_eq!(physical("h"), physical("b"));
+    for name in ["b", "e", "g", "h"] {
         let raw = arrays
             .read_region(name, std::slice::from_ref(&(0..5)))
             .expect("reads");
@@ -272,6 +276,89 @@ fn a_text_cf_attribute_is_read_as_its_numbers_or_not_used_and_said() {
                 Err("holds 0, 255, where 255 is no value of its type")
             ),
             fill,
+            text("h", "_FillValue", "5e3", "short", Ok("5000")),
         ]
     );
+}
+
+/// 2^53 and 2^53 + 1, which read as the same `f64`.
+const WIDE: i64 = 1 << 53;
+
+/// A finding as these tests compare it: its action, `used` and message.
+type Found = (ReaderAction, Option<String>, String);
+
+/// The variable `name` of `file`, read raw and physical, and its findings.
+fn read_wide(file: &[u8], name: &str) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Found>) {
+    let arrays =
+        NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("the file opens"))
+            .expect("a view");
+    let all = std::slice::from_ref(&(0..4));
+    let raw = arrays.read_region(name, all).expect("reads");
+    let physical = arrays.read_region_physical(name, all).expect("reads");
+    let found = arrays
+        .findings()
+        .into_iter()
+        .filter(|f| f.location().variable.as_deref() == Some(name))
+        .map(|f| {
+            assert_eq!(f.rule().id(), "cf.attribute.value-of-type");
+            (
+                f.action(),
+                f.used().map(str::to_string),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    (raw, physical, found)
+}
+
+/// The finding for a `missing_value` stated as `text` on the `ty` `name`,
+/// read as `read`.
+fn repaired(name: &str, ty: &str, text: &str) -> Found {
+    (
+        ReaderAction::Repaired,
+        Some(text.to_string()),
+        format!(
+            "missing_value is stated as the text \"{text}\" on the {ty} \"{name}\", not as \
+             numbers of its type; it is read as the numbers it holds, {text}"
+        ),
+    )
+}
+
+#[test]
+fn a_64_bit_text_sentinel_masks_itself_and_not_its_neighbor() {
+    // `text_sentinel_cdf5.nc` states the `missing_value` of its `int64` `t`
+    // as the `NC_CHAR` text "9007199254740993", 2^53 + 1; so does the
+    // NetCDF-4 `c`, which HDF5 holds as a fixed-length string, and `t`
+    // there holds it as an `NC_STRING`. Each is 2^53, 2^53 + 1, 1, 2.
+    let cdf5 = include_bytes!("fixtures/text_sentinel_cdf5.nc").as_slice();
+    let netcdf4 = include_bytes!("fixtures/text_sentinel_netcdf4.nc").as_slice();
+    #[expect(clippy::cast_precision_loss, reason = "2^53 is an `f64` exactly")]
+    let expected = vec![Some(WIDE as f64), None, Some(1.0), Some(2.0)];
+    for (file, label, name) in [
+        (cdf5, "CDF-5", "t"),
+        (netcdf4, "NetCDF-4", "c"),
+        (netcdf4, "NetCDF-4", "t"),
+    ] {
+        let (raw, physical, found) = read_wide(file, name);
+        assert_eq!(raw, expected, "{label} {name}: raw");
+        assert_eq!(physical, expected, "{label} {name}: physical");
+        assert_eq!(
+            found,
+            [repaired(name, "int64", &(WIDE + 1).to_string())],
+            "{label} {name}"
+        );
+    }
+}
+
+#[test]
+fn an_nc_string_sentinel_masks_as_its_finding_says() {
+    // The `short` `u` of -50, 0, 5000 and 10000 states its `missing_value`
+    // as the `NC_STRING` "5000", a variable-length string, which the value
+    // decode reads beside the numbers.
+    let file = include_bytes!("fixtures/text_sentinel_netcdf4.nc");
+    let (raw, physical, found) = read_wide(file, "u");
+    let expected = vec![Some(-50.0), Some(0.0), None, Some(10000.0)];
+    assert_eq!(raw, expected, "raw");
+    assert_eq!(physical, expected, "physical");
+    assert_eq!(found, [repaired("u", "short", "5000")]);
 }

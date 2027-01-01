@@ -3868,3 +3868,27 @@ so the masks `tests/hdf5_mask_attributes.rs` expects are Fieldglass's rule
 netCDF4-python: `fill` and `committed` mask positions 0 and 2, `unsigned`
 3 and 4, `range` and `minmax` 0, and `none` 3. The test asserts each
 storage gives the same mask as the compact dataset in the plain file.
+
+## A sentinel stated as text (`text_sentinel_cdf5.nc`, `text_sentinel_netcdf4.nc`)
+
+Built by `tools/build_netcdf_text_sentinel_fixtures.py` with netCDF4-python
+1.7.4 (netCDF-C 4.9.3), for #2719. Each variable is on `x` (4) and has no
+`_FillValue` of its own.
+
+- `text_sentinel_cdf5.nc` (CDF-5, 212 bytes): `int64` `t` of 2^53,
+  2^53 + 1, 1 and 2, with `missing_value` the `NC_CHAR` text
+  `"9007199254740993"`, 2^53 + 1, which no `f64` holds.
+- `text_sentinel_netcdf4.nc` (NetCDF-4, 8402 bytes): the same `t` with its
+  `missing_value` as an `NC_STRING` (`setncattr_string`, an HDF5
+  variable-length string); `c`, the same as `NC_CHAR` (an HDF5
+  fixed-length string); and `short` `u` of -50, 0, 5000 and 10000 with
+  `missing_value` the `NC_STRING` `"5000"`.
+
+netCDF4-python masks nothing in any of them and warns "missing_value not
+used since it cannot be safely cast to variable data type". Fieldglass
+reads a text that holds numbers alone as those numbers, says so in a
+`cf.attribute.value-of-type` finding, and masks them in the raw and the
+physical read alike, as `tests/text_cf_attributes.rs` asserts: the
+`int64`s read as 2^53, masked, 1 and 2, and `u` as -50, 0, masked and
+10000. The 2^53 + 1 is compared as the integer the text states, not as the
+`f64` it reads as, which is 2^53.
