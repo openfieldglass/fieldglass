@@ -2036,6 +2036,15 @@ pub trait ArraySource {
     /// container that overrides this to answer
     /// `None` for a region of an array it holds overrides
     /// `read_region_physical` too.
+    ///
+    /// The rule compares in `f64`, where two 64-bit integers past 2^53 can
+    /// be one number: on an `int64` array, a sentinel of `i64::MAX` also
+    /// matches the value below it. The Zarr store and the GeoTIFF reader
+    /// compare an `int64` or `uint64` array's sentinels with the stored
+    /// integers in `read_region_physical` instead ([`ExactSentinels`],
+    /// #2772), and a netCDF reader in its `read_region`; so a caller after
+    /// physical values reads them through `read_region_physical`, not by
+    /// applying this rule to `read_region`.
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<CfUnpacking> {
         let _ = region;
         self.array(array).map(|description| {
@@ -3238,6 +3247,10 @@ impl UnsignedSentinelEntry {
 pub struct OutOfTypeEntry {
     attribute: &'static str,
     stated: f64,
+    /// The integer the entry states, when it states one more exactly than
+    /// `stated` holds it: a sentinel written as text, or one a container
+    /// states exactly ([`ExactSentinels`], #2772). What a finding shows.
+    whole: Option<i128>,
     kind: EntryKind,
 }
 
@@ -3257,8 +3270,16 @@ impl OutOfTypeEntry {
         Self {
             attribute,
             stated,
+            whole: None,
             kind,
         }
+    }
+
+    /// This, showing `whole`, the integer its text states, in place of its
+    /// `f64` (#2772).
+    fn stating(mut self, whole: Option<i128>) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// The value the rule reads in place of the entry, for a bound or a
@@ -3309,7 +3330,11 @@ impl OutOfTypeEntry {
         type_name: &str,
         in_place: Option<&str>,
     ) -> crate::Finding {
-        let stated = shown_number(self.stated);
+        // An integer stated exactly is shown as stated, not as the `f64` it
+        // rounds to: 9223372036854775808, not 9.223372036854776e18 (#2772).
+        let stated = self
+            .whole
+            .map_or_else(|| shown_number(self.stated), |whole| whole.to_string());
         let what = match self.kind {
             EntryKind::Narrowed(v) => format!("; it is read as the nearest {type_name}, {v:?}"),
             EntryKind::RangeUnused => ", so the range is not used".to_string(),
@@ -3352,6 +3377,75 @@ impl OutOfTypeEntry {
             (_, Some(fill)) => finding.with_used(fill),
             (_, None) => finding,
         }
+    }
+}
+
+/// The `_FillValue` and `missing_value` entries of a 64-bit integer array,
+/// as the stored integers they state, for a container that compares them
+/// with its stored values exactly ([`CfUnpacking::exact_sentinels`],
+/// #2772).
+///
+/// Widened to `f64`, two integers past 2^53 can be one number: `i64::MAX`
+/// and the value below it both read as 2^63. A rule compares in `f64`, so
+/// a sentinel of `i64::MAX` also masks its neighbor. A container that
+/// reads its 64-bit stored values as integers compares each with these
+/// before it widens it, masks those that match, and applies the rule
+/// without its sentinels ([`CfUnpacking::without_sentinels`]).
+///
+/// The entries are kept in order, so a compare is a binary search.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExactSentinels {
+    /// Each entry, a value of the type, ascending and without repeats.
+    values: Vec<i128>,
+    /// Whether the type is signed, so a stored value's bits are an `i64`.
+    signed: bool,
+    /// The entries whose integer is past the type, though their `f64` is
+    /// in its range, which no other list names.
+    past: Vec<OutOfTypeEntry>,
+}
+
+impl ExactSentinels {
+    /// Whether there is no entry to compare with: the array is no 64-bit
+    /// integer, or states no sentinel that is a value of its type.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Whether a stored value, given as its two's-complement bits, is one
+    /// of the entries: an `int64`'s `i64` bits, or a `uint64`'s value.
+    #[must_use]
+    pub fn contains_bits(&self, bits: u64) -> bool {
+        self.contains(if self.signed {
+            i128::from(bits as i64)
+        } else {
+            i128::from(bits)
+        })
+    }
+
+    /// Whether the integer `whole` is one of the entries. `false` for one
+    /// that is no value of the type.
+    #[must_use]
+    pub fn contains(&self, whole: i128) -> bool {
+        self.values.binary_search(&whole).is_ok()
+    }
+
+    /// The entries, as the integers they are, ascending, each once.
+    pub fn integers(&self) -> impl Iterator<Item = i128> + '_ {
+        self.values.iter().copied()
+    }
+
+    /// Each entry whose integer is past the type's range though the `f64`
+    /// it is held as is inside it, such as a numeric `missing_value` of
+    /// 9223372036854775808 on an `int64`, which is held as 2^63: no stored
+    /// value is it, so it masks nothing. [`CfUnpacking::out_of_type`] reads
+    /// only the `f64`, so it does not list these; a container lists them
+    /// beside its entries. One stated as text as an integer is listed there
+    /// already, and is not here.
+    #[must_use]
+    pub fn out_of_type(&self) -> &[OutOfTypeEntry] {
+        &self.past
     }
 }
 
@@ -3821,11 +3915,14 @@ impl CfUnpacking {
     /// [`from_typed_attributes`](Self::from_typed_attributes) reads it
     /// (#2620, #2700). A `double`, a half-precision float and a
     /// non-numeric array take any value. A 64-bit integer's range is
-    /// compared in `f64`, as its stored values are, so a value one rounding
-    /// past an end, such as 2^63 on an `int64`, is taken as in it. A
+    /// compared in `f64`, as the attribute holds its numbers, so a value one
+    /// rounding past an end, such as 2^63 on an `int64`, is taken as in it. A
     /// sentinel stated as text as an integer is checked against the exact
     /// range as well, so the text `"9223372036854775808"` is no value of an
-    /// `int64`, and the rule does not use it.
+    /// `int64`, and the rule does not use it; its finding shows the integer
+    /// as stated (#2772). A container that states a numeric sentinel more
+    /// exactly than an `f64`, as a Zarr store's JSON does, lists one past
+    /// the range by [`ExactSentinels::out_of_type`].
     ///
     /// Only the entries the rule reads are checked: the two of a
     /// `valid_range` that has two or more, and the first of `valid_min` and
@@ -3910,11 +4007,101 @@ impl CfUnpacking {
                     Some(narrowed) => EntryKind::Narrowed(narrowed),
                     None => EntryKind::Unused,
                 };
-                out.push(OutOfTypeEntry::new(name, stated, kind));
+                out.push(OutOfTypeEntry::new(name, stated, kind).stating(whole));
             }
         }
         out.append(&mut typed_bounds(element_type, view, attributes).2);
         out
+    }
+
+    /// The `_FillValue` and `missing_value` entries of an array of
+    /// `element_type` that is a 64-bit integer, as the stored integers they
+    /// state, to compare with stored values exactly (#2772). Empty for any
+    /// other type, whose stored values an `f64` holds exactly.
+    ///
+    /// The entries are those the rule
+    /// [`from_typed_attributes`](Self::from_typed_attributes) reads as
+    /// sentinels: every one of both attributes, and the numbers of one
+    /// stated as text when the rule reads the text. Each is the integer it
+    /// states: one stated as text as an integer is that integer
+    /// ([`TextStatedEntry`], #2719), and a number the attribute holds is
+    /// the integer `exact` gives for it, when the container states it more
+    /// exactly than the `f64` the attribute holds, such as a JSON
+    /// `9223372036854775807`, held as 2^63. `exact` is asked with the
+    /// attribute's name and the entry's position in it, and answers `None`
+    /// to have the entry read as the whole number its `f64` is, as for a
+    /// text number such as `5e3`. An entry that is no whole number, or whose
+    /// integer is past the type's range, masks no stored value and is left
+    /// out. One past the range that [`out_of_type`](Self::out_of_type) does
+    /// not list, because its `f64` is in the range, is listed by
+    /// [`ExactSentinels::out_of_type`].
+    ///
+    /// A 64-bit array that states `_Unsigned = "true"` has its entries read
+    /// as stated, in the signed type, as the rule reads them: it reads the
+    /// unsigned value of a stored one as that stored value only up to 32
+    /// bits ([`unsigned_sentinel_stored`]).
+    #[must_use]
+    pub fn exact_sentinels(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        exact: impl Fn(&str, usize) -> Option<i128>,
+    ) -> ExactSentinels {
+        let signed = match element_type {
+            ElementType::Int(64) => true,
+            ElementType::Uint(64) => false,
+            _ => return ExactSentinels::default(),
+        };
+        let Some((low, high)) = exact_integer_range(element_type) else {
+            return ExactSentinels::default();
+        };
+        let whole_of =
+            |value: f64| (value.is_finite() && value.fract() == 0.0).then_some(value as i128);
+        let mut out = ExactSentinels {
+            signed,
+            ..ExactSentinels::default()
+        };
+        for name in ["_FillValue", "missing_value"] {
+            // Each entry, with the integer its text states when it is text.
+            let entries: Vec<(f64, Option<i128>, Option<i128>)> = match attribute(attributes, name)
+            {
+                Some(AttributeValue::Text(text)) => cf_text_numbers(name, text)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(value, stated)| (value, stated, None))
+                    .collect(),
+                Some(AttributeValue::Numbers(values)) => values
+                    .iter()
+                    .enumerate()
+                    .map(|(at, &value)| (value, None, exact(name, at)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for (value, stated, given) in entries {
+                let Some(whole) = stated.or(given).or_else(|| whole_of(value)) else {
+                    continue;
+                };
+                if (low..=high).contains(&whole) {
+                    out.values.push(whole);
+                } else if stated.is_none() && holds_sentinel(element_type, value) {
+                    out.past.push(
+                        OutOfTypeEntry::new(name, value, EntryKind::Unused).stating(Some(whole)),
+                    );
+                }
+            }
+        }
+        out.values.sort_unstable();
+        out.values.dedup();
+        out
+    }
+
+    /// This rule without its `_FillValue` and `missing_value`: for a
+    /// container that has masked them itself, compared more exactly than
+    /// the rule compares them ([`ExactSentinels`], #2772). The bounds, the
+    /// scale and offset and the unsigned view are kept.
+    #[must_use]
+    pub fn without_sentinels(mut self) -> Self {
+        self.fill.clear();
+        self
     }
 
     /// Every `_FillValue` and `missing_value` entry stated on a signed
@@ -6645,5 +6832,133 @@ mod text_stated_tests {
             ),
             "{message}"
         );
+    }
+}
+
+#[cfg(test)]
+mod exact_sentinel_tests {
+    use super::*;
+
+    const I64: ElementType = ElementType::Int(64);
+    const U64: ElementType = ElementType::Uint(64);
+
+    fn none(_: &str, _: usize) -> Option<i128> {
+        None
+    }
+
+    #[test]
+    fn a_text_sentinel_is_the_integer_it_states() {
+        let attributes = [Attribute::text(
+            "missing_value",
+            "9223372036854775807 9223372036854775808",
+        )];
+        let exact = CfUnpacking::exact_sentinels(&I64, &attributes, none);
+        assert!(exact.contains(i128::from(i64::MAX)));
+        assert!(!exact.contains(i128::from(i64::MAX - 1)));
+        assert!(exact.contains_bits(i64::MAX as u64));
+        assert!(!exact.contains_bits((i64::MAX - 1) as u64));
+        assert_eq!(exact.integers().collect::<Vec<_>>(), [i128::from(i64::MAX)]);
+        // The one past the type is core's `out_of_type`'s, not this one's.
+        assert!(exact.out_of_type().is_empty());
+        let listed = CfUnpacking::out_of_type(&I64, &attributes);
+        let [past] = &listed[..] else {
+            panic!("{listed:?}");
+        };
+        let finding = past.finding("m", "int64", None);
+        assert_eq!(finding.found(), Some("9223372036854775808"));
+        assert_eq!(
+            finding.message(),
+            "missing_value 9223372036854775808 on the int64 \"m\" is no value of its type, so \
+             no stored value matches it"
+        );
+    }
+
+    #[test]
+    fn a_number_is_the_integer_the_container_states_for_it() {
+        // i64::MAX is held as 2^63.
+        let attributes = [Attribute::numbers(
+            "missing_value",
+            vec![i64::MAX as f64, -5.0],
+        )];
+        let stated = |name: &str, at: usize| {
+            (name == "missing_value" && at == 0).then_some(i128::from(i64::MAX))
+        };
+        let exact = CfUnpacking::exact_sentinels(&I64, &attributes, stated);
+        assert_eq!(
+            exact.integers().collect::<Vec<_>>(),
+            [-5, i128::from(i64::MAX)]
+        );
+        // A negative `int64` is stored as its two's-complement bits.
+        assert!(exact.contains_bits((-5_i64).cast_unsigned()));
+        assert!(!exact.contains_bits(5));
+        // Without the container's integer, 2^63 is past the type, and its
+        // `f64` is in it: listed here, and masking nothing.
+        let exact = CfUnpacking::exact_sentinels(&I64, &attributes, none);
+        assert_eq!(exact.integers().collect::<Vec<_>>(), [-5]);
+        let [past] = exact.out_of_type() else {
+            panic!("{:?}", exact.out_of_type());
+        };
+        assert_eq!(past.attribute(), "missing_value");
+        assert_eq!(
+            past.finding("m", "int64", None).found(),
+            Some("9223372036854775808")
+        );
+        // A `uint64` and a `_FillValue`, with a fraction and a NaN, which
+        // mask nothing and are no entry.
+        let attributes = [
+            Attribute::numbers("_FillValue", vec![u64::MAX as f64, 0.5, f64::NAN]),
+            Attribute::number("missing_value", 3.0),
+        ];
+        let stated = |name: &str, at: usize| {
+            (name == "_FillValue" && at == 0).then_some(i128::from(u64::MAX))
+        };
+        let exact = CfUnpacking::exact_sentinels(&U64, &attributes, stated);
+        assert_eq!(
+            exact.integers().collect::<Vec<_>>(),
+            [3, i128::from(u64::MAX)]
+        );
+        assert!(exact.contains_bits(u64::MAX) && !exact.contains_bits(u64::MAX - 1));
+        assert!(exact.out_of_type().is_empty());
+        // A negative integer is no `uint64`.
+        assert!(!exact.contains(-1));
+    }
+
+    #[test]
+    fn a_narrower_type_has_no_entry_and_the_rule_keeps_its_sentinels() {
+        let attributes = [Attribute::number("missing_value", 7.0)];
+        for narrow in [
+            ElementType::Int(32),
+            ElementType::Float(64),
+            ElementType::Uint(16),
+        ] {
+            assert!(CfUnpacking::exact_sentinels(&narrow, &attributes, none).is_empty());
+        }
+        let rule = CfUnpacking::from_typed_attributes(&I64, &attributes);
+        assert_eq!(rule.fill_values(), [7.0]);
+        let bare = rule.clone().without_sentinels();
+        assert!(bare.fill_values().is_empty());
+        assert_eq!(bare.value(7.0), Some(7.0));
+        // The rest of the rule stays.
+        let packed = [
+            Attribute::number("missing_value", 7.0),
+            Attribute::number("scale_factor", 2.0),
+            Attribute::number("valid_max", 10.0),
+        ];
+        let bare = CfUnpacking::from_typed_attributes(&I64, &packed).without_sentinels();
+        assert_eq!(bare.value(7.0), Some(14.0));
+        assert_eq!(bare.value(11.0), None);
+    }
+
+    #[test]
+    fn a_text_the_rule_does_not_read_is_no_entry() {
+        // Two numbers where `_FillValue` takes one, and no number at all.
+        for text in ["1 2", "none"] {
+            let attributes = [Attribute::text("_FillValue", text)];
+            assert!(CfUnpacking::exact_sentinels(&I64, &attributes, none).is_empty());
+        }
+        // A number written as `5e3` is the whole number its `f64` is.
+        let attributes = [Attribute::text("missing_value", "5e3")];
+        let exact = CfUnpacking::exact_sentinels(&I64, &attributes, none);
+        assert_eq!(exact.integers().collect::<Vec<_>>(), [5000]);
     }
 }
