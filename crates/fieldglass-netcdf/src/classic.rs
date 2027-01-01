@@ -640,9 +640,11 @@ pub(crate) fn is_wide_integer(nc_type: NcType) -> bool {
 /// of a multi-valued `missing_value` or `_FillValue`, is held in `rest`,
 /// which a decode applies to each slab once it is decoded
 /// ([`Self::mask_rest`]), so the raw read masks every entry the CF rule of
-/// the physical read masks (#2782), but a `NaN`. Building it allocates only
-/// for such a variable. A `NaN` sentinel masks nothing here, as before: no
-/// `NaN` equals another. The CF rule masks it (#1980).
+/// the physical read masks (#2782). Building it allocates only for such a
+/// variable. A `NaN` sentinel on a floating-point variable is held apart, as
+/// `nan`, and masks every `NaN` cell in the same pass, as the CF rule and
+/// netCDF4-python mask it (#1980, #2788): no `NaN` equals another, so under
+/// `==` alone it would mask nothing.
 ///
 /// A 64-bit integer variable is compared in its own domain, by
 /// [`contains_bits`](Self::contains_bits): widened to `f64`, `i64::MIN`,
@@ -659,6 +661,9 @@ pub(crate) struct Masked {
     /// equal to one of `values`, sorted and each once; empty for a 64-bit
     /// integer.
     rest: Vec<f64>,
+    /// Whether a sentinel is `NaN`, on a floating-point variable, so every
+    /// `NaN` cell is masked.
+    nan: bool,
     bits: Vec<u64>,
 }
 
@@ -679,6 +684,7 @@ impl Masked {
     pub(crate) const NONE: Self = Self {
         values: [f64::NAN; 2],
         rest: Vec::new(),
+        nan: false,
         bits: Vec::new(),
     };
 
@@ -754,9 +760,15 @@ impl Masked {
             .chain(missing.into_iter().flat_map(MaskSource::entries))
             .map(stored);
         if !is_wide_integer(nc_type) {
+            // A `NaN` is held as `nan`, never in `values` or `rest`; an
+            // integer cell is never `NaN`, so there it is left out.
+            let mut nan = fill_value.is_some_and(|(value, _)| value.is_nan());
             let mut values = rest
                 .map(|entry| in_type(nc_type, entry).unwrap_or(entry).0)
-                .filter(|value| !value.is_nan());
+                .filter(|value| {
+                    nan |= value.is_nan();
+                    !value.is_nan()
+                });
             let pair = [
                 fill_value.map_or(f64::NAN, |(value, _)| value),
                 values.next().unwrap_or(f64::NAN),
@@ -770,9 +782,11 @@ impl Masked {
                 .collect();
             rest.sort_unstable_by(f64::total_cmp);
             rest.dedup();
+            let floating = matches!(nc_type, NcType::Float | NcType::Double | NcType::Float16);
             return Self {
                 values: pair,
                 rest,
+                nan: nan && floating,
                 bits: Vec::new(),
             };
         }
@@ -783,6 +797,7 @@ impl Masked {
         Self {
             values: [f64::NAN; 2],
             rest: Vec::new(),
+            nan: false,
             bits: fill_value
                 .into_iter()
                 .chain(rest)
@@ -805,19 +820,22 @@ impl Masked {
         self.in_pair(value) || self.in_rest(value)
     }
 
-    /// Whether `value` is one of the further sentinels.
+    /// Whether `value` is one of the further sentinels, or `NaN` when a
+    /// sentinel is.
     fn in_rest(&self, value: f64) -> bool {
-        self.rest
-            .binary_search_by(|held| held.total_cmp(&(value + 0.0)))
-            .is_ok()
+        (self.nan && value.is_nan())
+            || self
+                .rest
+                .binary_search_by(|held| held.total_cmp(&(value + 0.0)))
+                .is_ok()
     }
 
     /// Mask each value in `decoded`, which a decode has already masked by
-    /// [`Self::in_pair`], that equals a further sentinel. The common
-    /// variable has none, so this costs it one test per slab, not one per
-    /// element.
+    /// [`Self::in_pair`], that equals a further sentinel, or is `NaN` when a
+    /// sentinel is. The common variable has neither, so this costs it one
+    /// test per slab, not one per element.
     pub(crate) fn mask_rest(&self, decoded: &mut [Option<f64>]) {
-        if self.rest.is_empty() {
+        if self.rest.is_empty() && !self.nan {
             return;
         }
         for cell in decoded {
@@ -2167,11 +2185,11 @@ fn slab<const N: usize>(
         }
         for &element in block {
             let v = read(element);
-            // Mask on value equality, matching how `libnetcdf` / numpy compare a
-            // masked array against `_FillValue` / `missing_value` (so a `NaN`
-            // sentinel, like `NaN == NaN`, masks nothing). The compare is in the
-            // `f64` domain, which holds every value of these types exactly;
-            // `int64` and `uint64` go through `slab_bits` instead.
+            // Mask on value equality, as netCDF4-python compares a masked
+            // array against `_FillValue` / `missing_value`. A `NaN` sentinel,
+            // which `==` never matches, is `Masked::mask_rest`'s. The compare
+            // is in the `f64` domain, which holds every value of these types
+            // exactly; `int64` and `uint64` go through `slab_bits` instead.
             out.push(if fills.in_pair(v) { None } else { Some(v) });
         }
     }
@@ -4304,8 +4322,8 @@ mod tests {
     /// Past the two compared per element, every further sentinel is masked
     /// in the decoded slab: each `missing_value` entry and each `_FillValue`
     /// entry after the first, which netCDF-C will not write but the CF rule
-    /// masks (#2782). A `NaN` entry masks nothing, and one of the two is
-    /// not held again.
+    /// masks (#2782). A `NaN` entry is held apart and masks every `NaN`
+    /// cell (#2788), and one of the two is not held again.
     #[test]
     fn a_mask_holds_every_sentinel_past_the_first_two() {
         let masked = mask_of(
@@ -4357,15 +4375,49 @@ mod tests {
         // Once each, sorted, and `-0.0` held as the `0.0` it equals.
         assert_eq!(float.rest, [0.0, f64::from(1e20_f32)]);
         assert!(float.rest[0].is_sign_positive());
-        assert!(float.contains(1.0) && !float.contains(f64::NAN));
+        assert!(float.nan && float.contains(1.0) && float.contains(f64::NAN));
         assert!(float.contains(0.0) && float.contains(-0.0));
         let mut out = Vec::new();
-        let floats: Vec<u8> = [-0.0_f32, 0.0, 1e20, 2.0]
+        let floats: Vec<u8> = [-0.0_f32, 0.0, 1e20, 2.0, f32::NAN, -f32::NAN]
             .iter()
             .flat_map(|v| v.to_be_bytes())
             .collect();
         decode_slab(&floats, NcType::Float, &float, &mut out);
-        assert_eq!(out, [None, None, None, Some(2.0)]);
+        assert_eq!(out, [None, None, None, Some(2.0), None, None]);
+    }
+
+    /// A `NaN` sentinel masks every `NaN` cell, and only on a
+    /// floating-point variable, whose cells can be one (#2788): as the
+    /// `_FillValue`, as the one `missing_value`, and on a `double` and a
+    /// half. A `NaN` cell is kept when no sentinel is `NaN`, and an integer
+    /// variable's mask is not made to scan each slab for `NaN`.
+    #[test]
+    fn a_nan_sentinel_masks_every_nan_cell() {
+        let nan = |name, nc_type| mask_of(nc_type, &[(name, NcType::Double, &[f64::NAN], "NaN")]);
+        for nc_type in [NcType::Float, NcType::Double, NcType::Float16] {
+            for name in ["_FillValue", "missing_value"] {
+                let masked = nan(name, nc_type);
+                assert!(masked.nan && masked.rest.is_empty(), "{nc_type:?} {name}");
+                let mut cells = vec![Some(1.0), Some(f64::NAN), Some(-f64::NAN), None];
+                masked.mask_rest(&mut cells);
+                assert_eq!(cells, [Some(1.0), None, None, None], "{nc_type:?} {name}");
+            }
+        }
+        // The NaN fill stands in for the default, which is data again.
+        assert!(!nan("_FillValue", NcType::Float).contains(9.969_209_968_386_869e36));
+        // A `missing_value` NaN leaves the default fill masked.
+        assert!(nan("missing_value", NcType::Float).masks_default(NcType::Float));
+        let plain = mask_of(
+            NcType::Float,
+            &[("_FillValue", NcType::Float, &[-999.0], "-999")],
+        );
+        assert!(!plain.nan && !plain.contains(f64::NAN));
+        let mut cells = vec![Some(f64::NAN), Some(-999.0)];
+        plain.mask_rest(&mut cells);
+        assert!(cells[0].is_some_and(f64::is_nan));
+        for nc_type in [NcType::Short, NcType::Int, NcType::UByte] {
+            assert!(!nan("missing_value", nc_type).nan, "{nc_type:?}");
+        }
     }
 
     /// A 64-bit mask holds the integers themselves: the default fill and
