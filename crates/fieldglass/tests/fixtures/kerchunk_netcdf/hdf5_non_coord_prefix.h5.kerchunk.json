@@ -1,0 +1,68 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "_NC4_NON_COORD_u/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_NC4_NON_COORD_u/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_NC4_NON_COORD_u/0": [
+   "{{u}}",
+   8244,
+   8
+  ],
+  "_nc4_non_coord_/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_nc4_non_coord_/0": [
+   "{{u}}",
+   8236,
+   8
+  ],
+  "_nc4_non_coord_s/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_s/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"_nc4_non_coord_s\"]}",
+  "_nc4_non_coord_s/0": [
+   "{{u}}",
+   8252,
+   8
+  ],
+  "_nc4_non_coord_w/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_w/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_nc4_non_coord_w/0": [
+   "{{u}}",
+   8216,
+   8
+  ],
+  "_nc4_non_coord_x/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_x/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "_nc4_non_coord_x/0": [
+   "{{u}}",
+   2060,
+   12
+  ],
+  "_nc4_non_coord_y/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_y/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "_nc4_non_coord_y/0": [
+   "{{u}}",
+   8224,
+   12
+  ],
+  "t/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"_nc4_non_coord_s\"]}",
+  "t/0": [
+   "{{u}}",
+   8260,
+   8
+  ],
+  "w/.zattrs": "{}",
+  "w/.zgroup": "{\"zarr_format\":2}",
+  "x/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "x/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "x/0": [
+   "{{u}}",
+   2048,
+   12
+  ]
+ },
+ "templates": {
+  "u": "hdf5_non_coord_prefix.h5"
+ },
+ "version": 1
+}

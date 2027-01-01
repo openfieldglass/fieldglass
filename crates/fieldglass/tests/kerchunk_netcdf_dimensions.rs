@@ -256,6 +256,7 @@ fn a_session_over_either_reference_lists_the_files_dimensions() {
         &WHOLE_CHUNK,
         &LONG_PROOF,
         &NESTED,
+        &NON_COORD,
     ] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
@@ -621,5 +622,138 @@ fn a_reference_shares_an_unlimited_dimension_one_variable_can_grow_on() {
         expected.push(("zarr.dimension.length".to_string(), Some("v".to_string())));
         expected.sort();
         assert_eq!(findings(&store), expected, "{name}");
+    }
+}
+
+const NON_COORD: Case = Case {
+    name: "netcdf4_non_coord_named_dims.nc",
+    file: include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_non_coord_named_dims.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json"),
+};
+
+const NON_COORD_PREFIX: Case = Case {
+    name: "hdf5_non_coord_prefix.h5",
+    file: include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_non_coord_prefix.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json"),
+};
+
+/// Every array of the tree, path-qualified, in order.
+fn array_names(group: &Group) -> Vec<String> {
+    let mut names: Vec<String> = group
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// kerchunk keeps each HDF5 name, so the reference names `x(y, x)` by the
+/// name netCDF-C stored it under, `_nc4_non_coord_x`, and `g/z(time, z)` as
+/// `g/_nc4_non_coord_z` (#2768). Over the reference each is listed as the
+/// file read lists it, as netCDF-C does, on the same axes and with the same
+/// values, its chunks read from under the name kerchunk gave it. `v`'s
+/// `coordinates` finds `x`, and the finding on `x`'s `missing_value` names
+/// it.
+#[test]
+fn a_reference_lists_a_variable_named_like_a_dimension_as_the_file_does() {
+    let file = direct(&NON_COORD);
+    let store = ZarrStore::open(objects(&NON_COORD)).expect("the reference opens");
+    let refs: serde_json::Value = serde_json::from_str(NON_COORD.refs).unwrap();
+    assert!(refs["refs"].get("_nc4_non_coord_x/.zarray").is_some());
+    assert!(refs["refs"].get("g/_nc4_non_coord_z/.zarray").is_some());
+    assert_eq!(
+        dimensions_qualified(store.group()),
+        dimensions_qualified(file.group())
+    );
+    assert_eq!(drawable_axes(store.group()), drawable_axes(file.group()));
+    let names: Vec<String> = array_names(store.group());
+    assert_eq!(names, ["g/z", "lat", "v", "x"]);
+    for (array, region) in [
+        ("x", vec![0..3, 0..4]),
+        ("g/z", vec![0..2, 0..2]),
+        ("v", vec![0..2, 0..3, 0..4]),
+    ] {
+        assert_eq!(
+            store.read_region(array, &region).expect("reads"),
+            file.read_region(array, &region).expect("reads"),
+            "{array}"
+        );
+    }
+    let keys: Vec<String> = store
+        .chunk_keys("x", &[0..3, 0..4])
+        .expect("plans")
+        .into_iter()
+        .map(|(_, key)| key)
+        .collect();
+    assert_eq!(keys, ["_nc4_non_coord_x/0.0"]);
+    assert_eq!(
+        fieldglass_core::cf::curvilinear_pair(store.group(), "v").map(|p| (p.lat, p.lon)),
+        Some(("lat".to_string(), "x".to_string()))
+    );
+    let x_findings: Vec<_> = findings(&store)
+        .into_iter()
+        .filter(|(_, at)| at.as_deref() == Some("x"))
+        .collect();
+    assert!(!x_findings.is_empty(), "{:?}", findings(&store));
+    assert!(
+        findings(&store)
+            .iter()
+            .all(|(_, at)| !at.as_deref().unwrap_or("").contains("_nc4_non_coord_")),
+        "{:?}",
+        findings(&store)
+    );
+}
+
+/// The h5py file's names: the prefix comes off where the file read takes
+/// it off, and `_nc4_non_coord_x` keeps its name beside the array `x`. A
+/// group `w` does not keep `_nc4_non_coord_w` from `w`. The axes differ,
+/// as a reference keeps no dimension scales (#2752), so only the names are
+/// compared.
+#[test]
+fn a_reference_takes_the_prefix_off_where_the_file_read_does() {
+    let file = direct(&NON_COORD_PREFIX);
+    let store = ZarrStore::open(objects(&NON_COORD_PREFIX)).expect("the reference opens");
+    assert_eq!(array_names(store.group()), array_names(file.group()));
+    assert_eq!(
+        array_names(store.group()),
+        [
+            "_NC4_NON_COORD_u",
+            "_nc4_non_coord_",
+            "_nc4_non_coord_x",
+            "s",
+            "t",
+            "w",
+            "x",
+            "y"
+        ]
+    );
+    assert!(store.group().groups.iter().any(|g| g.name == "w"));
+    for (array, values) in [
+        ("_nc4_non_coord_x", [11.0, 12.0, 13.0]),
+        ("x", [1.0, 2.0, 3.0]),
+        ("y", [31.0, 32.0, 33.0]),
+    ] {
+        let read = store.read_region(array, &[0..3]).expect("reads");
+        assert_eq!(read, values.map(Some), "{array}");
+    }
+    assert!(store.left_out().is_empty(), "{:?}", store.left_out());
+}
+
+/// A host's variable ids are the names netCDF-C lists, over the file and
+/// over its reference alike: `g/z`, and `v`, which is placed on the 2-D
+/// latitude and longitude its `coordinates` names, `x` among them, on its
+/// `y` and `x` axes. The two coordinates are not drawn as variables.
+#[test]
+fn a_session_lists_the_variable_by_its_netcdf_name_and_places_by_it() {
+    let file = Session::open(NON_COORD.file.to_vec()).expect("opens");
+    let reference = Session::open_store(objects(&NON_COORD)).expect("the reference opens");
+    for session in [&file, &reference] {
+        let variables = session.variables();
+        let mut names: Vec<&str> = variables.iter().map(|v| v.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["g/z", "v"]);
+        let v = variables.iter().find(|v| v.name == "v").unwrap();
+        assert_eq!((v.detected_y_dim, v.detected_x_dim), (Some(1), Some(2)));
     }
 }

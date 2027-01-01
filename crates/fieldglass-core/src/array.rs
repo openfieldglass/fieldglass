@@ -2243,6 +2243,37 @@ pub fn axis_length_clause(dimension: &str, dimension_length: u64, axis_length: u
     )
 }
 
+/// The prefix netCDF-C puts on the HDF5 name of a variable that is named
+/// like a dimension of its group but is not that dimension's coordinate
+/// variable, since the dimension's scale has the name (`NON_COORD_PREPEND`
+/// in `libhdf5/hdf5internal.h`, `give_var_secret_name` in
+/// `libhdf5/hdf5var.c`).
+const NON_COORD_PREPEND: &str = "_nc4_non_coord_";
+
+/// `path`, an array's name, path-qualified or not, with netCDF-C's prefix
+/// `_nc4_non_coord_` taken off its last segment, as netCDF-C's `read_var`
+/// (`libhdf5/hdf5open.c`) takes it off a dataset's name (#2768): netCDF-C
+/// stores a variable `x(t, x)` as `_nc4_non_coord_x`, so that it does not
+/// take the name of the dimension `x`'s scale, and lists it as `x`.
+///
+/// `None` unless the last segment starts with the prefix, in that case,
+/// and is longer than it: `g/_nc4_non_coord_x` gives `g/x`, and
+/// `_nc4_non_coord_` alone gives `None`. The NetCDF-4 reader names a
+/// dataset so, and the Zarr store an array of a kerchunk reference, which
+/// keeps the HDF5 name. Each keeps the stored name when its group has
+/// another variable of the shorter one.
+pub fn without_non_coord_prefix(path: &str) -> Option<String> {
+    let (group, leaf) = path.rsplit_once('/').unwrap_or(("", path));
+    let name = leaf
+        .strip_prefix(NON_COORD_PREPEND)
+        .filter(|name| !name.is_empty())?;
+    Some(if group.is_empty() && !path.contains('/') {
+        name.to_string()
+    } else {
+        format!("{group}/{name}")
+    })
+}
+
 /// One anonymous axis [`PhonyDimensions`] invented.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhonyDimension {
