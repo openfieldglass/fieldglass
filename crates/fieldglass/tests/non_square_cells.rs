@@ -7,8 +7,8 @@
 //! too narrow. An octahedral Gaussian grid reaches the renderer as its
 //! regular sibling, `4N + 16` columns over `2N` rows, so O32's 144 × 64 is
 //! 2.25:1 over a window of 2.05:1. It is now drawn as a rotated or projected
-//! grid is (#2683): with the pixels its floored copy had, in its window's
-//! shape.
+//! grid is (#2683): with about the pixels its floored copy had, in its
+//! window's shape, raised to the 720 floor again where that leaves it short.
 //!
 //! The expected shape is worked from the window `render::project` reports,
 //! so the check does not read the engine's sizing back.
