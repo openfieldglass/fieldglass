@@ -340,8 +340,9 @@ These notes shape the two hosts:
   which is what a map view needs (#465). Otherwise it sizes the raster as the
   Equirectangular render target does, without the 720-pixel display floor
   (#2688): with no window it is the source `ni × nj`; over a window a lat/lon
-  or Gaussian grid takes the columns the window covers, in the window's shape,
-  and a rotated or projected grid the window's shape in degrees at about its
+  or Gaussian grid of square cells takes the columns the window covers, in the
+  window's shape, and any other array grid, a rotated or projected one or one
+  whose cells are not square (#2706), the window's shape in degrees at about its
   `ni × nj` cells over its own extent, either no taller than the rows the
   grid has in the window, so a window narrower than one column is drawn at
   the rows in view, not at the height its shape gives that column (#2703). A lookup grid with a
@@ -353,8 +354,9 @@ These notes shape the two hosts:
   least a 720-pixel long edge (#514), or the window's shape for a
   coordinate-lookup grid (#515). An array grid takes the window's shape on
   Web Mercator (#2664), and on Equirectangular for a rotated or projected
-  grid, with the pixels its floored `ni × nj` had, which past the floor is
-  about one a cell (#2683). The size also reaches the overlay and contour
+  grid (#2683) or a lat/lon or Gaussian grid whose cells are not square
+  (#2706), with the pixels its floored `ni × nj` had, which past the floor is
+  about one a cell. The size also reaches the overlay and contour
   projections and the pixel probe there, so a host that sets it for one must
   set it for all of them.
 - Zoom. For JPEG 2000 ([5.40](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml)) fields, #463 lets the app decode at a lower

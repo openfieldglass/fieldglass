@@ -372,9 +372,20 @@ suite("A tall image short of 1:8 fits the page too (#1252)", function () {
  *  request names the raster cell the click fell in, and the answer is the
  *  value of the grid cell it resolved to. The file's latitudes ascend, so
  *  north up the raster's top row is its last row. */
-async function assertMapClicksHit(panel: RealPanel, grid: Msg, d: Layout, what: string): Promise<void> {
+async function assertMapClicksHit(
+  panel: RealPanel,
+  grid: Msg,
+  d: Layout,
+  what: string,
+  // The grid's columns and rows, where the raster is not one pixel a cell.
+  cells?: [number, number],
+): Promise<void> {
   const cols = grid.width as number;
   const rows = grid.height as number;
+  const [cellCols, cellRows] = cells ?? [cols, rows];
+  // The grid cell a raster pixel falls in.
+  const cellI = (px: number) => Math.floor(((px + 0.5) * cellCols) / cols);
+  const cellJ = (py: number) => cellRows - 1 - Math.floor(((py + 0.5) * cellRows) / rows);
   // A mouse event is a whole pixel: along an axis under 4 px per cell it may
   // land on the neighbor, and under 1 px per cell as many cells off as a
   // pixel spans (a 720-column map beside the controls drawer, #1054).
@@ -390,8 +401,8 @@ async function assertMapClicksHit(panel: RealPanel, grid: Msg, d: Layout, what: 
       assert.ok(read && read.value !== null, `${where} reads a value, not off the grid`);
       assert.strictEqual(read.value, valueAt(read.gridJ, read.gridI), `${where} reads the grid cell it resolved to`);
       assert.ok(
-        Math.abs(read.gridI - asked.px) <= 1 && Math.abs(read.gridJ - (rows - 1 - asked.py)) <= 1,
-        `${where} resolved to grid cell (${read.gridI}, ${read.gridJ}), not near (${asked.px}, ${rows - 1 - asked.py})`,
+        Math.abs(read.gridI - cellI(asked.px)) <= 1 && Math.abs(read.gridJ - cellJ(asked.py)) <= 1,
+        `${where} resolved to grid cell (${read.gridI}, ${read.gridJ}), not near (${cellI(asked.px)}, ${cellJ(asked.py)})`,
       );
     }
   }
@@ -523,9 +534,17 @@ suite("A lat/lon map keeps its own shape (#1226)", function () {
 
   test("a map 720 columns wide and 2 rows tall is drawn a few pixels tall (#1251)", async () => {
     await onMap([0, 0.25], steps(0.25, 0.5, 720), "equirectangular", async (grid, d, panel) => {
-      assert.deepStrictEqual([grid.width, grid.height], [720, 2], "the raster is the 720 × 2 map");
+      // Its cells are 0.5° by 0.25°, so it is drawn in its window's 1440:1
+      // shape, and keeps a raster row for each of its 2 rows (#2706).
+      assert.deepStrictEqual([grid.width, grid.height], [2880, 2], "the 720 × 2 map keeps both rows");
       assert.ok(d.height >= 6, `the map is ${d.height.toFixed(1)} px tall, too thin to see or click`);
-      await assertMapClicksHit(panel, grid, d, "the 720 × 2 map");
+      await assertMapClicksHit(panel, grid, d, "the 720 × 2 map", [720, 2]);
+      // Each row is on a pixel of its own: a click in the top third and one
+      // in the bottom third read different rows, where one pixel row for
+      // both would read the same.
+      const top = (await click(panel, 0.5, 1 / 6)).read;
+      const bottom = (await click(panel, 0.5, 5 / 6)).read;
+      assert.notStrictEqual(top.gridJ, bottom.gridJ, `both clicks read row ${top.gridJ}`);
     });
   });
 

@@ -698,6 +698,40 @@ fn with_no_root_only_repairs_are_listed() {
     assert_eq!(ids(&refs.findings()), []);
 }
 
+/// Over a reference, a v2 `fill_value` of 0, or -0, read as the
+/// `_FillValue` is listed when the array's first chunk is part of another
+/// object or inline (#2777); one that only rounds to 0, such as 1e-46, is
+/// said once, by the walk (#2663). A whole object, `[url]`, as kerchunk's
+/// `single_zarr` refers to a Zarr store's chunks, reads as that store does,
+/// and an array whose first chunk the reference does not hold is not
+/// listed.
+#[test]
+fn a_reference_fill_of_zero_is_said_once() {
+    let rules = |fill: &str, chunk: Option<serde_json::Value>| -> Vec<&'static str> {
+        let document = V2_ARRAY.replace(r#""fill_value":null"#, &format!(r#""fill_value":{fill}"#));
+        let mut refs = serde_json::json!({ V2_ROOT.0: V2_ROOT.1, "a/.zarray": document });
+        if let Some(chunk) = chunk {
+            refs["a/0"] = chunk;
+        }
+        let doc = serde_json::json!({ "version": 1, "refs": refs });
+        as_store(KerchunkRefs::parse(&doc.to_string()).expect("the document parses"))
+            .findings
+            .iter()
+            .map(|f| f.rule().id())
+            .collect()
+    };
+    let ranged = || Some(serde_json::json!(["file.nc", 100, 8]));
+    let inline = || Some(serde_json::json!("base64:AAAAAAAAgD8="));
+    let whole = || Some(serde_json::json!(["store.zarr/a/0"]));
+    assert_eq!(rules("0", ranged()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("0", inline()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("-0.0", ranged()), ["zarr.reference.fill-value"]);
+    assert_eq!(rules("0", whole()), Vec::<&str>::new());
+    assert_eq!(rules("0", None), Vec::<&str>::new());
+    assert_eq!(rules("1e-46", ranged()), ["zarr.metadata.fill-value"]);
+    assert_eq!(rules("1", ranged()), Vec::<&str>::new());
+}
+
 /// The documents, under one root, that state no `zarr_format` in `names`.
 fn unstated(root: (&str, &str), file: &str, body: &str, names: &[String]) -> Vec<(String, String)> {
     std::iter::once((root.0.to_string(), root.1.to_string()))
@@ -710,7 +744,8 @@ fn unstated(root: (&str, &str), file: &str, body: &str, names: &[String]) -> Vec
 }
 
 /// Both readers' findings for `documents`, which must be the same, in the
-/// same order.
+/// same order, but for the store's of how an array's `fill_value` is read
+/// beside its attributes, which it makes after the walk (#2692, #2777).
 fn agreed_findings(documents: &[(String, String)]) -> Vec<Finding> {
     let documents: Vec<(&str, &str)> = documents
         .iter()
@@ -718,7 +753,14 @@ fn agreed_findings(documents: &[(String, String)]) -> Vec<Finding> {
         .collect();
     let refs = inline_refs(&documents);
     let found = refs.findings();
-    assert_eq!(found, as_store(refs).findings);
+    let walked: Vec<Finding> = as_store(refs)
+        .findings
+        .into_iter()
+        .filter(|f| {
+            !["zarr.attributes.fill-value", "zarr.reference.fill-value"].contains(&f.rule().id())
+        })
+        .collect();
+    assert_eq!(found, walked);
     found
 }
 

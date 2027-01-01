@@ -1143,7 +1143,8 @@ no_dimension_scales.h5
   kerchunk _ARRAY_DIMENSIONS       a and c [phony_dim_0, phony_dim_1], b [phony_dim_0]
   zarr-python, the reference       each array at its own shape
   xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_0'
-  Fieldglass, file and reference   as netCDF4-python, no finding
+  Fieldglass, file and reference   as netCDF4-python; the reference also lists an
+                                   zarr.reference.fill-value finding for a, b and c (#2777)
 fixed_scale_shorter.h5
   netCDF4-python, the file         x = 3; d on x, 3 values [1, 2, 3]; x [1, 2, 3]
   kerchunk                         d on [x] shape [5], x on [x] shape [3]
@@ -1152,7 +1153,8 @@ fixed_scale_shorter.h5
   Fieldglass, the file             x = 3; d on phony_dim_0 (5) [1, 2, 3, 4, 5], with the
                                    #2412 note; x [1, 2, 3]
   Fieldglass, the reference        x = 5; d on x [1, 2, 3, 4, 5]; x [1, 2, 3, _, _], with a
-                                   zarr.dimension.length finding for x
+                                   zarr.dimension.length finding for x, and an
+                                   zarr.reference.fill-value finding for d and x (#2777)
 short_time_coordinate.nc
   netCDF4-python, the file         time = 4 (unlimited), time [10, 20, _, _], v on time [1, 2, 3, 4]
   kerchunk                         time on [time] shape [2], v on [time] shape [4]
@@ -1172,7 +1174,8 @@ scale_named_phony.h5
                                    phony_dim_0 and v on phony_dim_0
   kerchunk _ARRAY_DIMENSIONS       a, phony_dim_0 and v all [phony_dim_0]
   xarray, the reference            refuses: conflicting sizes for dimension 'phony_dim_0'
-  Fieldglass, file and reference   as netCDF4-python, no finding
+  Fieldglass, file and reference   as netCDF4-python; the reference also lists an
+                                   zarr.reference.fill-value finding for each array (#2777)
 phony_named_unlimited.nc
   netCDF4-python, the file         phony_dim_0 = 3, phony_dim_1 = 4 (unlimited);
                                    a on both; s on phony_dim_1 [1, 2, _, _]
@@ -1235,6 +1238,74 @@ the file read here, listed in the `fieldglass-zarr` crate docs.
 | `kerchunk_netcdf/phony_unlimited_whole_chunk.nc.kerchunk.json` | 890 | `576d21ad89191384cc573510e5e0f9d994a27b2742bf5392a75fb38c8a675483` |
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc` | 12968 | `6b668e996d9a84e0ec06b733ec3f597819ee651b5fc606691abe4ce1879e6d73` |
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json` | 798 | `88377ac965687535175a1c2ead2e83189a0387467c1871aa2ed5479465c7bb67` |
+
+## A kerchunk reference to a plain HDF5 file whose fill is 0 (#2777)
+
+`kerchunk_netcdf/plain_hdf5_fill.h5`, `kerchunk_netcdf/classic_missing_zero.nc`
+and kerchunk 0.2.10's references to them (`SingleHdf5ToZarr` and
+`NetCDF3ToZarr`) are built by
+`tools/build_kerchunk_hdf5_default_fill_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 with
+netCDF-C 4.9.3 and libhdf5 1.14.6, xarray 2026.7.0), under a 4 GiB memory
+cap, reproducible byte for byte, with inline threshold 0 and the URL moved
+to a template `u` holding the bare file name, as the references above.
+`tests/kerchunk_hdf5_default_fill.rs` reads them.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/plain_hdf5_fill.h5` | 10624 | `1a7a398b56b245e292ce34b197d4f4d8eabbef4bd5fd506e467f8ea479abdb10` |
+| `kerchunk_netcdf/plain_hdf5_fill.h5.kerchunk.json` | 1399 | `5777c2e7fce0c008dc5ea3371b15f260d203b3e9d9f017af15ed4051807167c3` |
+| `kerchunk_netcdf/classic_missing_zero.nc` | 120 | `77d743381e12dfcc04e785f4b19e59ae2f1676fd91492578fb851dd358e24f19` |
+| `kerchunk_netcdf/classic_missing_zero.nc.kerchunk.json` | 416 | `c1d7f4bd194774209257c82128e92ecf8605a8a5d8247827507caf3bf9ec1fee` |
+
+The file is plain HDF5 from h5py with no dimension scales:
+
+- `g/b` (3 x 4, int32, 0 to 11), no fill value set, so HDF5's default, 0.
+- `n` (4, int16, -1, 0, 1, 2), with h5py's `fillvalue=-1`.
+- `t` (4, float32, 0 to 3), with the text attribute `_FillValue` `"0"`.
+- `z` (4, float32, 0 to 3), with a `float32` `_FillValue` of 0.
+
+kerchunk writes a dataset with no `_Netcdf4` attribute with its HDF5 fill
+value as the `fill_value` (`kerchunk/hdf.py`, `_translator`), and moves a
+numeric `_FillValue` into it and drops the attribute (`_transfer_attrs`).
+A text `_FillValue` is kept as text. So the reference's `fill_value`s are
+0 (`g/b`), -1 (`n`), 0.0 (`t`, from its text) and 0.0 (`z`), and only `t`
+states a `_FillValue`. Read under the memory cap (`_` is missing):
+
+```
+  netCDF4-python, the file    g/b [0 .. 11]; n [-1, 0, 1, 2]; t [0, 1, 2, 3]
+                              (it does not use a text _FillValue); z [_, 1, 2, 3]
+  zarr-python, the reference  every stored value as written
+  xarray, the reference       g/b [nan, 1 .. 11]; n [nan, 0, 1, 2]; t [nan, 1, 2, 3];
+                              z [nan, 1, 2, 3]
+  Fieldglass, the file        g/b [0 .. 11]; n [-1, 0, 1, 2]; t [_, 1, 2, 3], the text
+                              read as 0 (#2719); z [_, 1, 2, 3]
+  Fieldglass, the reference   as xarray, with a zarr.reference.fill-value finding for
+                              g/b and z
+```
+
+`g/b` is the difference the `fieldglass-zarr` crate docs list: its stored 0
+is a value in the file and missing through the reference. `z` is the
+NetCDF-4 case, a `_FillValue` of 0 the reference cannot tell from HDF5's
+default, so it is listed too, though the file masks its 0 as well. `n`'s
+fill of -1 is masked through the reference with no finding, as a
+reference cannot tell it from a `_FillValue`. `t` states a `_FillValue`,
+so it has no finding.
+
+`classic_missing_zero.nc` is NetCDF-3 classic from netCDF4-python, with
+one variable, `m` (4, short, 0 to 3), whose `missing_value` is 0.
+`NetCDF3ToZarr` moves it into the `fill_value` and drops the attribute, so
+the reference cannot tell it from HDF5's default fill:
+
+```
+  netCDF4-python, the file    m [_, 1, 2, 3]
+  zarr-python, the reference  m fill_value 0, no attribute but _ARRAY_DIMENSIONS,
+                              [0, 1, 2, 3]
+  xarray, the reference       m [nan, 1, 2, 3]
+  Fieldglass, both            m [_, 1, 2, 3], with a zarr.reference.fill-value finding
+                              through the reference, whose message says a netCDF
+                              variable's fill reaches it so too
+```
 
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
@@ -1326,7 +1397,8 @@ sz   [0, 1, _, 2]              [0, 1, 9.96921e36, 2]        [0, 1, _, 2]        
 Through the reference, `sz`'s 0 is the v2 `fill_value` presented as its
 `_FillValue`, so it masks the stored 0, as xarray 2026.12.0 reads the file;
 the default fill is data, as for any variable read through a reference (the
-`fieldglass-zarr` crate's known differences).
+`fieldglass-zarr` crate's known differences). The reference lists an
+`zarr.reference.fill-value` finding for `sz`, which says so (#2777).
 
 kerchunk 0.2.10 cannot translate the classic
 `netcdf_narrowed_sentinel_classic.nc`: `NetCDF3ToZarr` takes a variable's

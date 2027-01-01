@@ -221,6 +221,157 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
+/// The CF conventions' `_FillValue`, the value that marks a stored element
+/// missing.
+const CF_FILL_VALUE: Reference = Reference::new(
+    "CF Conventions, 2.5.1 Missing data, valid and actual range of data: _FillValue marks \
+     a value missing",
+    "CF Conventions 1.11",
+    "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#missing-data",
+);
+
+/// A v2 array that states a `_FillValue` attribute beside its `fill_value`
+/// states one value in both, as netCDF-C 4.9.3's NCZarr writes them
+/// (#2692).
+///
+/// The Zarr v2 spec makes `fill_value` the value of "uninitialized portions
+/// of the array", and the CF conventions make `_FillValue` the value that
+/// marks a stored element missing, so neither spec ties the two. Read as
+/// written when they differ: a physical read masks the value the attribute
+/// states, and a chunk the store never wrote holds the `fill_value`, as
+/// netCDF-C 4.9.3 reads such a store. xarray 2026.7.0 takes a v2
+/// `fill_value` as the `_FillValue` whatever the attribute says, so it
+/// masks the `fill_value` and reads the attribute's value as data. A reader
+/// cannot tell from the store which was meant, so the finding names both.
+///
+/// Not listed when the attribute states no value the CF rule uses, whose
+/// own finding says why, nor when the `fill_value` is null or no value of
+/// its type. Nor in v3, whose `fill_value` xarray 2026.7.0 does not take
+/// as the `_FillValue` by default, and which no reader here presents as one.
+pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
+    "zarr.attributes.fill-value",
+    "A Zarr v2 array that states a _FillValue attribute states the same value as its \
+     fill_value, as netCDF-C writes them; where they differ, readers differ on which one \
+     marks a value missing",
+    &[V2_FILL_VALUE, CF_FILL_VALUE],
+);
+
+/// A kerchunk reference's `fill_value` of 0, read as the array's
+/// `_FillValue`, masks every stored 0 of the file it points into, which
+/// that file may keep as a value (#2777).
+///
+/// kerchunk 0.2.10 writes the fill of the file it reads as the array's
+/// `fill_value` and states no `_FillValue`. For a plain HDF5 dataset that
+/// is its fill value, the value an element never written reads as: all
+/// zero bytes unless the file sets one, as h5py writes every dataset by
+/// default, and it marks no stored value missing. netCDF4-python 1.7.4
+/// reads those zeros as values. For a NetCDF-4 variable it is the
+/// `_FillValue`, cast to the array's type, and for a classic netCDF
+/// variable the `_FillValue` or `missing_value`, the attribute dropped;
+/// the file masks those zeros too, but one whose `_FillValue` only rounds
+/// to 0 in its type, such as 1e-46 on a `float`, which kerchunk casts to
+/// 0. A v2 array's `fill_value` is read as its `_FillValue` when it states
+/// none, as xarray reads it, so a reference cannot tell these apart. Read
+/// as written: the reference states the `fill_value`.
+///
+/// So listed only over a kerchunk reference whose first chunk of the
+/// array is part of another object, `[url, offset, length]`, or inline,
+/// for a `fill_value` of 0 read as the array's `_FillValue`. A whole
+/// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
+/// read as that store is. A fill value of another number is not listed:
+/// the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
+/// the reference states as a number that rounds to 0, such as 1e-46: the
+/// walk's [`FILL_VALUE`] finding says it masks every stored zero.
+pub(crate) static REFERENCE_FILL_VALUE: Rule = Rule::new(
+    "zarr.reference.fill-value",
+    "A kerchunk reference's fill_value of 0, read as the array's _FillValue, marks a stored 0 \
+     missing, where the file it points into may keep it as a value",
+    &[
+        V2_FILL_VALUE,
+        Reference::new(
+            "HDF5 file format specification 4.0, IV.A.3.f The Data Storage - Fill Value \
+             Message: the value returned when an uninitialized element is read, all zero \
+             bytes when no message is present",
+            "HDF5 file format specification version 4.0",
+            "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
+             #subsubsec_fmt4_dataobject_hdr_msg_fvmessage",
+        ),
+    ],
+);
+
+/// The [`FILL_VALUE_ATTRIBUTE`] finding for the array `array` of
+/// `type_name`, whose document `key` states the `fill_value` `fill` where
+/// its `_FillValue` attribute states `stated`, which a physical read masks
+/// as `used`, each as a finding shows it. `unwritten` says a chunk the
+/// store never wrote holds the fill, which a v2 `bool` array's does not
+/// (#2699).
+pub(crate) fn fill_attribute_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    type_name: &str,
+    fill: &str,
+    stated: &str,
+    used: &str,
+    unwritten: bool,
+) -> Finding {
+    let chunk = if unwritten {
+        ", and a chunk the store never wrote holds the fill_value"
+    } else {
+        ""
+    };
+    finding_in(
+        &FILL_VALUE_ATTRIBUTE,
+        ReaderAction::ReadAsWritten,
+        key.object(),
+        array,
+        format!(
+            "the fill_value {fill} in {doc} of {array} is not its _FillValue attribute, \
+             {stated}; a physical read masks {used}, as netCDF-C reads the two{chunk}, where \
+             xarray masks {fill} and reads {used} as a value",
+            doc = key.shown(),
+            array = typed_array(type_name, array),
+        ),
+    )
+    .with_found(fill)
+    .with_expected(used)
+    .with_used(used)
+}
+
+/// The [`REFERENCE_FILL_VALUE`] finding for the array `array` of
+/// `type_name` of a kerchunk reference, whose document `key` states a
+/// `fill_value` of 0 that it is read as the `_FillValue` of.
+pub(crate) fn reference_fill_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    type_name: &str,
+) -> Finding {
+    finding_in(
+        &REFERENCE_FILL_VALUE,
+        ReaderAction::ReadAsWritten,
+        key.object(),
+        array,
+        format!(
+            "the fill_value 0 in {doc} of {array} is read as the array's _FillValue, as \
+             xarray reads it, so a stored 0 reads as missing unless the array is a \
+             coordinate, which such a fill does not mask. The file this reference points into may keep those zeros as \
+             values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
+             as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
+             missing_value there too, cast to the array's type, which the file masks as well",
+            doc = key.shown(),
+            array = typed_array(type_name, array),
+        ),
+    )
+    .with_found("0")
+    .with_used("0")
+}
+
+/// An array as a finding names it, with its type: `the float32 "v"`, or
+/// `the float32 array` at the store's root.
+fn typed_array(type_name: &str, array: Option<&str>) -> String {
+    let name = array.map_or_else(|| " array".to_string(), |name| format!(" {}", quoted(name)));
+    format!("the {type_name}{name}")
+}
+
 /// An array that names a dimension of its group gives it the length the
 /// group's other arrays give it, as a netCDF dimension has one length.
 /// Zarr itself places no such restriction on a name, and xarray refuses a
@@ -402,7 +553,7 @@ pub(crate) fn fill_finding(
 /// A number as a finding shows it: as written in decimal (`1`, `0.5`),
 /// unless that would run to many zeros, as a tiny bit pattern's value
 /// would, which is shown with an exponent (`5.263544247e-315`).
-fn shown_number(value: f64) -> String {
+pub(crate) fn shown_number(value: f64) -> String {
     let magnitude = value.abs();
     if !value.is_finite() || magnitude == 0.0 || (1e-5..1e16).contains(&magnitude) {
         format!("{value}")
@@ -426,6 +577,8 @@ pub static RULES: &[&Rule] = &[
     &ATTRIBUTES,
     &NODE_TYPE,
     &FILL_VALUE,
+    &FILL_VALUE_ATTRIBUTE,
+    &REFERENCE_FILL_VALUE,
     &DIMENSION_LENGTH,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,

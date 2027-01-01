@@ -75970,6 +75970,22 @@
           "title": "Predictor is 1 unless the blocks are compressed with a scheme it applies to"
         },
         {
+          "id": "zarr.attributes.fill-value",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the array, or null",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
+            },
+            {
+              "edition": "CF Conventions 1.11",
+              "label": "CF Conventions, 2.5.1 Missing data, valid and actual range of data: _FillValue marks a value missing",
+              "url": "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#missing-data"
+            }
+          ],
+          "title": "A Zarr v2 array that states a _FillValue attribute states the same value as its fill_value, as netCDF-C writes them; where they differ, readers differ on which one marks a value missing"
+        },
+        {
           "id": "zarr.attributes.object",
           "references": [
             {
@@ -76085,6 +76101,22 @@
             }
           ],
           "title": "A metadata document states zarr_format, the edition its file name is written by: 2 for a .zarray or .zgroup, 3 for a zarr.json"
+        },
+        {
+          "id": "zarr.reference.fill-value",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Arrays, Metadata, fill_value: a scalar value for uninitialized portions of the array, or null",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
+            },
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.f The Data Storage - Fill Value Message: the value returned when an uninitialized element is read, all zero bytes when no message is present",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_fvmessage"
+            }
+          ],
+          "title": "A kerchunk reference's fill_value of 0, read as the array's _FillValue, marks a stored 0 missing, where the file it points into may keep it as a value"
         },
         {
           "id": "zip.name.separator",
