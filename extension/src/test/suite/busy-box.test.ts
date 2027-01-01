@@ -134,6 +134,8 @@ function assertWhole(state: PageState, what: string): void {
   assert.ok(within(place.cancel, place.seen), `${what}: Cancel ${JSON.stringify(place.cancel)} is cut by ${JSON.stringify(place.seen)}`);
   assert.deepStrictEqual(place.covered, [], `${what}: something is on top of the box`);
   assert.strictEqual(place.hits["cancel-work"], true, `${what}: Cancel can be pressed`);
+  // Past the map too, the pointer is not the map's crosshair.
+  assert.strictEqual(place.cursor, "default", `${what}: the pointer over the box`);
 }
 
 /** While the busy box is up, Controls (and on the editor's page Open in New
@@ -484,53 +486,69 @@ suite("The busy box sits on the map (#2687)", () => {
     }
   });
 
-  test("a drag from the box out past a short map's foot moves no map", async function () {
-    this.timeout(120_000);
-    const p = await provider();
-    const opened = await openPanel(p, "busy.grib2", GRIB());
-    const { panel } = opened;
-    try {
-      await panel.waitSent(isType("gridReady"), 0, "the first render");
-      // A warped map, which a drag pans (#1147).
-      const from = panel.sent.length;
-      await panel.drive([{ id: "picker-projection", value: "equirectangular" }]);
-      await panel.waitSent(isType("gridReady"), from, "the warped map");
-      // Flat Bounds: a strip of a map, which the box runs past.
-      const flat = panel.sent.length;
-      await panel.drive([
-        { selector: 'input[name="bounds-mode"][value="manual"]', checked: true },
-        { id: "bounds-lat-min", value: 0 },
-        { id: "bounds-lat-max", value: 10 },
-        { id: "bounds-lon-min", value: -180 },
-        { id: "bounds-lon-max", value: 180 },
-        { id: "bounds-lon-max", blur: true },
-      ]);
-      await panel.waitSent(isType("gridReady"), flat, "the flat window");
-      await atWidth(panel, 300);
-      const panned = marked(panel);
-      await panel.drag([0.5, 0.5], [0.3, 0.5]);
-      assert.strictEqual((await answerToRender(panel, panned, "the pan")).type, "gridReady", "a drag on the image pans the map");
-      await panel.pageTimer(60);
-      const hold = holdCalls(p, ["renderGrid"]);
+  // A window tall and narrow, then one wide and flat: the box runs past the
+  // map's right side, then past its foot. A press out there is not on the
+  // map, so a drag from it is not a pan.
+  for (const [past, lat, lon] of [
+    ["side", [-80, 80], [0, 3]],
+    ["foot", [0, 10], [-180, 180]],
+  ] as const) {
+    test(`a drag from the box out past a small map's ${past} moves no map`, async function () {
+      this.timeout(120_000);
+      const p = await provider();
+      const opened = await openPanel(p, "busy.grib2", GRIB());
+      const { panel } = opened;
       try {
-        await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
-        await waitUntil(() => (hold.held() >= 1 ? true : undefined), "the draw held");
-        const up = await busyUp(panel);
-        const place = up.busyPlace;
-        assert.ok(place && place.box && place.box.bottom > place.image.bottom + 8,
-          `the box ${JSON.stringify(place?.box)} runs past the image ${JSON.stringify(place?.image)}`);
-        const at: [number, number] = [place.box.left + 4, place.box.bottom - 4];
-        const asked = panel.received.length;
-        await panel.drag({ client: at }, { client: [at[0] + 80, at[1]] }, false, "busy");
-        await panel.pageTimer(400);
-        assert.deepStrictEqual(panel.received.slice(asked).filter(isType("rerenderRequest")), [], "a drag from past the map asks for no render");
+        await panel.waitSent(isType("gridReady"), 0, "the first render");
+        // A warped map, which a drag pans (#1147).
+        const from = panel.sent.length;
+        await panel.drive([{ id: "picker-projection", value: "equirectangular" }]);
+        await panel.waitSent(isType("gridReady"), from, "the warped map");
+        const bounded = panel.sent.length;
+        await panel.drive([
+          { selector: 'input[name="bounds-mode"][value="manual"]', checked: true },
+          { id: "bounds-lat-min", value: lat[0] },
+          { id: "bounds-lat-max", value: lat[1] },
+          { id: "bounds-lon-min", value: lon[0] },
+          { id: "bounds-lon-max", value: lon[1] },
+          { id: "bounds-lon-max", blur: true },
+        ]);
+        await panel.waitSent(isType("gridReady"), bounded, "the window");
+        await atWidth(panel, 300);
+        const panned = marked(panel);
+        // A whole image width, which is past the few pixels that are still a
+        // click even on the narrow map.
+        await panel.drag([0.5, 0.5], [-0.5, 0.5]);
+        assert.strictEqual((await answerToRender(panel, panned, "the pan")).type, "gridReady", "a drag on the image pans the map");
+        await panel.pageTimer(60);
+        const hold = holdCalls(p, ["renderGrid"]);
+        try {
+          await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+          await waitUntil(() => (hold.held() >= 1 ? true : undefined), "the draw held");
+          const up = await busyUp(panel);
+          const place = up.busyPlace;
+          assert.ok(place && place.box, "the box is laid out");
+          const { box, image } = place;
+          assert.ok(past === "side" ? box.right > image.right + 8 : box.bottom > image.bottom + 8,
+            `the box ${JSON.stringify(box)} runs past the ${past} of the image ${JSON.stringify(image)}`);
+          assertWhole(up, `past the ${past}`);
+          // The corner of the box that is off the map this way and on it the
+          // other, so that only this edge keeps the press off the map.
+          const at: [number, number] = past === "side" ? [box.right - 4, box.top + 4] : [box.left + 4, box.bottom - 4];
+          assert.ok(past === "side" ? at[0] > image.right && at[1] < image.bottom : at[1] > image.bottom && at[0] < image.right,
+            `${JSON.stringify(at)} is past the ${past} alone of ${JSON.stringify(image)}`);
+          const asked = panel.received.length;
+          await panel.drag({ client: at }, { client: [at[0] + 80, at[1] + 40] }, false, "busy");
+          await panel.pageTimer(400);
+          assert.deepStrictEqual(panel.received.slice(asked).filter(isType("rerenderRequest")), [], "a drag from past the map asks for no render");
+        } finally {
+          hold.release();
+        }
       } finally {
-        hold.release();
+        await opened.close();
       }
-    } finally {
-      await opened.close();
-    }
-  });
+    });
+  }
 
   // The clip went from the map's box to the picture's own (#2765).
   test("a pan's preview is still cut off at the map's box", async function () {

@@ -1859,6 +1859,9 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .busy {
       align-self: flex-start;
       pointer-events: auto;
+      /* Not the map's crosshair, which it would inherit: it can run past
+         the map. */
+      cursor: default;
       margin: 0.4rem;
       /* On an image too narrow for it on one line, it wraps. */
       flex-wrap: wrap;

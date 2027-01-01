@@ -334,6 +334,8 @@ export interface PageState {
     hits: Record<"drawer-toggle" | "open-new-panel" | "cancel-work", boolean | null>;
     /** The box's computed `user-select`. */
     userSelect: string;
+    /** The box's computed `cursor`. */
+    cursor: string;
     others: Record<string, Box>;
   } | null;
   /** A GRIB panel's message picker, offered when its message is gone from a
@@ -1639,6 +1641,7 @@ const DRIVER = `
             colorbar: shown(byId('colorbar')),
             hits: { 'drawer-toggle': hit('drawer-toggle'), 'open-new-panel': hit('open-new-panel'), 'cancel-work': hit('cancel-work') },
             userSelect: getComputedStyle(busy).userSelect,
+            cursor: getComputedStyle(busy).cursor,
             others,
           };
         })() : null,
