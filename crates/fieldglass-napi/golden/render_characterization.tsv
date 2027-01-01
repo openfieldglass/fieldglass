@@ -1658,7 +1658,7 @@ grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/bilinear	ok w=807 
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest	ok w=807 h=514 opaque=343858	b3ee19b308fa5258
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=807 h=538 opaque=0	dd353da6e72a226b
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/conus	ok w=807 h=336 opaque=0	be64fd217a9847c3
-grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/world	ok w=842 h=421 opaque=1174	f504dc4dfde29dbc
+grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/world	ok w=816 h=408 opaque=1108	ab428828628d7a3c
 grib2/transverse_mercator_ukv.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=610	9d478f937dedfc96
 grib2/transverse_mercator_ukv.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=610	b5bf32199209bbff
 grib2/transverse_mercator_ukv.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=2802	9076eb6bf03493e6

@@ -380,9 +380,11 @@ fn a_strip_keeps_every_row_and_column() {
 
 /// Under Bounds a strip keeps the rows in view, not all of its rows: 720 × 20
 /// cells of 0.5° by 0.25° over 0 to 4.75°N, with Bounds from 0 to 0.5°N
-/// round the globe, have 20 × 0.5 / 4.75 = 2.1 rows in view. One pixel a
-/// cell draws that 1045 × 1; it keeps 2 rows, at the window's 720:1,
-/// 1440 × 2, and not the 14400 × 20 its whole 20 rows would ask for.
+/// round the globe, span two of its row steps and so touch 3 rows, the
+/// one at 0.25°N wholly inside and half of each beside it. One pixel a
+/// cell draws that 1045 × 1; it keeps the 3 rows the box touches, at the
+/// window's 720:1, 2160 × 3, and not the 14400 × 20 its whole 20 rows
+/// would ask for.
 #[test]
 fn a_strip_under_bounds_keeps_the_rows_in_view() {
     let grid = GridGeometry::LatLon(LatLonParams {
@@ -394,7 +396,7 @@ fn a_strip_under_bounds_keeps_the_rows_in_view() {
         lon_last: 359.75,
     });
     let map = draw_synthetic(&grid, Some([0.0, 0.5, 0.0, 360.0]));
-    assert_eq!((map.width, map.height), (1440, 2));
+    assert_eq!((map.width, map.height), (2160, 3));
 }
 
 /// Where the rows a strip wants do not fit the 720 × 720 bound, it keeps as
@@ -433,13 +435,14 @@ fn a_band_past_the_bound_keeps_as_many_rows_as_fit() {
 /// A Bounds box taller than the strip keeps each of the strip's rows on a
 /// pixel (#2706): its rows are counted at their density over the whole
 /// window, not capped at the rows it has. The global 720 × 2 strip of 0.5°
-/// by 0.25° cells, from 0 to 0.25°N, under Bounds from 0.25°S to 0.5°N is
-/// 6 rows of the strip's density over that 0.75° tall, 2880 × 6, where
-/// counting only its 2 rows drew 1440 × 3, one pixel row on the strip.
+/// by 0.25° cells, from 0 to 0.25°N, under Bounds from 0.25°S to 0.5°N
+/// spans 3 of its row steps, so 4 pixel rows a step apart from edge to
+/// edge, 1920 × 4, where counting only its 2 rows drew 1440 × 3, one pixel
+/// row on the strip.
 #[test]
 fn a_bounds_box_taller_than_a_strip_keeps_its_rows() {
     let map = draw_synthetic(&global_strip(720, 2, 0.25), Some([-0.25, 0.5, 0.0, 360.0]));
-    assert_eq!((map.width, map.height), (2880, 6));
+    assert_eq!((map.width, map.height), (1920, 4));
     assert_eq!(cells_shown(&map, 720), (1440, 2));
 }
 
@@ -462,5 +465,42 @@ fn a_strip_keeps_every_row_on_web_mercator() {
             (map.width, map.height),
             "{ni} × 2 under Bounds"
         );
+    }
+}
+
+/// Every row wholly inside a Bounds box over a strip is on a pixel (#2706).
+/// The map's first and last pixel rows sit on the box's edges, so `h` rows
+/// sample it at `h - 1` steps; counted to the nearest line, a box from 0 to
+/// 0.5°N over the 0.25° rows below drew 2 pixel rows, at its two edges,
+/// and missed the row at 0.25°N, the one cell wholly inside it. Boxes from
+/// 2 to 4.4 rows tall at every 0.05° offset.
+#[test]
+fn every_row_wholly_inside_a_bounds_box_is_drawn() {
+    let (ni, nj, dlat) = (720, 20, 0.25);
+    let grid = global_strip(ni, nj, dlat);
+    for start in 0..=40 {
+        let lat_min = f64::from(start) * 0.05;
+        for tall in 10..=22 {
+            let lat_max = lat_min + f64::from(tall) * 0.05;
+            let map = draw_synthetic(&grid, Some([lat_min, lat_max, 0.0, 360.0]));
+            let mut shown = std::collections::BTreeSet::new();
+            for (v, m) in map.values.iter().zip(&map.mask) {
+                if *m == 1 {
+                    shown.insert(*v as u32 / ni);
+                }
+            }
+            for j in 0..nj {
+                // Row `j` is centered at `dlat × (nj - 1 - j)` and `dlat` tall.
+                let center = dlat * f64::from(nj - 1 - j);
+                if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
+                    assert!(
+                        shown.contains(&j),
+                        "box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}, showing {shown:?}",
+                        map.width,
+                        map.height
+                    );
+                }
+            }
+        }
     }
 }

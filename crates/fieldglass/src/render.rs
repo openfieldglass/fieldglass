@@ -1481,7 +1481,7 @@ fn build_warp_target(
                 keep_grid_lines(
                     dims,
                     on_the_map,
-                    lines_over(nj, own_y, down),
+                    row_lines(nj, own_y, down),
                     lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
                 )
             };
@@ -1834,7 +1834,7 @@ pub(crate) fn equirect_array_dims(
             DisplayFloor::On => keep_grid_lines(
                 dims,
                 aspect,
-                lines_over(nj, own_down, down),
+                row_lines(nj, own_down, down),
                 lines_over(
                     ni,
                     own.lon_max - own.lon_min,
@@ -1863,7 +1863,7 @@ pub(crate) fn equirect_array_dims(
         DisplayFloor::On => keep_grid_lines(
             dims,
             degree_aspect(window),
-            lines_over(nj, own_down, down),
+            row_lines(nj, own_down, down),
             lines_over(
                 ni,
                 own.lon_max - own.lon_min,
@@ -1887,12 +1887,39 @@ fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
         .unwrap_or(f64::from(n))
 }
 
+/// The pixel rows a grid of `n` rows over its own span `own_span` needs
+/// over a window `span` tall, in the same units, for each row wholly in the
+/// window to land on one (#2706): the row steps the window spans, rounded
+/// up, plus one. Equirectangular and Web Mercator place their first and
+/// last pixel rows on the window's two edges, `span / (h - 1)` apart
+/// (`span_step` in `fieldglass-core`'s `warp`), so `h` rows sample the
+/// window at `h - 1` steps, and a grid's rows are missed where those steps
+/// are wider than its own. Over the grid's own span it is `n`.
+///
+/// Columns take [`lines_over`]: a window carried a full turn spaces its
+/// pixel columns `span / w` apart, one a column, and a narrower one is held
+/// to the rows it has in view by [`rows_over`] (#2703), which counting
+/// columns this way would undo.
+#[cfg(feature = "render")]
+fn row_lines(n: u32, own_span: f64, span: f64) -> f64 {
+    Some(
+        (f64::from(n.saturating_sub(1)) * span / own_span - 1e-9)
+            .ceil()
+            .max(0.0)
+            + 1.0,
+    )
+    .filter(|l| own_span > 0.0 && l.is_finite())
+    .unwrap_or(f64::from(n))
+}
+
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
 /// or Web Mercator, raised so a grid with fewer than
 /// [`MIN_REPROJECTED_LONG_EDGE`] rows to draw keeps a raster row for each of
 /// them, and one with fewer columns than that a raster column for each
-/// (#2706). `rows` and `columns` are the grid's lines at its own density
-/// over the window ([`lines_over`]). The other edge follows from `aspect`.
+/// (#2706). `rows` are the pixel rows that put each of the grid's rows in
+/// the window on one ([`row_lines`]), and `columns` the grid's columns at
+/// its own density over the window ([`lines_over`]). The other edge
+/// follows from `aspect`.
 ///
 /// One pixel a cell in the window's shape drops rows where cells are wider
 /// than tall, and columns where they are taller than wide. On a large grid
