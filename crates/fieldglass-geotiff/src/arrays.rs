@@ -12,7 +12,7 @@ use fieldglass_core::cf::{SOURCE_ONLY, SlicePlacement};
 use fieldglass_core::projection::{GridFingerprint, GridGeometry};
 use fieldglass_core::{ByteSource, FieldglassError};
 
-use crate::{BandMetadata, BlockLayout, Ifd, SampleType, Samples, Tiff};
+use crate::{BandMetadata, BlockLayout, Ifd, SampleType, SampleValue, Samples, Tiff};
 
 /// The name of a file's first image as an array: `band_data`, as rioxarray
 /// names a GeoTIFF's data variable. Stable.
@@ -659,47 +659,17 @@ fn chunk_grid(ifd: &Ifd, shape: [u64; 3]) -> Option<ChunkGrid> {
     ChunkGrid::new(shape.to_vec(), vec![per_pixel, rows, columns]).ok()
 }
 
-/// Samples as the seam's values: each `Some`, as a double.
-fn to_values(samples: Samples) -> Vec<Option<f64>> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "64-bit integers read as doubles"
-    )]
-    match samples {
-        Samples::U8(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::U16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::U32(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::U64(v) => v.into_iter().map(|x| Some(x as f64)).collect(),
-        Samples::I8(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::I16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::I32(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::I64(v) => v.into_iter().map(|x| Some(x as f64)).collect(),
-        Samples::F32(v) | Samples::F16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
-        Samples::F64(v) => v.into_iter().map(Some).collect(),
-    }
-}
-
-impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
-    fn group(&self) -> &Group {
-        &self.group
-    }
-
-    /// The image's array, found as its image is: each image's array sits at
-    /// its image's position in the group.
-    fn array(&self, name: &str) -> Option<&fieldglass_core::ArrayDescription> {
-        self.group
-            .arrays
-            .get(self.image_position(name)?)
-            .filter(|a| a.name == name)
-    }
-
-    /// The image's samples over `region`, `(band, y, x)`, as stored: no
-    /// no-data, mask, scale or offset applied. Every value is `Some`.
-    fn read_region(
+impl<S: ByteSource> GeoTiffArrays<S> {
+    /// [`read_region`](ArraySource::read_region), with each sample that is
+    /// `exact`, a 64-bit integer band's no-data, masked as it is stored,
+    /// before it is widened to `f64` (#2772), when it is given.
+    fn read_samples(
         &self,
         array: &str,
         region: &[Range<u64>],
+        exact: Option<SampleValue>,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        let to_values = |samples: Samples| masked_values(samples, exact);
         let image = self.image(array).ok_or_else(|| absent(self, array))?;
         // Before the band axis is read off it below (#2748).
         fieldglass_core::array::check_region_runs_forward(region)?;
@@ -752,15 +722,96 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             .flat_map(|(chunk, _)| chunk.iter().copied())
             .collect())
     }
+}
 
-    /// Each band's values with that band's own rule.
+/// [`to_values`], with each sample equal to `exact` missing: a 64-bit
+/// integer band's no-data, compared as the integer stored, where two past
+/// 2^53 may widen to one `f64` (#2772). GDAL's mask band compares an
+/// `Int64` or `UInt64` band's no-data as that integer too
+/// (`GDALNoDataMaskBand`). Any other type, or no `exact`, is read as
+/// `to_values` reads it.
+fn masked_values(samples: Samples, exact: Option<SampleValue>) -> Vec<Option<f64>> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "64-bit integers read as doubles"
+    )]
+    match (samples, exact) {
+        (Samples::I64(v), Some(SampleValue::I64(nodata))) => v
+            .into_iter()
+            .map(|x| (x != nodata).then_some(x as f64))
+            .collect(),
+        (Samples::U64(v), Some(SampleValue::U64(nodata))) => v
+            .into_iter()
+            .map(|x| (x != nodata).then_some(x as f64))
+            .collect(),
+        (samples, _) => to_values(samples),
+    }
+}
+
+/// Samples as the seam's values: each `Some`, as a double.
+fn to_values(samples: Samples) -> Vec<Option<f64>> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "64-bit integers read as doubles"
+    )]
+    match samples {
+        Samples::U8(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::U16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::U32(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::U64(v) => v.into_iter().map(|x| Some(x as f64)).collect(),
+        Samples::I8(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::I16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::I32(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::I64(v) => v.into_iter().map(|x| Some(x as f64)).collect(),
+        Samples::F32(v) | Samples::F16(v) => v.into_iter().map(|x| Some(f64::from(x))).collect(),
+        Samples::F64(v) => v.into_iter().map(Some).collect(),
+    }
+}
+
+impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
+    fn group(&self) -> &Group {
+        &self.group
+    }
+
+    /// The image's array, found as its image is: each image's array sits at
+    /// its image's position in the group.
+    fn array(&self, name: &str) -> Option<&fieldglass_core::ArrayDescription> {
+        self.group
+            .arrays
+            .get(self.image_position(name)?)
+            .filter(|a| a.name == name)
+    }
+
+    /// The image's samples over `region`, `(band, y, x)`, as stored: no
+    /// no-data, mask, scale or offset applied. Every value is `Some`.
+    fn read_region(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        self.read_samples(array, region, None)
+    }
+
+    /// Each band's values with that band's own rule. On an `Int64` or
+    /// `UInt64` image the no-data value is compared with each sample as the
+    /// integer stored, before it is widened to `f64`, and the rule is then
+    /// applied without it (#2772): in `f64`, `i64::MAX` and the value below
+    /// it are one number, so the rule alone would mask both. The rule
+    /// [`unpacking`](ArraySource::unpacking) gives still holds the no-data
+    /// value, compared in `f64`.
     fn read_region_physical(
         &self,
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let image = self.image(array).ok_or_else(|| absent(self, array))?;
-        let mut values = self.read_region(array, region)?;
+        let exact = self
+            .tiff
+            .ifds()
+            .get(image.ifd)
+            .and_then(Ifd::nodata)
+            .filter(|v| matches!(v, SampleValue::I64(_) | SampleValue::U64(_)));
+        let mut values = self.read_samples(array, region, exact)?;
         // `read_region` checked the region: three ranges, inside the image.
         let (Some(bands), Some(rows), Some(columns)) =
             (region.first(), region.get(1), region.get(2))
@@ -772,6 +823,10 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             .max(1);
         for (band, chunk) in (bands.start..bands.end).zip(values.chunks_mut(per_band)) {
             let rule = image.band_rule(band);
+            // The no-data value is masked above, and is the rule's only
+            // sentinel (`fill_attributes`).
+            let exact_rule = exact.map(|_| rule.clone().without_sentinels());
+            let rule = exact_rule.as_ref().unwrap_or(rule);
             for cell in chunk {
                 *cell = cell.and_then(|v| rule.value(v));
             }

@@ -334,9 +334,9 @@ Written by `tools/build_zstd_wide_window_fixtures.py`, reproducibly.
 
 ## Zipped stores (`zips/`, #2066)
 
-Twenty ZIP archives, each a whole store in one file as zarr-python's
+Twenty-two ZIP archives, each a whole store in one file as zarr-python's
 `ZipStore` keeps it. All but the two `repairs_` archives, the two `left_out_`
-archives, the four `clash_` archives, `reads_as_v2`, `bool_fill_v2` and `fill_value_attribute_v2`, which are built by hand (below), are written by `tools/build_zarr_fixtures.py --zips-only` with
+archives, the four `clash_` archives, `reads_as_v2`, `bool_fill_v2`, `fill_value_attribute_v2`, which are built by hand, and the two `wide_sentinel_` archives, which zarr-python writes from their own script (all below), are written by `tools/build_zarr_fixtures.py --zips-only` with
 zarr-python 3.3.0 and numcodecs 0.16.5, through Python 3.12's `zipfile` (which
 `ZipStore` writes with).
 
@@ -355,10 +355,11 @@ zarr-python 3.3.0 and numcodecs 0.16.5, through Python 3.12's `zipfile` (which
 | `reads_as_v2` | Hand-written by `tools/build_zarr_reads_as_fixture.py` (#2632), standard library only, stored. An unconsolidated v2 store of six 2 x 2 arrays on `y` and `x`, each holding the stored -1, 0, 1 and 2 in one uncompressed chunk at `<name>/0.0`, `fill_value` null: `us`, `<i2` with `_Unsigned` `"true"`; `s`, `<i2` with none; `sf`, `<i2` with `_Unsigned` `"false"`; `ub`, `|i1` with `_Unsigned` `"True"`; `b`, `|i1` with `valid_range` `[0, 255]`; `bm`, `|i1` with `valid_min` 0 and `valid_max` 255. | The type each array reads as (#2561): `ushort` and `ubyte` under `_Unsigned`, and `byte` for the two whose range is one of unsigned bytes, as a Zarr byte's range does not make it unsigned (#2590), the two 255s each a finding, as no byte, which `crates/fieldglass/tests/reads_as.rs` holds through `Session::findings`. Behind the conformance suite's `zarr/reads_as_v2/` cases; `crates/fieldglass/tests/reads_as.rs` requires it to list and read as the store it builds in memory. zarr-python 3.3.0 reads every array's stored values as written. xarray 2026.7.0 decodes `us` to `uint16` 65535, 0, 1, 2, and reads `ub` as signed, as it takes `_Unsigned` only as lowercase `true` (`xarray/coding/variables.py`), where netCDF4-python, and this reader, also take `True`. |
 | `bool_fill_v2` | Hand-written by `tools/build_zarr_bool_fill_fixture.py` (#2699), standard library only, stored. An unconsolidated v2 store, uncompressed: `flag_false` and `flag_true`, 3 x 2 `|b1` arrays on `y` and `x` in chunks of one row, `fill_value` `false` and `true`, rows `[False, True]` and `[True, False]` written and the third row never; `count`, the same as `|u1` with `fill_value` 0 and rows `[0, 1]` and `[2, 0]`; `level`, a `|b1` coordinate of three points in chunks of one, `fill_value` `false`, holding `False` and `True` and its third chunk never written; and `t`, a 3 x 3 x 2 `|u1` array on `level`, `y` and `x` holding 0..17. Each `.zarray` has the keys zarr-python 2.18.7 writes, and `false` is the fill it writes for a `bool` array by default (`zarr.zeros`, `zarr.create`, `zarr.open_array` and `zarr.array`; `zarr.empty` writes `null`). | A v2 `bool` array's fill hides no stored value: every stored `false` and `true` reads as 0 and 1, and only a chunk never written reads as missing, held by `tests/fill_value_of_type.rs` and, for the `level` axis of `t`, by `crates/fieldglass/tests/out_of_type_attributes.rs` through a Session. `count` is the numeric case, whose fill is its `_FillValue`. zarr-python 2.18.7 and 3.5.0 read every stored value as written and the rows never written as the fill. xarray 2026.12.0 (zarr 3.5.0) reads `flag_false` as `[[nan, True], [True, nan], [nan, nan]]`, `flag_true` as `[[False, nan], [nan, False], [nan, nan]]`, `level` as `[nan, True, nan]` and `count` as `[[nan, 1], [2, nan], [nan, nan]]`: the known difference the `fieldglass_zarr` crate doc records. |
 | `fill_value_attribute_v2` | Hand-written by `tools/build_zarr_fill_value_attribute_fixture.py` (#2692), standard library only, stored. An unconsolidated v2 store, uncompressed, of eight arrays of 8 elements on `x` in chunks of 4, chunk `0` written and chunk `1` never: `v`, `<f4`, `fill_value` 0.0, `_FillValue` -9999, storing 0, -9999, 1, 2; `agree`, the same with `fill_value` -9999.0, as netCDF-C's NCZarr writes both; `unfilled`, the same with `fill_value` null; `text`, `v` with the `_FillValue` stated as `"-9999"`; `flag`, `|b1`, `fill_value` false, `_FillValue` 1, storing false, true, true, false; `nan`, `v` with `fill_value` `"NaN"` and `_FillValue` `"NaN"`; `unread`, `v` with the `_FillValue` `"none"`, which holds no number; and `count`, `<i2` with `_Unsigned` `"true"`, `fill_value` -1 and `_FillValue` 65535, storing -1, 0, 1, 2. | The v2 `fill_value` is what a chunk never written holds and the `_FillValue` attribute what a physical read masks, with a `zarr.attributes.fill-value` finding for `v`, `text` and `flag`, held by `tests/fill_value_attribute.rs`. Read on 2027-01-01 with the script's `--oracle`, from the store unzipped, with zarr-python 3.3.0, xarray 2026.7.0 and netCDF4-python 1.7.4 (netCDF-C 4.9.3, `#mode=zarr,file`, each array in a store of its own): zarr-python reads every stored value as written and the unwritten chunk as the fill (`unfilled` as 0). netCDF-C reads `v` as `[0, _, 1, 2, 0, 0, 0, 0]`, `agree` as `[0, _, 1, 2, _, _, _, _]` and `unfilled` as `[0, _, 1, 2, 0, 0, 0, 0]`; `nan` as `[0, -9999, 1, 2, _, _, _, _]`; it aborts (SIGABRT) on `text` and `unread`, and refuses `flag` (NCZarr error) and `count` ("Numeric conversion not representable"). xarray masks the `fill_value` of each, whatever its `_FillValue`: `v` and `text` are `[nan, -9999, 1, 2, nan, nan, nan, nan]`, `unread` `[nan, -9999, 1, 2, nan, nan, nan, nan]`, `flag` `[nan, True, True, nan, nan, nan, nan, nan]` and `count` `[nan, 0, 1, 2, nan, nan, nan, nan]`, the known difference the `fieldglass_zarr` crate doc records. The `_FillValue` the store holds is then no attribute xarray keeps: its zarr backend sets the attribute to the `fill_value` (`use_zarr_fill_value_as_mask`, which `open_dataset` does not pass on). |
+| `wide_sentinel_v2`, `wide_sentinel_v3` | Written by `tools/build_wide_sentinel_fixtures.py` (#2772) with zarr-python 3.3.0 (`zarr_format` 2 and 3), uncompressed and unconsolidated, then zipped with every entry stored. Arrays of 8 elements on `x` in chunks of 4, chunk `0` written and chunk `1` never: `i64_text` and `i64_number`, `int64` storing `i64::MIN`, `i64::MAX`, `i64::MAX - 1`, 0, with `missing_value` the text `"9223372036854775807 9223372036854775808"` and the JSON integer 9223372036854775807; `u64_text` and `u64_number`, `uint64` storing 0, `u64::MAX`, `u64::MAX - 1`, 1, with `missing_value` `"18446744073709551615"` and 18446744073709551615; `i64_past`, the `int64` data with `missing_value` 9223372036854775808, which is no `int64`. The v2 arrays have `fill_value` null except `i64_fill` (`fill_value` 9223372036854775806, no `_FillValue`) and `i64_mismatch` (the same `fill_value`, `_FillValue` 9223372036854775807). Every v3 array has `fill_value` `MAX - 1` of its type, and v3 adds `x`, the coordinate of `x`, as `i64_number`, and `field`, `float64` 0 to 15 on `(x, y)`, 8 by 2. | A 64-bit sentinel masks its own value and not the neighbor one `f64` away (`i64::MAX` and `i64::MAX - 1` are both 2^63 as a double, `u64::MAX` and `u64::MAX - 1` both 2^64), held by `tests/wide_sentinels.rs` and `crates/fieldglass/tests/kerchunk_wide_sentinel.rs`. The oracles are under "64-bit sentinels one `f64` from a neighbor" below. |
 
 Each entry's modification time is pinned to 2026-01-01 so a rebuild writes the
 same bytes. All but `written_v3` rebuild byte for byte (the `repairs_`,
-`left_out_` and `clash_` archives, `reads_as_v2`, `bool_fill_v2` and `fill_value_attribute_v2` are not in `zips_oracle.json`;
+`left_out_` and `clash_` archives, `reads_as_v2`, `bool_fill_v2`, `fill_value_attribute_v2` and the `wide_sentinel_` archives are not in `zips_oracle.json`;
 `tests/zipped_stores.rs` and the conformance suite hold the `left_out_` archives' lists; `tests/dimension_clash.rs` holds the `clash_` archives' lists and values; `tests/repair_findings.rs` holds
 the `repairs_` archives' values and findings); zarr-python writes that
 one's chunks in the order its asynchronous writes finish.
@@ -448,6 +449,39 @@ a `_FillValue` so stated, and Fieldglass reads it as it reads the
 whole store. Nothing past 32 bits is repaired, a cap kept as policy, as a
 netCDF reader keeps it (2^64 - 1 is no exact `f64` either), so `long`'s is
 reported under `cf.attribute.value-of-type`.
+
+## 64-bit sentinels one `f64` from a neighbor (#2772)
+
+`zips/wide_sentinel_v2.zarr.zip` and `zips/wide_sentinel_v3.zarr.zip` (the
+table above) are built by `tools/build_wide_sentinel_fixtures.py`, which
+also writes the NetCDF twin and kerchunk reference in
+`crates/fieldglass/tests/fixtures/kerchunk_netcdf` (that crate's
+`NOTICE.md`). Run in the pre-commit venv under a 4 GiB memory cap, it
+rebuilds every file byte for byte and prints these oracles.
+
+CF compares a `_FillValue` or `missing_value` with the stored value, which
+for an `int64` or `uint64` is an integer. netCDF-C and netCDF4-python 1.7.4
+compare the integers, so a `missing_value` of `i64::MAX` masks that cell
+only. Read on 2027-01-01 (`_` is missing, `M` is the type's largest value,
+and cells 4 to 7 are the unwritten chunk):
+
+```
+array         stored                 zarr-python 3.3.0   xarray 2026.7.0              Fieldglass
+i64_number    [MIN, M, M-1, 0]       as stored (no CF)   [MIN, _, _, 0]               [MIN, _, M-1, 0]
+u64_number    [0, M, M-1, 1]         as stored           [0, _, _, 1]                 [0, _, M-1, 1]
+i64_text      [MIN, M, M-1, 0]       as stored           no mask (text not read)      [MIN, _, M-1, 0], repaired
+u64_text      [0, M, M-1, 1]         as stored           no mask (text not read)      [0, _, M-1, 1], repaired
+i64_past      [MIN, M, M-1, 0]       as stored           [MIN, _, _, 0]               no mask, said
+v2 i64_fill   [MIN, M, M-1, 0]       as stored           cells 1, 2 and 4 to 7        cells 2 and 4 to 7
+```
+
+xarray widens the sentinel and the data to `float64` before it compares
+them, so it masks both neighbors, and `i64_past`'s 2^63 matches both too.
+That is a known divergence: Fieldglass follows CF and netCDF-C, comparing
+the stored integer, and reports `i64_past`'s value under
+`cf.attribute.value-of-type` as no value of its type. On v3, xarray masks
+the unwritten chunk as well, since it reads the `fill_value` `M - 1` as a
+mask; Fieldglass reads a v3 `fill_value` as data, as the crate docs say.
 
 ## Python's bare `NaN`, `Infinity` and `-Infinity` (`stores/non_finite_*`, #2800)
 

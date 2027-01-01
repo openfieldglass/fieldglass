@@ -336,6 +336,49 @@ impl DType {
     }
 }
 
+impl DType {
+    /// [`read_values`](Self::read_values), with each element that is one
+    /// of `sentinels` read as missing: for a 64-bit integer, compared as
+    /// the integer it is stored as, before it is widened to `f64`, where
+    /// two integers past 2^53 may be one number (#2772). An element of any
+    /// other type is read as `read_values` reads it, and none is missing:
+    /// `sentinels` holds none for such a type.
+    #[cfg(feature = "codecs")]
+    pub(crate) fn read_masked(
+        &self,
+        bytes: &[u8],
+        sentinels: &fieldglass_core::array::ExactSentinels,
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        if self.size != 8 || !matches!(self.kind, ScalarKind::Int | ScalarKind::Uint) {
+            return Ok(self.read_values(bytes)?.into_iter().map(Some).collect());
+        }
+        if !bytes.len().is_multiple_of(self.size) {
+            // The same refusal `read_values` gives.
+            return self.read_values(bytes).map(|_| Vec::new());
+        }
+        let big = self.endian == Some(Endian::Big);
+        let signed = self.kind == ScalarKind::Int;
+        Ok(bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&raw| {
+                let bits = if big {
+                    u64::from_be_bytes(raw)
+                } else {
+                    u64::from_le_bytes(raw)
+                };
+                let value = if signed {
+                    bits as i64 as f64
+                } else {
+                    bits as f64
+                };
+                (!sentinels.contains_bits(bits)).then_some(value)
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,5 +559,56 @@ mod tests {
             .read_values(&[0, 1, 2])
             .unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)), "got {err:?}");
+    }
+
+    /// Each stored 64-bit integer compared as stored, in either byte order
+    /// (#2772), and any other type read as `read_values` reads it.
+    #[cfg(feature = "codecs")]
+    #[test]
+    #[allow(clippy::cast_precision_loss, reason = "as a read widens them")]
+    fn a_wide_sentinel_is_compared_as_the_integer_stored() {
+        use fieldglass_core::array::{Attribute, CfUnpacking, ElementType};
+        let sentinels = |element_type: ElementType, stated: &str| {
+            CfUnpacking::exact_sentinels(
+                &element_type,
+                &[Attribute::text("missing_value", stated)],
+                |_, _| None,
+            )
+        };
+        let signed = sentinels(ElementType::Int(64), "9223372036854775807");
+        let values = [i64::MAX, i64::MAX - 1, -1];
+        let want = [None, Some((i64::MAX - 1) as f64), Some(-1.0)];
+        let le: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let be: Vec<u8> = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+        let little = DType::parse_v2("<i8").unwrap();
+        let big = DType::parse_v2(">i8").unwrap();
+        assert_eq!(little.read_masked(&le, &signed).unwrap(), want);
+        assert_eq!(big.read_masked(&be, &signed).unwrap(), want);
+        // A `uint64`'s bits are the integer itself.
+        let unsigned = sentinels(ElementType::Uint(64), "18446744073709551615");
+        let values = [u64::MAX, u64::MAX - 1];
+        let be: Vec<u8> = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+        assert_eq!(
+            DType::parse_v2(">u8")
+                .unwrap()
+                .read_masked(&be, &unsigned)
+                .unwrap(),
+            [None, Some((u64::MAX - 1) as f64)]
+        );
+        // A `float64` is read as it is, whatever the sentinels.
+        let doubles: Vec<u8> = [1.5_f64, -2.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        assert_eq!(
+            DType::parse_v2("<f8")
+                .unwrap()
+                .read_masked(&doubles, &signed)
+                .unwrap(),
+            [Some(1.5), Some(-2.0)]
+        );
+        // A chunk of no whole number of elements is refused, as
+        // `read_values` refuses it.
+        assert!(little.read_masked(&le[..9], &signed).is_err());
     }
 }

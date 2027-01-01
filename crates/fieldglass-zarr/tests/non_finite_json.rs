@@ -408,3 +408,48 @@ fn a_bare_token_in_place_of_attributes_or_a_node_type_is_named_as_written() {
         node_type.message()
     );
 }
+
+/// An int64 `missing_value` of `[i64::MAX, NaN]`, with the NaN bare, masks
+/// `i64::MAX` exactly and not the value one `f64` below it; the NaN masks
+/// no integer (#2800 with #2772's exact sentinels). Read as `f64`s, the
+/// list would state 2^63, past the type, and mask nothing.
+#[test]
+fn a_bare_nan_beside_an_exact_64_bit_sentinel_masks_only_the_sentinel() {
+    let values = [i64::MAX, i64::MAX - 1, 0, 1];
+    let mut objects = built(
+        "<i8",
+        "null",
+        r#"{"missing_value": [9223372036854775807, NaN]}"#,
+    );
+    objects.insert(
+        "a/.zarray".to_owned(),
+        br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "<i8",
+            "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#
+            .to_vec(),
+    );
+    objects.insert(
+        "a/0".to_owned(),
+        values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+    );
+    let store = ZarrStore::open(objects).expect("opens");
+    let physical = store.read_region_physical("a", &[0..4]).expect("reads");
+    assert_eq!(
+        cells(&physical),
+        cells(&[None, Some((i64::MAX - 1) as f64), Some(0.0), Some(1.0)])
+    );
+    // The sentinel is the integer stated, not 2^63, which no int64 is.
+    assert!(
+        store
+            .findings()
+            .iter()
+            .all(|f| !f.message().contains("9223372036854775808")),
+        "{:?}",
+        store.findings()
+    );
+    assert_eq!(
+        non_finite_findings(&store).len(),
+        1,
+        "{:?}",
+        store.findings()
+    );
+}

@@ -24,7 +24,7 @@ use fieldglass_core::array::{ChunkGrid, ChunkKeyEncoding};
 use fieldglass_core::quoted;
 use serde_json::Value;
 
-use crate::dtype::DType;
+use crate::dtype::{DType, ScalarKind};
 use crate::rules::{ENTRY, ITS_ENTRY};
 
 /// How the elements of a chunk were laid out before any filter saw them.
@@ -820,7 +820,6 @@ pub(crate) enum FillProblem {
 /// `false` as 1 and 0, in both editions, and reads 2 on a `bool` as `True`
 /// (#2663).
 fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
-    use crate::dtype::ScalarKind;
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Fill::Unstated;
     };
@@ -892,43 +891,62 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
                 _ => out_of_type(),
             }
         }
-        ScalarKind::Int | ScalarKind::Uint => {
-            // The whole number, and whether it is written with a fraction
-            // or an exponent part, which v3 does not allow here (#2701).
-            let whole: Option<(i128, bool)> = match (value, written) {
-                (_, Some(text)) => crate::json::exact_integer(text)
-                    .map(|w| (w, !crate::json::integer_literal(text))),
-                (Value::Number(n), None) => n
-                    .as_i64()
-                    .map(i128::from)
-                    .or_else(|| n.as_u64().map(i128::from))
-                    .map(|w| (w, false))
-                    .or_else(|| {
-                        // A document [`crate::json::document`] read keeps
-                        // every double on an integer type as written, so a
-                        // double here is from a value parsed elsewhere, read
-                        // as its double was. `as` saturates, and a
-                        // saturated value is outside every range below.
-                        n.as_f64()
-                            .filter(|v| v.is_finite() && v.fract() == 0.0)
-                            .map(|v| (v as i128, true))
-                    }),
-                _ => None,
-            };
-            let bits = u32::try_from(dtype.size * 8).unwrap_or(u32::MAX).min(64);
-            let (low, high) = if dtype.kind == ScalarKind::Int {
-                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
-            } else {
-                (0, (1i128 << bits) - 1)
-            };
-            match whole {
-                // As a decoded element is widened, the nearest `f64`.
-                Some((w, false)) if (low..=high).contains(&w) => Fill::Value(w as f64),
-                Some((w, true)) if (low..=high).contains(&w) => Fill::Respelled(w as f64),
-                _ => out_of_type(),
-            }
-        }
+        ScalarKind::Int | ScalarKind::Uint => match integer_fill(value, written, dtype) {
+            // As a decoded element is widened, the nearest `f64`.
+            Some((w, false)) => Fill::Value(w as f64),
+            Some((w, true)) => Fill::Respelled(w as f64),
+            None => out_of_type(),
+        },
     }
+}
+
+/// An integer `fill_value` of `dtype`, `written` being its text when the
+/// document kept it as written: the whole number it states, exactly, and
+/// whether it is written with a fraction or an exponent part, which v3 does
+/// not allow here (#2701). `None` for one that is no whole number in the
+/// type's range.
+fn integer_fill(value: &Value, written: Option<&str>, dtype: DType) -> Option<(i128, bool)> {
+    let whole: Option<(i128, bool)> = match (value, written) {
+        (_, Some(text)) => {
+            crate::json::exact_integer(text).map(|w| (w, !crate::json::integer_literal(text)))
+        }
+        (Value::Number(n), None) => n
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| n.as_u64().map(i128::from))
+            .map(|w| (w, false))
+            .or_else(|| {
+                // A document [`crate::json::document`] read keeps every
+                // double on an integer type as written, so a double here is
+                // from a value parsed elsewhere, read as its double was.
+                // `as` saturates, and a saturated value is outside every
+                // range below.
+                n.as_f64()
+                    .filter(|v| v.is_finite() && v.fract() == 0.0)
+                    .map(|v| (v as i128, true))
+            }),
+        _ => None,
+    };
+    let bits = u32::try_from(dtype.size * 8).unwrap_or(u32::MAX).min(64);
+    let (low, high) = if dtype.kind == ScalarKind::Int {
+        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+    } else {
+        (0, (1i128 << bits) - 1)
+    };
+    whole.filter(|(w, _)| (low..=high).contains(w))
+}
+
+/// The `fill_value` `document` states for an array of the integer `dtype`,
+/// as the exact integer it is, when it is a value of the type: what
+/// [`ArrayMetadata::fill_value`] gives as the nearest `f64`, which for a
+/// 64-bit integer past 2^53 may be another integer's too (#2772). `None`
+/// for any other type, and for a fill that is none of the type's values.
+pub(crate) fn exact_integer_fill(document: &Value, dtype: DType) -> Option<i128> {
+    if !matches!(dtype.kind, ScalarKind::Int | ScalarKind::Uint) {
+        return None;
+    }
+    let value = document.get("fill_value").filter(|v| !v.is_null())?;
+    integer_fill(value, crate::json::written(value), dtype).map(|(w, _)| w)
 }
 
 /// A v3 float `fill_value` stated as its bit pattern, `0x` and hex digits,
