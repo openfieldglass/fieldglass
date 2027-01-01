@@ -3869,6 +3869,43 @@ netCDF4-python: `fill` and `committed` mask positions 0 and 2, `unsigned`
 3 and 4, `range` and `minmax` 0, and `none` 3. The test asserts each
 storage gives the same mask as the compact dataset in the plain file.
 
+## A byte range stated as text (`text_byte_range_classic.nc`, `text_byte_range_netcdf4.nc`)
+
+Built by `tools/build_netcdf_text_byte_range_fixtures.py` with
+netCDF4-python 1.7.4 (netCDF-C 4.9.3, numpy 2.4.6), for #2784. The output
+is the same byte for byte on a rebuild. Each file holds, on `x` (4), two
+`byte`s of the stored bits 0, 100, -128 and -1, which read as unsigned are
+0, 100, 128 and 255:
+
+- `t`, with `valid_range` the text `"0 255"` and `missing_value` the text
+  `"255"` (`NC_CHAR`; in the NetCDF-4 file an HDF5 fixed-length string);
+- `n`, with `valid_range` the `short`s 0 and 255 and `missing_value` the
+  `short` 255.
+
+`text_byte_range_classic.nc` is NETCDF3_CLASSIC (248 bytes) and
+`text_byte_range_netcdf4.nc` NETCDF4 (6152 bytes).
+
+What the builder measured:
+
+- netCDF-C's `nc_get_att_int` on either text of `t` returns `NC_ECHAR`
+  (-56, "Attempt to convert between text & numbers"); on `n` it gives
+  `[0, 255]` and `[255]`.
+- netCDF4-python reads `t` by raising `OverflowError: Python integer 255
+  out of bounds for int8` (its `_check_safecast` catches only
+  `ValueError`). It reads `n` as 0, 100, -128, -1, masking nothing, and
+  warns that `missing_value` and `valid_range` are "not used since it
+  cannot be safely cast to variable data type".
+
+Fieldglass reads `n` as unsigned bytes, as the NUG lets a byte's bounds be
+"of a signed integral type to specify the intended range": 0, 100, 128 and
+masked, the `missing_value` 255 read as the stored -1 with a
+`netcdf.attribute.unsigned-sentinel` repair. It reads `t` as signed: a text
+has no integral type, so its numbers are read as the `byte` they are
+stated on (#2719), where 255 is no value. Nothing is masked, and each text
+is one ignored `cf.attribute.value-of-type` finding. `tests/text_cf_attributes.rs`
+(`a_byte_range_stated_as_text_reads_the_bytes_as_signed_and_says_so`)
+asserts both, on both files.
+
 ## A sentinel stated as text (`text_sentinel_cdf5.nc`, `text_sentinel_netcdf4.nc`)
 
 Built by `tools/build_netcdf_text_sentinel_fixtures.py` with netCDF4-python

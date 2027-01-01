@@ -405,3 +405,92 @@ fn a_64_bit_text_sentinel_past_its_type_masks_nothing_and_says_so() {
         }
     }
 }
+
+/// A finding as the byte tests compare it: its rule id, action and message.
+type ByteFound = (String, ReaderAction, String);
+
+/// The variable `name` of `file`, read raw and physical over its 4 cells,
+/// and its findings.
+fn read_byte(file: &[u8], name: &str) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<ByteFound>) {
+    let arrays =
+        NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("the file opens"))
+            .expect("a view");
+    let all = std::slice::from_ref(&(0..4));
+    let raw = arrays.read_region(name, all).expect("reads");
+    let physical = arrays.read_region_physical(name, all).expect("reads");
+    let found = arrays
+        .findings()
+        .into_iter()
+        .filter(|f| f.location().variable.as_deref() == Some(name))
+        .map(|f| {
+            (
+                f.rule().id().to_string(),
+                f.action(),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    (raw, physical, found)
+}
+
+#[test]
+fn a_byte_range_stated_as_text_reads_the_bytes_as_signed_and_says_so() {
+    // Each file holds two `byte`s of the stored bits 0, 100, -128 and -1
+    // (#2784). `n` states `valid_range` as the `short`s 0 and 255 and
+    // `missing_value` as the `short` 255: the NUG lets a byte's bounds be
+    // "of a signed integral type to specify the intended range", so its
+    // bytes read as unsigned, 0, 100, 128 and 255, and 255 is masked. `t`
+    // states the same as the text "0 255" and "255". A text is of no
+    // integral type, and its numbers are read as the variable's type
+    // (#2719), where 255 is no `byte`: both are ignored, each with a
+    // finding, and nothing is masked. netCDF-C refuses to read either text
+    // as numbers, and netCDF4-python 1.7.4 uses neither range and raises
+    // `OverflowError` on the text "255".
+    let classic = include_bytes!("fixtures/text_byte_range_classic.nc").as_slice();
+    let netcdf4 = include_bytes!("fixtures/text_byte_range_netcdf4.nc").as_slice();
+    let ignored = |attribute: &str, text: &str| {
+        (
+            "cf.attribute.value-of-type".to_string(),
+            ReaderAction::Ignored,
+            format!(
+                "{attribute} is stated as the text \"{text}\" on the byte \"t\", not as numbers \
+                 of its type, and holds {}, where 255 is no value of its type, so it is not used",
+                text.replace(' ', ", ")
+            ),
+        )
+    };
+    for (file, label) in [(classic, "classic"), (netcdf4, "NetCDF-4")] {
+        let (raw, physical, found) = read_byte(file, "t");
+        let signed = vec![Some(0.0), Some(100.0), Some(-128.0), Some(-1.0)];
+        assert_eq!(raw, signed, "{label} t: raw");
+        assert_eq!(physical, signed, "{label} t: physical");
+        assert_eq!(
+            found,
+            [
+                ignored("missing_value", "255"),
+                ignored("valid_range", "0 255")
+            ],
+            "{label} t"
+        );
+
+        let (raw, physical, found) = read_byte(file, "n");
+        assert_eq!(
+            raw,
+            [Some(0.0), Some(100.0), Some(-128.0), None],
+            "{label} n: raw"
+        );
+        assert_eq!(
+            physical,
+            [Some(0.0), Some(100.0), Some(128.0), None],
+            "{label} n: physical"
+        );
+        assert_eq!(
+            found
+                .iter()
+                .map(|(rule, action, _)| (rule.as_str(), *action))
+                .collect::<Vec<_>>(),
+            [("netcdf.attribute.unsigned-sentinel", ReaderAction::Repaired)],
+            "{label} n"
+        );
+    }
+}
