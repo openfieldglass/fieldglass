@@ -737,14 +737,19 @@ impl WarpPlan {
 }
 
 /// Hoisted equirectangular map: row 0 at `lat_max`, stepping by `d_lat`
-/// (negative, north-up) and `d_lon` per pixel.
+/// (negative, north-up) and `d_lon` per pixel, with the last row on `lat_min`
+/// and, short of a full turn, the last column on `lon_max` ([`pinned_step`]).
 #[derive(Debug, Clone, Copy)]
 pub struct EquirectPrepared {
     lat_max: f64,
+    lat_min: f64,
     d_lat: f64,
+    height: u32,
     lon_min: f64,
+    lon_max: f64,
     lon_mid: f64,
     d_lon: f64,
+    width: u32,
     /// Whether the columns tile the whole circle ([`tiles_full_turn`]), so
     /// the two side edges are one meridian.
     full_turn: bool,
@@ -760,8 +765,12 @@ impl TargetProjection for TargetRaster {
     fn prepare(&self) -> EquirectPrepared {
         EquirectPrepared {
             lat_max: self.lat_max,
+            lat_min: self.lat_min,
             d_lat: span_step(self.lat_min - self.lat_max, self.height),
+            height: self.height,
             lon_min: self.lon_min,
+            lon_max: self.lon_max,
+            width: self.width,
             lon_mid: lon_wrap_center(self.lon_min, self.lon_max, self.width, self.lon_periodic),
             d_lon: lon_step(self.lon_max - self.lon_min, self.width, self.lon_periodic),
             full_turn: tiles_full_turn(self.lon_max - self.lon_min, self.lon_periodic),
@@ -790,9 +799,18 @@ impl ForwardMap for EquirectPrepared {
 
 impl PreparedTarget for EquirectPrepared {
     fn pixel_to_lonlat(&self, px: u32, py: u32) -> Option<(f64, f64)> {
-        let lat = self.lat_max + py as f64 * self.d_lat;
-        let lon = self.lon_min + px as f64 * self.d_lon;
-        Some((lat, lon))
+        let lat = pinned_step(self.lat_max, self.lat_min, self.d_lat, py, self.height);
+        Some((
+            lat,
+            box_column_lon(
+                self.lon_min,
+                self.lon_max,
+                self.d_lon,
+                self.full_turn,
+                px,
+                self.width,
+            ),
+        ))
     }
 }
 
@@ -891,14 +909,22 @@ impl WebMercator {
 }
 
 /// Hoisted Web Mercator map: row 0 at Mercator `y_max`, stepping by `d_y`
-/// in Mercator Y (so latitude bunches poleward) and `d_lon` per pixel.
+/// in Mercator Y (so latitude bunches poleward) and `d_lon` per pixel. The
+/// first and last rows are the window's `lat_max` and `lat_min` themselves,
+/// and, short of a full turn, the last column is `lon_max`: the round trip
+/// through `y` can land a hair past them (#2793).
 #[derive(Debug, Clone, Copy)]
 pub struct WebMercatorPrepared {
     y_max: f64,
     d_y: f64,
+    lat_max: f64,
+    lat_min: f64,
+    height: u32,
     lon_min: f64,
+    lon_max: f64,
     lon_mid: f64,
     d_lon: f64,
+    width: u32,
     /// Whether the columns tile the whole circle ([`tiles_full_turn`]), so
     /// the two side edges are one meridian.
     full_turn: bool,
@@ -919,7 +945,12 @@ impl TargetProjection for WebMercator {
         WebMercatorPrepared {
             y_max,
             d_y: span_step(y_min - y_max, self.height),
+            lat_max: self.lat_max,
+            lat_min: self.lat_min,
+            height: self.height,
             lon_min: self.lon_min,
+            lon_max: self.lon_max,
+            width: self.width,
             lon_mid: lon_wrap_center(self.lon_min, self.lon_max, self.width, self.lon_periodic),
             d_lon: lon_step(self.lon_max - self.lon_min, self.width, self.lon_periodic),
             full_turn: tiles_full_turn(self.lon_max - self.lon_min, self.lon_periodic),
@@ -952,9 +983,24 @@ impl ForwardMap for WebMercatorPrepared {
 
 impl PreparedTarget for WebMercatorPrepared {
     fn pixel_to_lonlat(&self, px: u32, py: u32) -> Option<(f64, f64)> {
-        let lat = mercator_lat(self.y_max + py as f64 * self.d_y);
-        let lon = self.lon_min + px as f64 * self.d_lon;
-        Some((lat, lon))
+        let lat = if py == 0 {
+            self.lat_max
+        } else if py + 1 == self.height {
+            self.lat_min
+        } else {
+            mercator_lat(self.y_max + py as f64 * self.d_y)
+        };
+        Some((
+            lat,
+            box_column_lon(
+                self.lon_min,
+                self.lon_max,
+                self.d_lon,
+                self.full_turn,
+                px,
+                self.width,
+            ),
+        ))
     }
 }
 
@@ -1792,6 +1838,37 @@ impl PreparedTarget for EqualEarthPrepared {
 /// spanning the whole circle wants [`lon_span_step`] instead.
 fn span_step(span: f64, n: u32) -> f64 {
     if n <= 1 { 0.0 } else { span / (n as f64 - 1.0) }
+}
+
+/// The `k`th of `n` positions stepping `step` from `first`, with the last one
+/// `last` itself.
+///
+/// The box targets put their first and last pixel on the window's edges, and
+/// a grid whose outer points are those edges is located with an exact test
+/// against them (the lat/lon, Gaussian and Mercator inverses). `first +
+/// (n - 1) · step` can miss `last` by an ulp, and on the wrong side that
+/// pixel lands off the grid: the edge row or column of the raster drew
+/// blank, and a strip drawn one pixel row to each of its rows lost a whole
+/// row (#2793). The positions between keep `first + k · step`, so no
+/// interior pixel moves.
+fn pinned_step(first: f64, last: f64, step: f64, k: u32, n: u32) -> f64 {
+    if k > 0 && k + 1 == n {
+        last
+    } else {
+        first + k as f64 * step
+    }
+}
+
+/// Longitude of pixel column `px` of `n` on a lat/lon-box target. A window
+/// short of a full turn has its last column on `lon_max` ([`pinned_step`]);
+/// a full turn steps `360 / n` and never reaches `lon_max`, which is
+/// `lon_min` again.
+fn box_column_lon(lon_min: f64, lon_max: f64, d_lon: f64, full_turn: bool, px: u32, n: u32) -> f64 {
+    if full_turn {
+        lon_min + px as f64 * d_lon
+    } else {
+        pinned_step(lon_min, lon_max, d_lon, px, n)
+    }
 }
 
 /// How close a longitude span must be to a full turn to be treated as one.
@@ -3379,6 +3456,63 @@ mod tests {
         let (_, last) = prep.pixel_to_lonlat(10, 0).unwrap();
         assert!(near(first, 10.0, 1e-9), "west edge at {first}");
         assert!(near(last, 20.0, 1e-9), "east edge at {last}");
+    }
+
+    /// Both box targets put their first and last pixel rows, and short of a
+    /// full turn their first and last columns, on the window's edges exactly,
+    /// not an ulp past them, where an exact locator masks them (#2793).
+    /// Equirectangular's last row over 15.9..34.9°N at 720 rows was
+    /// 15.899999999999999°, and Web Mercator's rows missed both edges of most
+    /// windows.
+    #[test]
+    fn a_box_targets_edge_pixels_are_its_window_edges() {
+        for k in -80..=60 {
+            let lat_min = f64::from(k) + 0.9;
+            let lat_max = lat_min + 19.0;
+            let lon_min = f64::from(k) * 2.3;
+            let lon_max = lon_min + 13.0;
+            let (w, h) = (720, 720);
+            let equirect = TargetRaster {
+                width: w,
+                height: h,
+                lat_max,
+                lat_min,
+                lon_min,
+                lon_max,
+                lon_periodic: false,
+            }
+            .prepare();
+            let mercator =
+                WebMercator::new(w, h, lat_min, lat_max, lon_min, lon_max, false).prepare();
+            let edges = |p: &dyn Fn(u32, u32) -> (f64, f64)| {
+                (p(0, 0).0, p(0, h - 1).0, p(0, 0).1, p(w - 1, 0).1)
+            };
+            let want = (lat_max, lat_min, lon_min, lon_max);
+            assert_eq!(
+                edges(&|x, y| equirect.pixel_to_lonlat(x, y).expect("a box pixel")),
+                want,
+                "Equirectangular"
+            );
+            assert_eq!(
+                edges(&|x, y| mercator.pixel_to_lonlat(x, y).expect("a box pixel")),
+                want,
+                "Web Mercator"
+            );
+        }
+        // A one-row raster's row is the window's north edge, as row 0 always is.
+        let one_row = TargetRaster {
+            width: 2,
+            height: 1,
+            lat_max: 10.0,
+            lat_min: 0.0,
+            lon_min: 0.0,
+            lon_max: 10.0,
+            lon_periodic: false,
+        }
+        .prepare();
+        assert_eq!(one_row.pixel_to_lonlat(0, 0), Some((10.0, 0.0)));
+        let one_row = WebMercator::new(2, 1, 0.0, 10.0, 0.0, 10.0, false).prepare();
+        assert_eq!(one_row.pixel_to_lonlat(0, 0), Some((10.0, 0.0)));
     }
 
     #[test]
