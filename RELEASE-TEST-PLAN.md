@@ -4873,6 +4873,15 @@ the readout the panel shows.
   `classic_missing_zero.nc` against the files, through a store and a
   `Session`, and pins the
   `zarr.reference.fill-value` findings.
+- **#2785, which kerchunk references get the `zarr.reference.fill-value`
+  finding.** No manual check: the values read are unchanged, and the editor
+  does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on `plain_hdf5_unwritten_chunk.h5`, whose first chunk is
+  unwritten and whose other array is inline, and none on
+  `mzz_single_zarr_inline.kerchunk.json`;
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins none on a
+  coordinate, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+  each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

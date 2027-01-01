@@ -522,7 +522,10 @@ impl<O: ObjectSource> ZarrStore<O> {
                     .to_string(),
             ));
         };
-        let in_part = |key: &str| reads_part_of_another(&objects, key);
+        let ranged = std::cell::OnceCell::new();
+        let in_part = |prefix: &str, first: Option<&str>| {
+            reads_part_of_a_file(&objects, prefix, first, &ranged)
+        };
         let (root, arrays, problems, notes) =
             build(walked, root_name, objects.is_kerchunk_reference(), &in_part);
         Ok(Self {
@@ -1059,11 +1062,13 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `zarr.attributes.fill-value` finding for each v2 array with a
     /// `fill_value` of its type that states a `_FillValue` attribute the CF
     /// rule uses as one or more values of the type, none of them that
-    /// `fill_value`, naming both (#2692); and over a kerchunk reference a
-    /// `zarr.reference.fill-value` finding for each v2 array whose
-    /// `fill_value`, stated as 0 and not as a number that rounds to it, is
-    /// read as its `_FillValue`, and whose first chunk the reference reads
-    /// out of part of another object or holds inline (#2777). What this crate does not yet
+    /// `fill_value`, naming both (#2692); then, over a kerchunk reference, a
+    /// `zarr.reference.fill-value` finding for each v2 array, but a
+    /// coordinate, whose `fill_value`, stated as 0 and not as a number that
+    /// rounds to it, is read as its `_FillValue`, and any chunk of which the
+    /// reference reads out of part of another object, or all of whose
+    /// chunks it holds inline while it reads some other key so (#2777,
+    /// #2785). What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
     ///
@@ -2833,6 +2838,9 @@ struct Described {
     prefix: Box<str>,
     consolidated: bool,
     edition: u8,
+    /// Whether it may have a `zarr.reference.fill-value` finding, as
+    /// [`stated_fill_findings`] says, which its axes and chunks decide.
+    reference_fill: bool,
 }
 
 /// The allocator of anonymous axes of the group at `home`, made the first
@@ -3571,7 +3579,7 @@ fn build(
     walked: Walked,
     root_name: &str,
     unlimited: bool,
-    in_part: &dyn Fn(&str) -> bool,
+    in_part: &dyn Fn(&str, Option<&str>) -> bool,
 ) -> (
     Group,
     BTreeMap<String, StoredArray>,
@@ -3738,22 +3746,17 @@ fn build(
                     continue;
                 }
             };
+        let mut reference_fill = false;
         if edition == 2 {
             let key = || shape_document(&prefix, edition, consolidated, &path);
-            let first_chunk_in_part = || {
-                let first = vec![0; meta.grid().rank()];
-                meta.chunk_key(&first)
-                    .is_ok_and(|chunk| in_part(&format!("{prefix}{chunk}")))
-            };
             let stated = StatedFill {
                 description: &description,
                 meta: &meta,
                 presented: presented_fill,
                 document: &document,
                 path: &path,
-                first_chunk_in_part: &first_chunk_in_part,
             };
-            stated_fill_findings(&stated, unlimited, &key, &mut notes.found);
+            reference_fill = stated_fill_findings(&stated, unlimited, &key, &mut notes.found);
         }
         described.push(Described {
             path,
@@ -3765,6 +3768,7 @@ fn build(
             prefix,
             consolidated,
             edition,
+            reference_fill,
         });
     }
 
@@ -3824,6 +3828,9 @@ fn build(
     // unnamed above, so they are named by extent.
     let mut uneven = false;
     let mut deferred: Vec<(String, usize)> = Vec::new();
+    // The arrays that may have a `zarr.reference.fill-value` finding, in
+    // path order, each with its place among its group's arrays.
+    let mut reference_fills: Vec<(String, usize)> = Vec::new();
     // The axes of each array whose dimension an enclosing group declares.
     let mut elsewhere_of = Elsewhere::new();
     let mut rest = described.into_iter();
@@ -3838,6 +3845,7 @@ fn build(
             prefix,
             consolidated,
             edition,
+            reference_fill,
         } = d;
         let shape = meta.grid().shape();
         let home = parent(&path);
@@ -3874,6 +3882,9 @@ fn build(
         }
         if clash.is_some() {
             deferred.push((path.clone(), parts.arrays.len()));
+        }
+        if reference_fill {
+            reference_fills.push((path.clone(), parts.arrays.len()));
         }
         parts.arrays.push(description);
         // An array whose names clash is on anonymous axes of its own group.
@@ -3914,6 +3925,15 @@ fn build(
         push_dimensions(&mut parts.dimensions, &axes, shape);
         parts.arrays[index].dimensions = axes;
     }
+    // Once every axis is named, so a coordinate is known as a CF reader
+    // knows it.
+    reference_fill_findings(
+        &reference_fills,
+        &groups,
+        &arrays,
+        in_part,
+        &mut notes.found,
+    );
 
     if uneven {
         notes.presented = presented_shapes(&groups, &arrays, &elsewhere_of, &mut notes.found);
@@ -4223,21 +4243,129 @@ struct StatedFill<'a> {
     document: &'a Value,
     /// The name the store lists it under.
     path: &'a str,
-    /// Whether its first chunk is read out of part of another object, or
-    /// is inline ([`reads_part_of_another`]).
-    first_chunk_in_part: &'a dyn Fn() -> bool,
 }
 
-/// Whether a reference reads `key` out of part of another object, as
-/// kerchunk's `[url, offset, length]` says, or holds it inline, as a
-/// reference to a netCDF or HDF5 file does: not a whole object, `[url]`,
-/// as kerchunk's `single_zarr` refers to each chunk of a Zarr store, whose
-/// chunks read as a direct read of that store reads them (#2777). `false`
-/// for a key the reference does not hold.
-fn reads_part_of_another(objects: &impl ObjectSource, key: &str) -> bool {
-    match objects.range_origin(key) {
-        Some(origin) => origin.length().is_some(),
-        None => matches!(objects.get(key), Ok(Some(_))),
+/// Whether a reference reads the chunks of an array, under `prefix`, out
+/// of part of another file, whose own read may keep a value its
+/// `fill_value` masks (#2777, #2785). `first` is the key of its first chunk.
+///
+/// So it does when it reads any chunk of the array out of a byte range,
+/// `[url, offset, length]`, as kerchunk writes a chunk of an HDF5, netCDF,
+/// TIFF or GRIB file. Or when it holds every chunk of the array it holds
+/// inline, and reads some key out of a byte range: kerchunk 0.2.10's
+/// `SingleHdf5ToZarr` writes a chunk shorter than its inline threshold, 500
+/// bytes by default, or the whole of a compact dataset, inline, beside the
+/// ranges of the rest of the file. It does not for an array with a chunk
+/// that is a whole object, `[url]`, and no range: `single_zarr` refers so
+/// to each chunk of a Zarr store, whose chunks read as that store's own read
+/// reads them. Nor for a reference with no range at all, such as
+/// `MultiZarrToZarr`'s over `single_zarr` references, which inlines each
+/// chunk shorter than its threshold and keeps the others whole, or for an
+/// array it holds no chunk of.
+///
+/// Reads no chunk: it asks only where each key is. The first chunk is
+/// asked first, so a file's array, whose first chunk is most often a range,
+/// lists no keys. `ranged` says, once for the store, whether the reference
+/// reads any key out of a byte range.
+fn reads_part_of_a_file(
+    objects: &impl ObjectSource,
+    prefix: &str,
+    first: Option<&str>,
+    ranged: &std::cell::OnceCell<bool>,
+) -> bool {
+    let in_range = |key: &str| {
+        objects
+            .range_origin(key)
+            .is_some_and(|origin| origin.length().is_some())
+    };
+    if first.is_some_and(in_range) {
+        return true;
+    }
+    let Ok(keys) = objects.list(prefix) else {
+        return false;
+    };
+    let (mut inline, mut whole) = (false, false);
+    for key in keys.iter().filter(|key| is_chunk_of(key, prefix)) {
+        match objects.range_origin(key) {
+            Some(origin) if origin.length().is_some() => return true,
+            Some(_) => whole = true,
+            None => inline = true,
+        }
+    }
+    inline
+        && !whole
+        && *ranged.get_or_init(|| {
+            objects
+                .list("")
+                .is_ok_and(|keys| keys.iter().any(|key| in_range(key)))
+        })
+}
+
+/// Whether the store key `key`, listed under an array's `prefix`, is no
+/// metadata document: its last segment is no `.zarray`, `.zattrs`,
+/// `.zgroup` or `.zmetadata`, which a v2 chunk key, made of digits, never
+/// starts with.
+fn is_chunk_of(key: &str, prefix: &str) -> bool {
+    key.strip_prefix(prefix)
+        .is_some_and(|rest| !leaf(rest).starts_with(".z"))
+}
+
+/// The `zarr.reference.fill-value` findings of `candidates`, each an array
+/// [`stated_fill_findings`] says may have one and its place among its
+/// group's arrays, once every axis is named. One is listed for each that
+/// is no coordinate, as a CF reader finds one (a one-dimensional array
+/// named after its own dimension, which its own group declares), since
+/// such a fill does not mask a coordinate (#1305), and whose chunks the
+/// reference reads out of part of a file: `in_part` says so from its
+/// prefix and its first chunk's key ([`reads_part_of_a_file`]).
+fn reference_fill_findings(
+    candidates: &[(String, usize)],
+    groups: &BTreeMap<GroupPath, GroupParts>,
+    arrays: &BTreeMap<String, StoredArray>,
+    in_part: &dyn Fn(&str, Option<&str>) -> bool,
+    found: &mut Found,
+) {
+    // The names each group declares, made the first time one is asked of
+    // it, so a group of many dimensions is not searched once per array.
+    let mut declared: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut declares = |group: &str, name: &str| {
+        let Some((path, parts)) = groups.get_key_value(group) else {
+            return false;
+        };
+        declared
+            .entry(path.as_str())
+            .or_insert_with(|| parts.dimensions.iter().map(|d| d.name.as_str()).collect())
+            .contains(name)
+    };
+    for (path, index) in candidates {
+        let home = parent(path);
+        let description = &groups.get(home).expect("ensured above").arrays[*index];
+        // Each named axis of an array is declared by its own group or, over
+        // a reference, by the enclosing one it was found in (#2751), which
+        // makes it no coordinate of its own group.
+        let coordinate = matches!(
+            description.dimensions.as_slice(),
+            [axis] if *axis == description.name && declares(home, axis)
+        );
+        if coordinate {
+            continue;
+        }
+        let stored = &arrays[path];
+        let first = stored
+            .meta
+            .chunk_key(&vec![0; stored.meta.grid().rank()])
+            .ok()
+            .map(|chunk| format!("{}{chunk}", stored.prefix));
+        if !in_part(&stored.prefix, first.as_deref())
+            || !found.wants(&crate::rules::REFERENCE_FILL_VALUE)
+        {
+            continue;
+        }
+        found.push(crate::rules::reference_fill_finding(
+            &shape_document(&stored.prefix, 2, stored.consolidated, path),
+            crate::rules::array_named(path, true),
+            stored.meta.dtype().v3_name(),
+        ));
     }
 }
 
@@ -4254,31 +4382,29 @@ fn reads_part_of_another(objects: &impl ObjectSource, key: &str) -> bool {
 /// number (#2719), a `float32`'s nearest value (#2700), and on an
 /// `_Unsigned` array the stored value an unsigned one stands for (#2718).
 ///
-/// Over a kerchunk reference (`reference`) whose first chunk of the array
-/// is part of another object or inline, a `zarr.reference.fill-value`
-/// finding when the `fill_value` presented as the `_FillValue` is 0 or -0,
-/// but one that only rounds to 0, which the walk reports. kerchunk writes
-/// 0 there for a plain HDF5 dataset that sets no fill, HDF5's default
-/// (#2777), and for a classic netCDF variable whose `_FillValue` or
-/// `missing_value` is 0, dropping the attribute. The reference still
-/// masks it, as xarray does. An array whose first chunk the reference does
-/// not hold is not listed.
+/// Returns whether the array may have a `zarr.reference.fill-value`
+/// finding, over a kerchunk reference (`reference`): its `fill_value`
+/// presented as the `_FillValue` is 0 or -0, but one that only rounds to
+/// 0, which the walk reports. kerchunk writes 0 there for a plain HDF5
+/// dataset that sets no fill, HDF5's default (#2777), and for a classic
+/// netCDF variable whose `_FillValue` or `missing_value` is 0, dropping the
+/// attribute. The reference still masks it, as xarray does. Its axes and
+/// its chunks decide whether it has one ([`reference_fill_findings`]).
 fn stated_fill_findings(
     array: &StatedFill<'_>,
     reference: bool,
     key: &dyn Fn() -> DocKey,
     found: &mut Found,
-) {
+) -> bool {
     let StatedFill {
         description,
         meta,
         presented,
         document,
         path,
-        first_chunk_in_part,
     } = *array;
     let Some(fill) = meta.fill_value() else {
-        return;
+        return false;
     };
     let type_name = meta.dtype().v3_name();
     let located = crate::rules::array_named(path, true);
@@ -4291,26 +4417,14 @@ fn stated_fill_findings(
                 Some(crate::metadata::FillProblem::Zeroed { .. })
             )
         };
-        if reference
-            && fill == 0.0
-            && !zeroed()
-            && first_chunk_in_part()
-            && found.wants(&crate::rules::REFERENCE_FILL_VALUE)
-        {
-            found.push(crate::rules::reference_fill_finding(
-                &key(),
-                located,
-                type_name,
-            ));
-        }
-        return;
+        return reference && fill == 0.0 && !zeroed();
     }
     let Some(stated) = description
         .attributes
         .iter()
         .find(|a| a.name == "_FillValue")
     else {
-        return;
+        return false;
     };
     // Only what the CF rule reads the attribute with: `_Unsigned` says
     // which stored value an unsigned `_FillValue` stands for.
@@ -4346,7 +4460,7 @@ fn stated_fill_findings(
         || used.iter().copied().any(same)
         || !found.wants(&crate::rules::FILL_VALUE_ATTRIBUTE)
     {
-        return;
+        return false;
     }
     let shown = |value: f64| match meta.dtype().kind {
         ScalarKind::Bool if value == 0.0 => "false".to_string(),
@@ -4368,6 +4482,7 @@ fn stated_fill_findings(
         &used,
         !fill_marks_unwritten(meta),
     ));
+    false
 }
 
 /// The most characters of a text `_FillValue` a finding quotes.

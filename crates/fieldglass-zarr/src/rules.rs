@@ -274,11 +274,14 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
 /// none, as xarray reads it, so a reference cannot tell these apart. Read
 /// as written: the reference states the `fill_value`.
 ///
-/// So listed only over a kerchunk reference whose first chunk of the
-/// array is part of another object, `[url, offset, length]`, or inline,
-/// for a `fill_value` of 0 read as the array's `_FillValue`. A whole
+/// So listed only over a kerchunk reference, for a `fill_value` of 0 read
+/// as the `_FillValue` of an array that is no coordinate, which such a fill
+/// does not mask, when the reference reads a chunk of the array, whichever
+/// it is, out of part of another object, `[url, offset, length]`, or holds
+/// the array's chunks inline and reads some other key so (#2785). A whole
 /// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
-/// read as that store is. A fill value of another number is not listed:
+/// read as that store is, and so is an inline chunk of a reference with no
+/// range, as `MultiZarrToZarr` writes over those. A fill value of another number is not listed:
 /// the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
 /// the reference states as a number that rounds to 0, such as 1e-46: the
 /// walk's [`FILL_VALUE`] finding says it masks every stored zero.
