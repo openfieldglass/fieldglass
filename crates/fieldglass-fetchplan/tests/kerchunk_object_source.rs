@@ -2873,6 +2873,27 @@ fn both_readers_read_a_bare_nan_in_any_inline_document() {
         "Numbers([inf])"
     );
 
+    // A node renamed below the array is ignored, below an array, by either
+    // reader: the planner reads the array's inline `zarr.json` as the walk
+    // does, not as a document that is no JSON.
+    let group = r#"{"zarr_format":3,"node_type":"group"}"#;
+    let below = [
+        V3_ROOT,
+        ("a/zarr.json", v3_array.as_str()),
+        ("/a/b/zarr.json", group),
+    ];
+    let found = agreed_findings(&below.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert_eq!(
+        non_finite(&found),
+        [("a/zarr.json".into(), Some("a".into()), "Infinity".into())]
+    );
+    assert!(
+        found
+            .iter()
+            .any(|f| f.object() == Some("/a/b/zarr.json") && f.message().contains("array")),
+        "{found:?}"
+    );
+
     // A v2 `.zmetadata`, whose entries a planner holds as text.
     let zmetadata = format!(
         r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},
@@ -2907,6 +2928,18 @@ fn both_readers_read_a_bare_nan_in_any_inline_document() {
     assert_eq!(
         non_finite(&found),
         [("zarr.json".into(), Some("a".into()), "Infinity".into())]
+    );
+    // Its `consolidated_metadata` says which nodes there are, for both
+    // readers, so a key below the array is no node of either.
+    let stray = [
+        ("zarr.json", root.as_str()),
+        ("a/zarr.json", V3_ARRAY),
+        ("a/b/zarr.json", group),
+    ];
+    let found = agreed_findings(&stray.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert!(
+        found.iter().all(|f| f.object() != Some("a/b/zarr.json")),
+        "{found:?}"
     );
     assert_eq!(
         attribute(inline_refs(&consolidated), "a", "valid_max"),

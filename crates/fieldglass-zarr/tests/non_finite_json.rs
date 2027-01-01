@@ -305,6 +305,25 @@ fn a_bare_token_is_no_integer_fill_and_a_string_is_no_token() {
     );
 }
 
+/// A `.zgroup` beside a `.zarray` is not read, so what it writes is not
+/// named (#2800).
+#[test]
+fn a_zgroup_beside_a_zarray_is_not_named() {
+    let mut objects = built("<f4", "0", r#"{"k": NaN}"#);
+    objects.insert(
+        "a/.zgroup".to_owned(),
+        br#"{"zarr_format": 2, "x": Infinity}"#.to_vec(),
+    );
+    let store = ZarrStore::open(objects).expect("opens");
+    let named: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "zarr.metadata.json")
+        .map(|f| f.object().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(named, ["a/.zattrs"]);
+}
+
 #[test]
 fn malformed_json_is_still_refused() {
     for attrs in [
