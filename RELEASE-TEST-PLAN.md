@@ -3124,6 +3124,14 @@ the readout the panel shows.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2766, a Bounds box with only some of its edges is refused.** No manual
+  check: the panel never sends one. It sends all four edges or none, so an
+  emptied field draws the grid's own window, as before.
+  `extension/src/test/suite/bounds-dateline.test.ts` empties each of the 14
+  partial sets of fields and checks that no message carries a partial box
+  and the grid's own window is drawn. `crates/fieldglass/tests/partial_bounds.rs`
+  checks that Rust refuses each set on Equirectangular and Web Mercator,
+  naming the edges left out, and ignores it on every other target.
 - **#2765, the busy box on a map too short or narrow to hold it.** No
   manual check: none of the plan's samples draws so small a map.
   `extension/src/test/suite/busy-box.test.ts` draws maps about 17, 23 and

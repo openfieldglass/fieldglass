@@ -863,9 +863,10 @@ pub struct RenderOptions {
     /// target ignores it, whatever it holds. On those two, when all four are
     /// `Some` the warp renders that window, read as `fieldglass::RenderOptions`
     /// reads it: a `lon_max` below `lon_min` crosses the antimeridian
-    /// (`lon_max + 360`, #2695), and a box that encloses no area is refused. With any of them `None` it falls back to
-    /// the computed source-grid bounds (echoed back in `RenderedGrid` so a UI
-    /// can pre-fill these inputs). `lon_min`/`lon_max` may lie outside
+    /// (`lon_max + 360`, #2695), and a box that encloses no area is refused.
+    /// With all four `None` it falls back to the computed source-grid bounds
+    /// (echoed back in `RenderedGrid` so a UI can pre-fill these inputs). One
+    /// to three of them set is refused, naming the edges left out (#2766). `lon_min`/`lon_max` may lie outside
     /// [-180, 180] to describe a window that crosses the antimeridian.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual extent — see `bounds_lat_min`.
