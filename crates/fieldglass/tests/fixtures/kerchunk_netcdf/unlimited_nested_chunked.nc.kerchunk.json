@@ -1,0 +1,50 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "g/.zattrs": "{}",
+  "g/.zgroup": "{\"zarr_format\":2}",
+  "g/h/.zattrs": "{}",
+  "g/h/.zgroup": "{\"zarr_format\":2}",
+  "g/h/r/.zarray": "{\"shape\":[3,3],\"chunks\":[1,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "g/h/r/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"x\"]}",
+  "g/h/r/0.0": [
+   "{{u}}",
+   19640,
+   12
+  ],
+  "g/h/r/1.0": [
+   "{{u}}",
+   19652,
+   12
+  ],
+  "g/h/r/2.0": [
+   "{{u}}",
+   19664,
+   12
+  ],
+  "g/q/.zarray": "{\"shape\":[3],\"chunks\":[1024],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "g/q/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\"]}",
+  "g/q/0": [
+   "{{u}}",
+   12928,
+   4096
+  ],
+  "v/.zarray": "{\"shape\":[2,3],\"chunks\":[1,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"x\"]}",
+  "v/0.0": [
+   "{{u}}",
+   10808,
+   12
+  ],
+  "v/1.0": [
+   "{{u}}",
+   10820,
+   12
+  ]
+ },
+ "templates": {
+  "u": "unlimited_nested_chunked.nc"
+ },
+ "version": 1
+}

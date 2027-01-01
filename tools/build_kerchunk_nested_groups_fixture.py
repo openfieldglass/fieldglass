@@ -21,6 +21,18 @@ netCDF4-python:
   * the group `g/h`: `r` (y, t), on `g`'s `y` and the root's `t`, written
     for 3 records (41 to 46).
 
+Two more files, for #2776, have a root unlimited `t` with no coordinate
+variable, so no axis of the root can grow: each variable on `t` of more
+than one dimension is chunked by one record, and only a one-dimensional
+`q (t)` in a group has netCDF-C's default chunk, longer than its 3
+records. netCDF-C gives every variable on `t` 3 records:
+
+  * `unlimited_nested_chunked.nc`: the root `x` (3) and `v (t, x)` written
+    for 2 records (1 to 6); `g/q (t)` for 3 (7, 8, 9); `g/h/r (t, x)` for
+    3 (41 to 49);
+  * `unlimited_sibling_chunked.nc`: the same root, `g1/q (t)` for 3 (7, 8,
+    9), and `g2/r (t, x)` for 3 (41 to 49).
+
 The reference is written beside the file as `<file>.kerchunk.json`, with
 inline threshold 0 and the URL moved to a template `u` holding the bare file
 name, as `tools/build_kerchunk_phony_dims_fixtures.py` writes its
@@ -81,6 +93,26 @@ def write_nc(path: Path) -> None:
         h = g.createGroup("h")
         r = h.createVariable("r", "f4", ("y", "t"))
         r[:, 0:3] = (np.arange(6, dtype="f4") + 41).reshape(2, 3)
+
+
+def write_unlimited_chunked(path: Path, q_group: str, r_group: str) -> None:
+    """The root's unlimited `t` and `x`, `v (t, x)` for 2 records, and
+    `q (t)` and `r (t, x)` for 3 in the groups named, `/` separated."""
+
+    def group(f, path: str):
+        for name in path.split("/"):
+            f = f.groups[name] if name in f.groups else f.createGroup(name)
+        return f
+
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as f:
+        f.createDimension("t", None)
+        f.createDimension("x", 3)
+        v = f.createVariable("v", "f4", ("t", "x"), chunksizes=(1, 3))
+        v[0:2, :] = (np.arange(6, dtype="f4") + 1).reshape(2, 3)
+        q = group(f, q_group).createVariable("q", "f4", ("t",))
+        q[0:3] = np.array([7, 8, 9], dtype="f4")
+        r = group(f, r_group).createVariable("r", "f4", ("t", "x"), chunksizes=(1, 3))
+        r[0:3, :] = (np.arange(9, dtype="f4") + 41).reshape(3, 3)
 
 
 def translate(path: Path) -> dict:
@@ -146,12 +178,24 @@ def main() -> int:
         f" libhdf5 {netCDF4.__hdf5libversion__})"
     )
     OUT.mkdir(parents=True, exist_ok=True)
-    write_nc(NC)
-    refs = translate(NC)
-    (OUT / f"{NC.name}.kerchunk.json").write_text(
-        json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    report(NC, refs)
+    builds = [
+        (NC, write_nc),
+        (
+            OUT / "unlimited_nested_chunked.nc",
+            lambda path: write_unlimited_chunked(path, "g", "g/h"),
+        ),
+        (
+            OUT / "unlimited_sibling_chunked.nc",
+            lambda path: write_unlimited_chunked(path, "g1", "g2"),
+        ),
+    ]
+    for path, write in builds:
+        write(path)
+        refs = translate(path)
+        (OUT / f"{path.name}.kerchunk.json").write_text(
+            json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        report(path, refs)
     return 0
 
 

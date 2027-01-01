@@ -851,9 +851,10 @@ fn decode_elements(
         for chunk in block.chunks_exact(elem) {
             let v = read(chunk)
                 .ok_or_else(|| FieldglassError::Parse("dataset element decode failed".into()))?;
-            out.push(if fills.contains(v) { None } else { Some(v) });
+            out.push(if fills.in_pair(v) { None } else { Some(v) });
         }
     }
+    fills.mask_rest(&mut out);
     if out.len() != total {
         return Err(FieldglassError::Parse(format!(
             "dataset assembled {} of {}",

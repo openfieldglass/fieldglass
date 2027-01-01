@@ -978,10 +978,10 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 ///
 /// A coordinate's own `_FillValue` and `missing_value` say which stored
 /// values are no position, wherever they sit, every entry of a multi-valued
-/// `missing_value` included. A NetCDF reader masks the `_FillValue` and only
-/// the first `missing_value` entry, and with no `_FillValue` the type's
-/// default fill, as libnetcdf's tools do (#2496); a Zarr store masks
-/// none, so a latitude of -999 was placed as one. A fill value the container only presents, a Zarr v2
+/// `missing_value` included. A NetCDF reader masks each of them (#2782),
+/// and with no `_FillValue` the type's default fill, as libnetcdf's tools
+/// do (#2496); a Zarr store masks none, so a latitude of -999 was placed
+/// as one. A fill value the container only presents, a Zarr v2
 /// `fill_value` ([`ArraySource::presents_attribute`]), masks nothing: it is
 /// written for every array, often as 0, a real longitude. `valid_range`,
 /// `valid_min` and `valid_max` are left to the callers that read them.
@@ -989,8 +989,8 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 /// A sentinel stated as the unsigned value of a stored one, on an array
 /// read as unsigned, masks that stored value when the container's own rule
 /// ([`ArraySource::unpacking`]) takes it as a fill: core's does, for every
-/// entry, in a netCDF reader and a Zarr store alike (#2596, #2718), where a
-/// netCDF decode masks only the first `missing_value`.
+/// entry, in a netCDF reader and a Zarr store alike (#2596, #2718), as a
+/// netCDF decode does (#2782).
 fn masked(
     source: &dyn ArraySource,
     entry: &Entry<'_>,

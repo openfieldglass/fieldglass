@@ -3032,8 +3032,15 @@ fn decimal_digits(n: usize) -> usize {
 /// by the name alone in an array of that group that no group above it
 /// declares, the root's names always. One that no group declares is its
 /// own group's, as a group's dimensions are read from a store that is not
-/// a reference. An enclosing group is read before the groups inside it, so
-/// the answer does not hang on the order of the arrays.
+/// a reference. So is one whose nearest declaring group gives it another
+/// length than the array's group does, unless an axis on that group's
+/// dimension, or on the name alone in any group, can grow
+/// ([`Extent::fits`], #2776): a reference to a Zarr store then reads as
+/// the store read as a directory does, and a NetCDF-4 variable on an
+/// unlimited dimension still finds it. The group's arrays decide this
+/// together, so each of them finds the name where the tree does. An
+/// enclosing group is read before the groups inside it, so the answer does
+/// not hang on the order of the arrays.
 ///
 /// The tree finds a dimension by name in the nearest group that has it, so
 /// it cannot name a path's dimension past a nearer group that declares the
@@ -3073,21 +3080,72 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
         }
     }
     let spelled = |name: &str| !named_so.is_empty() && named_so.contains(name);
-    // The names each group declares, by group: those given by a path
-    // first, as a name alone looks for them in its own group.
-    let mut declared: Vec<HashSet<String>> = vec![HashSet::new(); groups.paths.len()];
-    for d in described.iter() {
+    // The names each group declares, by group, with the extent of the axes
+    // a path gives them: those given by a path first, as a name alone looks
+    // for them in its own group. And the extent of the axes each group
+    // states a name alone for (#2776).
+    let mut declared: Vec<HashMap<String, Extent>> = vec![HashMap::new(); groups.paths.len()];
+    let mut alone: Vec<HashMap<String, Extent>> = vec![HashMap::new(); groups.paths.len()];
+    // The names alone that an axis in any group can grow on, its chunk
+    // longer than it: on a NetCDF-4 unlimited dimension, every variable of
+    // whatever group may hold any number of records, so one that can grow
+    // says so for all of them, whichever group it is in (#2776).
+    let mut growing: HashSet<&str> = HashSet::new();
+    for (d, &own) in described.iter().zip(&homes) {
+        let grid = d.meta.grid();
+        let axes = grid.shape().iter().zip(grid.chunk_shape());
+        for (name, (&length, &chunk)) in d.stated.iter().zip(axes) {
+            let Some(name) = name.as_deref() else {
+                continue;
+            };
+            let (group, name) = match path_form(name, parent(&d.path)) {
+                Some((group, leaf)) if !spelled(name) => (&mut declared[groups.ids[group]], leaf),
+                Some(_) => continue,
+                None => {
+                    if chunk > length {
+                        growing.insert(name);
+                    }
+                    (&mut alone[own], name)
+                }
+            };
+            let extent = match group.get_mut(name) {
+                Some(extent) => extent,
+                None => group.entry(name.to_string()).or_default(),
+            };
+            extent.add(length, chunk);
+        }
+    }
+    // Then the names alone each group declares, the groups nearer the root
+    // first: one no group above declares, or whose nearest declaring group
+    // gives it another length (#2776). Found for every array of a group
+    // before any path is read, so a path such a name hides is hidden
+    // whichever array sorts first.
+    let mut order: Vec<usize> = (0..described.len()).collect();
+    order.sort_by_key(|&i| depth(parent(&described[i].path)));
+    for &i in &order {
+        let own = homes[i];
+        let d = &described[i];
         for name in d.stated.iter().flatten() {
-            if let Some((group, name)) = path_form(name, parent(&d.path)).filter(|_| !spelled(name))
-            {
-                let group = groups.ids[group];
-                declared[group].insert(name.to_string());
+            if path_form(name, parent(&d.path)).is_some() || declared[own].contains_key(name) {
+                continue;
+            }
+            let inherits = groups
+                .from(own)
+                .skip(1)
+                .find(|&g| declared[g].contains_key(name))
+                .is_some_and(|g| {
+                    let mut above = declared[g][name];
+                    if let Some(there) = alone[g].get(name) {
+                        above.join(there);
+                    }
+                    growing.contains(name.as_str()) || alone[own][name].fits(&above)
+                });
+            if !inherits {
+                declared[own].insert(name.clone(), Extent::default());
             }
         }
     }
-    // Then the names alone, the groups nearer the root first.
-    let mut order: Vec<usize> = (0..described.len()).collect();
-    order.sort_by_key(|&i| depth(parent(&described[i].path)));
+    // Then each axis is found in the group that declares it.
     for i in order {
         let own = homes[i];
         let d = &mut described[i];
@@ -3106,7 +3164,7 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
                 let hidden = groups
                     .from(own)
                     .take_while(|&g| g != group)
-                    .any(|g| declared[g].contains(leaf));
+                    .any(|g| declared[g].contains_key(leaf));
                 if !hidden {
                     if group != own {
                         elsewhere
@@ -3116,23 +3174,63 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
                     }
                     *stated = Some(leaf.to_string());
                 }
-            } else if declared[own].contains(name) {
+            } else if declared[own].contains_key(name) {
                 // Its own group's.
             } else if let Some(group) = groups
                 .from(own)
                 .skip(1)
-                .find(|&g| declared[g].contains(name))
+                .find(|&g| declared[g].contains_key(name))
             {
+                // A group above that gives it this length, or one that can
+                // grow, as any other is its own group's (above).
                 elsewhere
                     .entry(d.path.clone())
                     .or_default()
                     .push((axis, groups.paths[group].clone()));
-            } else {
-                declared[own].insert(name.to_string());
             }
         }
     }
     elsewhere
+}
+
+/// The axes stated for one name in one group, or by a path to it
+/// ([`resolve_reference_dimensions`], #2776).
+#[derive(Clone, Copy, Default)]
+struct Extent {
+    /// The length of the longest, which a dimension has over a reference
+    /// (#2694).
+    longest: u64,
+    /// Whether an axis's chunk is longer than it, which libhdf5 allows
+    /// only on an axis that can grow, as one on an unlimited dimension.
+    grows: bool,
+}
+
+impl Extent {
+    /// Counts an axis of `length` values in chunks of `chunk`.
+    fn add(&mut self, length: u64, chunk: u64) {
+        self.join(&Self {
+            longest: length,
+            grows: chunk > length,
+        });
+    }
+
+    /// Counts the axes of `other` as well.
+    fn join(&mut self, other: &Self) {
+        self.longest = self.longest.max(other.longest);
+        self.grows |= other.grows;
+    }
+
+    /// Whether these axes, a group's for a name alone, are on the dimension
+    /// of that name that `above`, an enclosing group's, gives: when the two
+    /// give it one length, as xarray's DataTree requires a group to agree
+    /// with its parent, or when an axis of `above` can grow, as on a
+    /// NetCDF-4 unlimited dimension, whose variables may hold any number of
+    /// records. A name alone that can grow anywhere fits whatever this
+    /// says ([`resolve_reference_dimensions`]); here that matters for an
+    /// axis stated by a path to the group above.
+    fn fits(&self, above: &Self) -> bool {
+        above.grows || self.longest == above.longest
+    }
 }
 
 /// The axes of each array, by its path, whose dimension a group enclosing
@@ -5346,8 +5444,9 @@ mod tests {
     /// Over a reference, a name alone in a group is the dimension of the
     /// nearest group that declares it, as kerchunk names a dimension scale
     /// of the root (#2751): `g/q` and `g/h/r` are on the root's `t`, which
-    /// is as long as the longest of them, though the root's `a`, which sorts
-    /// first, gives it 1, and `g/s`, 2 long, reads missing
+    /// can grow, as the chunk of its coordinate is longer than it (#2776),
+    /// and which is as long as the longest of them, though the root's `a`,
+    /// which sorts first, gives it 1, and `g/s`, 2 long, reads missing
     /// past its shape, with a finding. `g/k`'s `z`, which no group above
     /// declares, is its own group's, and `g/h/b`'s too, though `g/h/b` sorts
     /// first: an enclosing group is read first.
@@ -5357,7 +5456,7 @@ mod tests {
     fn a_name_alone_is_the_nearest_enclosing_groups_dimension() {
         let store = short_axis_store(&[
             ("a", &[1], &[1], &["t"], "null", &[]),
-            ("t", &[2], &[2], &["t"], "null", &[10, 20]),
+            ("t", &[2], &[4], &["t"], "null", &[10, 20, 99, 99]),
             ("g/q", &[3], &[3], &["t"], "null", &[]),
             ("g/s", &[2], &[2], &["t"], "null", &[1, 2]),
             ("g/h/r", &[4], &[4], &["t"], "null", &[]),
@@ -5422,7 +5521,7 @@ mod tests {
     /// A path that names no group enclosing the array, or has an empty
     /// segment, is a name like any other, read as the store states it: the
     /// root's `g/z` and `/y`, `g`'s sibling `h/y`, and `g//y` and `g/` in
-    /// `g`. As a name, `/y` in `g` is the root's (#2751).
+    /// `g`. As a name, `/y` in `g` is the root's, of one length (#2751).
     #[test]
     fn a_path_to_no_enclosing_group_is_a_name() {
         let store = short_axis_store(&[
@@ -5430,7 +5529,7 @@ mod tests {
             ("b", &[8], &[8], &["/y"], "null", &[]),
             ("g/b", &[3], &[3], &["h/y"], "null", &[]),
             ("g/c", &[4], &[4], &["g//y"], "null", &[]),
-            ("g/d", &[5], &[5], &["/y"], "null", &[]),
+            ("g/d", &[8], &[8], &["/y"], "null", &[]),
             ("g/e", &[6], &[6], &["g/"], "null", &[]),
             ("h/f", &[7], &[7], &["x"], "null", &[]),
         ]);
@@ -5613,6 +5712,218 @@ mod tests {
         );
         let reference = short_axis_store(&arrays);
         assert_eq!(tree_dimensions(&reference), [dim("x", 3)]);
+    }
+
+    /// The axes each array of `store` is drawn on, by its path, each named
+    /// and measured as the tree qualifies it.
+    fn drawn_on<O: ObjectSource>(store: &ZarrStore<O>) -> Vec<(String, Vec<(String, u64)>)> {
+        let mut drawn: Vec<_> = fieldglass_core::cf::renderable_arrays(store.group())
+            .into_iter()
+            .map(|a| {
+                let dims = a.dims.into_iter().map(|d| (d.name, d.length)).collect();
+                (a.name, dims)
+            })
+            .collect();
+        drawn.sort();
+        drawn
+    }
+
+    /// A reference to a Zarr store reads a name in a group as the group's
+    /// own dimension when the group above gives it another length, as the
+    /// store read as a directory does, and never lengthens the group
+    /// above's arrays (#2776). xarray's DataTree refuses such a tree, as
+    /// `g` is not aligned with the root. The root's `a` stays 3 long, with
+    /// no finding, and `g/c` is drawn on `g/x`.
+    #[test]
+    // A region over a one-dimensional array is a slice of one range.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_group_that_gives_a_name_another_length_keeps_its_own_dimension() {
+        let c: Vec<i16> = (0..20).collect();
+        let arrays: [ShortAxisArray<'_>; 3] = [
+            ("a", &[3], &[3], &["x"], "null", &[1, 2, 3]),
+            ("g/b", &[5], &[5], &["x"], "null", &[5, 6, 7, 8, 9]),
+            ("g/c", &[5, 4], &[5, 4], &["x", "y"], "null", &c),
+        ];
+        let reference = short_axis_store(&arrays);
+        let directory = ZarrStore::open(short_axis_objects(&arrays, false)).unwrap();
+        let expected = [dim("g/x", 5), dim("g/y", 4), dim("x", 3)];
+        assert_eq!(tree_dimensions(&reference), expected);
+        assert_eq!(tree_dimensions(&directory), expected);
+        assert!(
+            reference.findings().is_empty(),
+            "{:?}",
+            reference.findings()
+        );
+        assert!(
+            directory.findings().is_empty(),
+            "{:?}",
+            directory.findings()
+        );
+        let drawn = drawn_on(&reference);
+        assert_eq!(drawn, drawn_on(&directory));
+        let c_axes = &drawn.iter().find(|(name, _)| name == "g/c").unwrap().1;
+        assert_eq!(c_axes, &[dim("g/x", 5), dim("g/y", 4)]);
+        assert_eq!(
+            reference.read_region("a", &[0..3]).unwrap(),
+            [Some(1.0), Some(2.0), Some(3.0)]
+        );
+        assert!(reference.read_region("a", &[0..5]).is_err());
+        for (name, shape, ..) in arrays {
+            let region: Vec<_> = shape.iter().map(|&n| 0..n).collect();
+            let dims = |store: &dyn ArraySource| store.array(name).unwrap().dimensions.clone();
+            assert_eq!(dims(&reference), dims(&directory), "{name}");
+            assert_eq!(
+                reference.read_region(name, &region).unwrap(),
+                directory.read_region(name, &region).unwrap(),
+                "{name}"
+            );
+            assert_eq!(reference.attributes_not_read(name), None, "{name}");
+        }
+    }
+
+    /// Over a reference, a group's name alone is compared with the nearest
+    /// group above that declares it, not the root, and every axis of the
+    /// group on it decides together (#2776): `g` gives `x` 5 where the root
+    /// gives it 3, so `g/b`, 3 long, is on `g`'s `x` with `g/c` and reads
+    /// missing past its shape, as two arrays of one group share a name over
+    /// a reference (#2694). `g/h/d`'s `x` is `g`'s, whose length it has.
+    /// `y`, 2 long in every group, is the root's.
+    #[test]
+    fn a_group_is_compared_with_the_nearest_group_that_declares_the_name() {
+        let store = short_axis_store(&[
+            ("a", &[3, 2], &[3, 2], &["x", "y"], "null", &[]),
+            (
+                "g/b",
+                &[3, 2],
+                &[3, 2],
+                &["x", "y"],
+                "null",
+                &[1, 2, 3, 4, 5, 6],
+            ),
+            ("g/c", &[5, 2], &[5, 2], &["x", "y"], "null", &[]),
+            ("g/h/d", &[5, 2], &[5, 2], &["x", "y"], "null", &[]),
+        ]);
+        assert_eq!(
+            tree_dimensions(&store),
+            [dim("g/x", 5), dim("x", 3), dim("y", 2)]
+        );
+        let drawn = drawn_on(&store);
+        for (name, x) in [
+            ("a", dim("x", 3)),
+            ("g/b", dim("g/x", 5)),
+            ("g/c", dim("g/x", 5)),
+            ("g/h/d", dim("g/x", 5)),
+        ] {
+            let found = &drawn.iter().find(|(n, _)| n == name).unwrap().1;
+            assert_eq!(found, &[x, dim("y", 2)], "{name}");
+        }
+        let mut b: Vec<Option<f64>> = (1..=6).map(|v| Some(f64::from(v))).collect();
+        b.extend([None; 4]);
+        assert_eq!(store.read_region("g/b", &[0..5, 0..2]).unwrap(), b);
+        let short: Vec<_> = store
+            .findings()
+            .iter()
+            .map(|f| f.location().variable.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(short, ["g/b"]);
+    }
+
+    /// Over a reference, a name a path alone declares in a group above is
+    /// compared at the length of the axes on that path (#2776): `g/h/r`'s
+    /// `y`, 3 long, is `g`'s, and `g/h/s`'s `z`, 4 long where `g/u` gives
+    /// `g/z` 2, is `g/h`'s own.
+    #[test]
+    fn a_name_a_path_declares_is_compared_at_the_paths_length() {
+        let store = short_axis_store(&[
+            ("g/y", &[3], &[3], &["g/y"], "null", &[]),
+            ("g/u", &[2], &[2], &["g/z"], "null", &[]),
+            ("g/h/r", &[3], &[3], &["y"], "null", &[]),
+            ("g/h/s", &[4], &[4], &["z"], "null", &[]),
+        ]);
+        assert_eq!(
+            tree_dimensions(&store),
+            [dim("g/h/z", 4), dim("g/y", 3), dim("g/z", 2)]
+        );
+    }
+
+    /// Over a reference, a group that keeps a name of its own for want of
+    /// the length above hides the enclosing group's dimension of that name
+    /// from a path, whichever array sorts first (#2776): `g/h`'s `y` is 5
+    /// long where `g` gives `g/y` 2, so `g/h` has a `y` of its own, and the
+    /// path `g/y` from `g/h` is kept as stated, as the tree finds `y` in
+    /// `g/h` first.
+    #[test]
+    fn a_group_that_keeps_its_own_name_hides_a_path_to_the_one_above() {
+        for (first, second) in [("g/h/a", "g/h/b"), ("g/h/b", "g/h/a")] {
+            let store = short_axis_store(&[
+                ("g/y", &[2], &[2], &["g/y"], "null", &[]),
+                (first, &[5], &[5], &["y"], "null", &[]),
+                (second, &[2], &[2], &["g/y"], "null", &[]),
+            ]);
+            assert_eq!(
+                tree_dimensions(&store),
+                [dim("g/h/g/y", 2), dim("g/h/y", 5), dim("g/y", 2)],
+                "{first}"
+            );
+            let dims = |name: &str| store.array(name).expect("listed").dimensions.clone();
+            assert_eq!(dims(second), ["g/y"], "{first}");
+            assert!(store.findings().is_empty(), "{:?}", store.findings());
+        }
+    }
+
+    /// Over a reference, a group shorter on a name than the group above
+    /// keeps a dimension of its own too (#2776): the root's `x` stays 5,
+    /// `g/b` is on a `g/x` of 3, and nothing is repaired.
+    #[test]
+    fn a_group_shorter_than_the_one_above_keeps_its_own_dimension() {
+        let store = short_axis_store(&[
+            ("a", &[5], &[5], &["x"], "null", &[]),
+            ("g/b", &[3], &[3], &["x"], "null", &[]),
+        ]);
+        assert_eq!(tree_dimensions(&store), [dim("g/x", 3), dim("x", 5)]);
+        assert!(store.findings().is_empty(), "{:?}", store.findings());
+    }
+
+    /// Over a reference, an axis that can grow on a name alone shares the
+    /// name at any length in every group, not only its own and the one
+    /// above, as a NetCDF-4 unlimited dimension is one for the whole file
+    /// (#2776): `g1/q` can grow, so `g2/r` is on the root's `t` too. An axis
+    /// that can grow on a path to the group above shares that group's
+    /// dimension likewise: `g/h/s`'s `y` is `g`'s.
+    #[test]
+    fn a_name_that_can_grow_anywhere_is_shared_at_any_length() {
+        let store = short_axis_store(&[
+            ("v", &[2], &[2], &["t"], "null", &[]),
+            ("g1/q", &[3], &[4], &["t"], "null", &[]),
+            ("g2/r", &[3], &[3], &["t"], "null", &[]),
+            ("g/y", &[2], &[4], &["g/y"], "null", &[]),
+            ("g/h/s", &[3], &[3], &["y"], "null", &[]),
+        ]);
+        assert_eq!(tree_dimensions(&store), [dim("g/y", 3), dim("t", 3)]);
+    }
+
+    /// Over a reference, a name alone is the enclosing group's dimension at
+    /// another length when an axis on it can grow, its chunk longer than
+    /// it, as netCDF-C chunks a variable on an unlimited dimension: a
+    /// NetCDF-4 file's variables of the root and of `g` on the root's
+    /// unlimited `t` hold any number of records, and netCDF-C gives `t` the
+    /// most (#2751, #2776). The axis may be the enclosing group's or the
+    /// group's own. With neither, `g` has a `t` of its own.
+    #[test]
+    fn a_name_that_can_grow_is_the_enclosing_groups_at_any_length() {
+        // (the root's `t`'s chunk, `g/q`'s chunk, the tree)
+        let cases: [(u64, u64, &[_]); 3] = [
+            (4, 3, &[dim("t", 3)]),
+            (2, 4, &[dim("t", 3)]),
+            (2, 3, &[dim("g/t", 3), dim("t", 2)]),
+        ];
+        for (root, own, tree) in cases {
+            let store = short_axis_store(&[
+                ("t", &[2], &[root], &["t"], "null", &[]),
+                ("g/q", &[3], &[own], &["t"], "null", &[]),
+            ]);
+            assert_eq!(tree_dimensions(&store), tree, "{root} {own}");
+        }
     }
 
     /// A store that is not a reference scopes a dimension to its group, as
