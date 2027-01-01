@@ -47,7 +47,7 @@ fn a_variable_whose_dimension_list_is_damaged_opens_on_anonymous_axes_with_a_not
 
     let v = row("v");
     let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
-    assert_eq!(dims, [("phony_dim_2", 4), ("phony_dim_3", 5)]);
+    assert_eq!(dims, [("phony_dim_4", 4), ("phony_dim_5", 5)]);
     assert_eq!(v.attributes_not_read, Some(DAMAGED_NOTE.to_string()));
     // `c` was always on anonymous axes, and keeps them, with no note.
     let c = row("c");

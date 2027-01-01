@@ -1972,7 +1972,10 @@ netcdf/hdf5_damaged_chunk_arrays.h5#fa_header	render/source/nearest	err: parse e
 netcdf/hdf5_damaged_heap_blocks.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_damaged_shared_heap_block.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_deep_group_chain_float_attributes.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_past_name_cap.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_deep_group_chain_tracked.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_deep_group_chain_unordered.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_dense_attribute_scale.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_dimension_lists.h5	file	parsed=true fields=9	fc2e379795c30dac
 netcdf/hdf5_dimension_lists.h5#v0	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	738a01724b60653c
@@ -2174,6 +2177,11 @@ netcdf/hdf5_paged_fixed_array.h5#v	combine/a_minus_b/render/source/nearest	ok w=
 netcdf/hdf5_paged_fixed_array.h5#v	meta	family=source ni=70 nj=30 reprojectable=false supports=source_view	04301e720c1e7911
 netcdf/hdf5_paged_fixed_array.h5#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_paged_fixed_array.h5#v	render/source/nearest	ok w=70 h=30 opaque=2100	d9509eba3a712289
+netcdf/hdf5_phony_beside_scales.h5	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/hdf5_phony_beside_scales.h5#z	combine/a_minus_b/render/source/nearest	ok w=5 h=3 opaque=15	32442c3c4214cde7
+netcdf/hdf5_phony_beside_scales.h5#z	meta	family=source ni=5 nj=3 reprojectable=false supports=source_view	f22aaeee80636fa3
+netcdf/hdf5_phony_beside_scales.h5#z	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_phony_beside_scales.h5#z	render/source/nearest	ok w=5 h=3 opaque=15	f2f893c068d232cb
 netcdf/hdf5_phony_dims.h5	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/hdf5_phony_dims.h5#a_8x8	combine/a_minus_b/render/source/nearest	ok w=8 h=8 opaque=64	b38e1ce58b27d684
 netcdf/hdf5_phony_dims.h5#a_8x8	meta	family=source ni=8 nj=8 reprojectable=false supports=source_view	5028812219e09be7
@@ -2191,6 +2199,21 @@ netcdf/hdf5_phony_dims.h5#d_6x4	combine/a_minus_b/render/source/nearest	ok w=4 h
 netcdf/hdf5_phony_dims.h5#d_6x4	meta	family=source ni=4 nj=6 reprojectable=false supports=source_view	a2dc364aa14bc45f
 netcdf/hdf5_phony_dims.h5#d_6x4	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_phony_dims.h5#d_6x4	render/source/nearest	ok w=4 h=6 opaque=24	cac3b747d6f125ed
+netcdf/hdf5_phony_groups.h5	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/hdf5_phony_groups.h5#g/h/d	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	a75598123f93ea26
+netcdf/hdf5_phony_groups.h5#g/h/d	meta	family=source ni=4 nj=3 reprojectable=false supports=source_view	ccae335d28363df1
+netcdf/hdf5_phony_groups.h5#g/h/d	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_phony_groups.h5#g/h/d	render/source/nearest	ok w=4 h=3 opaque=12	d7fcd90d568a74bf
+netcdf/hdf5_phony_join_rules.h5	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/hdf5_phony_join_rules.h5#g/m	combine/a_minus_b/render/source/nearest	ok w=4 h=4 opaque=16	ba2ce915b6f4d618
+netcdf/hdf5_phony_join_rules.h5#g/m	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
+netcdf/hdf5_phony_join_rules.h5#g/m	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_phony_join_rules.h5#g/m	render/source/nearest	ok w=4 h=4 opaque=16	e9e85199befc68e9
+netcdf/hdf5_phony_join_rules.h5#g/q	combine/a_minus_b/render/source/nearest	ok w=4 h=4 opaque=16	ba2ce915b6f4d618
+netcdf/hdf5_phony_join_rules.h5#g/q	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
+netcdf/hdf5_phony_join_rules.h5#g/q	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_phony_join_rules.h5#g/q	render/source/nearest	ok w=4 h=4 opaque=16	e9e85199befc68e9
+netcdf/hdf5_phony_unordered_links.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_scale_offset_listing.h5	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/hdf5_scale_offset_listing.h5#field	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	72e1e1ba38340440
 netcdf/hdf5_scale_offset_listing.h5#field	meta	family=source ni=6 nj=4 reprojectable=false supports=source_view	62a98410185f5f73
@@ -2857,6 +2880,15 @@ netcdf/netcdf4_nug_byte.nc#cu	combine/a_minus_b/render/source/nearest	ok w=2 h=2
 netcdf/netcdf4_nug_byte.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
 netcdf/netcdf4_nug_byte.nc#cu	render/equirectangular/nearest	ok w=720 h=720 opaque=518400	86bd82d44ef93abd
 netcdf/netcdf4_nug_byte.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf4_phony_creation_order.nc	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/netcdf4_phony_creation_order.nc#sf	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	d36f4f966a2f3e60
+netcdf/netcdf4_phony_creation_order.nc#sf	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_phony_creation_order.nc#sf	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_creation_order.nc#sf	render/source/nearest	ok w=2 h=2 opaque=4	3e238055feb08a04
+netcdf/netcdf4_phony_creation_order.nc#v	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	d36f4f966a2f3e60
+netcdf/netcdf4_phony_creation_order.nc#v	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_phony_creation_order.nc#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_creation_order.nc#v	render/source/nearest	ok w=2 h=2 opaque=4	3e238055feb08a04
 netcdf/netcdf4_phony_name_taken.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/netcdf4_phony_name_taken.nc#b	combine/a_minus_b/render/source/nearest	ok w=4 h=5 opaque=20	bbaaca6ffa07f89e
 netcdf/netcdf4_phony_name_taken.nc#b	meta	family=source ni=4 nj=5 reprojectable=false supports=source_view	980bf8d452b00305
@@ -2882,6 +2914,16 @@ netcdf/netcdf4_phony_name_taken_same_length.nc#c	combine/a_minus_b/render/source
 netcdf/netcdf4_phony_name_taken_same_length.nc#c	meta	family=source ni=3 nj=4 reprojectable=false supports=source_view	66e8b4899c022ca9
 netcdf/netcdf4_phony_name_taken_same_length.nc#c	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_phony_name_taken_same_length.nc#c	render/source/nearest	ok w=3 h=4 opaque=12	17e182ea558bdaaa
+netcdf/netcdf4_phony_past_dimids.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_past_dimids.nc#v	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	a75598123f93ea26
+netcdf/netcdf4_phony_past_dimids.nc#v	meta	family=source ni=4 nj=3 reprojectable=false supports=source_view	ccae335d28363df1
+netcdf/netcdf4_phony_past_dimids.nc#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_past_dimids.nc#v	render/source/nearest	ok w=4 h=3 opaque=12	d7fcd90d568a74bf
+netcdf/netcdf4_phony_scale_first_axis.nc	file	parsed=true fields=1	fc2e3f9795c31b44
+netcdf/netcdf4_phony_scale_first_axis.nc#x	combine/a_minus_b/render/source/nearest	ok w=2 h=4 opaque=8	82f0c7cde700b5fc
+netcdf/netcdf4_phony_scale_first_axis.nc#x	meta	family=source ni=2 nj=4 reprojectable=false supports=source_view	4be5befee0958c9b
+netcdf/netcdf4_phony_scale_first_axis.nc#x	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_phony_scale_first_axis.nc#x	render/source/nearest	ok w=2 h=4 opaque=8	f312c685e98ada79
 netcdf/netcdf4_string_attributes.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/netcdf4_string_attributes.nc#temperature	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	738a01724b60653c
 netcdf/netcdf4_string_attributes.nc#temperature	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	2a461ac06dd70660

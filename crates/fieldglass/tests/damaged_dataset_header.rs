@@ -511,7 +511,7 @@ fn a_dimension_scale_whose_header_is_damaged_leaves_its_variable_on_anonymous_ax
     assert_eq!(v.units.as_deref(), Some("K"));
     assert_eq!(
         dims_of(&session, "v"),
-        owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)])
+        owned(&[("phony_dim_3", 4), ("phony_dim_4", 5)])
     );
 }
 
@@ -524,30 +524,37 @@ const X_RANK: usize = 6281;
 /// (#2412), whichever axis comes first (#2291).
 #[test]
 fn the_note_names_the_first_dimension_left_out_unless_the_list_is_damaged() {
-    let note = |file: Vec<u8>| {
+    // `v`'s anonymous axes are numbered past the dimension scales still
+    // read, one when one is left out and none when both are (#2752), and
+    // past `c`'s two.
+    let note = |file: Vec<u8>, scales_read: u64| {
         let session = Session::open(file).expect("it opens");
         let v = session
             .variables()
             .into_iter()
             .find(|v| v.name == "v")
             .expect("v is listed");
+        let first = scales_read + 2;
         assert_eq!(
             dims_of(&session, "v"),
-            owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)])
+            [
+                (format!("phony_dim_{first}"), 4),
+                (format!("phony_dim_{}", first + 1), 5)
+            ]
         );
         v.attributes_not_read
     };
     let x_left_out = (X_RANK, &[1u8][..], &[3u8][..]);
     let y_left_out = (Y_DATATYPE, &[0x11u8][..], &[0x1cu8][..]);
     assert_eq!(
-        note(patched(&[x_left_out])).as_deref(),
+        note(patched(&[x_left_out]), 1).as_deref(),
         Some(
             "attribute \"DIMENSION_LIST\" not read: its dimension \"x\" is left out, so its \
              axes are unnamed."
         )
     );
     assert_eq!(
-        note(patched(&[x_left_out, y_left_out])).as_deref(),
+        note(patched(&[x_left_out, y_left_out]), 0).as_deref(),
         Some(LEFT_OUT_Y_NOTE)
     );
     // `v`'s second heap ID names object 1, and `x`'s object is renumbered 1,
@@ -558,7 +565,11 @@ fn the_note_names_the_first_dimension_left_out_unless_the_list_is_damaged() {
         (1792 + 12, &2u32.to_le_bytes()[..], &1u32.to_le_bytes()[..]),
     ];
     assert_eq!(
-        note(patched(&[y_left_out, repeated_index[0], repeated_index[1]])).as_deref(),
+        note(
+            patched(&[y_left_out, repeated_index[0], repeated_index[1]]),
+            1
+        )
+        .as_deref(),
         Some(
             "attribute \"DIMENSION_LIST\" not read: the file's record of the variable's \
              dimensions is damaged, so its axes are unnamed."

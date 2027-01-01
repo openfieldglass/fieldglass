@@ -443,6 +443,9 @@ impl AttributesNotRead {
 #[derive(Clone)]
 struct DimScale {
     name: String,
+    /// Its link's [`GroupChild::order`](group::GroupChild::order), where
+    /// netCDF-C reads it among its group's links (#2752).
+    order: u32,
     length: u64,
     is_unlimited: bool,
     /// `_Netcdf4Dimid`, if present; else `None` (assigned by discovery order).
@@ -456,6 +459,9 @@ struct DimScale {
 struct DatasetInfo {
     address: u64,
     name: String,
+    /// Its link's [`GroupChild::order`](group::GroupChild::order), where
+    /// netCDF-C visits it among its group's links (#2752).
+    order: u32,
     nc_type: NcType,
     /// The dataspace extents, one per axis. Kept whole rather than reduced to a
     /// rank because a dataset with no dimension scales has nowhere else to get
@@ -768,31 +774,30 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     drop(text);
 
     // Pass 1: a table from each scale's object-header address to its name, plus
-    // the ordered dimension list. Every scale's name is also taken out of the
-    // anonymous axes' use before any is handed out, so a scale named
-    // `phony_dim_0` keeps the name and the anonymous axes are numbered past
-    // it, as netCDF-C numbers them (#2640). Every dimension is listed in the
-    // root under its path, and an anonymous one under a bare name, so only a
-    // root scale's name can be one `axes_for` gives; `reserve` ignores the
-    // rest.
-    let mut phony = PhonyDimensions::default();
+    // the ordered dimension list. The anonymous axes are set up from the same
+    // scales when a dataset first asks for one (#2752).
     for (address, scale) in scales_in_order(&datasets, &declined_scales) {
-        phony.reserve(&scale.name);
         scales.names.insert(address, scale);
     }
-    // Pass 2: resolve every dataset's ordered dimension names, walking in *name*
-    // order rather than the depth-first order `datasets` arrives in. Only the
-    // anonymous fallback cares, but it cares exactly: netCDF-C numbers the
-    // dimensions it invents in name order, and matching that is what keeps
-    // `ncdump -h` and Fieldglass calling the same axis `phony_dim_0`. Results are
-    // stored back against each dataset's own position, so the decode order below
-    // is untouched.
+    let mut anonymous = Anonymous::new(&datasets, &declined_scales, &children);
+    // Pass 2: resolve every dataset's ordered dimension names, in the order
+    // netCDF-C's `rec_match_dimscales` visits them rather than the
+    // depth-first order `datasets` arrives in: each group's child groups
+    // first, each in full, then its own datasets, each group's links in
+    // creation order where the group tracks it and in name order otherwise
+    // (#2752). Only the anonymous fallback cares, but it cares exactly:
+    // netCDF-C numbers the dimensions it invents in that order, and matching
+    // it is what keeps `ncdump -h` and Fieldglass calling the same axis
+    // `phony_dim_0`. Results are stored back against each dataset's own
+    // position, so the decode order below is untouched.
     let mut by_name: Vec<(usize, &DatasetInfo)> = datasets
         .iter()
         .enumerate()
         .filter_map(|(index, d)| d.as_ref().map(|d| (index, d)))
         .collect();
-    by_name.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+    by_name.sort_by(|(_, a), (_, b)| {
+        netcdf_c_order(a.visited(), b.visited(), Visit::GroupsFirst, &children)
+    });
     let mut dimension_names: Vec<Vec<String>> = vec![Vec::new(); datasets.len()];
     // One scan of each global-heap collection, however many variables refer
     // into it (#921).
@@ -801,10 +806,12 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // (#1695), and the note beside it says so. Its axes are numbered after
     // every other variable's. 0.6.0 read such a list onto named axes, so it
     // took no phony numbers there, and numbering it last leaves every other
-    // variable's `phony_dim_N` as 0.6.0 gave it. A variable whose list was
-    // lost to a listing cap is not deferred: 0.6.0 skipped that attribute
-    // too (#997) and numbered the variable in name order, as #1688 keeps it,
-    // and the reader cannot tell a lost list from none.
+    // variable's `phony_dim_N` as a read of the list would leave it. Its
+    // axes join no dimension scale. A variable whose list was lost to a
+    // listing cap is not deferred: 0.6.0 skipped that attribute too (#997)
+    // and numbered the variable in turn, as #1688 keeps it, and the reader
+    // cannot tell a lost list from none, so it is read as netCDF-C reads a
+    // variable with no list (#2752).
     let mut later: Vec<(usize, &DatasetInfo)> = Vec::new();
     let mut damaged_lists: HashMap<u64, ListFault> = HashMap::new();
     for &(index, d) in &by_name {
@@ -813,7 +820,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             probe,
             d,
             &scales,
-            (&mut phony, &mut collections),
+            (&mut anonymous, &mut collections),
         )? {
             Ok(names) => dimension_names[index] = names,
             Err(fault) => {
@@ -857,13 +864,15 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                 later.push((index, d));
             }
         }
-        later.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+        later.sort_by(|(_, a), (_, b)| {
+            netcdf_c_order(a.visited(), b.visited(), Visit::GroupsFirst, &children)
+        });
     }
     // Freed where the first walk used to consume it, so the peak heap of an
     // open is as before.
     drop(by_name);
     for (index, d) in later {
-        dimension_names[index] = phony.axes_for(&d.extents, &d.unlimited_axes);
+        dimension_names[index] = anonymous.get().axes(d, &d.extents, &d.unlimited_axes);
     }
 
     // Only an unlimited dimension reads it, so a file with none builds none,
@@ -901,8 +910,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     let dimensions = build_dimensions(
         scales_in_order(&datasets, &declined_scales),
         &longest,
-        &phony,
+        anonymous.dimensions(),
     );
+    drop(anonymous);
 
     // Pass 3: classify each dataset. `datasets` is
     // in the same whole-file depth-first order `decode_variable_raw` indexes
@@ -1116,7 +1126,7 @@ fn describe<S: ByteSource + ?Sized>(
         Err(e) => return attribute_storage_refusal(e).map(Err),
     };
 
-    let scale = scale_of(&child.name, &shape.dataspace, &attributes);
+    let scale = scale_of(&child, &shape.dataspace, &attributes);
     // A coordinate variable's axis is itself; any other reads its list.
     let dimension_list = if scale.is_none() {
         attribute::raw_in_bodies(&bodies.messages, "DIMENSION_LIST", probe.length_size)?
@@ -1127,6 +1137,7 @@ fn describe<S: ByteSource + ?Sized>(
     let info = DatasetInfo {
         address: child.object_header_address,
         name: child.name,
+        order: child.order,
         nc_type: shape.datatype.nc_type,
         // A missing max-dims block means no axis is extensible, so an absent
         // entry reads as bounded rather than defaulting the other way.
@@ -1181,7 +1192,11 @@ fn attribute_storage_damage(message: &str) -> FieldglassError {
 /// damaged, as one naming any other dataset is (#2412). Before, a scalar
 /// one was a dimension of length 0, and a variable on it was listed with a 0
 /// in place of its own extent.
-fn scale_of(name: &str, dataspace: &Dataspace, attributes: &[Hdf5Attribute]) -> Option<DimScale> {
+fn scale_of(
+    child: &group::GroupChild,
+    dataspace: &Dataspace,
+    attributes: &[Hdf5Attribute],
+) -> Option<DimScale> {
     let attr = |name: &str| attributes.iter().find(|a| a.name == name);
     let is_scale = attr("CLASS").is_some_and(|a| a.value == "DIMENSION_SCALE");
     let &length = dataspace.dims.first()?;
@@ -1189,9 +1204,13 @@ fn scale_of(name: &str, dataspace: &Dataspace, attributes: &[Hdf5Attribute]) -> 
         let placeholder =
             attr("NAME").is_some_and(|a| a.value.starts_with(PURE_DIMENSION_NAME_PREFIX));
         DimScale {
-            name: name.to_string(),
+            name: child.name.clone(),
+            order: child.order,
             length,
-            is_unlimited: dataspace.max_dims.iter().any(Option::is_none),
+            // The dimension is the first axis, and so is whether it can
+            // grow, as netCDF-C reads a scale (`read_scale`): a coordinate
+            // variable `x(x, time)` is on a fixed `x` whatever `time` is.
+            is_unlimited: dataspace.max_dims.first().is_some_and(Option::is_none),
             dimid: attr("_Netcdf4Dimid")
                 .and_then(|a| a.first_value())
                 .map(|v| v as i64),
@@ -1305,7 +1324,7 @@ fn declined_scale<S: ByteSource + ?Sized>(
     if is_scale {
         return match dataset::dataspace_of(source, address, probe, file.shared()) {
             Ok(dataspace) => {
-                let Some(scale) = scale_of(&child.name, &dataspace, &attributes) else {
+                let Some(scale) = scale_of(child, &dataspace, &attributes) else {
                     return Ok((Declined::NotAScale, None));
                 };
                 let axes = attributes
@@ -1530,7 +1549,7 @@ type NamedAxes = (Vec<u64>, Vec<String>);
 fn build_dimensions<'a>(
     in_order: impl Iterator<Item = (u64, &'a DimScale)>,
     longest: &HashMap<&str, u64>,
-    phony: &PhonyDimensions,
+    anonymous: Vec<Hdf5Dimension>,
 ) -> Vec<Hdf5Dimension> {
     let mut scales: Vec<(i64, Hdf5Dimension)> = in_order
         .map(|(_, s)| s)
@@ -1558,12 +1577,330 @@ fn build_dimensions<'a>(
     // Declared dimensions first: a `_Netcdf4Dimid` orders only its own writer's
     // dimensions, and says nothing about where an invented one belongs.
     let mut dimensions: Vec<Hdf5Dimension> = scales.into_iter().map(|(_, dim)| dim).collect();
-    dimensions.extend(phony.dimensions().into_iter().map(|d| Hdf5Dimension {
-        name: d.name,
-        length: d.length,
-        is_unlimited: d.unlimited,
-    }));
+    dimensions.extend(anonymous);
     dimensions
+}
+
+/// The anonymous axes of a file, named as netCDF-C's `create_phony_dims`
+/// names them (`libhdf5/hdf5open.c`, #2752): per group, numbered across the
+/// file. A dataset with no `DIMENSION_LIST` puts each axis on the first
+/// dimension of its group that has the axis's length and agrees about
+/// growing, and that the dataset does not already use, the group's
+/// dimension scales first, in the order netCDF-C reads them, then the
+/// anonymous axes in the order they were made. An axis no dimension takes
+/// gets a new anonymous one, numbered `phony_dim_<next dimension id>`.
+///
+/// The dimensions of a group are listed in the root under the group's
+/// path, as its scales are: `/g/phony_dim_2` for one of `/g`, and a bare
+/// `phony_dim_4` for one of the root.
+///
+/// Built on the first dataset that asks for an anonymous axis, so a file
+/// with none, as every file netCDF-C writes is, holds nothing for it
+/// (docs/performance.md). Its names borrow the datasets'.
+struct Anonymous<'a> {
+    built: Option<Invented<'a>>,
+    datasets: &'a [Option<DatasetInfo>],
+    declined: &'a [(usize, u64, DimScale)],
+    children: &'a group::Children,
+}
+
+/// [`Anonymous`], once built.
+#[derive(Default)]
+struct Invented<'a> {
+    phony: PhonyDimensions,
+    /// Each group's number for `phony`, by its path, `""` for the root.
+    groups: HashMap<&'a str, usize>,
+    /// The path of each group, by its number.
+    paths: Vec<&'a str>,
+    /// Each group's dimension scales by the length netCDF-C matches an axis
+    /// against and whether it is unlimited, each list in the order netCDF-C
+    /// reads them (`rec_read_metadata`): creation order in a group that
+    /// tracks it, name order in any other.
+    named: HashMap<(usize, u64, bool), Vec<&'a str>>,
+}
+
+impl<'a> Anonymous<'a> {
+    fn new(
+        datasets: &'a [Option<DatasetInfo>],
+        declined: &'a [(usize, u64, DimScale)],
+        children: &'a group::Children,
+    ) -> Self {
+        Self {
+            built: None,
+            datasets,
+            declined,
+            children,
+        }
+    }
+
+    /// The axes, set up from every scale on first use, as netCDF-C's
+    /// `rec_read_metadata` reads every scale before `rec_match_dimscales`
+    /// invents any axis: numbered past every dimension id, each group's
+    /// scale named `phony_dim_N` keeping its name there (#2640), and each
+    /// scale one an axis of its group may join.
+    fn get(&mut self) -> &mut Invented<'a> {
+        let (datasets, declined, children) = (self.datasets, self.declined, self.children);
+        self.built.get_or_insert_with(|| {
+            let mut in_read_order: Vec<&'a DimScale> = scales_in_order(datasets, declined)
+                .map(|(_, s)| s)
+                .collect();
+            in_read_order.sort_by(|a, b| {
+                netcdf_c_order(a.visited(), b.visited(), Visit::VariablesFirst, children)
+            });
+            let mut axes = Invented::default();
+            for scale in &in_read_order {
+                axes.name(scale);
+            }
+            axes.phony
+                .number_from(next_dimension_id(in_read_order.iter().map(|s| s.dimid)));
+            axes
+        })
+    }
+
+    /// Every anonymous dimension, in number order, under its group's path;
+    /// none when no dataset asked for one.
+    fn dimensions(&self) -> Vec<Hdf5Dimension> {
+        let Some(axes) = &self.built else {
+            return Vec::new();
+        };
+        axes.phony
+            .grouped_dimensions()
+            .into_iter()
+            .map(|(group, d)| Hdf5Dimension {
+                name: qualify(axes.paths[group], d.name),
+                length: d.length,
+                is_unlimited: d.unlimited,
+            })
+            .collect()
+    }
+}
+
+impl<'a> Invented<'a> {
+    /// The number of the group `name`, a dataset's or a scale's path, is in.
+    fn group_of(&mut self, name: &'a str) -> usize {
+        let path = group_path(name);
+        if let Some(&group) = self.groups.get(path) {
+            return group;
+        }
+        let group = self.paths.len();
+        self.groups.insert(path, group);
+        self.paths.push(path);
+        group
+    }
+
+    /// Take `scale` as one of its group's dimensions: an axis of its group
+    /// may join it, and no anonymous axis of its group takes its name
+    /// (#2640). Called in the order netCDF-C reads the scales.
+    fn name(&mut self, scale: &'a DimScale) {
+        let group = self.group_of(&scale.name);
+        let leaf = scale
+            .name
+            .rsplit_once('/')
+            .map_or(scale.name.as_str(), |(_, l)| l);
+        self.phony.reserve_in(group, leaf);
+        // netCDF-C sets a pure dimension's length when it reads its scale,
+        // by `nc4_find_dim_len` over the variables read before it, none of
+        // which is on it yet, so an unlimited one is 0 then. A coordinate
+        // variable's is its own extent.
+        let length = if scale.is_unlimited && !scale.has_coordinate_values {
+            0
+        } else {
+            scale.length
+        };
+        self.named
+            .entry((group, length, scale.is_unlimited))
+            .or_default()
+            .push(&scale.name);
+    }
+
+    /// Anonymous axes for the dataset `d`, in its group, joining none of
+    /// its dimensions.
+    fn axes(
+        &mut self,
+        d: &'a DatasetInfo,
+        extents: &[u64],
+        unlimited_axes: &[bool],
+    ) -> Vec<String> {
+        let group = self.group_of(&d.name);
+        let path = self.paths[group];
+        self.phony
+            .axes_in(group, extents, unlimited_axes)
+            .into_iter()
+            .map(|bare| qualify(path, bare))
+            .collect()
+    }
+
+    /// The axes of a dataset `d` with no `DIMENSION_LIST`: each on a
+    /// dimension scale of its group where one matches it, anonymous
+    /// otherwise. In a group whose order netCDF-C visits it in is not known
+    /// ([`group::UNORDERED`]), which scale an axis joins is not known
+    /// either, so it joins none.
+    fn axes_or_named(&mut self, d: &'a DatasetInfo) -> Vec<String> {
+        let (extents, unlimited_axes) = (&d.extents, &d.unlimited_axes);
+        if d.order == group::UNORDERED {
+            return self.axes(d, extents, unlimited_axes);
+        }
+        let group = self.group_of(&d.name);
+        let mut axes: Vec<Option<&'a str>> = Vec::with_capacity(extents.len());
+        for (axis, &length) in extents.iter().enumerate() {
+            let unlimited = unlimited_axes.get(axis).copied().unwrap_or(false);
+            let scale = self
+                .named
+                .get(&(group, length, unlimited))
+                .and_then(|names| names.iter().copied().find(|n| !axes.contains(&Some(n))));
+            axes.push(scale);
+        }
+        if axes.iter().all(Option::is_some) {
+            return axes.into_iter().flatten().map(str::to_string).collect();
+        }
+        let (rest, rest_unlimited): (Vec<u64>, Vec<bool>) = axes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.is_none())
+            .map(|(axis, _)| {
+                let unlimited = unlimited_axes.get(axis).copied().unwrap_or(false);
+                (extents[axis], unlimited)
+            })
+            .unzip();
+        let mut invented = self.axes(d, &rest, &rest_unlimited).into_iter();
+        axes.into_iter()
+            .map(|a| {
+                a.map(str::to_string)
+                    .or_else(|| invented.next())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+}
+
+/// `bare`, an anonymous name, under the group `path`, `""` for the root.
+fn qualify(path: &str, bare: String) -> String {
+    if path.is_empty() {
+        bare
+    } else {
+        format!("{path}/{bare}")
+    }
+}
+
+/// The path of the group a dataset or scale `name` is in: `""` for the
+/// root's bare `temp`, `/G/H` for `/G/H/temp`.
+fn group_path(name: &str) -> &str {
+    if name.starts_with('/') {
+        name.rsplit_once('/').map_or("", |(group, _)| group)
+    } else {
+        ""
+    }
+}
+
+/// Where netCDF-C visits a group's own datasets beside its child groups.
+#[derive(Clone, Copy)]
+enum Visit {
+    /// `rec_read_metadata`: a group's own links, then each child group.
+    VariablesFirst,
+    /// `rec_match_dimscales`: each child group, then the group's own
+    /// variables.
+    GroupsFirst,
+}
+
+/// A dataset or scale as netCDF-C's visit places it: its path-qualified
+/// name, and its link's [`GroupChild::order`](group::GroupChild::order) in
+/// its group.
+#[derive(Clone, Copy)]
+struct Visited<'a> {
+    name: &'a str,
+    order: u32,
+}
+
+impl DatasetInfo {
+    /// Where netCDF-C's visit places the dataset.
+    fn visited(&self) -> Visited<'_> {
+        Visited {
+            name: &self.name,
+            order: self.order,
+        }
+    }
+}
+
+impl DimScale {
+    /// Where netCDF-C's visit places the scale.
+    fn visited(&self) -> Visited<'_> {
+        Visited {
+            name: &self.name,
+            order: self.order,
+        }
+    }
+}
+
+/// The order netCDF-C visits two datasets of the file in (#2752): a
+/// group's child groups and its own datasets in the order `visit` gives,
+/// and the links of one group in the order `rec_read_metadata` iterates
+/// them, creation order in a group that tracks it (`H5_INDEX_CRT_ORDER`),
+/// name order in any other. `children` holds each nested group's order in
+/// its parent.
+fn netcdf_c_order(
+    a: Visited<'_>,
+    b: Visited<'_>,
+    visit: Visit,
+    children: &group::Children,
+) -> std::cmp::Ordering {
+    /// The component of `name` from byte `at`: its text, where it ends,
+    /// and whether it is a group, with more of the path after it.
+    fn component(name: &str, at: usize) -> (&str, usize, bool) {
+        let rest = name.get(at..).unwrap_or_default();
+        match rest.find('/') {
+            Some(end) => (&rest[..end], at + end, true),
+            None => (rest, name.len(), false),
+        }
+    }
+    /// Two links of one group: by creation order where the group tracks
+    /// it, then by name.
+    fn links(a: (u32, &str), b: (u32, &str)) -> std::cmp::Ordering {
+        if a.0 < group::UNORDERED && b.0 < group::UNORDERED {
+            a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1))
+        } else {
+            a.1.cmp(b.1)
+        }
+    }
+    let start = |name: &str| usize::from(name.starts_with('/'));
+    let (mut i, mut j) = (start(a.name), start(b.name));
+    loop {
+        let (x, x_end, x_group) = component(a.name, i);
+        let (y, y_end, y_group) = component(b.name, j);
+        if x_group && y_group && x == y {
+            (i, j) = (x_end + 1, y_end + 1);
+            continue;
+        }
+        if x_group != y_group {
+            let group_first = matches!(visit, Visit::GroupsFirst);
+            return if x_group == group_first {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        return if x_group {
+            let order = |name: &str, end: usize| children.group_order(&name[..end]);
+            links((order(a.name, x_end), x), (order(b.name, y_end), y))
+        } else {
+            links((a.order, x), (b.order, y))
+        };
+    }
+}
+
+/// The next dimension id once netCDF-C has read every dimension scale,
+/// given each one's `_Netcdf4Dimid` in the order it reads them
+/// (`read_scale`, `nc4_dim_list_add`): a scale with an id raises the
+/// counter past it, and one without, or with a negative one, takes the
+/// counter's number and moves it on.
+fn next_dimension_id(dimids: impl Iterator<Item = Option<i64>>) -> u64 {
+    let mut next: u64 = 0;
+    for dimid in dimids {
+        match dimid.and_then(|id| u64::try_from(id).ok()) {
+            Some(id) => next = next.max(id.saturating_add(1)),
+            None => next = next.saturating_add(1),
+        }
+    }
+    next
 }
 
 /// Every dimension scale, with its address, in slot order: the described
@@ -1594,21 +1931,21 @@ fn scales_in_order<'a>(
 /// The inner `Err` is a damaged `DIMENSION_LIST`: the caller puts that
 /// variable on anonymous axes with a fixed note (#1695). The error itself is
 /// for the tests.
-fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
+fn resolve_variable_dimensions<'a, S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
-    d: &DatasetInfo,
+    d: &'a DatasetInfo,
     scales: &Scales<'_>,
-    (phony, collections): (&mut PhonyDimensions, &mut global_heap::Collections),
+    (anonymous, collections): (&mut Anonymous<'a>, &mut global_heap::Collections),
 ) -> Result<Axes, FieldglassError> {
     if d.scale.is_some() {
         // A coordinate variable carries no DIMENSION_LIST; its first axis is
         // its own dimension.
-        return Ok(Ok(coordinate_axes(d, scales, phony)));
+        return Ok(Ok(coordinate_axes(d, scales, anonymous)));
     }
     match &d.dimension_list {
         Some(raw) => decode_dimension_list(source, probe, raw, (&d.extents, scales), collections),
-        None => Ok(Ok(phony.axes_for(&d.extents, &d.unlimited_axes))),
+        None => Ok(Ok(anonymous.get().axes_or_named(d))),
     }
 }
 
@@ -1620,10 +1957,10 @@ fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
 /// axis's length. Otherwise the axes after the first are anonymous, so the
 /// variable is never described with fewer axes than it has, which a read of
 /// it would refuse.
-fn coordinate_axes(
-    d: &DatasetInfo,
+fn coordinate_axes<'a>(
+    d: &'a DatasetInfo,
     scales: &Scales<'_>,
-    phony: &mut PhonyDimensions,
+    anonymous: &mut Anonymous<'a>,
 ) -> Vec<String> {
     let mut axes = vec![d.name.clone()];
     let Some(rest) = d.extents.get(1..).filter(|rest| !rest.is_empty()) else {
@@ -1636,7 +1973,7 @@ fn coordinate_axes(
         .and_then(|coordinates| named_by_dimid(coordinates, &d.extents, scales));
     match named {
         Some(names) => axes.extend(names),
-        None => axes.extend(phony.axes_for(rest, &d.unlimited_axes[1..])),
+        None => axes.extend(anonymous.get().axes(d, rest, &d.unlimited_axes[1..])),
     }
     axes
 }
@@ -2131,6 +2468,7 @@ mod tests {
         };
         let x = DimScale {
             name: "x".into(),
+            order: group::BY_NAME,
             length: 1,
             is_unlimited: false,
             dimid: None,
@@ -2194,5 +2532,83 @@ mod tests {
         assert_eq!(axes_in(&source, COUNT as u32).unwrap(), ["x"]);
         let largest = source.reads().iter().map(|r| r.len).max().unwrap();
         assert!(largest < 1 << 16, "a {largest}-byte read of a 1 MiB object");
+    }
+
+    /// netCDF-C's next dimension id once every scale is read (#2752): an id
+    /// raises the counter past it, and a scale without one, or with a
+    /// negative one, which `nc4_dim_list_add` treats as none, takes the
+    /// counter's number. The order matters when the two mix.
+    #[test]
+    fn the_next_dimension_id_is_netcdf_c_s() {
+        assert_eq!(next_dimension_id([].into_iter()), 0);
+        assert_eq!(next_dimension_id([None, None].into_iter()), 2);
+        assert_eq!(next_dimension_id([Some(9), None].into_iter()), 11);
+        assert_eq!(next_dimension_id([None, Some(0)].into_iter()), 1);
+        assert_eq!(next_dimension_id([Some(0), None].into_iter()), 2);
+        assert_eq!(next_dimension_id([Some(-3), None].into_iter()), 2);
+        assert_eq!(next_dimension_id([Some(i64::MAX)].into_iter()), 1 << 63);
+    }
+
+    /// The two orders netCDF-C visits a file's datasets in, in groups that
+    /// do not track creation order (#2752).
+    #[test]
+    fn datasets_are_visited_in_netcdf_c_s_order() {
+        let names = ["a", "/g/b", "/g/h/d", "/g/c", "/m/u", "z", "/g/h/a"];
+        let children = group::Children::default();
+        let sorted = |visit| {
+            let mut n = names.to_vec();
+            n.sort_by(|a, b| {
+                let at = |name| Visited {
+                    name,
+                    order: group::BY_NAME,
+                };
+                netcdf_c_order(at(a), at(b), visit, &children)
+            });
+            n
+        };
+        assert_eq!(
+            sorted(Visit::GroupsFirst),
+            ["/g/h/a", "/g/h/d", "/g/b", "/g/c", "/m/u", "a", "z"]
+        );
+        assert_eq!(
+            sorted(Visit::VariablesFirst),
+            ["a", "z", "/g/b", "/g/c", "/g/h/a", "/g/h/d", "/m/u"]
+        );
+        assert_eq!(group_path("a"), "");
+        assert_eq!(group_path("/g/h/d"), "/g/h");
+    }
+
+    /// A scale-less axis joins the first scale of its length in the order
+    /// its group's links were made, and none in a group whose order is not
+    /// known, where netCDF-C's choice cannot be rebuilt (#2752).
+    #[test]
+    fn an_axis_joins_no_scale_in_a_group_of_unknown_order() {
+        let scale = |name: &str, order| DimScale {
+            name: name.into(),
+            order,
+            length: 2,
+            is_unlimited: false,
+            dimid: None,
+            has_coordinate_values: true,
+        };
+        let dataset = |name: &str, order| DatasetInfo {
+            address: 0,
+            name: name.into(),
+            order,
+            nc_type: NcType::Float,
+            extents: vec![2, 2],
+            unlimited_axes: vec![false, false],
+            attributes: Vec::new(),
+            scale: None,
+            dimension_list: None,
+        };
+        // Made `y` first, as read in creation order.
+        let (y, x) = (scale("y", 0), scale("x", 1));
+        let (known, unknown) = (dataset("v", 2), dataset("w", group::UNORDERED));
+        let mut axes = Invented::default();
+        axes.name(&y);
+        axes.name(&x);
+        assert_eq!(axes.axes_or_named(&known), ["y", "x"]);
+        assert_eq!(axes.axes_or_named(&unknown), ["phony_dim_0", "phony_dim_1"]);
     }
 }

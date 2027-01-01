@@ -61,11 +61,16 @@ fn a_field_on_an_undecodable_axis_decodes_source_only_and_says_why() {
         )
         .expect("decodes");
     assert_eq!(decoded.georef.geometry.label(), "source");
+    // `skipped` has no dimension scales, and its 4 x 6 axes are put on `y`
+    // and `x`, as netCDF-C puts them (#2752), so it is not placed by `x`
+    // either.
     let skipped = variables
         .iter()
         .find(|v| v.name == "skipped")
         .expect("skipped listed");
-    assert_eq!(skipped.not_placed, None, "no undecodable axis, no note");
+    let axes: Vec<&str> = skipped.dims.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(axes, ["y", "x"]);
+    assert_eq!(skipped.not_placed, field.not_placed);
 }
 
 /// A real file with the arrays in `names` reported undecodable, and every
