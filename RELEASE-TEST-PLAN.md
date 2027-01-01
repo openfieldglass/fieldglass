@@ -3144,6 +3144,12 @@ page lists a nested group's unnamed axes.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
+  `missing_value`.** No manual check: the editor reads through a `Session`,
+  whose CF rule already masked it, so nothing it shows changes.
+  `crates/fieldglass-netcdf/tests/nan_sentinel.rs` reads
+  `nan_sentinel_classic.nc` and `nan_sentinel_netcdf4.nc` raw and physical,
+  and checks both mask the same cells.
 - **#2782, every value of a multi-valued `missing_value` masked in the raw
   read.** No manual check: the editor reads through a `Session`, whose CF
   rule already masked every value, so nothing it shows changes.
