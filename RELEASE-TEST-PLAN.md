@@ -3150,7 +3150,10 @@ is the real click and the real Ctrl+1 key.
   as for #2694. `a_group_that_gives_a_name_another_length_keeps_its_own_dimension`
   in `crates/fieldglass-zarr/src/store.rs` opens one Zarr store as a
   directory and as a reference and holds the two to the same dimensions,
-  axes, values and findings.
+  axes, values and findings. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs`
+  reads `unlimited_nested_chunked.nc` and `unlimited_sibling_chunked.nc`
+  directly and through their references, and holds the two to the same
+  dimensions, axes and values.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

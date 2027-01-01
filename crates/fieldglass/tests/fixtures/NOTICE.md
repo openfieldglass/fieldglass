@@ -1295,6 +1295,39 @@ not followed.
 | `kerchunk_netcdf/nested_group_dimensions.nc` | 24746 | `635a4264e065085fd9ba69a34f95292266d9ad20910e14c54971e5992fb516c9` |
 | `kerchunk_netcdf/nested_group_dimensions.nc.kerchunk.json` | 2801 | `5f9c1b45df3c1c8bd12436e5ecb3db5bb9bb72b7fcf22abe44de23f7b1deb2f6` |
 
+### An unlimited dimension only one variable's chunk shows (#2776)
+
+The same builder writes `kerchunk_netcdf/unlimited_nested_chunked.nc` and
+`kerchunk_netcdf/unlimited_sibling_chunked.nc` and their references, with
+the same versions and settings, reproducible byte for byte. Each has the
+root's unlimited `t` with no coordinate variable and `x` (3), and `v (t,
+x)` written for 2 records (1 to 6) in chunks of (1, 3). `q (t)` is written
+for 3 records (7, 8, 9) at netCDF-C's default chunk, and `r (t, x)` for 3
+(41 to 49) in chunks of (1, 3): `q` in `g` and `r` in `g/h` in the first
+file, `q` in `g1` and `r` in `g2` in the second. Read under a 4 GiB memory
+cap:
+
+```
+unlimited_nested_chunked.nc, unlimited_sibling_chunked.nc
+  netCDF4-python, the file         / t = 3 (unlimited), x = 3; every variable on /t
+                                   v [1 to 6, _ x 3]; q [7, 8, 9]; r [41 to 49]
+  kerchunk _ARRAY_DIMENSIONS       v [t, x] shape [2, 3] chunks [1, 3]
+                                   q [t] shape [3] chunks [1024]
+                                   r [t, x] shape [3, 3] chunks [1, 3]
+  Fieldglass, the reference        as the file, with a zarr.dimension.length finding
+                                   for v; at 235966e01 r was on a t of its own group's
+```
+
+Only `q`'s chunk is longer than its axis, the one trace of an unlimited
+dimension kerchunk leaves, and it is in another group than `r`.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/unlimited_nested_chunked.nc` | 19676 | `fa11c9d0768b501d81ff714371db787342745f019ceb2a47356411d18c37902d` |
+| `kerchunk_netcdf/unlimited_nested_chunked.nc.kerchunk.json` | 1305 | `6061c7d840fbf1683e2e4f51b6923be4e616bbe8f6e3a90c7833aac786a82dee` |
+| `kerchunk_netcdf/unlimited_sibling_chunked.nc` | 19676 | `31b7debdadb7ab31712839d6a61b265b48abea5c3d8672d259bbec484ba42ef3` |
+| `kerchunk_netcdf/unlimited_sibling_chunked.nc.kerchunk.json` | 1304 | `4c39b9caccfb10bd0c16cba97e343b230d472b341d8459a676249d2aff5828a8` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk

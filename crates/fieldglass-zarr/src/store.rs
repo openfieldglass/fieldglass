@@ -3020,7 +3020,8 @@ fn decimal_digits(n: usize) -> usize {
 /// declares, the root's names always. One that no group declares is its
 /// own group's, as a group's dimensions are read from a store that is not
 /// a reference. So is one whose nearest declaring group gives it another
-/// length than the array's group does, unless an axis of either can grow
+/// length than the array's group does, unless an axis on that group's
+/// dimension, or on the name alone in any group, can grow
 /// ([`Extent::fits`], #2776): a reference to a Zarr store then reads as
 /// the store read as a directory does, and a NetCDF-4 variable on an
 /// unlimited dimension still finds it. The group's arrays decide this
@@ -3072,6 +3073,11 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
     // states a name alone for (#2776).
     let mut declared: Vec<HashMap<String, Extent>> = vec![HashMap::new(); groups.paths.len()];
     let mut alone: Vec<HashMap<String, Extent>> = vec![HashMap::new(); groups.paths.len()];
+    // The names alone that an axis in any group can grow on, its chunk
+    // longer than it: on a NetCDF-4 unlimited dimension, every variable of
+    // whatever group may hold any number of records, so one that can grow
+    // says so for all of them, whichever group it is in (#2776).
+    let mut growing: HashSet<&str> = HashSet::new();
     for (d, &own) in described.iter().zip(&homes) {
         let grid = d.meta.grid();
         let axes = grid.shape().iter().zip(grid.chunk_shape());
@@ -3082,7 +3088,12 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
             let (group, name) = match path_form(name, parent(&d.path)) {
                 Some((group, leaf)) if !spelled(name) => (&mut declared[groups.ids[group]], leaf),
                 Some(_) => continue,
-                None => (&mut alone[own], name),
+                None => {
+                    if chunk > length {
+                        growing.insert(name);
+                    }
+                    (&mut alone[own], name)
+                }
             };
             let extent = match group.get_mut(name) {
                 Some(extent) => extent,
@@ -3114,7 +3125,7 @@ fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
                     if let Some(there) = alone[g].get(name) {
                         above.join(there);
                     }
-                    alone[own][name].fits(&above)
+                    growing.contains(name.as_str()) || alone[own][name].fits(&above)
                 });
             if !inherits {
                 declared[own].insert(name.clone(), Extent::default());
@@ -3199,11 +3210,13 @@ impl Extent {
     /// Whether these axes, a group's for a name alone, are on the dimension
     /// of that name that `above`, an enclosing group's, gives: when the two
     /// give it one length, as xarray's DataTree requires a group to agree
-    /// with its parent, or when an axis of either can grow, as on a
+    /// with its parent, or when an axis of `above` can grow, as on a
     /// NetCDF-4 unlimited dimension, whose variables may hold any number of
-    /// records.
+    /// records. A name alone that can grow anywhere fits whatever this
+    /// says ([`resolve_reference_dimensions`]); here that matters for an
+    /// axis stated by a path to the group above.
     fn fits(&self, above: &Self) -> bool {
-        self.grows || above.grows || self.longest == above.longest
+        above.grows || self.longest == above.longest
     }
 }
 
@@ -5643,6 +5656,37 @@ mod tests {
             assert_eq!(dims(second), ["g/y"], "{first}");
             assert!(store.findings().is_empty(), "{:?}", store.findings());
         }
+    }
+
+    /// Over a reference, a group shorter on a name than the group above
+    /// keeps a dimension of its own too (#2776): the root's `x` stays 5,
+    /// `g/b` is on a `g/x` of 3, and nothing is repaired.
+    #[test]
+    fn a_group_shorter_than_the_one_above_keeps_its_own_dimension() {
+        let store = short_axis_store(&[
+            ("a", &[5], &[5], &["x"], "null", &[]),
+            ("g/b", &[3], &[3], &["x"], "null", &[]),
+        ]);
+        assert_eq!(tree_dimensions(&store), [dim("g/x", 3), dim("x", 5)]);
+        assert!(store.findings().is_empty(), "{:?}", store.findings());
+    }
+
+    /// Over a reference, an axis that can grow on a name alone shares the
+    /// name at any length in every group, not only its own and the one
+    /// above, as a NetCDF-4 unlimited dimension is one for the whole file
+    /// (#2776): `g1/q` can grow, so `g2/r` is on the root's `t` too. An axis
+    /// that can grow on a path to the group above shares that group's
+    /// dimension likewise: `g/h/s`'s `y` is `g`'s.
+    #[test]
+    fn a_name_that_can_grow_anywhere_is_shared_at_any_length() {
+        let store = short_axis_store(&[
+            ("v", &[2], &[2], &["t"], "null", &[]),
+            ("g1/q", &[3], &[4], &["t"], "null", &[]),
+            ("g2/r", &[3], &[3], &["t"], "null", &[]),
+            ("g/y", &[2], &[4], &["g/y"], "null", &[]),
+            ("g/h/s", &[3], &[3], &["y"], "null", &[]),
+        ]);
+        assert_eq!(tree_dimensions(&store), [dim("g/y", 3), dim("t", 3)]);
     }
 
     /// Over a reference, a name alone is the enclosing group's dimension at

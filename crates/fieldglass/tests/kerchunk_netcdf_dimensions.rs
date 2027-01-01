@@ -526,3 +526,71 @@ fn a_reference_shares_an_enclosing_groups_dimension_with_a_subgroup() {
     expected.sort();
     assert_eq!(findings(&store), expected);
 }
+
+const NESTED_CHUNKED: Case = Case {
+    name: "unlimited_nested_chunked.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/unlimited_nested_chunked.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/unlimited_nested_chunked.nc.kerchunk.json"),
+};
+
+const SIBLING_CHUNKED: Case = Case {
+    name: "unlimited_sibling_chunked.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/unlimited_sibling_chunked.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/unlimited_sibling_chunked.nc.kerchunk.json"),
+};
+
+/// On the root's unlimited `t`, the root's `v` holds 2 records and a
+/// variable of each of two other groups 3, and only `q`, one-dimensional at
+/// netCDF-C's default chunk of 1,024 records, has a chunk longer than it.
+/// netCDF-C reads every variable on the one `t` of 3 records, and so does
+/// the reference: an axis that can grow on `t` in any group says the name
+/// is an unlimited dimension's for every group, so `r`, chunked by one
+/// record, is on it too, in `g/h` below `q`'s group or in `g2` beside it
+/// (#2776). `v` reads missing past its 2 records, with the finding for the
+/// repair.
+#[test]
+fn a_reference_shares_an_unlimited_dimension_one_variable_can_grow_on() {
+    let dim = |name: &str, length: u64| (name.to_string(), length);
+    for (case, q, r) in [
+        (&NESTED_CHUNKED, "g/q", "g/h/r"),
+        (&SIBLING_CHUNKED, "g1/q", "g2/r"),
+    ] {
+        let name = case.name;
+        let file = direct(case);
+        let store = ZarrStore::open(objects(case)).expect("the reference opens");
+        assert_eq!(
+            dimensions_qualified(file.group()),
+            [dim("t", 3), dim("x", 3)],
+            "{name}"
+        );
+        assert_eq!(
+            dimensions_qualified(store.group()),
+            dimensions_qualified(file.group()),
+            "{name}"
+        );
+        let both = vec![dim("t", 3), dim("x", 3)];
+        assert_eq!(
+            drawable_axes(file.group()),
+            [(r.to_string(), both.clone()), ("v".to_string(), both)],
+            "{name}"
+        );
+        assert_eq!(
+            drawable_axes(store.group()),
+            drawable_axes(file.group()),
+            "{name}"
+        );
+        for array in [q, r, "v"] {
+            let region = whole(file.group(), array);
+            assert_eq!(
+                store.read_region_physical(array, &region).expect("reads"),
+                file.read_region_physical(array, &region).expect("reads"),
+                "{name} {array}"
+            );
+            assert_eq!(store.attributes_not_read(array), None, "{name} {array}");
+        }
+        let mut expected = findings(&file);
+        expected.push(("zarr.dimension.length".to_string(), Some("v".to_string())));
+        expected.sort();
+        assert_eq!(findings(&store), expected, "{name}");
+    }
+}
