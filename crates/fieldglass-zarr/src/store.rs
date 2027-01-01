@@ -2886,7 +2886,9 @@ fn clash_of(
 /// So a group proves such a name real when an array of it states the name
 /// on an axis other than `N`, which kerchunk never does, or is itself
 /// named after it, as a dimension scale is. A proof in another group
-/// proves nothing here, as a dimension is its group's. An axis `N` named
+/// proves nothing here: kerchunk writes a bare `phony_dim_0` in `g` both
+/// for its placeholder and for an axis on a root scale of that name, and
+/// the reference cannot tell the two apart. An axis `N` named
 /// `phony_dim_N` keeps a name its group proves real, and is read as
 /// unnamed otherwise, to be named by extent ([`named`]) as the anonymous
 /// axes of a direct read are.
@@ -2999,7 +3001,9 @@ fn decimal_digits(n: usize) -> usize {
 /// The tree finds a dimension by name in the nearest group that has it, so
 /// it cannot name a path's dimension past a nearer group that declares the
 /// same name: such a path is kept as stated, a name of the array's own
-/// group, as before #2751.
+/// group, as before #2751. So is a path that spells the tree path of a
+/// name another array states with a `/` that is no path, such as the
+/// root's `g/y`, so that no two dimensions share a path in the tree.
 ///
 /// The stated name becomes the dimension's name in its group (`y`), and an
 /// axis whose group is not the array's own is listed in its `elsewhere`.
@@ -3013,12 +3017,30 @@ fn resolve_reference_dimensions(described: &mut [Described]) {
         .iter()
         .map(|d| groups.id(parent(&d.path)))
         .collect();
+    // A name with a `/` that is no path is a name of its own group, whose
+    // path in the tree a path may spell too: such a path is read as stated,
+    // as before #2751, so two dimensions never share one path in the tree.
+    let mut named_so: HashSet<String> = HashSet::new();
+    for d in described.iter() {
+        let home = parent(&d.path);
+        for name in d.stated.iter().flatten() {
+            if name.contains('/') && path_form(name, home).is_none() {
+                named_so.insert(if home.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{home}/{name}")
+                });
+            }
+        }
+    }
+    let spelled = |name: &str| !named_so.is_empty() && named_so.contains(name);
     // The names each group declares, by group: those given by a path
     // first, as a name alone looks for them in its own group.
     let mut declared: Vec<HashSet<String>> = vec![HashSet::new(); groups.paths.len()];
     for d in described.iter() {
         for name in d.stated.iter().flatten() {
-            if let Some((group, name)) = path_form(name, parent(&d.path)) {
+            if let Some((group, name)) = path_form(name, parent(&d.path)).filter(|_| !spelled(name))
+            {
                 let group = groups.ids[group];
                 declared[group].insert(name.to_string());
             }
@@ -3034,6 +3056,10 @@ fn resolve_reference_dimensions(described: &mut [Described]) {
             let Some(name) = stated.as_deref() else {
                 continue;
             };
+            if spelled(name) && path_form(name, parent(&d.path)).is_some() {
+                // A path another name spells: its own group's, as stated.
+                continue;
+            }
             if let Some((group, leaf)) = path_form(name, parent(&d.path)) {
                 let group = groups.ids[group];
                 // A nearer group that declares the name hides the path's
@@ -3208,8 +3234,16 @@ fn presented_shapes(
             .map(|(axis, (name, &own))| {
                 let given = length(axis, name).unwrap_or(own).max(own);
                 if given != own {
+                    // Named by its path in the tree, as a dimension of
+                    // another group may share its name (#2751).
+                    let group = home_of(elsewhere, axis, home);
+                    let qualified = if group.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{group}/{name}")
+                    };
                     found.push(crate::rules::short_axis_finding(
-                        &key, path, name, own, given,
+                        &key, path, &qualified, own, given,
                     ));
                 }
                 given
@@ -5248,6 +5282,82 @@ mod tests {
                 dim("phony_dim_1", 4)
             ]
         );
+    }
+
+    /// A path that spells the tree path of a name another array states as
+    /// it is, such as the root's `g/y`, is read as stated too, as before
+    /// #2751, so no two dimensions share a path in the tree: `g/y`'s `g/y`
+    /// is then `g`'s `g/y`, not `g`'s `y`, and `g/h/c`'s `g/h/z`, which
+    /// `g/b`'s `h/z` spells, is `g/h`'s `g/h/z`. Nor does such a path
+    /// declare a name for a group inside: `g/h/d`'s `y` is `g/h`'s.
+    #[test]
+    fn no_two_dimensions_share_a_path_in_the_tree() {
+        let store = short_axis_store(&[
+            ("a", &[2], &[2], &["g/y"], "null", &[]),
+            ("g/y", &[3], &[3], &["g/y"], "null", &[]),
+            ("g/b", &[4], &[4], &["h/z"], "null", &[]),
+            ("g/h/c", &[5], &[5], &["g/h/z"], "null", &[]),
+            ("g/h/d", &[6], &[6], &["y"], "null", &[]),
+        ]);
+        let dims = tree_dimensions(&store);
+        assert_eq!(
+            dims,
+            [
+                dim("g/g/y", 3),
+                dim("g/h/g/h/z", 5),
+                dim("g/h/y", 6),
+                dim("g/h/z", 4),
+                dim("g/y", 2)
+            ]
+        );
+        let mut names: Vec<_> = dims.iter().map(|(name, _)| name).collect();
+        names.dedup();
+        assert_eq!(names.len(), dims.len(), "{dims:?}");
+        assert!(store.findings().is_empty(), "{:?}", store.findings());
+    }
+
+    /// A finding for an axis shorter than a dimension of another group
+    /// names the dimension by its path in the tree (#2751): `g/h/r` is 2 on
+    /// `g`'s `y`, which `g/y` makes 3.
+    #[test]
+    fn a_short_axis_finding_names_the_dimension_by_its_path() {
+        let store = short_axis_store(&[
+            ("g/y", &[3], &[3], &["g/y"], "null", &[]),
+            ("g/h/r", &[2], &[2], &["g/y"], "null", &[]),
+        ]);
+        let messages: Vec<String> = store
+            .findings()
+            .iter()
+            .map(|f| f.message().to_string())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "the axis of \"g/h/r\" on its dimension \"g/y\" has 2 values in \
+              \"g/h/r/.zarray\", where the dimension has 3; it is read 3 long, and \
+              missing past its own values"
+            ]
+        );
+    }
+
+    /// A reference to a Zarr store with groups reads a name in a group as
+    /// the dimension of that name in the group above it, as xarray's
+    /// DataTree inherits one, where the store of its own gives each group a
+    /// dimension of its own (#2751): `x` in `g` and `g/h` is the root's.
+    #[test]
+    fn a_reference_to_a_store_with_groups_shares_a_name_with_the_group_above() {
+        let arrays: [ShortAxisArray<'_>; 3] = [
+            ("x", &[3], &[3], &["x"], "null", &[]),
+            ("g/a", &[3], &[3], &["x"], "null", &[]),
+            ("g/h/b", &[3], &[3], &["x"], "null", &[]),
+        ];
+        let own = ZarrStore::open(short_axis_objects(&arrays, false)).unwrap();
+        assert_eq!(
+            tree_dimensions(&own),
+            [dim("g/h/x", 3), dim("g/x", 3), dim("x", 3)]
+        );
+        let reference = short_axis_store(&arrays);
+        assert_eq!(tree_dimensions(&reference), [dim("x", 3)]);
     }
 
     /// A store that is not a reference scopes a dimension to its group, as

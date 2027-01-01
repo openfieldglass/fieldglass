@@ -256,7 +256,8 @@ pub(crate) static DIMENSION_LENGTH: Rule = Rule::new(
 );
 
 /// The [`DIMENSION_LENGTH`] finding for the array `array`, whose document
-/// `key` states an axis of `own` values on the dimension `dimension`, read
+/// `key` states an axis of `own` values on the dimension `dimension`, named
+/// by its path in the tree (`g/y` for the group `g`'s `y`), read
 /// as the `given` the dimension has, in the array's group or one enclosing
 /// it (#2751).
 pub(crate) fn short_axis_finding(

@@ -121,9 +121,12 @@
 //!   which kerchunk leaves out, so the name a variable of `g` states for it
 //!   is read as `g`'s: `g/time`, where the file has `time`.
 //! * A variable of `g` on the root's `t` while `g` has a `t` of its own.
-//!   Both are named `t`, and the name is read as `g`'s. Two axes of one
-//!   variable named so are then one dimension, a clash if their lengths
-//!   differ.
+//!   kerchunk writes `t` for the root's and `g/t` for `g`'s, but the tree
+//!   finds a name in the nearest group that has it, so `t` is read as
+//!   `g`'s. Two axes of one variable named so are then one dimension, a
+//!   clash if their lengths differ. netCDF4-python cannot create such a
+//!   file, as it names a variable's dimensions and finds each by name from
+//!   the variable's group.
 //! * A path to a dimension past a nearer group that declares the same name,
 //!   such as `g/t` from `g/h` while `g/h` has a `t`. The tree finds a name
 //!   in the nearest group that has it, so it could not name `g`'s, and the
