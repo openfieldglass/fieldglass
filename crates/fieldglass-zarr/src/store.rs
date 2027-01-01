@@ -707,16 +707,35 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
     /// so it reads nothing.
     fn out_of_type_findings(&self) -> Vec<fieldglass_core::Finding> {
-        use fieldglass_core::array::CfUnpacking;
+        use fieldglass_core::array::{CfUnpacking, OutOfTypeEntry, TextStatedEntry};
+        /// One array's entry, of either kind, so the two are capped as one
+        /// rule's.
+        enum Entry {
+            Text(TextStatedEntry),
+            Value(OutOfTypeEntry),
+        }
         let mut each = Vec::new();
         for (name, stored) in &self.arrays {
             let Some(array) = ArraySource::array(self, name) else {
                 continue;
             };
             let type_name = stored.meta.dtype().v3_name();
-            for entry in CfUnpacking::out_of_type(&array.element_type, &array.attributes) {
-                // The presented `fill_value` is no attribute the array states.
-                if stored.presented_fill && entry.attribute() == "_FillValue" {
+            // A text first: the numbers it is read as are then checked
+            // (#2719).
+            let text = CfUnpacking::stated_as_text(&array.element_type, &array.attributes);
+            let value = CfUnpacking::out_of_type(&array.element_type, &array.attributes);
+            let entries = text
+                .into_iter()
+                .map(Entry::Text)
+                .chain(value.into_iter().map(Entry::Value));
+            for entry in entries {
+                // The presented `fill_value` is no attribute the array
+                // states; a v2 array with a `_FillValue` attribute is not
+                // given one (#2619).
+                if let Entry::Value(entry) = &entry
+                    && stored.presented_fill
+                    && entry.attribute() == "_FillValue"
+                {
                     continue;
                 }
                 each.push((name.as_str(), type_name, entry));
@@ -730,7 +749,10 @@ impl<O: ObjectSource> ZarrStore<O> {
                     ReaderAction::Ignored,
                 )
             },
-            |(name, type_name, entry)| entry.finding(name, type_name, None),
+            |(name, type_name, entry)| match entry {
+                Entry::Text(entry) => entry.finding(name, type_name, None),
+                Entry::Value(entry) => entry.finding(name, type_name, None),
+            },
         )
     }
 
@@ -1036,8 +1058,14 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// lists them (#2718), as a NetCDF reader reports it. Located and
     /// capped as the next.
     ///
-    /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
-    /// finding for each `_FillValue`, `missing_value`, `valid_min`,
+    /// After those, the [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// findings of each array in turn: first one for each `_FillValue`,
+    /// `missing_value`, `valid_min`, `valid_max` or `valid_range` a numeric
+    /// array states as a JSON string, as
+    /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
+    /// lists them (#2719), a repair when the text holds numbers alone,
+    /// which are then read as stated numbers, and ignored otherwise. Then
+    /// one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
     /// is no value of its data type, as
     /// [`CfUnpacking::out_of_type`](fieldglass_core::array::CfUnpacking::out_of_type)

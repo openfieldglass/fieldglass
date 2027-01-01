@@ -2472,6 +2472,12 @@ impl PhonyDimensions {
 /// stored value. A container reports each such entry,
 /// [`out_of_type`](Self::out_of_type) listing them.
 ///
+/// Such an attribute stated as text on a numeric array, such as the
+/// `valid_range` of `"[    0 10000]"` kerchunk writes, is read by both
+/// typed rules as the numbers the text holds, when it holds numbers alone,
+/// and is not used otherwise ([`TextStatedEntry`], #2719); the numbers are
+/// then read as above. [`stated_as_text`](Self::stated_as_text) lists them.
+///
 /// [`from_nug_attributes`](Self::from_nug_attributes), a netCDF reader's
 /// rule, also reads a `byte` whose valid range is one of unsigned bytes,
 /// such as 0 to 255, as unsigned: the NUG lets byte bounds be "of a signed
@@ -2921,7 +2927,10 @@ const NUG_ATTRIBUTE_CONVENTIONS: crate::Reference = crate::Reference::new(
 ///
 /// Ignored when an entry is not (#2570), in the way [`OutOfTypeEntry`]
 /// says. netCDF4-python 1.7.4 does not use such an entry either, and warns
-/// that it "cannot be safely cast".
+/// that it "cannot be safely cast". An attribute stated as text on a
+/// numeric array is no value of its type either: it is read as the numbers
+/// it holds when it holds numbers alone, a repair, and ignored otherwise
+/// ([`TextStatedEntry`], #2719).
 pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
     "cf.attribute.value-of-type",
     "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of \
@@ -3191,6 +3200,189 @@ impl OutOfTypeEntry {
     }
 }
 
+/// The CF attributes whose values are numbers of the array's stored type.
+const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
+    "_FillValue",
+    "missing_value",
+    "valid_range",
+    "valid_min",
+    "valid_max",
+];
+
+/// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
+/// `valid_range` stated as text on a numeric array, as
+/// [`CfUnpacking::stated_as_text`] lists it (#2719).
+///
+/// The conventions give each of these the type of its array, or of its
+/// packed data, so text is no value of it. kerchunk 0.2.10's `NetCDF3ToZarr`
+/// writes every attribute but `scale_factor` and `add_offset` as the text
+/// numpy prints, so a `short` `valid_range` of 0 and 10000 arrives in a
+/// reference as `"[    0 10000]"`. A text that holds numbers and nothing
+/// else is read as those numbers by the rules
+/// [`CfUnpacking::from_typed_attributes`] and
+/// [`CfUnpacking::from_nug_attributes`] build, which then check them as
+/// they check any stated number: one that is no value of the type is
+/// reported and handled as an [`OutOfTypeEntry`]. A text that holds
+/// anything else is not used. netCDF4-python 1.7.4 uses neither ("cannot be
+/// safely cast"), and xarray 2026.7.0 masks by neither and applies no valid
+/// range at all.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStatedEntry {
+    attribute: &'static str,
+    text: String,
+    read_as: Option<Vec<f64>>,
+}
+
+impl TextStatedEntry {
+    /// The attribute's name: `_FillValue`, `missing_value`, `valid_min`,
+    /// `valid_max` or `valid_range`.
+    #[must_use]
+    pub fn attribute(&self) -> &'static str {
+        self.attribute
+    }
+
+    /// The text as stated.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The numbers the rule reads the text as, in their order, or `None`
+    /// when the text is not used.
+    #[must_use]
+    pub fn read_as(&self) -> Option<&[f64]> {
+        self.read_as.as_deref()
+    }
+
+    /// The [`VALUE_OF_TYPE`] finding, located at `variable`, with the
+    /// attribute as its object, naming the stored type as `type_name`
+    /// (`short`, `int16`). An empty `variable`, such as a Zarr array at a
+    /// store's root, which has no name there, is at no variable. Its
+    /// `found` is the text. A text read as numbers is a repair, whose `used`
+    /// is those numbers; any other is ignored. `in_place` is the value a
+    /// container masks as well, as the container writes it, such as netCDF's
+    /// default fill, which a netCDF decode masks for a `_FillValue` that
+    /// holds no value of its variable's type; the finding says so, and an
+    /// ignored one gives it as its `used`.
+    #[must_use]
+    pub fn finding(
+        &self,
+        variable: &str,
+        type_name: &str,
+        in_place: Option<&str>,
+    ) -> crate::Finding {
+        let named = if variable.is_empty() {
+            " array".to_string()
+        } else {
+            format!(" {}", quoted(variable))
+        };
+        let read = self.read_as.as_ref().map(|numbers| {
+            numbers
+                .iter()
+                .map(|&v| shown_number(v))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        let what = match &read {
+            Some(numbers) => format!("; it is read as the numbers it holds, {numbers}"),
+            None => ", and holds no numbers alone, so it is not used".to_string(),
+        };
+        let mut message = format!(
+            "{attribute} is stated as the text {text} on the {type_name}{named}, not as \
+             numbers of its type{what}",
+            attribute = self.attribute,
+            text = quoted(&self.text),
+        );
+        match (in_place, &read) {
+            (Some(fill), Some(_)) => {
+                let _ = write!(message, "; its default fill {fill} is masked as well");
+            }
+            (Some(fill), None) => {
+                let _ = write!(message, "; its default fill {fill} is masked in its place");
+            }
+            (None, _) => {}
+        }
+        let finding = crate::Finding::new(
+            &VALUE_OF_TYPE,
+            if read.is_some() {
+                crate::ReaderAction::Repaired
+            } else {
+                crate::ReaderAction::Ignored
+            },
+            if variable.is_empty() {
+                crate::FieldglassErrorLocation::default()
+            } else {
+                crate::FieldglassErrorLocation::variable(variable.to_string())
+            },
+            message,
+        )
+        .with_found(crate::error::bare_text(&self.text))
+        .with_expected(format!("numbers of {type_name}"))
+        .with_object(format!("attribute {}", quoted(self.attribute)));
+        match (read, in_place) {
+            (Some(numbers), _) => finding.with_used(numbers),
+            (None, Some(fill)) => finding.with_used(fill),
+            (None, None) => finding,
+        }
+    }
+}
+
+/// The numbers `text` holds and nothing else, or `None`: numbers split by
+/// white space or commas, the whole in one pair of square brackets or
+/// none, as numpy prints an array (`[    0 10000]`, `[0.  1.5]`) or a
+/// scalar (`-9999`, `1e+20`, `nan`). `None` for a text holding no number.
+fn numbers_in_text(text: &str) -> Option<Vec<f64>> {
+    let text = text.trim();
+    let inner = match (text.strip_prefix('['), text.ends_with(']')) {
+        (Some(rest), true) => &rest[..rest.len() - 1],
+        (None, false) => text,
+        _ => return None,
+    };
+    let numbers = inner
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|token| !token.is_empty())
+        .map(|token| token.parse::<f64>().ok())
+        .collect::<Option<Vec<f64>>>()?;
+    (!numbers.is_empty()).then_some(numbers)
+}
+
+/// Whether an array of `element_type` holds numbers, so its CF numeric
+/// attributes are numbers of its type.
+fn is_numeric(element_type: &ElementType) -> bool {
+    matches!(
+        element_type,
+        ElementType::Int(_) | ElementType::Uint(_) | ElementType::Float(_)
+    )
+}
+
+/// `attributes`, with each CF numeric attribute stated as text on a numeric
+/// array read as the numbers it holds ([`TextStatedEntry`], #2719). Borrowed,
+/// so allocating nothing, when there is none to read.
+pub(crate) fn text_read<'a>(
+    element_type: &ElementType,
+    attributes: &'a [Attribute],
+) -> std::borrow::Cow<'a, [Attribute]> {
+    let read = |a: &Attribute| match &a.value {
+        AttributeValue::Text(text) if CF_NUMERIC_ATTRIBUTES.contains(&a.name.as_str()) => {
+            numbers_in_text(text)
+        }
+        _ => None,
+    };
+    if !is_numeric(element_type) || !attributes.iter().any(|a| read(a).is_some()) {
+        return std::borrow::Cow::Borrowed(attributes);
+    }
+    std::borrow::Cow::Owned(
+        attributes
+            .iter()
+            .map(|a| match read(a) {
+                Some(numbers) => Attribute::numbers(a.name.clone(), numbers),
+                None => a.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// A stated number as a finding shows it: a whole number of up to 16
 /// digits as an integer (`40000`), and anything else as Rust's shortest
 /// round-trip spelling (`0.5`, `1e-46`, `NaN`).
@@ -3252,7 +3444,9 @@ impl CfUnpacking {
     /// of the type, sentinels on a `float` included), and for a signed
     /// integer array that states
     /// `_Unsigned = "true"`, the unsigned view of its values and of its
-    /// sentinels and bounds (see the type's section on `_Unsigned`).
+    /// sentinels and bounds (see the type's section on `_Unsigned`). On a
+    /// numeric array, a sentinel or bound stated as text that holds numbers
+    /// alone is read as those numbers ([`TextStatedEntry`], #2719).
     pub fn from_typed_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
         Self::typed(element_type, attributes, false)
     }
@@ -3286,8 +3480,12 @@ impl CfUnpacking {
     /// `nug` is a netCDF reader's rule: its attributes have types of their
     /// own, and the NUG's byte exception holds.
     fn typed(element_type: &ElementType, attributes: &[Attribute], nug: bool) -> Self {
-        let mut rule = Self::from_attributes(attributes);
+        // The view is read off the attributes as stated: a netCDF decode
+        // reads a byte's unsigned range from its typed bounds alone, so a
+        // range stated as text makes no byte unsigned (#2719).
         let view = UnsignedView::of_nug(element_type, attributes, nug);
+        let attributes = &*text_read(element_type, attributes);
+        let mut rule = Self::from_attributes(attributes);
         // A `float` sentinel that is no `float` is the nearest one (#2700),
         // and one stated as the unsigned value of a stored one is that
         // stored value (#2718). The two never meet: one is a `float`'s, the
@@ -3318,7 +3516,9 @@ impl CfUnpacking {
 
     /// Every `_FillValue`, `missing_value`, `valid_min`, `valid_max` and
     /// `valid_range` entry stated on an array of `element_type` that is no
-    /// value of that type (#2570), in that order, each once. What
+    /// value of that type (#2570), in that order, each once, the numbers of
+    /// one stated as text included ([`stated_as_text`](Self::stated_as_text),
+    /// #2719). What
     /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
     /// is on [`OutOfTypeEntry`]. Empty for an array that states none.
     ///
@@ -3370,9 +3570,10 @@ impl CfUnpacking {
         nug: bool,
     ) -> Vec<OutOfTypeEntry> {
         let mut out = Vec::new();
+        let view = UnsignedView::of_nug(element_type, attributes, nug);
+        let attributes = &*text_read(element_type, attributes);
         let numbers =
             |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
-        let view = UnsignedView::of_nug(element_type, attributes, nug);
         for name in ["_FillValue", "missing_value"] {
             for &stated in numbers(name) {
                 // One the view reads as a stored value is a value, repaired
@@ -3430,6 +3631,7 @@ impl CfUnpacking {
         if !view.is_unsigned() {
             return Vec::new();
         }
+        let attributes = &*text_read(element_type, attributes);
         let mut out = Vec::new();
         for name in ["_FillValue", "missing_value"] {
             let stated = attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
@@ -3445,6 +3647,39 @@ impl CfUnpacking {
             }
         }
         out
+    }
+
+    /// Every `_FillValue`, `missing_value`, `valid_min`, `valid_max` and
+    /// `valid_range` stated as text on an array of `element_type`, in that
+    /// order, the first of each name, when the type is a number's: an
+    /// integer or a float (#2719). A text array's `_FillValue` is text of
+    /// its type, and is not listed. What
+    /// [`from_typed_attributes`](Self::from_typed_attributes) and
+    /// [`from_nug_attributes`](Self::from_nug_attributes) do with each is
+    /// on [`TextStatedEntry`]: a text holding numbers alone is read as them,
+    /// and those numbers are then checked as any stated number is, by
+    /// [`out_of_type`](Self::out_of_type) and
+    /// [`unsigned_sentinels`](Self::unsigned_sentinels). Empty for an array
+    /// that states none.
+    #[must_use]
+    pub fn stated_as_text(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Vec<TextStatedEntry> {
+        if !is_numeric(element_type) {
+            return Vec::new();
+        }
+        CF_NUMERIC_ATTRIBUTES
+            .into_iter()
+            .filter_map(|name| match attribute(attributes, name)? {
+                AttributeValue::Text(text) => Some(TextStatedEntry {
+                    attribute: name,
+                    text: text.clone(),
+                    read_as: numbers_in_text(text),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The unsigned integer type this rule reads stored values as, or `None`
@@ -3498,7 +3733,9 @@ impl CfUnpacking {
     /// ([`narrowed_sentinel`], #2620, #2700). For an `_Unsigned` array, in
     /// the stored type, one stated as the unsigned value of a stored one
     /// read as that stored value: 65535 on a `short` is -1
-    /// ([`unsigned_sentinel_stored`], #2718).
+    /// ([`unsigned_sentinel_stored`], #2718). For a rule built from an
+    /// array's type, one stated as text on a numeric array is the numbers
+    /// the text holds ([`TextStatedEntry`], #2719).
     pub fn fill_values(&self) -> &[f64] {
         &self.fill
     }
@@ -5630,5 +5867,126 @@ mod phony_tests {
         let mut phony = PhonyDimensions::default();
         assert!(phony.axes_for(&[], &[]).is_empty());
         assert!(phony.dimensions().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod text_stated_tests {
+    use super::*;
+
+    #[test]
+    fn a_text_holds_numbers_as_numpy_prints_them_or_none() {
+        let read = |text: &str| numbers_in_text(text);
+        assert_eq!(read("[    0 10000]"), Some(vec![0.0, 10000.0]));
+        assert_eq!(read("[0.  1.5]"), Some(vec![0.0, 1.5]));
+        assert_eq!(read("-9999"), Some(vec![-9999.0]));
+        assert_eq!(read(" 1e+20 "), Some(vec![1e20]));
+        assert_eq!(read("0, 10"), Some(vec![0.0, 10.0]));
+        assert_eq!(read("[1\n 2]"), Some(vec![1.0, 2.0]));
+        assert!(read("nan").is_some_and(|v| v.len() == 1 && v[0].is_nan()));
+        for none in [
+            "", "[]", " ", "[0", "0]", "zero", "[0 ten]", "[[0 1]]", "0x10",
+        ] {
+            assert_eq!(read(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_numeric_arrays_text_cf_attribute_is_listed_and_read() {
+        let attributes = [
+            Attribute::text("units", "K"),
+            Attribute::text("valid_range", "[0 10]"),
+            Attribute::text("missing_value", "none"),
+            Attribute::number("_FillValue", -1.0),
+        ];
+        let short = ElementType::Int(16);
+        let listed: Vec<_> = CfUnpacking::stated_as_text(&short, &attributes)
+            .into_iter()
+            .map(|e| {
+                (
+                    e.attribute(),
+                    e.text().to_string(),
+                    e.read_as().map(<[f64]>::to_vec),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("missing_value", "none".to_string(), None),
+                ("valid_range", "[0 10]".to_string(), Some(vec![0.0, 10.0])),
+            ]
+        );
+        let rule = CfUnpacking::from_typed_attributes(&short, &attributes);
+        assert_eq!(rule.valid_range(), Some([0.0, 10.0]));
+        assert_eq!(rule.fill_values(), [-1.0]);
+        // A text array's `_FillValue` is text of its type.
+        assert!(CfUnpacking::stated_as_text(&ElementType::Text, &attributes).is_empty());
+        assert!(
+            CfUnpacking::stated_as_text(&ElementType::Other("x".into()), &attributes).is_empty()
+        );
+        // The untyped rule reads no text, as before.
+        assert_eq!(
+            CfUnpacking::from_attributes(&attributes).valid_range(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_text_cf_attribute_is_read_in_every_typed_rule() {
+        let short = ElementType::Int(16);
+        // Its number is then checked as any stated number is.
+        let out = [Attribute::text("valid_max", "40000")];
+        let entries = CfUnpacking::out_of_type(&short, &out);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            (entries[0].attribute(), entries[0].stated()),
+            ("valid_max", 40000.0)
+        );
+        // And read as the stored value it stands for under `_Unsigned`.
+        let unsigned = [
+            Attribute::text("_Unsigned", "true"),
+            Attribute::text("_FillValue", "65535"),
+        ];
+        let repairs = CfUnpacking::unsigned_sentinels(&short, &unsigned);
+        assert_eq!(repairs.len(), 1);
+        assert_eq!((repairs[0].stated(), repairs[0].stored()), (65535.0, -1.0));
+        assert!(CfUnpacking::from_typed_attributes(&short, &unsigned).is_fill(-1.0));
+        // A text range does not make a netCDF byte unsigned: its 255 is no
+        // byte, so the range is not used.
+        let byte = ElementType::Int(8);
+        let range = [Attribute::text("valid_range", "0 255")];
+        let rule = CfUnpacking::from_nug_attributes(&byte, &range);
+        assert_eq!(rule.unsigned_type(), None);
+        assert_eq!(rule.valid_range(), None);
+        let entries = CfUnpacking::out_of_type_nug(&byte, &range);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].stated(), 255.0);
+    }
+
+    #[test]
+    fn a_text_finding_names_the_text_and_what_is_read() {
+        let entries = CfUnpacking::stated_as_text(
+            &ElementType::Int(16),
+            &[
+                Attribute::text("valid_min", ""),
+                Attribute::text("valid_max", "7"),
+            ],
+        );
+        let ignored = entries[0].finding("", "int16", Some("-32767"));
+        assert_eq!(ignored.action(), crate::ReaderAction::Ignored);
+        assert_eq!(ignored.location().variable, None);
+        assert_eq!(ignored.found(), Some("an empty string"));
+        assert_eq!(ignored.used(), Some("-32767"));
+        assert_eq!(
+            ignored.message(),
+            "valid_min is stated as the text \"\" on the int16 array, not as numbers of its \
+             type, and holds no numbers alone, so it is not used; its default fill -32767 is \
+             masked in its place"
+        );
+        let repaired = entries[1].finding("t", "int16", None);
+        assert_eq!(repaired.action(), crate::ReaderAction::Repaired);
+        assert_eq!(repaired.used(), Some("7"));
+        assert_eq!(repaired.expected(), Some("numbers of int16"));
     }
 }

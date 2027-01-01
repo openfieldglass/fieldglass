@@ -1320,6 +1320,70 @@ test builds that reference by hand.
 |---|---|---|
 | `kerchunk_netcdf/netcdf4_unsigned.nc.kerchunk.json` | 9663 | `f0955ad4b5ad3a72d19cb9574d220e8bd4b6b9253b897d3ef0286d1d4acfe4ce` |
 
+## kerchunk references whose CF attributes kerchunk rewrote (#2719)
+
+`kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` and
+`kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` are kerchunk
+0.2.10's `NetCDF3ToZarr` output for the classic fixtures of those names in
+`fieldglass-netcdf/tests/fixtures` (their `NOTICE.md`), which are not copied
+here. Built by `tools/build_kerchunk_netcdf_text_attribute_fixtures.py` with
+the pre-commit venv's kerchunk 0.2.10, zarr 3.3.0 and netCDF4-python 1.7.4
+(netCDF-C 4.9.3), under a 4 GiB memory cap, reproducible byte for byte,
+with the same two settings as the references above: inline threshold 0, and
+the URL moved to a template `u` holding the bare file name.
+`tests/kerchunk_netcdf_text_attribute.rs` reads them.
+
+`NetCDF3ToZarr` writes each attribute but `scale_factor` and `add_offset`
+as `str()` of the value scipy read, and drops `_FillValue` and
+`missing_value`, putting the `missing_value`, or with none the
+`_FillValue`, in the array's `fill_value`:
+
+- `cf_packed_data.nc`'s `short` `temp` has `_FillValue` -9999,
+  `scale_factor` 0.0625, `add_offset` 250 and `valid_range` 0 to 10000. The
+  reference has `fill_value` -9999 and `valid_range` as the text
+  `"[    0 10000]"`.
+- `missing_value_classic.nc`'s `short` `temp` has `_FillValue` -9999 and
+  `missing_value` -8888. The reference has `fill_value` -8888 and neither
+  attribute.
+
+Measured 2026-12-31, read from the file by netCDF4-python 1.7.4 and xarray
+2026.7.0, through the reference by zarr-python 3.3.0 (kerchunk's own read,
+raw, as it applies no CF attribute) and xarray 2026.7.0, and by Fieldglass
+both ways (`_` is missing, raw values in brackets):
+
+```
+cf_packed_data.nc temp, stored [-50, 0, 2500, 10000, 15000, -9999, 5000, 9999, 1, 7500, 250, 10000]
+netCDF4-python, file        [_, 250, 406.25, 875, _, _, 562.5, 874.9375, 250.0625, 718.75, 265.625, 875]
+xarray, file and reference  [246.875, 250, 406.25, 875, 1187.5, _, 562.5, ...]
+Fieldglass, file            [_, 250, 406.25, 875, _, _, 562.5, ...]
+Fieldglass, reference       [_, 250, 406.25, 875, _, _, 562.5, ...]  (246.875 and 1187.5 before #2719)
+
+missing_value_classic.nc temp, stored [10, -9999, 20, -8888, 30, -8888]
+netCDF4-python and xarray, file            [10, _, 20, _, 30, _]
+zarr-python, reference                     [10, -9999, 20, -8888, 30, -8888] (fill_value -8888)
+xarray and Fieldglass, reference           [10, -9999, 20, _, 30, _]
+Fieldglass, file                           [10, _, 20, _, 30, _]
+```
+
+xarray applies no valid range, to the file or the reference. netCDF4-python
+1.7.4 does not use a `valid_range`, `valid_min`, `valid_max` or
+`missing_value` stated as text ("cannot be safely cast to variable data
+type"), and xarray 2026.7.0 keeps a text `missing_value` in the encoding and
+masks nothing by it; both measured on small classic and NetCDF-4 files with
+`valid_range` `"[    0 10000]"` and `"0 10000"`, `valid_min` `"0"` and
+`missing_value` `"5000"` on a `short`. Fieldglass reads a text that holds
+numbers alone as those numbers, a `cf.attribute.value-of-type` repair, so
+through the reference it masks what the file masks, and reports the one
+finding, which the file read does not list. The `_FillValue` dropped from
+`missing_value_classic.nc` cannot be recovered from the reference, and
+reading that cell as data is a known difference, listed in the
+`fieldglass-zarr` crate docs.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` | 1327 | `1e0e93953e8dbff455b739fae6e603a56a85482993246389a4b8e3cc222c0536` |
+| `kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` | 520 | `77eadc8cfddd966e8f53a7df995142616fb91e012b0e0a27806b8a4161771f21` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so

@@ -254,8 +254,16 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// -1 (#2596). Located at the variable, with
     /// `attribute "_FillValue"` or `attribute "missing_value"` as its object.
     ///
-    /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
-    /// finding for each `_FillValue`, `missing_value`, `valid_min`,
+    /// After those, the [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// findings of each variable in turn: first one for each `_FillValue`,
+    /// `missing_value`, `valid_min`, `valid_max` or `valid_range` a numeric
+    /// variable states as text, as
+    /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
+    /// lists them (#2719): a repair when the text holds numbers alone, which
+    /// are then read as stated numbers, and ignored otherwise. For a
+    /// `_FillValue`, of a type that has a default fill, the finding names
+    /// that default fill, which the decode masks, as the text is no value it
+    /// reads. Then one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry that is no value of the variable's
     /// stored type once that repair is made, as
     /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
