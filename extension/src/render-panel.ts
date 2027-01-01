@@ -34,6 +34,7 @@ import {
   displayUnits,
   DRAWER_HIDE_TITLE,
   MAP_PROJECTIONS,
+  nearestMessageB,
   OPEN_IN_NEW_PANEL_TITLE,
   NO_MESSAGE_HEADING,
   NO_VARIABLE_HEADING,
@@ -221,6 +222,13 @@ export interface CompareFieldOption {
    *  off, a message counts as a candidate. Either component may still be
    *  picked from any message; one on another grid is refused (#1048). */
   notV?: boolean;
+  /** Equal on two messages of one parameter (#2686), whatever their level,
+   *  time or member: where Compare's Field B starts. Left off, the message
+   *  shares its parameter with none. */
+  parameterGroup?: number;
+  /** Equal on two messages on one grid (#2686), as `sameGrid` asks. Left off,
+   *  the message shares its grid with none. */
+  gridGroup?: number;
 }
 
 /** The Colors toolbar row: the colormap dropdown (grouped sequential /
@@ -321,13 +329,17 @@ ${options}
 /** One `<option>` per message, its value the index and its `data-key` the
  *  message's identity (#959). Both come from a decoded file, so both are
  *  escaped. `selected`, when given, is the index of the option to start on;
- *  otherwise the first is. */
-function messageOptionsHtml(fields: CompareFieldOption[], selected?: number): string {
+ *  otherwise the first is. `groups` adds each message's parameter and grid
+ *  group as `data-parameter` and `data-grid`, which Compare's Field B starts
+ *  from (#2686). */
+function messageOptionsHtml(fields: CompareFieldOption[], selected?: number, groups = false): string {
   return fields
     .map((f) => {
       const key = f.key ? ` data-key="${escapeHtml(f.key)}"` : "";
+      const parameter = groups && f.parameterGroup !== undefined ? ` data-parameter="${f.parameterGroup}"` : "";
+      const grid = groups && f.gridGroup !== undefined ? ` data-grid="${f.gridGroup}"` : "";
       const chosen = f.index === selected ? " selected" : "";
-      return `          <option value="${f.index}"${key}${chosen}>${escapeHtml(f.label)}</option>`;
+      return `          <option value="${f.index}"${key}${parameter}${grid}${chosen}>${escapeHtml(f.label)}</option>`;
     })
     .join("\n");
 }
@@ -336,16 +348,18 @@ function messageOptionsHtml(fields: CompareFieldOption[], selected?: number): st
  *  Omitted (empty string) when there is nothing to compare — fewer than two
  *  messages — so a single-message file shows no Compare row. `hidden` while
  *  the page is written waiting for a pick (#1237). Field B's picker is
- *  written hidden, as the operation starts `(off)` (#1715). */
+ *  written hidden, as the operation starts `(off)` (#1715). It starts on the
+ *  message nearest `fieldA` that is another field (`nearestMessageB`, #2686). */
 function gribCompareFieldsetHtml(
   fields: CompareFieldOption[],
   combineOps: CombineOpInfo[],
+  fieldA: number,
   hidden = false,
 ): string {
   if (fields.length < 2) {
     return "";
   }
-  const options = messageOptionsHtml(fields);
+  const options = messageOptionsHtml(fields, nearestMessageB(fields, fieldA) ?? undefined, true);
   return `    <fieldset id="compare-fieldset"${hidden ? " hidden" : ""}>
       <legend>Compare:</legend>
 ${compareOpSelectHtml(combineOps)}
@@ -1480,15 +1494,23 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       border: 1px solid var(--vscode-panel-border);
       flex: 1 1 auto;
     }
-    /* A picture a failed or refused render left on screen (#1509) is faded,
-       and says over itself that it is the last one drawn. Over the image, not
-       above it, so the map does not move when it shows (#1228). */
-    .canvas-wrap.kept canvas { opacity: 0.4; }
-    .kept-note {
+    /* What is said over the image, in its top-left corner: over it, not
+       above it, so the map does not move when it shows (#1228). The note of
+       a kept picture goes across the top, and the busy box under it, so
+       neither hides the other. Before the first image, the corner is the
+       blank image's, where the map will be drawn. */
+    .map-notes {
       position: absolute;
       left: 0;
       right: 0;
       top: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    /* A picture a failed or refused render left on screen (#1509) is faded,
+       and says over itself that it is the last one drawn. */
+    .canvas-wrap.kept canvas { opacity: 0.4; }
+    .kept-note {
       padding: 0.3rem 0.5rem;
       font-size: 0.85rem;
       color: var(--vscode-editorWarning-foreground);
@@ -1814,15 +1836,23 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
       ${FOCUS_RING_CSS}
     }
     button:disabled { opacity: 0.4; cursor: default; }
-    /* What the panel is drawing, with Cancel (#1060). Fixed in the corner so
-       it moves nothing on the page, and shown 80 ms after it is asked for, so
-       a quick answer does not flash it (under 100 ms reads as instant). The
-       bar runs without end: a native call reports no progress. */
+    /* What the panel is drawing, with Cancel (#1060). In the map image's
+       top-left corner (#2687), over the image, so it moves nothing on the
+       page and covers no button: the window's top-right corner, where it
+       was, holds Controls and Open in New Panel. Shown 80 ms after it is
+       asked for, so a quick answer does not flash it (under 100 ms reads as
+       instant). The bar runs without end: a native call reports no
+       progress. */
     .busy {
-      position: fixed;
-      top: 0.4rem;
-      right: 0.4rem;
-      z-index: 10;
+      align-self: flex-start;
+      margin: 0.4rem;
+      /* On an image too narrow for it on one line, it wraps rather than
+         run past the image's edge, and Cancel's line goes on top, so a
+         flat image cuts off the bar before it cuts off Cancel. The order
+         Tab and a screen reader take is the page's, unchanged. */
+      flex-wrap: wrap-reverse;
+      /* A drag that starts on its words pans the map, not selects them. */
+      user-select: none;
       display: flex;
       align-items: center;
       gap: 0.5rem;
@@ -1903,7 +1933,10 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
           <canvas id="canvas" width="320" height="320" role="img" aria-label="${escapeHtml(composeMapLabel(null))}" aria-describedby="map-summary"></canvas>
           <canvas id="overlay" aria-hidden="true"></canvas>
           <p id="map-summary" class="visually-hidden"></p>
-          <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
+          <div class="map-notes">
+            <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
+            <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
+          </div>
         </div>
       </div>
       <div class="axis-rail axis-x" id="axis-x" hidden></div>
@@ -1928,7 +1961,6 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
     </div>
   </div>
   <div class="status-strip" id="status-strip">
-    <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
     <div id="status">Rendering…</div>
     <!-- The status line as a screen reader hears it (#1059): only a line
          that has settled, never "Rendering…" or each frame of playback,
@@ -2098,7 +2130,7 @@ ${slice
     : vectorFieldsetHtml(compareFields ?? [], pairGridRelative, hides("arrows") || picking, viewer, extra.vectorPairCapped === true)}
 ${DRAWER_SECTION_CLOSE}
 ${drawerSectionOpen("compare")}
-${slice ? netcdfCompareFieldsetHtml(combineOps, picking) : gribCompareFieldsetHtml(compareFields ?? [], combineOps, picking)}
+${slice ? netcdfCompareFieldsetHtml(combineOps, picking) : gribCompareFieldsetHtml(compareFields ?? [], combineOps, meta.index, picking)}
 ${DRAWER_SECTION_CLOSE}
 ${slice ? `${drawerSectionOpen("animate")}
     <div class="toolbar-row" id="animate-row" hidden>

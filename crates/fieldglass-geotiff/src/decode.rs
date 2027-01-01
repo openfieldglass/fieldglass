@@ -1483,11 +1483,14 @@ impl Ifd {
     ///
     /// Only the blocks the region touches are read, announced to `source` in
     /// one [`ByteSource::prefetch`] batch before any is read. An empty range
-    /// on any axis reads nothing.
+    /// (one that starts where it ends) on any axis reads nothing.
     ///
     /// # Errors
     ///
-    /// As [`read_block`](Self::read_block); [`ArrayError::WrongRank`] for a
+    /// As [`read_block`](Self::read_block);
+    /// [`FieldglassError::InvalidRequest`] for a range that starts after it
+    /// ends, on any axis, before anything else is checked (#2748);
+    /// [`ArrayError::WrongRank`] for a
     /// region of other than three ranges; [`ArrayError::PointOutOfRange`]
     /// for one that runs past the image; [`ArrayError::RegionTooLarge`] for
     /// one that touches more than
@@ -1500,6 +1503,8 @@ impl Ifd {
         source: &S,
         region: &[Range<u64>],
     ) -> Result<Samples, FieldglassError> {
+        // The caller's request, at no place in the file.
+        fieldglass_core::array::check_region_runs_forward(region)?;
         let result = (|| {
             let plan = Plan::of(self)?;
             by_type!(plan, read_region_typed(self, &plan, source, region))

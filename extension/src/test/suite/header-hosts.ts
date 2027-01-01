@@ -9,7 +9,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import type { FieldglassEditorProvider } from "../../provider";
-import { openEditor, openReal, type PageState, type RealPanel } from "./real-panel";
+import { extensionPath, openEditor, openReal, type PageState, type RealPanel } from "./real-panel";
 
 export interface Opened {
   panel: RealPanel;
@@ -70,4 +70,29 @@ export const WIDTHS = [300, 450, 900];
 export function below(state: PageState): number {
   assert.ok(state.layout.header, "the header is shown");
   return state.image.top - state.layout.header.top;
+}
+
+/** A committed GRIB2 fixture of `fieldglass-grib2`, by name. */
+export function grib2Fixture(name: string): Buffer {
+  return fs.readFileSync(path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "fixtures", name));
+}
+
+/** The polar stereographic fixture on an Earth of radius 80 km with 100 km
+ *  cells, which nothing places, so the page lists what it can't use. */
+export function unplaceable(): Buffer {
+  const bytes = Buffer.from(grib2Fixture("polar_stereographic_surface.grib2"));
+  let at = 16; // past §0
+  while (at + 5 <= bytes.length && bytes.toString("latin1", at, at + 4) !== "7777") {
+    if (bytes[at + 4] === 3) {
+      assert.strictEqual(bytes.readUInt16BE(at + 12), 20, "a §3.20 grid");
+      bytes[at + 14] = 1; // octet 15: shape of the Earth, radius given
+      bytes[at + 15] = 0; // octet 16: scale factor of the radius
+      bytes.writeUInt32BE(80_000, at + 16); // octets 17-20: R = 80 km
+      bytes.writeUInt32BE(100_000_000, at + 55); // octets 56-59: Dx, 10^-3 m
+      bytes.writeUInt32BE(100_000_000, at + 59); // octets 60-63: Dy
+      return bytes;
+    }
+    at += bytes.readUInt32BE(at);
+  }
+  throw new Error("no §3 in the fixture");
 }

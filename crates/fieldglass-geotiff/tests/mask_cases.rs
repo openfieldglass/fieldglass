@@ -275,30 +275,32 @@ fn every_alpha_sample_leaves_the_band_axis() {
     );
 }
 
-/// A reversed or empty band range holds no band, with alpha or without:
-/// the two read paths agree.
+/// A band range that runs backward is refused, with alpha or without, and an
+/// empty one holds no band: the two read paths agree (#2748, which made a
+/// backward range a refusal where it read as empty).
 #[test]
-fn a_reversed_band_range_reads_nothing_with_alpha_or_without() {
+fn a_reversed_band_range_is_refused_and_an_empty_one_reads_nothing_with_alpha_or_without() {
     let alpha = four_samples(&[2, 2, 0]);
     let plain = four_samples(&[]);
     for (arrays, bands) in [(&alpha, 2), (&plain, 4)] {
         // Past the axis as well: the start is never used to index it.
-        for region in [
-            [bands..1, 0..1, 0..2],
-            [bands + 1..1, 0..1, 0..2],
-            [1..1, 0..1, 0..2],
-        ] {
-            assert_eq!(
-                arrays.read_region(BAND_DATA, &region).unwrap(),
-                [],
-                "{region:?}"
-            );
-            assert_eq!(
-                arrays.read_region_physical(BAND_DATA, &region).unwrap(),
-                [],
-                "{region:?}"
-            );
+        for region in [[bands..1, 0..1, 0..2], [bands + 1..1, 0..1, 0..2]] {
+            let said = format!("the range {}..1 on axis 0 runs backward", region[0].start);
+            for err in [
+                arrays.read_region(BAND_DATA, &region).unwrap_err(),
+                arrays.read_region_physical(BAND_DATA, &region).unwrap_err(),
+            ] {
+                match err.kind() {
+                    FieldglassError::InvalidRequest { detail, .. } => {
+                        assert!(detail.contains(&said), "{region:?}: {detail}");
+                    }
+                    other => panic!("{region:?}: not InvalidRequest: {other:?}"),
+                }
+            }
         }
+        let region = [1..1, 0..1, 0..2];
+        assert_eq!(arrays.read_region(BAND_DATA, &region).unwrap(), []);
+        assert_eq!(arrays.read_region_physical(BAND_DATA, &region).unwrap(), []);
     }
 }
 

@@ -1068,6 +1068,13 @@ impl KerchunkRefs {
 
     /// The fetches for every chunk a region of an array touches, in row-major
     /// order, skipping the ones the document does not address.
+    ///
+    /// The region is checked as
+    /// [`ChunkGrid::chunks_covering`](fieldglass_core::ChunkGrid::chunks_covering)
+    /// checks it: a range that starts after it ends, on any axis, is
+    /// [`FetchPlanError::Array`] holding
+    /// [`ArrayError::RangeRunsBackward`](fieldglass_core::ArrayError::RangeRunsBackward)
+    /// (#2748), and one that starts where it ends plans nothing.
     pub fn chunks_covering(
         &self,
         array: &str,

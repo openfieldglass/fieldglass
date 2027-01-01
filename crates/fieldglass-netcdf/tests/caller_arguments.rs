@@ -3,7 +3,8 @@
 //! damaged (#2697): a variable index past the last is `OutOfRange`, as
 //! `decode_variable_raw` refuses it; a region of the wrong rank `WrongRank`
 //! and one past an axis `PointOutOfRange`, as a GeoTIFF or Zarr region read
-//! refuses them; and a reversed range, the physical form of a dimension
+//! refuses them; and a range that runs backward, on any axis, before the
+//! rank or bounds are checked (#2748), the physical form of a dimension
 //! with no variable `InvalidRequest`; a name the file does not hold
 //! `NoSuchArray`.
 //! Both backings are read, through the reader and through `ArraySource`.
@@ -177,10 +178,47 @@ fn each_region_refusal(
         })) => assert_eq!((axis, index, extent), (last, shape[last] + 1, shape[last])),
         other => panic!("{what}: past the end: {other:?}"),
     }
-    // Reversed, inside the axis.
-    let mut reversed = whole;
-    reversed[last] = Range { start: 1, end: 0 };
-    refused(&read(&reversed).unwrap_err(), "region 1..0");
+    // Backward, inside the axis, on the first axis and on the last (#2748),
+    // and on the last after an empty first one.
+    let mut first = whole.clone();
+    first[0] = Range { start: 1, end: 0 };
+    refused(
+        &read(&first).unwrap_err(),
+        "the range 1..0 on axis 0 runs backward",
+    );
+    let mut later = whole.clone();
+    later[last] = Range { start: 1, end: 0 };
+    refused(
+        &read(&later).unwrap_err(),
+        &format!("the range 1..0 on axis {last} runs backward"),
+    );
+    let mut after_empty = later.clone();
+    after_empty[0] = 0..0;
+    refused(
+        &read(&after_empty).unwrap_err(),
+        &format!("the range 1..0 on axis {last} runs backward"),
+    );
+    // Backward and past the end, refused as backward: the same answer the
+    // Zarr and GeoTIFF readers give, whatever the shape.
+    let mut both = whole.clone();
+    both[last] = Range {
+        start: shape[last] + 2,
+        end: shape[last] + 1,
+    };
+    refused(
+        &read(&both).unwrap_err(),
+        &format!(
+            "the range {}..{} on axis {last} runs backward",
+            shape[last] + 2,
+            shape[last] + 1
+        ),
+    );
+    // A range that starts where it ends is empty, on any axis.
+    for axis in [0, last] {
+        let mut empty = whole.clone();
+        empty[axis] = 1..1;
+        read(&empty).unwrap_or_else(|e| panic!("{what}: empty on axis {axis}: {e}"));
+    }
 }
 
 #[test]
@@ -211,6 +249,11 @@ fn a_region_that_does_not_fit_the_variable_is_refused_as_its_kind() {
             |region| arrays.read_region(&name, region).map(drop),
             &shape,
             "read_region",
+        );
+        each_region_refusal(
+            |region| arrays.read_region_physical(&name, region).map(drop),
+            &shape,
+            "read_region_physical",
         );
     }
 }

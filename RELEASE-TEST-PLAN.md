@@ -589,12 +589,27 @@ map takes about a second to draw, long enough to watch. Open it and click
 Render on its one message.
 
 - [ ] **The panel says it is drawing, with Cancel.** Pick Mollweide in
-      Projection. Within a moment a box in the panel's top-right corner reads
-      `Drawing…`, with a moving bar and a Cancel button, and it goes when the
-      map is drawn. A map that draws in under about a tenth of a second
-      (switch back to Source projection) shows no box at all. Failure looks
-      like no box during the Mollweide draw, a box that stays after the map
-      is drawn, or the page moving down when it appears.
+      Projection. Within a moment a box in the map's top-left corner, over
+      the map, reads `Drawing…`, with a moving bar and a Cancel button, and
+      it goes when the map is drawn. A map that draws in under about a tenth
+      of a second (switch back to Source projection) shows no box at all.
+      Failure looks like no box during the Mollweide draw, a box that stays
+      after the map is drawn, or the page moving down when it appears.
+- [ ] **The box covers no button (#2687).** Pick Robinson, and while the box
+      is up press Controls: the drawer closes. Press it again to open it.
+      Then narrow the panel under about 640 px, so the controls go under the
+      map, and do the same. In the file's own tab, which has Open in New
+      Panel beside Controls, pick Robinson: while the box is up, Open in New
+      Panel opens a panel. In none of these does the box cover the color bar.
+      Failure looks like the box over Controls, Open in New Panel or the
+      color bar, or a press on Controls that does nothing until the map is
+      drawn.
+- [ ] **The box sits under a kept picture's note.** In Mollweide, set Color
+      Range to Manual with min 300 and max 290, so the range is refused and
+      the map is faded under a note saying it is the last picture drawn. Set
+      Color Range back to Auto: while the map is drawn again, the box shows
+      under the note, not over its words. Failure looks like the box over
+      the note's text.
 - [ ] **VS Code answers while the map is drawn.** Pick Robinson, and at once
       open the Command Palette (Ctrl+Shift+P) and type in it. It opens and
       takes the typing while the map is still being drawn. Before 0.7.0 the
@@ -1722,7 +1737,7 @@ select's list, the check marks, the slider, and the icons.
 - [ ] **Reduced motion.** On `B: samples/0.6.0/ncep_air_daily_2024.nc`,
       `air`, press play, then set `workbench.reduceMotion` to `on`: playback
       pauses. Press play again: it plays. Change the colormap while it
-      draws: the busy bar in the corner is a still bar, not a moving one.
+      draws: the busy bar over the map is a still bar, not a moving one.
       Failure looks like playback running on when the setting comes on, or a
       bar that still slides.
 - [ ] **Map colors from the theme.** Open the GRIB2 file, tick Coastlines and
@@ -2877,35 +2892,6 @@ pixels a rounding error off the value.
       color, or, under Bilinear, triangles for values below and above the
       range.
 
-## 56. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
-
-`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
-through `Session` over 179 to -179.5 and checks the raster is the 179 to
-180.5 one, bit for bit, and that a box zero wide or zero high is refused.
-`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
-the panel's Bounds fields. What no test judges is the map the panel shows.
-**Priority**: the gesture preview reads the typed window too, so zooming and
-panning from it is where a wrong reading shows.
-
-**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
-
-- [ ] **A box typed across the date line draws the strip either side of
-      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
-      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
-      around 180°, not the whole globe. Type 180.5 as the east edge instead:
-      the map does not change. Scroll to zoom in and out on it: the map
-      stays on the strip and follows the pointer. Failure looks like the
-      whole globe drawn with no message, or a jump when zooming starts.
-- [ ] **A box with no area is refused with a message.** Type longitude 10
-      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
-      panel says the window encloses no area, and does not draw the globe.
-      Failure looks like the whole globe drawn with no message.
-- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
-      press Save View…, close the panel and the editor, and open the
-      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
-      Manual and the east edge shown as 180.5. Failure looks like the view
-      opening on Auto over the whole globe.
-
 ---
 
 ## 56. BUFR: a flag value of 0, the heading of a file with no map, and a one-station map (#2677)
@@ -2996,6 +2982,88 @@ Tab presses in a real window, which the tests stand in for.
 
 ---
 
+## 59. Compare's Field B starts on another field (#2686)
+
+`extension/src/test/suite/compare-start-b.test.ts` drives each rule through
+the real editor and panel: the GRIB order (A's parameter on A's grid, then
+A's grid, then any other message), the NetCDF step (the time axis first, the
+previous step on the last), Field B following A until it is picked, a pick
+kept through a step of A and a hide and show, an axis swap, a new variable,
+the panel's own saved state with and without a Field B (and one saved before
+#2686, whose Field B on A itself starts afresh), and a variable with one step
+on every held axis. Whether Field B was picked is kept only in the panel's own
+state, which a reload or a hide and show restores. A view file from Save View,
+Copy View or an exported PNG keeps the Field B it names when it has Compare
+on, and lets it follow A when Compare is off.
+What no test judges is whether the first difference looks like a useful
+guess.
+
+**`B: samples/0.6.0/ncep_air_daily_2024.nc`** (`air`, 366 days)
+
+- [ ] **priority. The first difference is not blank.** Open `air` and set
+      Compare to A − B without touching Field B. Field B's `time` stepper
+      reads step 2 of 366, the day after A, and the map is a day-to-day
+      change in blues and reds, not one color. Failure looks like Field B on
+      step 1 and a map in the bar's middle color.
+- [ ] **Field B follows A until you pick it.** Move A's `time` to step 100:
+      Field B reads step 101. Move A to step 366: Field B reads step 365.
+      Now move Field B to step 10, then A to step 50: Field B stays on step
+      10. Run *Developer: Reload Webviews*: Field B is still on step 10.
+      Pick another variable and come back to `air`: Field B is one step
+      after A again. Failure looks like a picked Field B that jumps with A,
+      or one left on A's step.
+
+**`B: samples/0.6.0/grib2_leads.grib2`** (TMP at 2 m, −6 h and +6 h)
+
+- [ ] **GRIB starts on the same parameter at another time.** Draw message 0
+      and set Compare to A − B: Field B reads `#1 · TMP · 2 · +6h`, and the
+      map is not one color. On `B: samples/0.6.0/six_fields.grib2`, draw
+      message 1 (TMP 2 m): Field B starts on message 2, the next TMP at 2 m,
+      not message 0 (PRES). On `F: crates/fieldglass/tests/fixtures/palette_defaults.grib2`,
+      draw message 3 (the spread of the average direction): Field B starts on
+      message 4, not message 5, the mean.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`** (`sst`, one
+month, one level)
+
+- [ ] **With nothing to step, Field B is A.** Set Compare to A − B: both of
+      Field B's steppers read step 1 of 1, and the ocean is one color, the
+      bar's middle (#2669), since there is no other field of `sst` to
+      compare with. Failure looks like an error, or steppers that can move.
+
+---
+
+## 60. A Bounds box across the date line is drawn, and one with no area is refused (#2695)
+
+`crates/fieldglass/tests/dateline_bounds.rs` renders and warps a global grid
+through `Session` over 179 to -179.5 and checks the raster is the 179 to
+180.5 one, bit for bit, and that a box zero wide or zero high is refused.
+`extension/src/test/suite/bounds-dateline.test.ts` types the same boxes into
+the panel's Bounds fields. What no test judges is the map the panel shows.
+**Priority**: the gesture preview reads the typed window too, so zooming and
+panning from it is where a wrong reading shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/ecmwf_ccsds_latlon.grib2`**
+
+- [ ] **A box typed across the date line draws the strip either side of
+      it.** Pick Equirectangular, set Bounds to Manual, and type latitude
+      -30 to 30 and longitude 179 to -179.5. The map is a narrow tall strip
+      around 180°, not the whole globe. Type 180.5 as the east edge instead:
+      the map does not change. Scroll to zoom in and out on it: the map
+      stays on the strip and follows the pointer. Failure looks like the
+      whole globe drawn with no message, or a jump when zooming starts.
+- [ ] **A box with no area is refused with a message.** Type longitude 10
+      to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
+      panel says the window encloses no area, and does not draw the globe.
+      Failure looks like the whole globe drawn with no message.
+- [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
+      press Save View…, close the panel and the editor, and open the
+      `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
+      Manual and the east edge shown as 180.5. Failure looks like the view
+      opening on Auto over the whole globe.
+
+---
+
 ## 61. High contrast marks the BUFR subset shown, and Ctrl+1 brings back the focus ring (#2678)
 
 `extension/src/test/suite/bufr-page.test.ts` checks that in High Contrast
@@ -3035,6 +3103,14 @@ is the real click and the real Ctrl+1 key.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2754, a flag's state in the meaning cell.** No sample the editor
+  opens has a flag whose entry gives both states: the one altimeter file,
+  `srals3_eumetsat.bufr`, is refused. `crates/fieldglass/tests/bufr_session.rs`
+  (`a_flag_cell_says_the_state_of_each_flag_and_names_unlisted_bits`) reads
+  `flags.bufr`, eccodes-encoded 0 40 023, 0 40 011, 0 33 052 and 0 25 096
+  values, and holds the exact cell text of each; `fieldglass-bufr`'s
+  `decode.rs`, `hostile.rs` and `code_flag_tables.rs` hold the meanings bit
+  by bit, a flag narrowed by 2 06, and the list of marked entries.
 - **#2737, a GRIB group's cells are indexed by position.** The sliders show
   what they showed; only the time a drag step takes changed, and only on a
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`
@@ -3108,6 +3184,16 @@ is the real click and the real Ctrl+1 key.
   `crates/fieldglass-netcdf/tests/caller_arguments.rs`,
   `crates/fieldglass-geotiff/tests/unknown_array.rs` and
   `crates/fieldglass-zarr/tests/unknown_array.rs`.
+
+- **#2748, a region with a range that runs backward is refused by every
+  reader.** No host reaches this refusal: no call of the editor, the npm
+  package or the addon takes a region, and the `Session` builds every
+  region it reads from checked indices and boxes, so nothing they throw
+  changes. The refusals are in
+  `crates/fieldglass-zarr/tests/backward_region.rs` (directory and zip),
+  `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs` (kerchunk),
+  `crates/fieldglass-geotiff/tests/backward_region.rs` and
+  `crates/fieldglass-netcdf/tests/caller_arguments.rs`.
 
 - **#2729, a name lookup of a left-out array is refused for its cause.**
   The editor never looks a variable up by name, and its axis and line

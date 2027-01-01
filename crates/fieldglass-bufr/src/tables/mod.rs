@@ -723,6 +723,30 @@ pub struct CodeEntry {
     figure: Figure,
     name: &'static str,
     qualifiers: &'static [&'static str],
+    states: FlagStates,
+}
+
+/// How a flag table entry's text reads its bits: whether it says what they
+/// mean when set only, or when clear as well. The generator reads it from the
+/// entry's text (`tools/gen_wmo_bufr_tables.py`), so a code table entry, a
+/// heading and the missing value are [`FlagStates::Set`].
+#[cfg(feature = "code-tables")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum FlagStates {
+    /// The text says what the entry's bits mean when set, as 0 08 042's
+    /// "Surface" does: a clear bit has no meaning of its own.
+    Set,
+    /// An entry of one bit whose text gives both states, as 0 40 023's
+    /// "C band status (0 = On, 1 = Off)" and 0 25 096's "Channel 2 (0 if
+    /// on, 1 if off)" do.
+    Both,
+    /// An entry of several bits whose text is a key to each of them, set or
+    /// clear, as 0 33 052's "one per data block containing: 0 = valid
+    /// measurement, 1 = invalid" and 0 25 045's "if bit position is set to
+    /// 1, then channel is present, if bit position is set to 0, then
+    /// channel is not present" are.
+    Legend,
 }
 
 #[cfg(feature = "code-tables")]
@@ -744,6 +768,12 @@ impl CodeEntry {
     pub fn qualifiers(&self) -> &'static [&'static str] {
         self.qualifiers
     }
+
+    /// Whether the text says what the entry's flags mean when clear as well
+    /// as when set.
+    pub fn states(&self) -> FlagStates {
+        self.states
+    }
 }
 
 /// Shorthand for the generated code and flag table rows.
@@ -753,6 +783,37 @@ const fn c(figure: Figure, name: &'static str, qualifiers: &'static [&'static st
         figure,
         name,
         qualifiers,
+        states: FlagStates::Set,
+    }
+}
+
+/// A generated flag table row of one bit whose text gives both states.
+#[cfg(feature = "code-tables")]
+const fn both(
+    figure: Figure,
+    name: &'static str,
+    qualifiers: &'static [&'static str],
+) -> CodeEntry {
+    CodeEntry {
+        figure,
+        name,
+        qualifiers,
+        states: FlagStates::Both,
+    }
+}
+
+/// A generated flag table row of several bits whose text is a key to each.
+#[cfg(feature = "code-tables")]
+const fn legend(
+    figure: Figure,
+    name: &'static str,
+    qualifiers: &'static [&'static str],
+) -> CodeEntry {
+    CodeEntry {
+        figure,
+        name,
+        qualifiers,
+        states: FlagStates::Legend,
     }
 }
 

@@ -307,6 +307,25 @@ export interface PageState {
     showDelayMs: number | null;
     showDone: boolean;
   } | null;
+  /** Where the busy box sits (#2687), `null` for a page without one: its box
+   *  (`null` while it is not laid out) and its Cancel's, the map image's,
+   *  and the kept note's and the color bar's (`null` while hidden). `hits` says, for each button
+   *  on screen, whether the topmost element at its center is the button or
+   *  inside it (`null` for one not on screen); a visibility-hidden box is
+   *  not hit. `others` is the box of every other element with an id on
+   *  screen, outside the busy box. */
+  busyPlace: {
+    box: Box | null;
+    /** Its Cancel's box, `null` while not laid out. */
+    cancel: Box | null;
+    image: Box;
+    keptNote: Box | null;
+    colorbar: Box | null;
+    hits: Record<"drawer-toggle" | "open-new-panel" | "cancel-work", boolean | null>;
+    /** The box's computed `user-select`. */
+    userSelect: string;
+    others: Record<string, Box>;
+  } | null;
   /** A GRIB panel's message picker, offered when its message is gone from a
    *  file that changed (#959): every message offered, `null` while hidden,
    *  and the one chosen (`""` for none). */
@@ -1544,6 +1563,32 @@ const DRIVER = `
             };
           })(),
         } : null,
+        busyPlace: byId('busy') ? (() => {
+          const busy = byId('busy');
+          const shown = (el) => (el && el.getClientRects().length > 0 ? boxOf(el) : null);
+          const hit = (id) => {
+            const el = byId(id);
+            if (!el || el.getClientRects().length === 0) return null;
+            const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            return !!top && el.contains(top);
+          };
+          const others = {};
+          for (const el of document.querySelectorAll('[id]')) {
+            if (busy.contains(el) || el.getClientRects().length === 0) continue;
+            others[el.id] = boxOf(el);
+          }
+          return {
+            box: shown(busy),
+            cancel: shown(byId('cancel-work')),
+            image: boxOf(byId('canvas')),
+            keptNote: shown(byId('kept-note')),
+            colorbar: shown(byId('colorbar')),
+            hits: { 'drawer-toggle': hit('drawer-toggle'), 'open-new-panel': hit('open-new-panel'), 'cancel-work': hit('cancel-work') },
+            userSelect: getComputedStyle(busy).userSelect,
+            others,
+          };
+        })() : null,
         canvasVisibility: byId('canvas').style.visibility,
         image: boxOf(byId('canvas')),
         viewportHeight: window.innerHeight,
@@ -2115,7 +2160,9 @@ const DRIVER = `
           const from = end(m.from);
           const to = end(m.to);
           const mid = { clientX: (from.clientX + to.clientX) / 2, clientY: (from.clientY + to.clientY) / 2 };
-          wrap.dispatchEvent(new MouseEvent('mousedown', Object.assign({ bubbles: true, button: 0 }, from)));
+          // The press can land on an element over the image instead (#2687).
+          const down = m.pressOn ? byId(m.pressOn) : wrap;
+          down.dispatchEvent(new MouseEvent('mousedown', Object.assign({ bubbles: true, button: 0 }, from)));
           window.dispatchEvent(new MouseEvent('mousemove', Object.assign({ bubbles: true }, mid)));
           window.dispatchEvent(new MouseEvent('mousemove', Object.assign({ bubbles: true }, to)));
           const up = m.outside ? document.body : wrap;
@@ -2396,11 +2443,14 @@ export interface RealPanel {
   /** Drag the image with the left button from `from` to `to`, fractions as
    *  for `wheel`, ending with the click a browser fires on release. With
    *  `outside`, the button comes up off the image, and no click follows.
-   *  Either end can be a client point of the page instead (#1228). */
+   *  Either end can be a client point of the page instead (#1228). With
+   *  `pressOn`, the press is fired on the element of that id, as a press
+   *  on something over the image (#2687). */
   drag(
     from: [number, number] | { client: [number, number] },
     to: [number, number] | { client: [number, number] },
     outside?: boolean,
+    pressOn?: string,
   ): Promise<void>;
   /** Post `m` to the page as the provider would. */
   post(m: Msg): Promise<void>;
@@ -2731,8 +2781,8 @@ export async function openReal(
       );
       return { point: reply.point, rect: reply.rect, prevented: reply.prevented, transform: reply.transform };
     },
-    drag: async (from, to, outside) => {
-      await gesture({ type: "test:drag", from, to, outside: outside === true });
+    drag: async (from, to, outside, pressOn) => {
+      await gesture({ type: "test:drag", from, to, outside: outside === true, pressOn: pressOn ?? null });
     },
     post: async (m) => {
       // Recorded in `sent` by the wrapper above, like the provider's own.

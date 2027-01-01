@@ -206,6 +206,47 @@ pub fn field_element_count(extents: &[u64]) -> Result<usize, ArrayError> {
     Ok(elements as usize)
 }
 
+/// The first range of `region` that starts after it ends, as
+/// [`ArrayError::RangeRunsBackward`], or `None` when every range runs
+/// forward. Every axis is looked at, an empty one included.
+fn backward_range(region: &[Range<u64>]) -> Option<ArrayError> {
+    region
+        .iter()
+        .enumerate()
+        .find(|(_, range)| range.start > range.end)
+        .map(|(axis, range)| ArrayError::RangeRunsBackward {
+            axis,
+            start: range.start,
+            end: range.end,
+        })
+}
+
+/// Refuse a region with a range that starts after it ends, on any axis, as
+/// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
+/// naming the first such axis and both its bounds (#2748).
+///
+/// The one check every reader's region entry makes before it looks at the
+/// region any further: the Zarr store's `read_region` and its plans, the
+/// GeoTIFF's region reads, and the NetCDF reader's region reads and plans. A
+/// region is a list of explicit half-open bounds, not a slice with a step,
+/// so a range that runs backward is the caller's mistake, and reading it as
+/// empty would hide it. A range that starts where it ends is empty, and
+/// passes: an empty read stays one.
+///
+/// Every axis is checked, before the region's rank or its bounds are, so the
+/// refusal is the same whatever the array's shape.
+///
+/// # Errors
+///
+/// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest)
+/// for the first range that runs backward.
+pub fn check_region_runs_forward(region: &[Range<u64>]) -> Result<(), crate::FieldglassError> {
+    match backward_range(region) {
+        Some(refusal) => Err(crate::FieldglassError::invalid_request(refusal.to_string())),
+        None => Ok(()),
+    }
+}
+
 /// A byte count for a message: GiB or MiB with one decimal.
 /// ` (it states N)`, or nothing, for [`ArrayError::ListingMayBeTooLarge`].
 fn stated_count(stated: Option<u64>) -> String {
@@ -510,6 +551,24 @@ pub enum ArrayError {
         /// What the metadata said.
         found: String,
     },
+
+    /// A region with a range that starts after it ends (#2748), refused by
+    /// [`ChunkGrid::chunks_covering`]. A reader refuses the same region as
+    /// [`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest),
+    /// through [`check_region_runs_forward`], before it plans anything.
+    ///
+    /// A range that starts where it ends is empty, not backward, and is no
+    /// error.
+    #[error("the range {start}..{end} on axis {axis} runs backward: it starts after it ends")]
+    #[non_exhaustive]
+    RangeRunsBackward {
+        /// Which axis, counted from zero: the first that runs backward.
+        axis: usize,
+        /// Where the range starts.
+        start: u64,
+        /// Where it ends, before its start.
+        end: u64,
+    },
 }
 
 /// How a chunk grid index is spelled as a key in the store.
@@ -759,12 +818,17 @@ impl ChunkGrid {
     /// What a reader asks before fetching a slice: a request for
     /// `[0..1, 2..5]` of a `[2, 3]`-chunked array needs two chunks, not one
     /// and not six. The half-open ranges are element indices; an empty range
-    /// on any axis selects nothing and yields no chunks, which is the honest
-    /// answer rather than an error.
+    /// (one that starts where it ends) on any axis selects nothing and yields
+    /// no chunks, which is the honest answer rather than an error.
     ///
-    /// A region touching more than [`MAX_PLANNED_CHUNKS`] chunks is refused
-    /// rather than built.
+    /// A range that starts after it ends, on any axis, is refused as
+    /// [`ArrayError::RangeRunsBackward`] (#2748), and a region touching more
+    /// than [`MAX_PLANNED_CHUNKS`] chunks is refused rather than built.
     pub fn chunks_covering(&self, region: &[Range<u64>]) -> Result<Vec<Vec<u64>>, ArrayError> {
+        // Before the rank, as a reader's `check_region_runs_forward` is.
+        if let Some(refusal) = backward_range(region) {
+            return Err(refusal);
+        }
         self.check_rank(region.len())?;
 
         let mut spans = Vec::with_capacity(self.rank());
@@ -1780,10 +1844,14 @@ pub trait ArraySource {
     ///
     /// An array this container does not hold
     /// ([`FieldglassError::NoSuchArray`](crate::FieldglassError::NoSuchArray),
-    /// or [`LeftOut::refusal`] for one it left out), a region of the wrong
-    /// rank or past the array's shape, and any failure reading or decoding
-    /// the storage behind it. A failure is the one array's: the rest of the
-    /// container stays readable.
+    /// or [`LeftOut::refusal`] for one it left out), a region with a range
+    /// that starts after it ends, on any axis
+    /// ([`FieldglassError::InvalidRequest`](crate::FieldglassError::InvalidRequest),
+    /// as [`check_region_runs_forward`] refuses it, #2748), a region of the
+    /// wrong rank or past the array's shape, and any failure reading or
+    /// decoding the storage behind it. A failure is the one array's: the rest
+    /// of the container stays readable. A range that starts where it ends is
+    /// empty, and so is the read.
     fn read_region(
         &self,
         array: &str,
@@ -4032,6 +4100,64 @@ mod tests {
         );
         assert!(grid.chunks_covering(&[0..0, 0..6]).unwrap().is_empty());
         assert!(grid.chunks_covering(&[0..5, 0..6]).is_err());
+    }
+
+    /// A range that starts after it ends is refused on any axis, an axis
+    /// after an empty one included, and before the rank is (#2748). One that
+    /// starts where it ends is empty.
+    #[test]
+    // The regions are written backward on purpose.
+    #[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+    fn a_region_that_runs_backward_is_refused_on_any_axis() {
+        let grid = ChunkGrid::new(vec![4, 6], vec![2, 3]).unwrap();
+        let backward = |axis, start, end| ArrayError::RangeRunsBackward { axis, start, end };
+        assert_eq!(grid.chunks_covering(&[3..1, 0..6]), Err(backward(0, 3, 1)));
+        assert_eq!(grid.chunks_covering(&[0..4, 5..2]), Err(backward(1, 5, 2)));
+        assert_eq!(grid.chunks_covering(&[2..2, 5..2]), Err(backward(1, 5, 2)));
+        assert_eq!(grid.chunks_covering(&[3..1]), Err(backward(0, 3, 1)));
+        assert_eq!(
+            backward(1, 5, 2).to_string(),
+            "the range 5..2 on axis 1 runs backward: it starts after it ends"
+        );
+        for empty in [[2..2, 0..6], [0..4, 6..6], [4..4, 0..0]] {
+            assert!(
+                grid.chunks_covering(&empty).unwrap().is_empty(),
+                "{empty:?}"
+            );
+        }
+    }
+
+    /// The reader's form of the same refusal: `InvalidRequest`, worded as
+    /// the grid words it, and not a failure of the source (#2748).
+    #[test]
+    // The regions are written backward on purpose.
+    #[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+    fn a_reader_refuses_a_backward_range_as_the_callers_request() {
+        for (region, said) in [
+            (vec![3..1, 0..6], "the range 3..1 on axis 0 runs backward"),
+            (vec![0..4, 5..2], "the range 5..2 on axis 1 runs backward"),
+            (
+                vec![0..0, 9..2, 1..0],
+                "the range 9..2 on axis 1 runs backward",
+            ),
+        ] {
+            let err = check_region_runs_forward(&region).unwrap_err();
+            match &err {
+                crate::FieldglassError::InvalidRequest { detail, .. } => {
+                    assert!(detail.starts_with(said), "{detail}");
+                }
+                other => panic!("not InvalidRequest: {other:?}"),
+            }
+            assert!(!err.is_source_failure());
+        }
+        for region in [
+            vec![],
+            vec![0..0],
+            vec![2..2, 0..6],
+            vec![0..u64::MAX, 5..5],
+        ] {
+            assert!(check_region_runs_forward(&region).is_ok(), "{region:?}");
+        }
     }
 
     /// A chunk extent of zero is a division by zero, and arrives from a
