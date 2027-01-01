@@ -336,6 +336,10 @@ fn malformed_json_is_still_refused() {
         // A bare word where JSON has a name, or a second value.
         r#"{NaN: 1}"#,
         r#"{"a": 1 NaN}"#,
+        r#"{"a": 1, NaN : 2}"#,
+        "{\"a\":1,\nNaN\n:2}",
+        "{\"units\":\"K\", -Infinity\t: NaN}",
+        r#"{"n": {"b": 1, Infinity : 2}}"#,
         // Broken elsewhere, though it also writes a token.
         r#"{"a": NaN,}"#,
         r#"{"a": [NaN}"#,

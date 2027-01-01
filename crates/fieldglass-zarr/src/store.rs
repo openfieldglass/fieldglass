@@ -1340,7 +1340,8 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
         &document,
         Some("consolidated_metadata"),
         &key,
-        crate::rules::array_named(name, is_array),
+        || name.to_string(),
+        is_array,
         found,
     );
     let mut array_like = None;
@@ -2098,9 +2099,9 @@ fn v2_dir_node(
     found: &mut Found,
 ) -> Node {
     // Each document read that writes Python's bare NaN or infinities: a
-    // `.zgroup` beside a `.zarray` is not read (#2800).
-    let name = node_name(prefix);
-    let array = crate::rules::array_named(&name, zarray.is_some());
+    // `.zgroup` beside a `.zarray` is not read (#2800). The node's name is
+    // made only for a finding.
+    let is_array = zarray.is_some();
     let read = [
         (zgroup.as_ref().filter(|_| zarray.is_none()), ".zgroup"),
         (zarray.as_ref(), ".zarray"),
@@ -2108,7 +2109,14 @@ fn v2_dir_node(
     ];
     for (document, file) in read {
         if let Some(Ok(document)) = document {
-            non_finite_found(document, None, || held.key(prefix, file), array, found);
+            non_finite_found(
+                document,
+                None,
+                || held.key(prefix, file),
+                || node_name(prefix).into_owned(),
+                is_array,
+                found,
+            );
         }
     }
     // A `.zarray` that is not JSON is still an array's, by its name, so the
@@ -2134,18 +2142,22 @@ fn v2_dir_node(
 
 /// The `zarr.metadata.json` finding of `document`, which `key` names, when
 /// it writes Python's bare `NaN`, `Infinity` or `-Infinity` below its root,
-/// the root's member `skip` left out, at `array` when it is that array's
-/// (#2800).
+/// the root's member `skip` left out, at the node `name` gives when it
+/// `is_array` (#2800). `key` and `name` are called only for a finding, so a
+/// document holding none allocates nothing here.
 fn non_finite_found(
     document: &Value,
     skip: Option<&str>,
     key: impl FnOnce() -> DocKey,
-    array: Option<&str>,
+    name: impl FnOnce() -> String,
+    is_array: bool,
     found: &mut Found,
 ) {
     let counts = crate::json::non_finite_tokens(document, skip);
     if counts.iter().any(|&n| n > 0) && found.wants(&NON_FINITE_JSON) {
         let tokens: Vec<(&str, usize)> = crate::json::tokens_of(counts).collect();
+        let name = name();
+        let array = crate::rules::array_named(&name, is_array);
         found.push(crate::rules::non_finite_finding(&key(), array, &tokens));
     }
 }

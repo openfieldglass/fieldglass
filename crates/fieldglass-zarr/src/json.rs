@@ -46,8 +46,8 @@
 //! kerchunk 0.2.10 and ujson do. zarr-python reads every metadata document
 //! with `json.loads`, which takes them. So bytes serde_json refuses are read
 //! once more with each such token, where a value goes (after `:`, `[` or
-//! `,`, and before whitespace, `,`, `]`, `}` or the end) and outside every
-//! string, read as a string of a NUL and the token ([`standard`]): a leaf
+//! `,`, before whitespace, `,`, `]`, `}` or the end, and not before a `:`)
+//! and outside every string, read as a string of a NUL and the token ([`standard`]): a leaf
 //! for a leaf, so no reader takes it for an object or a list.
 //! [`non_finite`] reads such a string as its float, [`text`] writes a value
 //! with each back as the token, and a walk names each document that holds
@@ -251,10 +251,11 @@ pub fn non_finite_count(value: &Value) -> usize {
 /// `bytes` with each of Python's bare `NaN`, `Infinity` and `-Infinity`
 /// written as a JSON string of a NUL and the token, `"\u0000NaN"`, or
 /// `None` when they hold none. A token is one only outside every string,
-/// after `:`, `[` or `,` (whitespace between), and before whitespace, `,`,
-/// `]`, `}` or the end, so `-NaN`, `NaNa`, `{NaN: 1}` and a document that
-/// is a bare `NaN` are left as they are, and refused as Python refuses
-/// them. One pass, reading each byte once.
+/// after `:`, `[` or `,` (whitespace between), before whitespace, `,`,
+/// `]`, `}` or the end, and not before a `:` (whitespace between), so
+/// `-NaN`, `NaNa`, `{NaN: 1}`, `{"a": 1, NaN : 2}` and a document that is
+/// a bare `NaN` are left as they are, and refused as Python refuses them.
+/// One pass, reading each byte at most twice.
 pub(crate) fn standard(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
     // How far `bytes` is copied into `out`.
@@ -281,10 +282,13 @@ pub(crate) fn standard(bytes: &[u8]) -> Option<Vec<u8>> {
             b' ' | b'\t' | b'\n' | b'\r' => {}
             b'N' | b'I' | b'-' if matches!(before, Some(b':' | b'[' | b',')) => {
                 let token = NON_FINITE.iter().map(|(token, _)| *token).find(|token| {
+                    let end = i + token.len();
                     bytes[i..].starts_with(token.as_bytes())
-                        && bytes.get(i + token.len()).is_none_or(|next| {
+                        && bytes.get(end).is_none_or(|next| {
                             matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b',' | b']' | b'}')
                         })
+                        // Where a name goes, `, NaN : 1`, it is no value.
+                        && bytes.get(skip_space(bytes, end)) != Some(&b':')
                 });
                 if let Some(token) = token {
                     let out = out.get_or_insert_with(|| Vec::with_capacity(bytes.len() + 16));
@@ -355,8 +359,12 @@ pub(crate) fn tokens_of(counts: [usize; 3]) -> impl Iterator<Item = (&'static st
 }
 
 /// `value` as compact JSON, with each string [`standard`] wrote for a bare
-/// token written back as that token, as the document wrote it.
+/// token written back as that token, as the document wrote it. A value
+/// holding none is serde_json's own text, written as serde_json writes it.
 pub(crate) fn text(value: &Value) -> String {
+    if non_finite_count(value) == 0 {
+        return value.to_string();
+    }
     fn write(value: &Value, out: &mut String) {
         match value {
             Value::Array(items) => {
@@ -840,6 +848,10 @@ mod tests {
             r#"{"a": 1 NaN}"#,
             r#"{"a": -Infinit}"#,
             "",
+            // Where a name goes, whatever whitespace is before the `:`.
+            r#"{"a": 1, NaN : 2}"#,
+            "{\"a\":1,\nNaN\n:2}",
+            "{\"a\": {\"b\": 1, -Infinity\t: 2}}",
         ] {
             assert_eq!(rewritten(text), None, "{text}");
         }
