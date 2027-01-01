@@ -699,19 +699,30 @@ fn with_no_root_only_repairs_are_listed() {
 }
 
 /// Over a reference, a v2 `fill_value` of 0, or -0, read as the
-/// `_FillValue` is listed when the array's first chunk is part of another
-/// object or inline (#2777); one that only rounds to 0, such as 1e-46, is
-/// said once, by the walk (#2663). A whole object, `[url]`, as kerchunk's
-/// `single_zarr` refers to a Zarr store's chunks, reads as that store does,
-/// and an array whose first chunk the reference does not hold is not
-/// listed.
+/// `_FillValue` is listed when the reference reads a chunk of the array out
+/// of part of another object, whichever chunk that is (#2777, #2785), or
+/// holds the array's chunks inline and reads some other key out of part of
+/// an object, as kerchunk inlines a short chunk of an HDF5 file. One that
+/// only rounds to 0, such as 1e-46, is said once, by the walk (#2663). A
+/// whole object, `[url]`, as kerchunk's `single_zarr` refers to a Zarr
+/// store's chunks, reads as that store does, and so does an inline chunk
+/// of a reference with no range, as `MultiZarrToZarr` writes over those.
+/// An array whose chunks the reference does not hold is not listed.
 #[test]
 fn a_reference_fill_of_zero_is_said_once() {
-    let rules = |fill: &str, chunk: Option<serde_json::Value>| -> Vec<&'static str> {
+    // The rules listed for the array `a`, whose chunks are `chunks`, beside
+    // the keys `beside`.
+    let rules = |fill: &str,
+                 chunks: &[(&str, serde_json::Value)],
+                 beside: &[(&str, serde_json::Value)]|
+     -> Vec<&'static str> {
         let document = V2_ARRAY.replace(r#""fill_value":null"#, &format!(r#""fill_value":{fill}"#));
         let mut refs = serde_json::json!({ V2_ROOT.0: V2_ROOT.1, "a/.zarray": document });
-        if let Some(chunk) = chunk {
-            refs["a/0"] = chunk;
+        for (key, value) in chunks {
+            refs[format!("a/{key}")] = value.clone();
+        }
+        for (key, value) in beside {
+            refs[*key] = value.clone();
         }
         let doc = serde_json::json!({ "version": 1, "refs": refs });
         as_store(KerchunkRefs::parse(&doc.to_string()).expect("the document parses"))
@@ -720,16 +731,86 @@ fn a_reference_fill_of_zero_is_said_once() {
             .map(|f| f.rule().id())
             .collect()
     };
-    let ranged = || Some(serde_json::json!(["file.nc", 100, 8]));
-    let inline = || Some(serde_json::json!("base64:AAAAAAAAgD8="));
-    let whole = || Some(serde_json::json!(["store.zarr/a/0"]));
-    assert_eq!(rules("0", ranged()), ["zarr.reference.fill-value"]);
-    assert_eq!(rules("0", inline()), ["zarr.reference.fill-value"]);
-    assert_eq!(rules("-0.0", ranged()), ["zarr.reference.fill-value"]);
-    assert_eq!(rules("0", whole()), Vec::<&str>::new());
-    assert_eq!(rules("0", None), Vec::<&str>::new());
-    assert_eq!(rules("1e-46", ranged()), ["zarr.metadata.fill-value"]);
-    assert_eq!(rules("1", ranged()), Vec::<&str>::new());
+    let ranged = || serde_json::json!(["file.nc", 100, 8]);
+    let inline = || serde_json::json!("base64:AAAAAAAAgD8=");
+    let whole = || serde_json::json!(["store.zarr/a/0"]);
+    // Another array, `b`, whose one chunk is a range of the file.
+    let other: [(&str, serde_json::Value); 2] = [
+        ("b/.zarray", V2_ARRAY.into()),
+        ("b/0", serde_json::json!(["file.nc", 200, 8])),
+    ];
+    let said = ["zarr.reference.fill-value"];
+    let none = Vec::<&str>::new();
+    assert_eq!(rules("0", &[("0", ranged())], &[]), said);
+    assert_eq!(rules("-0.0", &[("0", ranged())], &[]), said);
+    // The first chunk unwritten, as kerchunk leaves out an HDF5 chunk no
+    // one wrote, and the second a range (#2785).
+    assert_eq!(rules("0", &[("1", ranged())], &[]), said);
+    // A range among whole objects is still part of a file.
+    assert_eq!(rules("0", &[("0", whole()), ("1", ranged())], &[]), said);
+    // Inline, beside a range of the file, as kerchunk inlines a short chunk
+    // of an HDF5 dataset, but not with no range in the reference at all.
+    assert_eq!(rules("0", &[("0", inline())], &other), said);
+    assert_eq!(
+        rules("0", &[("0", inline()), ("1", inline())], &other),
+        said
+    );
+    assert_eq!(rules("0", &[("0", inline())], &[]), none);
+    // A whole object is a Zarr store's chunk, with or without a range
+    // beside it, and so is an inline chunk beside one.
+    assert_eq!(rules("0", &[("0", whole())], &[]), none);
+    assert_eq!(rules("0", &[("0", whole())], &other), none);
+    assert_eq!(rules("0", &[("0", inline()), ("1", whole())], &other), none);
+    // No chunk held: only the array's documents, which are inline.
+    assert_eq!(rules("0", &[], &[]), none);
+    assert_eq!(rules("0", &[], &other), none);
+    assert_eq!(
+        rules("1e-46", &[("0", ranged())], &[]),
+        ["zarr.metadata.fill-value"]
+    );
+    assert_eq!(rules("1", &[("0", ranged())], &[]), none);
+
+    // A coordinate is listed too: placement keeps its zeros (#1305), but
+    // its own read masks them. `a` is one when named after its own
+    // dimension.
+    let on = |dims: &str| {
+        (
+            "a/.zattrs",
+            serde_json::json!(format!(r#"{{"_ARRAY_DIMENSIONS":{dims}}}"#)),
+        )
+    };
+    assert_eq!(rules("0", &[("0", ranged())], &[on(r#"["a"]"#)]), said);
+    assert_eq!(rules("0", &[("0", ranged())], &[on(r#"["t"]"#)]), said);
+}
+
+/// A coordinate has a `zarr.reference.fill-value` finding as any array
+/// does (#2785): placement keeps its zeros (#1305), but its own read masks
+/// them, and so do its axis values. The root's `x` and `g/y` are
+/// coordinates, and `g/x` is on the root's `x` (#2751).
+#[test]
+fn a_reference_fill_of_zero_on_a_coordinate_is_listed() {
+    let on_x = r#"{"_ARRAY_DIMENSIONS":["x"]}"#;
+    let refs = serde_json::json!({
+        V2_ROOT.0: V2_ROOT.1,
+        "g/.zgroup": V2_ROOT.1,
+        "x/.zarray": V2_ARRAY.replace(r#""fill_value":null"#, r#""fill_value":0"#),
+        "x/.zattrs": on_x,
+        "x/0": ["file.nc", 100, 8],
+        "g/x/.zarray": V2_ARRAY.replace(r#""fill_value":null"#, r#""fill_value":0"#),
+        "g/x/.zattrs": on_x,
+        "g/x/0": ["file.nc", 200, 8],
+        "g/y/.zarray": V2_ARRAY.replace(r#""fill_value":null"#, r#""fill_value":0"#),
+        "g/y/.zattrs": r#"{"_ARRAY_DIMENSIONS":["y"]}"#,
+        "g/y/0": ["file.nc", 300, 8],
+    });
+    let doc = serde_json::json!({ "version": 1, "refs": refs });
+    let listed: Vec<_> = as_store(KerchunkRefs::parse(&doc.to_string()).expect("parses"))
+        .findings
+        .iter()
+        .map(|f| (f.rule().id(), f.location().variable.clone()))
+        .collect();
+    let named = |n: &str| ("zarr.reference.fill-value", Some(n.to_string()));
+    assert_eq!(listed, [named("g/x"), named("g/y"), named("x")]);
 }
 
 /// The documents, under one root, that state no `zarr_format` in `names`.
@@ -2362,6 +2443,17 @@ fn an_array_on_a_dimension_of_another_length_is_listed_on_its_own_axes() {
     assert!(objects.urls().is_empty(), "every chunk is inline");
     let store = ZarrStore::open(objects).expect("a reference document is a store");
     assert!(store.left_out().is_empty(), "{:?}", store.left_out());
+    // Every chunk inline, with no range in the document: a Zarr store's
+    // chunks, which read as the store's own read reads them, so a
+    // `fill_value` of 0 is no file's default (#2785).
+    assert!(
+        store
+            .findings()
+            .iter()
+            .all(|f| f.rule().id() != "zarr.reference.fill-value"),
+        "{:?}",
+        store.findings()
+    );
     let note = |clause: &str| {
         format!("attribute \"_ARRAY_DIMENSIONS\" not read: {clause}, so its axes are unnamed.")
     };

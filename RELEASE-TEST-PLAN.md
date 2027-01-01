@@ -3161,6 +3161,14 @@ file page and the map the names place.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2766, a Bounds box with only some of its edges is refused.** No manual
+  check: the panel never sends one. It sends all four edges or none, so an
+  emptied field draws the grid's own window, as before.
+  `extension/src/test/suite/bounds-dateline.test.ts` empties each of the 14
+  partial sets of fields and checks that no message carries a partial box
+  and the grid's own window is drawn. `crates/fieldglass/tests/partial_bounds.rs`
+  checks that Rust refuses each set on Equirectangular and Web Mercator,
+  naming the edges left out, and ignores it on every other target.
 - **#2782, every value of a multi-valued `missing_value` masked in the raw
   read.** No manual check: the editor reads through a `Session`, whose CF
   rule already masked every value, so nothing it shows changes.
@@ -4916,6 +4924,15 @@ file page and the map the names place.
   `classic_missing_zero.nc` against the files, through a store and a
   `Session`, and pins the
   `zarr.reference.fill-value` findings.
+- **#2785, which kerchunk references get the `zarr.reference.fill-value`
+  finding.** No manual check: the values read are unchanged, and the editor
+  does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on `plain_hdf5_unwritten_chunk.h5`, whose first chunk is
+  unwritten and whose other array is inline, and none on
+  `mzz_single_zarr_inline.kerchunk.json`;
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
+  coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+  each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`
