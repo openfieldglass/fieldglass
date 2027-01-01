@@ -1,0 +1,40 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "g/.zattrs": "{}",
+  "g/.zgroup": "{\"zarr_format\":2}",
+  "g/b/.zarray": "{\"shape\":[3,4],\"chunks\":[3,4],\"dtype\":\"<i4\",\"fill_value\":0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "g/b/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "g/b/0.0": [
+   "{{u}}",
+   2432,
+   48
+  ],
+  "n/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i2\",\"fill_value\":-1,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "n/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "n/0": [
+   "{{u}}",
+   2480,
+   8
+  ],
+  "t/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"],\"_FillValue\":\"0\"}",
+  "t/0": [
+   "{{u}}",
+   2488,
+   16
+  ],
+  "z/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "z/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\"]}",
+  "z/0": [
+   "{{u}}",
+   2504,
+   16
+  ]
+ },
+ "templates": {
+  "u": "plain_hdf5_fill.h5"
+ },
+ "version": 1
+}

@@ -3187,6 +3187,20 @@ the readout the panel shows.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
+  true shape.** The owner judges the change from the before and after
+  renders in the PR (the `samples/` O32 grid is drawn 9% less wide for its
+  height, O1280 moves by 0.2%), and the grid now takes the path section 54
+  already zooms and pans. `crates/fieldglass/tests/non_square_cells.rs` pins it through
+  `render::project`: every committed fixture of non-square cells within 1%
+  of its window's shape (O32 was 1.098 of it), a MERRA-2-shaped 576 × 361
+  grid at 806 × 403 (was 720 × 451), a Bounds box over each one's own
+  window drawing its Auto raster pixel for pixel, square-cell fixtures
+  keeping their copy, a strip keeping every row (720 × 2 cells of 0.5° by
+  0.25° at 2880 × 2) on Equirectangular and Web Mercator, a band too long
+  for that keeping as many rows as fit, and `Session::warp` over the
+  grid's own window. The
+  same strip in the panel is `thin-slice.test.ts` (#1251).
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are
@@ -4843,6 +4857,19 @@ the readout the panel shows.
   `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
   kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
   file, read `mvu` as the file does.
+- **#2692, a Zarr v2 `fill_value` and `_FillValue` attribute that differ.**
+  No manual check: no sample has one, the values read are unchanged, and
+  the editor does not show findings.
+  `crates/fieldglass-zarr/tests/fill_value_attribute.rs` pins the cells
+  masked and the `zarr.attributes.fill-value` findings of
+  `fill_value_attribute_v2.zarr.zip`.
+- **#2777, a kerchunk reference to a plain HDF5 file whose fill is 0.** No
+  manual check: the values read are unchanged, and the editor does not
+  show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  reads kerchunk's references to `plain_hdf5_fill.h5` and
+  `classic_missing_zero.nc` against the files, through a store and a
+  `Session`, and pins the
+  `zarr.reference.fill-value` findings.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

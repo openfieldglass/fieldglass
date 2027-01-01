@@ -422,7 +422,7 @@ grib2/alternate_row_lambert.grib2#00	render/source/nearest	ok w=6 h=5 opaque=30	
 grib2/band_cut_gaussian_n8.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/band_cut_gaussian_n8.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=5 opaque=80	0763fa4e004418da
 grib2/band_cut_gaussian_n8.grib2#00	meta	family=gaussian ni=16 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	c6e85652ec2c338c
-grib2/band_cut_gaussian_n8.grib2#00	render/equirectangular/nearest	ok w=720 h=225 opaque=162000	1b7f769a31d6c90d
+grib2/band_cut_gaussian_n8.grib2#00	render/equirectangular/nearest	ok w=1156 h=140 opaque=161840	719d158ac4891778
 grib2/band_cut_gaussian_n8.grib2#00	render/source/nearest	ok w=16 h=5 opaque=80	0763fa4e004418da
 grib2/bifourier_diamond_no_axes.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/bifourier_diamond_no_axes.grib2#00	combine/a_minus_b/render/source/nearest	err: unsupported: message holds bi-Fourier spectral coefficients (§#.#/#/#), which are not values on a grid — decode them with `Grib#Reader::decode_bifourier_message` (at message #)	020ce26bacc089da
@@ -822,7 +822,7 @@ grib2/hrrr_complex_spd_lambert.grib2#00	render/source/nearest	ok w=1799 h=1059 o
 grib2/i_negative_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/i_negative_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	7b7c730d475e0740
 grib2/i_negative_latlon.grib2#00	meta	family=latlon ni=16 nj=31 reprojectable=false supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	b1174a4423f1d07e
-grib2/i_negative_latlon.grib2#00	render/equirectangular/nearest	ok w=372 h=720 opaque=267840	6b6ecd49df1129b6
+grib2/i_negative_latlon.grib2#00	render/equirectangular/nearest	ok w=1214 h=221 opaque=268294	9d86767bdc95d16a
 grib2/i_negative_latlon.grib2#00	render/source/nearest	ok w=16 h=31 opaque=496	0746ff90912ffb78
 grib2/i_negative_rotated_latlon.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/i_negative_rotated_latlon.grib2#00	combine/a_minus_b/render/source/nearest	ok w=16 h=31 opaque=496	666c71547d51f650
@@ -1008,39 +1008,39 @@ grib2/multi_field_repeat_4_7.grib2#01	render/equirectangular/nearest	ok w=720 h=
 grib2/multi_field_repeat_4_7.grib2#01	render/source/nearest	ok w=4 h=3 opaque=12	e3b3ba52a4b77951
 grib2/octahedral_gaussian_o32.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
-grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	9dea1e2cd8661e82
+grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	34cdccea9c7539f6
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	520c869c8c8db1fe
-grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/render/equirectangular/nearest	ok w=720 h=320 opaque=230400	00c6c1de964b78cb
+grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/render/equirectangular/nearest	ok w=720 h=351 opaque=252720	bad895ad65adc332
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_minus_b/render/source/nearest	ok w=144 h=64 opaque=9216	c8b551b77ce7011a
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/contours/source/auto	ok runs=33296 points=66592	99a22350e3cf1dc9
-grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	d5c90cce02c846ae
+grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	7dcae69df9171101
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	520c869c8c8db1fe
-grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/render/equirectangular/nearest	ok w=720 h=320 opaque=230400	c91a950977b15f34
+grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/render/equirectangular/nearest	ok w=720 h=351 opaque=252720	5ddb3c1fe65aedb2
 grib2/octahedral_gaussian_o32.grib2#00	combine/a_plus_b/render/source/nearest	ok w=144 h=64 opaque=9216	bf90d5da954c1c95
 grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
-grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	9dea1e2cd8661e82
+grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	34cdccea9c7539f6
 grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/probe/source/0,0	hit cell=0,0 geo=yes value=yes	520c869c8c8db1fe
-grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/render/equirectangular/nearest	ok w=720 h=320 opaque=230400	00c6c1de964b78cb
+grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/render/equirectangular/nearest	ok w=720 h=351 opaque=252720	bad895ad65adc332
 grib2/octahedral_gaussian_o32.grib2#00	combine/b_minus_a/render/source/nearest	ok w=144 h=64 opaque=9216	c8b551b77ce7011a
 grib2/octahedral_gaussian_o32.grib2#00	combine/mean/contours/source/auto	ok runs=33296 points=66592	99a22350e3cf1dc9
-grib2/octahedral_gaussian_o32.grib2#00	combine/mean/probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	18259bf8cd0fc2be
+grib2/octahedral_gaussian_o32.grib2#00	combine/mean/probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	d118f9de93d981f1
 grib2/octahedral_gaussian_o32.grib2#00	combine/mean/probe/source/0,0	hit cell=0,0 geo=yes value=yes	520c869c8c8db1fe
-grib2/octahedral_gaussian_o32.grib2#00	combine/mean/render/equirectangular/nearest	ok w=720 h=320 opaque=230400	3fe454758f9caef2
+grib2/octahedral_gaussian_o32.grib2#00	combine/mean/render/equirectangular/nearest	ok w=720 h=351 opaque=252720	088ea632d25d8b70
 grib2/octahedral_gaussian_o32.grib2#00	combine/mean/render/source/nearest	ok w=144 h=64 opaque=9216	fd0f7dbf1a717d0f
 grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
-grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	c432257bed6110eb
+grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	8b0497ce3d31009f
 grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/probe/source/0,0	hit cell=0,0 geo=yes value=no	2af8dac7259c3fb8
-grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/render/equirectangular/nearest	ok w=720 h=320 opaque=225796	cbacc4d82d5887f5
+grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/render/equirectangular/nearest	ok w=720 h=351 opaque=247682	ace0635bf122f83f
 grib2/octahedral_gaussian_o32.grib2#00	combine/ratio/render/source/nearest	ok w=144 h=64 opaque=9031	958b2b502bac5292
-grib2/octahedral_gaussian_o32.grib2#00	contours/equirectangular/auto	ok runs=33312 points=66624	18fc355ea53fe770
+grib2/octahedral_gaussian_o32.grib2#00	contours/equirectangular/auto	ok runs=33312 points=66624	157371215547202c
 grib2/octahedral_gaussian_o32.grib2#00	contours/mollweide/auto	ok runs=32880 points=65760	718c98cba84590aa
 grib2/octahedral_gaussian_o32.grib2#00	contours/source/auto	ok runs=33296 points=66592	99a22350e3cf1dc9
 grib2/octahedral_gaussian_o32.grib2#00	csv/long	ok lines=5249	94d711de4a2aeb9b
 grib2/octahedral_gaussian_o32.grib2#00	csv/matrix	ok lines=64	909d7876b98569ce
 grib2/octahedral_gaussian_o32.grib2#00	meta	family=reduced_gaussian ni=144 nj=64 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4ecf3e2242971399
 grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/0,0	hit cell=0,0 geo=yes value=yes	b32523c658bd1c17
-grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/359,180	hit cell=72,36 geo=yes value=yes	18259bf8cd0fc2be
-grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/7,3	hit cell=1,1 geo=yes value=yes	4b90b445ef80701e
+grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/359,180	hit cell=72,32 geo=yes value=yes	d118f9de93d981f1
+grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/7,3	hit cell=1,1 geo=yes value=yes	d68062db0f94bcfc
 grib2/octahedral_gaussian_o32.grib2#00	probe/equirectangular/719,719	miss	c4e0642f982dc6de
 grib2/octahedral_gaussian_o32.grib2#00	probe/orthographic/0,0	miss	c4e0642f982dc6de
 grib2/octahedral_gaussian_o32.grib2#00	probe/orthographic/359,180	hit cell=0,21 geo=yes value=yes	04bf5235e18df55d
@@ -1052,11 +1052,11 @@ grib2/octahedral_gaussian_o32.grib2#00	probe/source/7,3	hit cell=7,3 geo=yes val
 grib2/octahedral_gaussian_o32.grib2#00	probe/source/719,719	miss	c4e0642f982dc6de
 grib2/octahedral_gaussian_o32.grib2#00	render/equal_earth/bilinear	ok w=720 h=350 opaque=220648	c82f38645fc94428
 grib2/octahedral_gaussian_o32.grib2#00	render/equal_earth/nearest	ok w=720 h=350 opaque=220648	57c687cede44b46e
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/bilinear	ok w=720 h=320 opaque=230400	d5896f2b929459b6
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest	ok w=720 h=320 opaque=230400	3fe454758f9caef2
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=437 opaque=314640	29cdaa9b1187fed2
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=273 opaque=196560	c1b3f27bd2cdb97b
-grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=328 opaque=230400	84d238367f68706e
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/bilinear	ok w=720 h=351 opaque=252720	e6dc64ac41e73764
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest	ok w=720 h=351 opaque=252720	088ea632d25d8b70
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=720 h=480 opaque=345600	ea920dacbffba958
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=300 opaque=216000	751627defa56ab91
+grib2/octahedral_gaussian_o32.grib2#00	render/equirectangular/nearest+window/world	ok w=720 h=360 opaque=252000	f190c801121d73f1
 grib2/octahedral_gaussian_o32.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=202524	c92ebeb80b5e15bc
 grib2/octahedral_gaussian_o32.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=202524	c86a3a5f12a57219
 grib2/octahedral_gaussian_o32.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=405960	538d020a4bb63865
@@ -1477,17 +1477,17 @@ grib2/southern_lambert.grib2#00	render/source/nearest	ok w=6 h=5 opaque=30	e3966
 grib2/spd1_mvm1_seed_missing.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/spd1_mvm1_seed_missing.grib2#00	combine/a_minus_b/render/source/nearest	ok w=20 h=10 opaque=198	ddd458734c1f2865
 grib2/spd1_mvm1_seed_missing.grib2#00	meta	family=latlon ni=20 nj=10 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	f3f7e99c9f9e675e
-grib2/spd1_mvm1_seed_missing.grib2#00	render/equirectangular/nearest	ok w=720 h=360 opaque=257300	f6ecf635470b0f3b
+grib2/spd1_mvm1_seed_missing.grib2#00	render/equirectangular/nearest	ok w=608 h=720 opaque=434560	d5cce14d0e30ae4a
 grib2/spd1_mvm1_seed_missing.grib2#00	render/source/nearest	ok w=20 h=10 opaque=198	4f9f1dc5d653bab2
 grib2/spd2_bitmap_leading_masked.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/spd2_bitmap_leading_masked.grib2#00	combine/a_minus_b/render/source/nearest	ok w=20 h=10 opaque=196	758c74d4aae9cb43
 grib2/spd2_bitmap_leading_masked.grib2#00	meta	family=latlon ni=20 nj=10 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	f3f7e99c9f9e675e
-grib2/spd2_bitmap_leading_masked.grib2#00	render/equirectangular/nearest	ok w=720 h=360 opaque=255780	9f0b96837ea54679
+grib2/spd2_bitmap_leading_masked.grib2#00	render/equirectangular/nearest	ok w=608 h=720 opaque=432000	ce0f43f2c49c9d85
 grib2/spd2_bitmap_leading_masked.grib2#00	render/source/nearest	ok w=20 h=10 opaque=196	92ff7cdb9ce55f74
 grib2/spd2_mvm1_seeds_missing.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/spd2_mvm1_seeds_missing.grib2#00	combine/a_minus_b/render/source/nearest	ok w=20 h=10 opaque=197	d9bf00f3c4fd6035
 grib2/spd2_mvm1_seeds_missing.grib2#00	meta	family=latlon ni=20 nj=10 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	f3f7e99c9f9e675e
-grib2/spd2_mvm1_seeds_missing.grib2#00	render/equirectangular/nearest	ok w=720 h=360 opaque=256580	b256e3dba338c13c
+grib2/spd2_mvm1_seeds_missing.grib2#00	render/equirectangular/nearest	ok w=608 h=720 opaque=433280	eaf73400798a2916
 grib2/spd2_mvm1_seeds_missing.grib2#00	render/source/nearest	ok w=20 h=10 opaque=197	c11675493e5e8b2c
 grib2/spectral_complex_t63.grib2	file	parsed=true fields=1	fc2e3f9795c31b44
 grib2/spectral_complex_t63.grib2#00	combine/a_minus_b/render/source/nearest	ok w=720 h=361 opaque=259920	63015e4bf5d1b243
@@ -2018,11 +2018,11 @@ netcdf/hdf5_empty_earliest.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_external_storage.h5	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/hdf5_external_storage.h5#field	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	5eebbc3eaa1343e4
 netcdf/hdf5_external_storage.h5#field	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
-netcdf/hdf5_external_storage.h5#field	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	973930d66603313e
+netcdf/hdf5_external_storage.h5#field	render/equirectangular/nearest	ok w=2400 h=144 opaque=345600	6e46c887004a84e0
 netcdf/hdf5_external_storage.h5#field	render/source/nearest	ok w=6 h=4 opaque=24	5fbc7760701c03ee
 netcdf/hdf5_external_storage.h5#layered	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	5eebbc3eaa1343e4
 netcdf/hdf5_external_storage.h5#layered	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
-netcdf/hdf5_external_storage.h5#layered	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	61d38d5aea670b2e
+netcdf/hdf5_external_storage.h5#layered	render/equirectangular/nearest	ok w=2400 h=144 opaque=345600	1929a43afe31e180
 netcdf/hdf5_external_storage.h5#layered	render/source/nearest	ok w=6 h=4 opaque=24	5f62816f8e21fc56
 netcdf/hdf5_external_storage.h5#outside	combine/a_minus_b/render/source/nearest	err: unsupported: HDF# dataset values stored in external files are not read (at variable "outside")	af8d9ee661f7bd47
 netcdf/hdf5_external_storage.h5#outside	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
@@ -2603,7 +2603,7 @@ netcdf/hdf5_virtual_dataset.h5#east	render/equirectangular/nearest	err: reprojec
 netcdf/hdf5_virtual_dataset.h5#east	render/source/nearest	ok w=3 h=4 opaque=12	3c09ca264172aa58
 netcdf/hdf5_virtual_dataset.h5#field	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	5eebbc3eaa1343e4
 netcdf/hdf5_virtual_dataset.h5#field	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
-netcdf/hdf5_virtual_dataset.h5#field	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	973930d66603313e
+netcdf/hdf5_virtual_dataset.h5#field	render/equirectangular/nearest	ok w=2400 h=144 opaque=345600	6e46c887004a84e0
 netcdf/hdf5_virtual_dataset.h5#field	render/source/nearest	ok w=6 h=4 opaque=24	5fbc7760701c03ee
 netcdf/hdf5_virtual_dataset.h5#mosaic	combine/a_minus_b/render/source/nearest	err: unsupported: HDF# virtual dataset layout (class #) is not read (at variable "mosaic")	35ce816abee1ccd0
 netcdf/hdf5_virtual_dataset.h5#mosaic	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
@@ -2745,7 +2745,7 @@ netcdf/netcdf4_dimscale.nc#lat_bnds	render/equirectangular/nearest	err: reprojec
 netcdf/netcdf4_dimscale.nc#lat_bnds	render/source/nearest	ok w=2 h=3 opaque=6	1f56c147f0226fbc
 netcdf/netcdf4_dimscale.nc#temperature	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	f400ef20ba958666
 netcdf/netcdf4_dimscale.nc#temperature	meta	family=latlon ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	4ffe120ce1640f63
-netcdf/netcdf4_dimscale.nc#temperature	render/equirectangular/nearest	ok w=720 h=540 opaque=388800	afb5ea18c163dd3c
+netcdf/netcdf4_dimscale.nc#temperature	render/equirectangular/nearest	ok w=2645 h=147 opaque=388815	bacdc54d023e4c3b
 netcdf/netcdf4_dimscale.nc#temperature	render/source/nearest	ok w=4 h=3 opaque=12	e2e879f6ca5b2244
 netcdf/netcdf4_group_layouts.nc	file	parsed=true fields=4	fc2e3c9795c3162b
 netcdf/netcdf4_group_layouts.nc#contig	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	b569510f60e3bd60
@@ -3174,7 +3174,7 @@ netcdf/non_finite_coordinates.nc#masked	render/equirectangular/nearest	err: pars
 netcdf/non_finite_coordinates.nc#masked	render/source/nearest	err: parse error: coordinate "lat_fill" holds a fill value at index #, so the slices it spans cannot be placed: a coordinate's values must all be present and finite (at variable "masked")	9ae9ca7d4a58381b
 netcdf/non_finite_coordinates.nc#placed	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	f400ef20ba958666
 netcdf/non_finite_coordinates.nc#placed	meta	family=latlon ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	e6afd50a7ec472bb
-netcdf/non_finite_coordinates.nc#placed	render/equirectangular/nearest	ok w=720 h=540 opaque=388800	855ac7094b356c90
+netcdf/non_finite_coordinates.nc#placed	render/equirectangular/nearest	ok w=2645 h=147 opaque=388815	e009e23a761f577d
 netcdf/non_finite_coordinates.nc#placed	render/source/nearest	ok w=4 h=3 opaque=12	43e28532cb232182
 netcdf/numrecs_huge_cdf1.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/numrecs_huge_cdf1.nc#v	combine/a_minus_b/render/source/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	bb0b6c511af0049f

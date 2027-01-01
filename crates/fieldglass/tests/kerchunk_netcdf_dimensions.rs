@@ -115,6 +115,28 @@ fn findings(source: &dyn ArraySource) -> Vec<(String, Option<String>)> {
     found
 }
 
+/// The arrays of a reference to a plain HDF5 file whose `fill_value` is
+/// HDF5's default 0, each with an `zarr.reference.fill-value` finding
+/// (#2777). No value of these fixtures is 0, so none reads differently.
+const DEFAULT_FILL: &str = "zarr.reference.fill-value";
+
+/// A finding as [`findings`] lists it: its rule and its variable.
+type Listed = (String, Option<String>);
+
+/// [`findings`] but for those [`DEFAULT_FILL`] ones, and the arrays those
+/// are about.
+fn split_default_fill(source: &dyn ArraySource) -> (Vec<Listed>, Vec<Option<String>>) {
+    let (fill, rest): (Vec<_>, Vec<_>) = findings(source)
+        .into_iter()
+        .partition(|(rule, _)| rule == DEFAULT_FILL);
+    (rest, fill.into_iter().map(|(_, array)| array).collect())
+}
+
+/// `names`, as [`split_default_fill`] gives them.
+fn named(names: &[&str]) -> Vec<Option<String>> {
+    names.iter().map(|n| Some((*n).to_string())).collect()
+}
+
 /// The reference lists the file's dimensions, axes, shapes and values, raw
 /// and physical, and no array's names are left unread.
 fn reads_as_the_file(
@@ -167,8 +189,11 @@ fn a_reference_without_dimension_scales_keeps_each_extent_its_own_axis() {
             phony(4, 5)
         ]
     );
-    // Nothing was repaired, so nothing is reported either way.
-    assert_eq!(findings(&store), findings(&file));
+    // Nothing was repaired, so nothing is reported either way, but that
+    // each array's fill is HDF5's default.
+    let (rest, default_fill) = split_default_fill(&store);
+    assert_eq!(rest, findings(&file));
+    assert_eq!(default_fill, named(&["a", "b", "c"]));
     assert!(
         findings(&store)
             .iter()
@@ -296,10 +321,12 @@ fn a_reference_reads_a_short_fixed_scale_as_an_unlimited_one() {
         store.read_region("x", &[0..5]).expect("reads"),
         [Some(1.0), Some(2.0), Some(3.0), None, None]
     );
+    let (rest, default_fill) = split_default_fill(&store);
     assert_eq!(
-        findings(&store),
+        rest,
         [("zarr.dimension.length".to_string(), Some("x".to_string()))]
     );
+    assert_eq!(default_fill, named(&["d", "x"]));
 }
 
 const PHONY_NAMED: Case = Case {
@@ -346,7 +373,9 @@ fn a_reference_keeps_a_dimension_scale_named_phony_dim() {
             ("v".to_string(), vec!["phony_dim_0".to_string()]),
         ]
     );
-    assert_eq!(findings(&store), findings(&file));
+    let (rest, default_fill) = split_default_fill(&store);
+    assert_eq!(rest, findings(&file));
+    assert_eq!(default_fill, named(&["a", "phony_dim_0", "v"]));
     // `v`'s axis is the coordinate's, whose values both read.
     let values = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
     assert_eq!(
