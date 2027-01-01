@@ -1097,7 +1097,12 @@ fn decode_png_packing(
     // scanline of some pass. So the stream inflates to at least the buffer,
     // and an image whose buffer is past what the whole of §7 can inflate to
     // (`output_limits::inflate_bound`) is refused before the buffer is allocated.
-    check_png_buffer(buf_size, ds_payload.len())?;
+    // So is one larger than the values it must hold (#2804): a buffer past
+    // `present_count * bytes_per_value` is an image of wider pixels than
+    // `bits_per_value` writes, which the check after the decode refuses, and
+    // an RGBA image of 16-bit channels is eight bytes a pixel, twice the most
+    // any value takes.
+    check_png_buffer(buf_size, ds_payload.len(), present_count * bytes_per_value)?;
     let mut buf = vec![0u8; buf_size];
     let out = reader
         .next_frame(&mut buf)
@@ -1138,7 +1143,8 @@ fn decode_png_packing(
 }
 
 /// Refuse a PNG output buffer of `buf_size` bytes that a §7 of `ds_len`
-/// bytes cannot inflate to; see the comment at the call.
+/// bytes cannot inflate to, or that is larger than the `wanted` bytes its
+/// values take; see the comment at the call.
 ///
 /// Out of line on purpose. Written into the decoder, the check changed how
 /// the compiler optimized the decoder's own code: callgrind put the extra
@@ -1147,7 +1153,7 @@ fn decode_png_packing(
 /// fields, which fails the perf gate. Kept apart, the decode is within a few
 /// hundred instructions of what it was without the check.
 #[inline(never)]
-fn check_png_buffer(buf_size: usize, ds_len: usize) -> Result<(), FieldglassError> {
+fn check_png_buffer(buf_size: usize, ds_len: usize, wanted: usize) -> Result<(), FieldglassError> {
     let most = output_limits::inflate_bound(ds_len);
     if buf_size > most {
         return Err(FieldglassError::Parse(format!(
@@ -1159,6 +1165,13 @@ fn check_png_buffer(buf_size: usize, ds_len: usize) -> Result<(), FieldglassErro
             } else {
                 "inflate to"
             }
+        ))
+        .citing(&crate::rules::DATA_VALUES));
+    }
+    if buf_size > wanted {
+        return Err(FieldglassError::Parse(format!(
+            "PNG packing: the image's pixels take {buf_size} decoded bytes, more than the \
+             {wanted} its values take"
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
