@@ -257,7 +257,8 @@ pub(crate) static DIMENSION_LENGTH: Rule = Rule::new(
 
 /// The [`DIMENSION_LENGTH`] finding for the array `array`, whose document
 /// `key` states an axis of `own` values on the dimension `dimension`, read
-/// as the `given` its group gives it.
+/// as the `given` the dimension has, in the array's group or one enclosing
+/// it (#2751).
 pub(crate) fn short_axis_finding(
     key: &DocKey,
     array: &str,
@@ -271,9 +272,8 @@ pub(crate) fn short_axis_finding(
         key.object(),
         Some(array),
         format!(
-            "the axis of {array} on its dimension {dimension} has {own} in {doc}, where its \
-             group gives {dimension} {given}; it is read {given} long, and missing past its own \
-             values",
+            "the axis of {array} on its dimension {dimension} has {own} in {doc}, where the \
+             dimension has {given}; it is read {given} long, and missing past its own values",
             array = quoted(array),
             dimension = quoted(dimension),
             own = fieldglass_core::error::counted(own, "value"),

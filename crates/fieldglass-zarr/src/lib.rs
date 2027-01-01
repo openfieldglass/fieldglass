@@ -105,10 +105,35 @@
 //! array states on another axis. An axis of that dimension of another
 //! length is then read as a placeholder of its own.
 //!
+//! Nor is a variable of a group on a dimension of a group enclosing it
+//! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
+//! scale's HDF5 path less its leading `/`: `t` for the root's, and `g/y`
+//! for the group `g`'s, from `g` and from every group inside it. Over a
+//! reference, a name with a `/` is read as that path, and a name alone as
+//! the dimension of the nearest group that declares it, the array's own
+//! first, as netCDF-C finds a dimension in a group and then in its
+//! parents. The dimension is as long as the longest axis on it, whichever
+//! group each array is in. Three cases are left, where the reference does
+//! not say which dimension is meant, or the tree cannot name it:
+//!
+//! * A dimension of the root with no coordinate that no variable of the
+//!   root is on. netCDF-C stores it as a dimension scale holding no data,
+//!   which kerchunk leaves out, so the name a variable of `g` states for it
+//!   is read as `g`'s: `g/time`, where the file has `time`.
+//! * A variable of `g` on the root's `t` while `g` has a `t` of its own.
+//!   Both are named `t`, and the name is read as `g`'s. Two axes of one
+//!   variable named so are then one dimension, a clash if their lengths
+//!   differ.
+//! * A path to a dimension past a nearer group that declares the same name,
+//!   such as `g/t` from `g/h` while `g/h` has a `t`. The tree finds a name
+//!   in the nearest group that has it, so it could not name `g`'s, and the
+//!   path is read as a name of the array's own group, as before #2751.
+//!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
-//! the others on anonymous axes (#2459), and its `phony_dim_N` names are
-//! names.
+//! the others on anonymous axes (#2459), its `phony_dim_N` names are
+//! names, and each group's arrays name its own dimensions, whatever a group
+//! enclosing it declares.
 //!
 //! # Where a read differs from xarray
 //!

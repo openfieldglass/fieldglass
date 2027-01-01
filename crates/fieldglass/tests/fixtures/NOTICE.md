@@ -1236,6 +1236,65 @@ the file read here, listed in the `fieldglass-zarr` crate docs.
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc` | 12968 | `6b668e996d9a84e0ec06b733ec3f597819ee651b5fc606691abe4ce1879e6d73` |
 | `kerchunk_netcdf/phony_unlimited_long_proof.nc.kerchunk.json` | 798 | `88377ac965687535175a1c2ead2e83189a0387467c1871aa2ed5479465c7bb67` |
 
+## A kerchunk reference to a NetCDF-4 file with groups (#2751)
+
+`kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's
+`SingleHdf5ToZarr` reference to it are built by
+`tools/build_kerchunk_nested_groups_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 with
+netCDF-C 4.9.3 and libhdf5 1.14.6), reproducible byte for byte, with the
+settings of the section above. `tests/kerchunk_netcdf_dimensions.rs` reads
+them.
+
+The file is NetCDF-4 with the groups `g` and `g/h`:
+
+- the root: `t`, unlimited, and `x` (3); the coordinates `t` (10, 20),
+  written for 2 records, and `x` (1, 2, 3); `v` (t, x) written for 2
+  records (1 to 6);
+- `g`: `y` (2), with the coordinate `g/y` (100, 200), and `z` (4), which
+  has no coordinate variable; `q` (t) written for 3 records (7, 8, 9); `w`
+  (y, x) (11 to 16); `u` (z, x) (21 to 32);
+- `g/h`: `r` (y, t), on `g`'s `y` and the root's `t`, written for 3
+  records (41 to 46).
+
+kerchunk names an axis with a dimension scale attached after the scale's
+HDF5 path less its leading `/`, and a scale after its own path
+(`kerchunk/hdf.py`, `_get_array_dims`: `dset.dims[n][0].name[1:]`). It
+leaves out the scale netCDF-C writes for `z`, which holds no data (`if
+h5py.h5ds.is_scale(h5obj.id) and not cinfo: return`). Read under a 4 GiB
+memory cap (`_` is missing):
+
+```
+nested_group_dimensions.nc
+  netCDF4-python, the file         / t = 3 (unlimited), x = 3; /g y = 2, z = 4
+                                   t [10, 20, _], v on (/t, /x) [1 to 6, _ x 3]
+                                   g/q on /t [7, 8, 9]; g/w on (/g/y, /x); g/u on (/g/z, /x)
+                                   g/h/r on (/g/y, /t) [41 to 46]
+  kerchunk _ARRAY_DIMENSIONS       t [t] shape [2], v [t, x] shape [2, 3], x [x]
+                                   g/y [g/y], g/q [t] shape [3], g/w [g/y, x], g/u [g/z, x]
+                                   g/h/r [g/y, t] shape [2, 3]
+  xarray 2026.7.0, open_datatree   / t = 2, x = 3; /g lists none of its arrays, and no /g/h
+  Fieldglass, the file             dimensions t = 3, x = 3, g/y = 2, g/z = 4
+  Fieldglass, the reference        as the file, with a zarr.dimension.length finding
+                                   for t and for v; before #2751 eight dimensions:
+                                   t = 2, x = 3, g/t = 3, g/x = 3, g/g/y = 2, g/g/z = 4,
+                                   g/h/t = 3, g/h/g/y = 2
+```
+
+netCDF-C matches an attached scale to a dimension in the variable's own
+group or the nearest enclosing one (`libhdf5/hdf5open.c`,
+`rec_match_dimscales`), and finds a dimension by name in a group and then
+in each parent, a name starting with `/` being a full path
+(`libsrc4/nc4dim.c`, `NC4_inq_dimid`). Over a reference Fieldglass reads a
+name with a `/` as the path kerchunk wrote, and a name alone as the
+dimension of the nearest group that declares it. zarr-python and xarray are
+not followed.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/nested_group_dimensions.nc` | 24746 | `635a4264e065085fd9ba69a34f95292266d9ad20910e14c54971e5992fb516c9` |
+| `kerchunk_netcdf/nested_group_dimensions.nc.kerchunk.json` | 2801 | `5f9c1b45df3c1c8bd12436e5ecb3db5bb9bb72b7fcf22abe44de23f7b1deb2f6` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk

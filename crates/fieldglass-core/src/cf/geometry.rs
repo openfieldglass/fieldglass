@@ -446,9 +446,12 @@ pub(crate) struct Entry<'g> {
     /// The path of the group holding it, empty for the root.
     pub(crate) group: String,
     pub(crate) array: &'g ArrayDescription,
-    /// Its axes in declared order, each named as its group qualifies it and
-    /// sized from that group's dimensions (`0` for one the group does not
-    /// declare, as the NetCDF view always did).
+    /// Its axes in declared order, each named as the group that declares it
+    /// qualifies it and sized from that group's dimensions: its own group,
+    /// or the nearest enclosing one that declares the name, as netCDF-4
+    /// scopes a dimension (#2751). One that no such group declares is named
+    /// as its own group qualifies it, `0` long, as the NetCDF view always
+    /// did.
     pub(crate) dims: Vec<Dimension>,
 }
 
@@ -491,53 +494,90 @@ const INDEXED_FROM: usize = 64;
 
 impl<'g> Catalog<'g> {
     pub(crate) fn new(root: &'g Group) -> Self {
-        fn walk<'g>(group: &'g Group, path: &str, out: &mut Vec<Entry<'g>>) {
-            // The first of a name the group declares, as a search of its
-            // dimensions in turn finds it: through a map when there are many,
-            // rather than a search per axis (#2495).
-            let lengths: Option<HashMap<&str, u64>> = (group.dimensions.len() >= INDEXED_FROM)
-                .then(|| {
+        /// One group of the walk, with the path it is qualified by.
+        struct Scope<'g> {
+            path: String,
+            group: &'g Group,
+            /// The first of a name the group declares, as a search of its
+            /// dimensions in turn finds it: through a map when there are
+            /// many, rather than a search per axis (#2495).
+            lengths: Option<HashMap<&'g str, u64>>,
+        }
+        impl<'g> Scope<'g> {
+            fn new(group: &'g Group, path: String) -> Self {
+                let lengths = (group.dimensions.len() >= INDEXED_FROM).then(|| {
                     let mut lengths = HashMap::with_capacity(group.dimensions.len());
                     for d in &group.dimensions {
                         lengths.entry(d.name.as_str()).or_insert(d.length);
                     }
                     lengths
                 });
-            let length = |name: &str| match &lengths {
-                Some(lengths) => lengths.get(name).copied(),
-                None => group
-                    .dimensions
-                    .iter()
-                    .find(|d| d.name == name)
-                    .map(|d| d.length),
+                Self {
+                    path,
+                    group,
+                    lengths,
+                }
+            }
+
+            fn length(&self, name: &str) -> Option<u64> {
+                match &self.lengths {
+                    Some(lengths) => lengths.get(name).copied(),
+                    None => self
+                        .group
+                        .dimensions
+                        .iter()
+                        .find(|d| d.name == name)
+                        .map(|d| d.length),
+                }
+            }
+        }
+        /// `scopes` holds the group to walk, last, after every group that
+        /// encloses it.
+        fn walk<'g>(scopes: &mut Vec<Scope<'g>>, out: &mut Vec<Entry<'g>>) {
+            let Some(scope) = scopes.last() else {
+                return;
             };
+            let group = scope.group;
             for array in &group.arrays {
                 let dims = array
                     .dimensions
                     .iter()
-                    .map(|name| Dimension {
-                        name: qualify(path, name),
-                        length: length(name).unwrap_or(0),
+                    .map(|name| {
+                        // The nearest group that declares the name, its own
+                        // first, as netCDF-4 scopes a dimension (#2751); its
+                        // own, `0` long, when none does.
+                        let (home, length) = scopes
+                            .iter()
+                            .rev()
+                            .find_map(|s| Some((s.path.as_str(), s.length(name)?)))
+                            .unwrap_or((scope.path.as_str(), 0));
+                        Dimension {
+                            name: qualify(home, name),
+                            length,
+                        }
                     })
                     .collect();
                 out.push(Entry {
-                    name: qualify(path, &array.name),
-                    group: path.to_string(),
+                    name: qualify(&scope.path, &array.name),
+                    group: scope.path.clone(),
                     array,
                     dims,
                 });
             }
             for child in &group.groups {
+                let path = &scopes.last().expect("walked above").path;
                 let child_path = if child.name.is_empty() {
-                    path.to_string()
+                    path.clone()
                 } else {
                     qualify(path, &child.name)
                 };
-                walk(child, &child_path, out);
+                scopes.push(Scope::new(child, child_path));
+                walk(scopes, out);
+                scopes.pop();
             }
         }
         let mut entries = Vec::new();
-        walk(root, "", &mut entries);
+        walk(&mut vec![Scope::new(root, String::new())], &mut entries);
         Self {
             entries,
             globals: &root.attributes,
@@ -740,7 +780,9 @@ pub struct RenderableArray {
     /// Its element type.
     pub element_type: ElementType,
     /// Its axes in declared (C) order — the order `detected_y_dim` and
-    /// `detected_x_dim` index into — named as its group qualifies them.
+    /// `detected_x_dim` index into — each named as the group that declares
+    /// it qualifies it: the array's own, or the nearest enclosing group that
+    /// declares the name (#2751).
     pub dims: Vec<Dimension>,
     /// Position of the latitude axis within `dims`.
     pub detected_y_dim: Option<usize>,

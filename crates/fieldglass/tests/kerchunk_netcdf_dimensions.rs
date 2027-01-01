@@ -230,6 +230,7 @@ fn a_session_over_either_reference_lists_the_files_dimensions() {
         &PHONY_UNLIMITED,
         &WHOLE_CHUNK,
         &LONG_PROOF,
+        &NESTED,
     ] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
@@ -417,4 +418,111 @@ fn a_name_off_its_axis_proves_an_unlimited_phony_dim_at_any_length() {
         expected.sort();
         assert_eq!(findings(&store), expected, "{}", case.name);
     }
+}
+
+const NESTED: Case = Case {
+    name: "nested_group_dimensions.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/nested_group_dimensions.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/nested_group_dimensions.nc.kerchunk.json"),
+};
+
+/// Every dimension of the tree, path-qualified, with its length.
+fn dimensions_qualified(group: &Group) -> Vec<(String, u64)> {
+    let mut dims: Vec<_> = group
+        .dimensions_qualified()
+        .into_iter()
+        .map(|(name, d)| (name, d.length))
+        .collect();
+    dims.sort();
+    dims
+}
+
+/// Each drawable array's axes as a host reads them: path-qualified by the
+/// group that declares each, with its length.
+fn drawable_axes(group: &Group) -> Vec<(String, Vec<(String, u64)>)> {
+    let mut axes: Vec<_> = fieldglass_core::cf::renderable_arrays(group)
+        .into_iter()
+        .map(|a| {
+            let dims = a.dims.into_iter().map(|d| (d.name, d.length)).collect();
+            (a.name, dims)
+        })
+        .collect();
+    axes.sort();
+    axes
+}
+
+/// kerchunk names an axis after the HDF5 path of the dimension scale
+/// attached to it, so a variable of the group `g` on the root's `t` states
+/// `t`, and one on `g`'s own `y` states `g/y`, as does `g/h/r` (#2751).
+/// netCDF-C finds each in the nearest group that has it. Over the
+/// reference the tree's dimensions are the file's four, `t` one dimension
+/// shared by the root's `v` and `g/q`, and as long as the longest of them:
+/// `g/q` and `g/h/r` hold 3 records, the root's `t` and `v` 2.
+#[test]
+fn a_reference_shares_an_enclosing_groups_dimension_with_a_subgroup() {
+    let file = direct(&NESTED);
+    let store = ZarrStore::open(objects(&NESTED)).expect("the reference opens");
+    let dim = |name: &str, length: u64| (name.to_string(), length);
+    assert_eq!(
+        dimensions_qualified(file.group()),
+        [dim("g/y", 2), dim("g/z", 4), dim("t", 3), dim("x", 3)]
+    );
+    assert_eq!(
+        dimensions_qualified(store.group()),
+        dimensions_qualified(file.group())
+    );
+    let axes = |list: &[(&str, u64)]| list.iter().map(|&(n, l)| dim(n, l)).collect::<Vec<_>>();
+    assert_eq!(
+        drawable_axes(file.group()),
+        [
+            ("g/h/r".to_string(), axes(&[("g/y", 2), ("t", 3)])),
+            ("g/u".to_string(), axes(&[("g/z", 4), ("x", 3)])),
+            ("g/w".to_string(), axes(&[("g/y", 2), ("x", 3)])),
+            ("v".to_string(), axes(&[("t", 3), ("x", 3)])),
+        ]
+    );
+    assert_eq!(drawable_axes(store.group()), drawable_axes(file.group()));
+    // `g/q` is on the root's `t`, and `g/y` on its own group's `y`.
+    assert_eq!(
+        store.array("g/q").expect("listed").dimensions,
+        ["t".to_string()]
+    );
+    assert_eq!(
+        store.array("g/y").expect("listed").dimensions,
+        ["y".to_string()]
+    );
+    let mut listed: Vec<_> = store
+        .group()
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    listed.sort();
+    assert_eq!(listed, ["g/h/r", "g/q", "g/u", "g/w", "g/y", "t", "v", "x"]);
+    for array in &listed {
+        let region = whole(file.group(), array);
+        assert_eq!(
+            store.read_region(array, &region).expect("reads"),
+            file.read_region(array, &region).expect("reads"),
+            "{array} raw"
+        );
+        assert_eq!(
+            store.read_region_physical(array, &region).expect("reads"),
+            file.read_region_physical(array, &region).expect("reads"),
+            "{array} physical"
+        );
+        assert_eq!(store.attributes_not_read(array), None, "{array}");
+    }
+    // The root's `t` and `v` read missing past their 2 records, each with
+    // the finding for its repair, which the file read does not need.
+    assert_eq!(
+        store.read_region_physical("t", &[0..3]).expect("reads"),
+        [Some(10.0), Some(20.0), None]
+    );
+    let mut expected = findings(&file);
+    for short in ["t", "v"] {
+        expected.push(("zarr.dimension.length".to_string(), Some(short.to_string())));
+    }
+    expected.sort();
+    assert_eq!(findings(&store), expected);
 }
