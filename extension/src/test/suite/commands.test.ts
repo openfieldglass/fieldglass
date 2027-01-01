@@ -563,6 +563,10 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
     );
     assert.strictEqual(own.result, true);
     await focusOnCompare(panel);
+    // The command's focus shows its ring even after a click in the page
+    // (#2678): a test can't click, so it holds that the page asked for it.
+    const onCompare = (await panel.drive([])).focusCalls.filter((c) => c.id === "compare-op");
+    assert.ok(onCompare.length > 0 && onCompare.every((c) => c.focusVisible), `Compare's focus asked for the ring: ${JSON.stringify(onCompare)}`);
     const saved = (await panel.saved()) as { page?: { drawer?: { open?: boolean } } };
     assert.strictEqual(saved.page?.drawer?.open, true, "the drawer is open again");
     panel.dispose();

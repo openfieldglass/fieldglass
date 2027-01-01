@@ -23,8 +23,17 @@ import { combinedInUnitsOfA } from "../../compare-views";
 import type { FieldSummary } from "../../native";
 import { composeMapLabel, composeMapSummary } from "../../webview/render-panel/shared";
 import { classicNetcdf, extensionPath, holdCalls, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
-import { openAnimated, openFilePage, pageHasFocus } from "./themed-panel";
+import { awayAndBackByCtrl1, openAnimated, openFilePage, pageHasFocus, waitFor, waitForRead } from "./themed-panel";
 import type { ThemeState } from "./theme-probe";
+
+/** The focused element shows a ring: it matches `:focus-visible`, and its
+ *  outline is drawn (#2678). */
+function assertRingShown(ring: { focusVisible: boolean; outlineStyle: string; outlineWidth: string } | null, what: string): void {
+  assert.ok(ring, `${what}: something has the focus`);
+  assert.ok(ring.focusVisible, `${what}: the focus is keyboard-visible: ${JSON.stringify(ring)}`);
+  assert.notStrictEqual(ring.outlineStyle, "none", `${what}: its ring is drawn: ${JSON.stringify(ring)}`);
+  assert.notStrictEqual(ring.outlineWidth, "0px", `${what}: its ring has a width: ${JSON.stringify(ring)}`);
+}
 
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
@@ -242,6 +251,52 @@ suite("A keyboard and a screen reader reach everything (#1059)", function () {
       assert.strictEqual(after.inventory?.rows[1].current, true, "and the row is marked as drawn");
     } finally {
       await opened.close();
+    }
+  });
+
+  test("Ctrl+1 gives the drawn row the focus back with its ring, whatever the pointer did last (#2678)", async () => {
+    const p = await provider();
+    const opened = await openFile(p, "ctrl1.grib2", Buffer.concat([field(0, 270), field(2, 5)]));
+    const { panel } = opened;
+    try {
+      await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      const row = '#inventory button.inv-draw[data-message-index="1"]';
+      const from = panel.sent.length;
+      await panel.drive([{ selector: row, click: true }]);
+      await panel.waitSent(drawnOrRefused, from, "message 1 drawn");
+      // The row as a click leaves it: focused, and no ring, as the browser
+      // keeps the ring for the keyboard.
+      let s = await panel.drive([{ selector: row, pointerFocus: true }]);
+      assert.strictEqual(s.inventory?.focusedRow, "1");
+      assert.strictEqual(s.inventory?.rows[1].current, true, "the row is the one drawn");
+      const calls = s.focusCalls.length;
+      await awayAndBackByCtrl1(async () => (await panel.drive([])).docHasFocus, "the map page");
+      s = await waitFor(panel, (x) => x.inventory?.focusedRow === "1", "the focus back on the drawn row");
+      assertRingShown(s.focusRing, "the drawn row after Ctrl+1");
+      // After a real click the browser shows no ring for a script's focus
+      // unless the script asks for it. A test can't click, so it holds that
+      // the page, giving the row its focus back, asked.
+      const back = s.focusCalls.slice(calls).filter((c) => c.inventoryRow === "1");
+      assert.ok(back.length > 0, `the page gave the row its focus back: ${JSON.stringify(s.focusCalls.slice(calls))}`);
+      assert.ok(back.every((c) => c.focusVisible), `and asked for the ring: ${JSON.stringify(back)}`);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("Ctrl+1 gives the file page's focus back with its ring (#2678)", async () => {
+    const page = await openFilePage();
+    try {
+      const has = async () => (await page.theme({})).docHasFocus;
+      await pageHasFocus(has, () => void vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup"), "the file page");
+      // Narrow, so the messages table's box scrolls sideways and is a stop.
+      let s = await page.theme({ bodyWidth: "320px", pointerFocus: "div.table-scroll" });
+      assert.strictEqual(s.focused, "div");
+      await awayAndBackByCtrl1(has, "the file page");
+      s = await waitForRead(() => page.theme({}), (x) => x.focused === "div", "the focus back on the table's box");
+      assertRingShown(s.focusRing, "the file page's table box after Ctrl+1");
+    } finally {
+      await page.close();
     }
   });
 
