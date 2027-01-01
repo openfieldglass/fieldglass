@@ -4927,6 +4927,16 @@ page lists a nested group's unnamed axes.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2800, Zarr metadata that writes a bare `NaN`, `Infinity` or
+  `-Infinity`.** No manual check: no sample writes one, and the editor does
+  not show findings. `crates/fieldglass/tests/kerchunk_non_finite_attributes.rs`
+  reads kerchunk's own reference to `non_finite_missing.nc` against the
+  file, through a store and a `Session`, and pins the masked cells, the
+  attributes and the `zarr.metadata.json` findings of both readers;
+  `crates/fieldglass-zarr/tests/non_finite_json.rs` reads the four
+  `stores/non_finite_*` stores zarr-python wrote, and
+  `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs` each
+  inline document a reference can hold one in.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

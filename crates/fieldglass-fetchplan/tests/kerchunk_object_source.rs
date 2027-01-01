@@ -2811,3 +2811,141 @@ fn a_range_that_runs_backward_is_refused_on_any_axis() {
             .is_empty()
     );
 }
+
+/// Each `zarr.metadata.json` finding's object, variable and found (#2800).
+fn non_finite(found: &[Finding]) -> Vec<(String, Option<String>, String)> {
+    found
+        .iter()
+        .filter(|f| f.rule().id() == "zarr.metadata.json")
+        .map(|f| {
+            (
+                f.object().unwrap_or_default().to_string(),
+                f.location().variable.clone(),
+                f.found().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The attribute `name` of the array `array` a store over `refs` lists, as
+/// text a test can compare, NaN included.
+fn attribute(refs: KerchunkRefs, array: &str, name: &str) -> String {
+    let store = ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs)).expect("the store opens");
+    let listed = store.group().arrays_qualified();
+    let (_, described) = listed
+        .iter()
+        .find(|(n, _)| n == array)
+        .unwrap_or_else(|| panic!("{array} is listed"));
+    let value = described
+        .attributes
+        .iter()
+        .find(|a| a.name == name)
+        .map(|a| format!("{:?}", a.value));
+    value.unwrap_or_else(|| panic!("{array} has {name}"))
+}
+
+/// Python's bare `NaN`, `Infinity` and `-Infinity` in an inline document are
+/// read as a store reads them, by both readers, whichever document holds
+/// them: a node's own, a v2 `.zmetadata`, or a v3 root's
+/// `consolidated_metadata` (#2800). Each document that writes one is named.
+#[test]
+fn both_readers_read_a_bare_nan_in_any_inline_document() {
+    let attrs = r#"{"_ARRAY_DIMENSIONS":["x"],"missing_value":[-999.0,NaN],"t":"NaN"}"#;
+    let v3_array = V3_ARRAY.replace(
+        r#""fill_value":0"#,
+        r#""fill_value":0,"attributes":{"valid_max":Infinity}"#,
+    );
+    // Unconsolidated: each node's own document.
+    let v2 = [V2_ROOT, ("a/.zarray", V2_ARRAY), ("a/.zattrs", attrs)];
+    let found = agreed_findings(&v2.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert_eq!(
+        non_finite(&found),
+        [("a/.zattrs".into(), Some("a".into()), "NaN".into())]
+    );
+    let v3 = [V3_ROOT, ("a/zarr.json", v3_array.as_str())];
+    let found = agreed_findings(&v3.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert_eq!(
+        non_finite(&found),
+        [("a/zarr.json".into(), Some("a".into()), "Infinity".into())]
+    );
+    assert_eq!(
+        attribute(inline_refs(&v3), "a", "valid_max"),
+        "Numbers([inf])"
+    );
+
+    // A v2 `.zmetadata`, whose entries a planner holds as text.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},
+            "a/.zarray":{V2_ARRAY},"a/.zattrs":{attrs}}}}}"#
+    );
+    let consolidated = [
+        V2_ROOT,
+        (".zmetadata", zmetadata.as_str()),
+        ("a/.zarray", V2_ARRAY),
+    ];
+    let found = agreed_findings(&consolidated.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert_eq!(
+        non_finite(&found),
+        [(".zmetadata".into(), Some("a".into()), "NaN".into())]
+    );
+    assert_eq!(
+        attribute(inline_refs(&consolidated), "a", "missing_value"),
+        "Numbers([-999.0, NaN])"
+    );
+    assert_eq!(
+        attribute(inline_refs(&consolidated), "a", "t"),
+        "Text(\"NaN\")"
+    );
+
+    // A v3 root's `consolidated_metadata`: the root writes none of its own.
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline",
+            "must_understand":false,"metadata":{{"a":{v3_array}}}}}}}"#
+    );
+    let consolidated = [("zarr.json", root.as_str()), ("a/zarr.json", V3_ARRAY)];
+    let found = agreed_findings(&consolidated.map(|(k, b)| (k.to_string(), b.to_string())));
+    assert_eq!(
+        non_finite(&found),
+        [("zarr.json".into(), Some("a".into()), "Infinity".into())]
+    );
+    assert_eq!(
+        attribute(inline_refs(&consolidated), "a", "valid_max"),
+        "Numbers([inf])"
+    );
+}
+
+/// A `refs` entry written as an object, as fsspec writes one out with
+/// Python's `json`, may hold a bare `NaN`; anywhere else in the reference
+/// document one is refused, as before (#2800).
+#[test]
+fn a_reference_reads_a_bare_nan_only_inside_an_inline_document() {
+    let written = format!(
+        r#"{{"version":1,"refs":{{".zgroup":{{"zarr_format":2}},"a/.zarray":{V2_ARRAY},
+            "a/.zattrs":{{"_ARRAY_DIMENSIONS":["x"],"missing_value":NaN}}}}}}"#
+    );
+    let refs = KerchunkRefs::parse(&written).expect("parses");
+    let found = refs.findings();
+    assert_eq!(
+        non_finite(&found),
+        [("a/.zattrs".into(), Some("a".into()), "NaN".into())]
+    );
+    assert_eq!(attribute(refs, "a", "missing_value"), "Numbers([NaN])");
+
+    for (what, doc) in [
+        ("a version", r#"{"version":NaN,"refs":{}}"#),
+        ("a URL", r#"{"version":1,"refs":{"a/0":[NaN]}}"#),
+        ("an offset", r#"{"version":1,"refs":{"a/0":["u",NaN,4]}}"#),
+        ("an entry", r#"{"version":1,"refs":{"a/0":NaN}}"#),
+        (
+            "a template",
+            r#"{"version":1,"templates":{"u":NaN},"refs":{}}"#,
+        ),
+    ] {
+        let refused = KerchunkRefs::parse(doc);
+        assert!(
+            matches!(&refused, Err(FetchPlanError::Document { detail, .. })
+                if detail.contains("expected value")),
+            "{what}: {refused:?}"
+        );
+    }
+}

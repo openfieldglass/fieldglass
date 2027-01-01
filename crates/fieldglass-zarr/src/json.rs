@@ -38,6 +38,25 @@
 //! turns it on, as cargo unifies features. `raw_value` changes how every such
 //! crate reads an object with one member of its private name. So the text is
 //! found by [`members`], over bytes serde_json has already read as JSON.
+//!
+//! **Python's bare `NaN`, `Infinity` and `-Infinity` (#2800).** JSON has
+//! no such number (RFC 8259, section 6), but Python's `json` module writes
+//! a non-finite float so by default, and zarr-python 3.3.0 writes every
+//! attribute with it, in a v2 `.zattrs` and a v3 `zarr.json` alike, as
+//! kerchunk 0.2.10 and ujson do. zarr-python reads every metadata document
+//! with `json.loads`, which takes them. So bytes serde_json refuses are read
+//! once more with each such token, where a value goes (after `:`, `[` or
+//! `,`, and before whitespace, `,`, `]`, `}` or the end) and outside every
+//! string, read as a string of a NUL and the token ([`standard`]): a leaf
+//! for a leaf, so no reader takes it for an object or a list.
+//! [`non_finite`] reads such a string as its float, [`text`] writes a value
+//! with each back as the token, and a walk names each document that holds
+//! one ([`non_finite_tokens`]). A document that writes such a string itself
+//! is read the same way. A document holding none is read once, as before,
+//! and bytes that are still no JSON document are refused with serde_json's
+//! words for them as written.
+
+use std::borrow::Cow;
 
 use serde_json::{Map, Value};
 
@@ -81,11 +100,16 @@ const FORGED: &str = "\u{0}forged";
 /// it, with each of its array documents' `fill_value` kept as written where
 /// its double is not that number (see the module doc).
 ///
+/// Python's bare `NaN`, `Infinity` and `-Infinity` are read as
+/// [`standard`] reads them.
+///
 /// # Errors
 ///
-/// serde_json's, for bytes that are no JSON document.
+/// serde_json's, for bytes that are no JSON document, as written.
 pub(crate) fn document(bytes: &[u8], holds: Holds) -> serde_json::Result<Value> {
-    let mut doc: Value = serde_json::from_slice(bytes)?;
+    let (mut doc, read) = parse(bytes)?;
+    // The text the value was read from, where a fill's is found.
+    let bytes: &[u8] = &read;
     if holds == Holds::Nothing {
         return Ok(doc);
     }
@@ -155,6 +179,217 @@ pub(crate) fn document(bytes: &[u8], holds: Holds) -> serde_json::Result<Value> 
         }
     }
     Ok(doc)
+}
+
+/// The tokens Python's `json` module writes for a non-finite float, and
+/// the float each names, in the order a finding lists them.
+const NON_FINITE: [(&str, f64); 3] = [
+    ("NaN", f64::NAN),
+    ("Infinity", f64::INFINITY),
+    ("-Infinity", f64::NEG_INFINITY),
+];
+
+/// `bytes` read as JSON, and the text they were read from: `bytes`, or
+/// [`standard`]'s text when serde_json refuses `bytes` and reads that.
+///
+/// # Errors
+///
+/// serde_json's for `bytes`, when it reads neither.
+pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<(Value, Cow<'_, [u8]>)> {
+    match serde_json::from_slice(bytes) {
+        Ok(doc) => Ok((doc, Cow::Borrowed(bytes))),
+        Err(error) => {
+            let Some(text) = standard(bytes) else {
+                return Err(error);
+            };
+            match serde_json::from_slice(&text) {
+                Ok(doc) => Ok((doc, Cow::Owned(text))),
+                // Its words for the bytes as written, not as rewritten.
+                Err(_) => Err(error),
+            }
+        }
+    }
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan, so a reference
+/// document and the inline documents it holds are read as a store reads
+/// its metadata.
+///
+/// `bytes` read as JSON, with Python's bare `NaN`, `Infinity` and
+/// `-Infinity` read as a store reads them (#2800).
+///
+/// # Errors
+///
+/// serde_json's, for bytes that are no JSON document, as written.
+#[doc(hidden)]
+pub fn read_json(bytes: &[u8]) -> serde_json::Result<Value> {
+    parse(bytes).map(|(value, _)| value)
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// `bytes` with Python's bare `NaN`, `Infinity` and `-Infinity` rewritten
+/// as a store reads them, or `None` when they hold none (#2800): the text a
+/// caller that holds a document as text, and reads it later, keeps.
+#[doc(hidden)]
+#[must_use]
+pub fn standard_json(bytes: &[u8]) -> Option<Vec<u8>> {
+    standard(bytes)
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// How many of Python's bare `NaN`, `Infinity` and `-Infinity` a value
+/// [`read_json`] read holds, `value` itself included (#2800).
+#[doc(hidden)]
+#[must_use]
+pub fn non_finite_count(value: &Value) -> usize {
+    let below: usize = non_finite_tokens(value, None).iter().sum();
+    below + usize::from(non_finite(value).is_some())
+}
+
+/// `bytes` with each of Python's bare `NaN`, `Infinity` and `-Infinity`
+/// written as a JSON string of a NUL and the token, `"\u0000NaN"`, or
+/// `None` when they hold none. A token is one only outside every string,
+/// after `:`, `[` or `,` (whitespace between), and before whitespace, `,`,
+/// `]`, `}` or the end, so `-NaN`, `NaNa`, `{NaN: 1}` and a document that
+/// is a bare `NaN` are left as they are, and refused as Python refuses
+/// them. One pass, reading each byte once.
+pub(crate) fn standard(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out: Option<Vec<u8>> = None;
+    // How far `bytes` is copied into `out`.
+    let mut copied = 0;
+    // The last byte outside strings that is not whitespace.
+    let mut before = None;
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' => {
+                // Past the string, escapes and all.
+                i += 1;
+                while let Some(&c) = bytes.get(i) {
+                    i += match c {
+                        b'\\' => 2,
+                        b'"' => break,
+                        _ => 1,
+                    };
+                }
+                i += 1;
+                before = Some(b'"');
+                continue;
+            }
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            b'N' | b'I' | b'-' if matches!(before, Some(b':' | b'[' | b',')) => {
+                let token = NON_FINITE.iter().map(|(token, _)| *token).find(|token| {
+                    bytes[i..].starts_with(token.as_bytes())
+                        && bytes.get(i + token.len()).is_none_or(|next| {
+                            matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b',' | b']' | b'}')
+                        })
+                });
+                if let Some(token) = token {
+                    let out = out.get_or_insert_with(|| Vec::with_capacity(bytes.len() + 16));
+                    out.extend_from_slice(&bytes[copied..i]);
+                    out.extend_from_slice(b"\"\\u0000");
+                    out.extend_from_slice(token.as_bytes());
+                    out.push(b'"');
+                    i += token.len();
+                    copied = i;
+                    before = Some(b'"');
+                    continue;
+                }
+                before = Some(b);
+            }
+            _ => before = Some(b),
+        }
+        i += 1;
+    }
+    let mut out = out?;
+    out.extend_from_slice(&bytes[copied.min(bytes.len())..]);
+    Some(out)
+}
+
+/// The token and float of a string [`standard`] wrote for one of Python's
+/// bare `NaN`, `Infinity` and `-Infinity`: `None` for any other value.
+pub(crate) fn non_finite(value: &Value) -> Option<(&'static str, f64)> {
+    let token = value.as_str()?.strip_prefix('\u{0}')?;
+    NON_FINITE.iter().copied().find(|(t, _)| *t == token)
+}
+
+/// How many of each of Python's bare tokens `document` holds ([`non_finite`]),
+/// below its root, in [`NON_FINITE`]'s order, leaving out the member `skip`
+/// of the root (a v3 root's `consolidated_metadata`, whose entries are
+/// documents of their own). All zero for nearly every document.
+pub(crate) fn non_finite_tokens(document: &Value, skip: Option<&str>) -> [usize; 3] {
+    fn count(value: &Value, counts: &mut [usize; 3]) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| count(item, counts)),
+            Value::Object(members) => members.values().for_each(|member| count(member, counts)),
+            leaf => {
+                if let Some((token, _)) = non_finite(leaf)
+                    && let Some(at) = NON_FINITE.iter().position(|(t, _)| *t == token)
+                {
+                    counts[at] += 1;
+                }
+            }
+        }
+    }
+    let mut counts = [0; 3];
+    match document {
+        Value::Array(items) => items.iter().for_each(|item| count(item, &mut counts)),
+        Value::Object(members) => members
+            .iter()
+            .filter(|(name, _)| Some(name.as_str()) != skip)
+            .for_each(|(_, member)| count(member, &mut counts)),
+        _ => {}
+    }
+    counts
+}
+
+/// The token of each count [`non_finite_tokens`] gives that is not zero.
+pub(crate) fn tokens_of(counts: [usize; 3]) -> impl Iterator<Item = (&'static str, usize)> {
+    NON_FINITE
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|((token, _), n)| (*token, n))
+}
+
+/// `value` as compact JSON, with each string [`standard`] wrote for a bare
+/// token written back as that token, as the document wrote it.
+pub(crate) fn text(value: &Value) -> String {
+    fn write(value: &Value, out: &mut String) {
+        match value {
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            Value::Object(members) => {
+                out.push('{');
+                for (i, (name, member)) in members.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::String(name.clone()).to_string());
+                    out.push(':');
+                    write(member, out);
+                }
+                out.push('}');
+            }
+            leaf => match non_finite(leaf) {
+                Some((token, _)) => out.push_str(token),
+                None => out.push_str(&leaf.to_string()),
+            },
+        }
+    }
+    let mut out = String::new();
+    write(value, &mut out);
+    out
 }
 
 /// `path`, owned.
@@ -557,6 +792,123 @@ mod tests {
 
     fn fill(json: &str) -> Value {
         document(json.as_bytes(), Holds::Array).expect("JSON")["fill_value"].clone()
+    }
+
+    /// [`standard`]'s text for `json`, as a string.
+    fn rewritten(json: &str) -> Option<String> {
+        standard(json.as_bytes()).map(|text| String::from_utf8(text).expect("UTF-8"))
+    }
+
+    #[test]
+    fn a_bare_token_is_rewritten_only_where_a_value_goes_outside_strings() {
+        assert_eq!(
+            rewritten(r#"{"a": NaN, "b": [Infinity,-Infinity] , "c":NaN}"#).as_deref(),
+            Some(
+                r#"{"a": "\u0000NaN", "b": ["\u0000Infinity","\u0000-Infinity"] , "c":"\u0000NaN"}"#
+            )
+        );
+        assert_eq!(
+            rewritten("[\n\tNaN\r\n]").as_deref(),
+            Some("[\n\t\"\\u0000NaN\"\r\n]")
+        );
+        // Inside a string, escapes and all, nothing is a token.
+        for text in [
+            r#"{"a": "NaN"}"#,
+            r#"{"a": "x\", NaN"}"#,
+            r#"{"a\\": "\\", "b": "\"NaN\""}"#,
+            r#"{"NaN": 1}"#,
+            r#"{"a": "\u004eaN"}"#,
+        ] {
+            assert_eq!(rewritten(text), None, "{text}");
+        }
+        // After an escaped backslash a string ends, and a token may follow.
+        assert_eq!(
+            rewritten(r#"{"a\\": NaN}"#).as_deref(),
+            Some(r#"{"a\\": "\u0000NaN"}"#)
+        );
+        // Not where no value goes, and not a longer word or another
+        // spelling.
+        for text in [
+            "NaN",
+            " Infinity",
+            r#"{NaN: 1}"#,
+            r#"{"a": -NaN}"#,
+            r#"{"a": NaNa}"#,
+            r#"{"a": Infinity1}"#,
+            r#"{"a": nan}"#,
+            r#"{"a": +Infinity}"#,
+            r#"{"a": 1 NaN}"#,
+            r#"{"a": -Infinit}"#,
+            "",
+        ] {
+            assert_eq!(rewritten(text), None, "{text}");
+        }
+        // At the end of the bytes, a token is one; the document is still
+        // refused, as it was.
+        assert_eq!(rewritten("[NaN").as_deref(), Some("[\"\\u0000NaN\""));
+        assert!(parse(b"[NaN").is_err());
+    }
+
+    #[test]
+    fn a_bare_token_is_read_as_its_float_and_written_back_as_itself() {
+        let (doc, text) =
+            parse(br#"{"a": [-999.0, NaN], "b": {"c": -Infinity}, "s": "NaN"}"#).expect("read");
+        assert!(matches!(text, Cow::Owned(_)));
+        let floats: Vec<f64> = doc["a"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|v| {
+                v.as_f64()
+                    .or_else(|| Some(non_finite(v)?.1))
+                    .expect("a number")
+            })
+            .collect();
+        assert_eq!(floats[0], -999.0);
+        assert!(floats[1].is_nan());
+        assert_eq!(
+            non_finite(&doc["b"]["c"]),
+            Some(("-Infinity", f64::NEG_INFINITY))
+        );
+        assert_eq!(non_finite(&doc["s"]), None);
+        assert_eq!(doc["s"], "NaN");
+        assert_eq!(
+            text_of(&doc),
+            r#"{"a":[-999.0,NaN],"b":{"c":-Infinity},"s":"NaN"}"#
+        );
+        assert_eq!(non_finite_tokens(&doc, None), [1, 0, 1]);
+        assert_eq!(non_finite_tokens(&doc, Some("a")), [0, 0, 1]);
+        assert_eq!(non_finite_count(&doc), 2);
+        // A document serde_json reads is read once, as it is.
+        let (_, text) = parse(br#"{"a": 1}"#).expect("read");
+        assert!(matches!(text, Cow::Borrowed(_)));
+        // Bytes still no JSON document are refused with serde_json's words
+        // for them as written.
+        let written = serde_json::from_slice::<Value>(br#"{"a": NaN,}"#).unwrap_err();
+        let refused = parse(br#"{"a": NaN,}"#).unwrap_err();
+        assert_eq!(refused.to_string(), written.to_string());
+    }
+
+    fn text_of(value: &Value) -> String {
+        text(value)
+    }
+
+    /// One pass: a large document of many tokens and strings is read in
+    /// time linear in its size (#2800).
+    #[test]
+    fn a_large_document_of_tokens_is_rewritten_in_one_pass() {
+        let mut big = String::from("{\"a\": [");
+        for i in 0..200_000 {
+            if i > 0 {
+                big.push(',');
+            }
+            big.push_str(["NaN", "\"NaN \\\" x\"", "-Infinity", "1.5"][i % 4]);
+        }
+        big.push_str("]}");
+        let started = std::time::Instant::now();
+        let (doc, _) = parse(big.as_bytes()).expect("read");
+        assert_eq!(non_finite_tokens(&doc, None), [50_000, 0, 50_000]);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

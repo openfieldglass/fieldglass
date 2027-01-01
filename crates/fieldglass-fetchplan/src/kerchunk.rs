@@ -247,10 +247,37 @@ fn read_document(key: &str, bytes: &[u8]) -> Result<Value, String> {
     fieldglass_zarr::read_document(key, bytes)
 }
 
+/// A reference document's text read as JSON. Python's bare `NaN`,
+/// `Infinity` and `-Infinity` are read as a store reads them only inside an
+/// inline document a `refs` entry writes as an object, as fsspec writes
+/// such an entry out with Python's `json` (#2800). Anywhere else the
+/// document is refused as before, with serde_json's words for it: a
+/// version, a template, a URL, an offset or a length has no such value.
+fn read_reference(text: &str) -> serde_json::Result<Value> {
+    let error = match serde_json::from_str(text) {
+        Ok(doc) => return Ok(doc),
+        Err(error) => error,
+    };
+    let doc = fieldglass_zarr::read_json(text.as_bytes())?;
+    let inline: usize = doc
+        .get("refs")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::values)
+        .filter(|entry| entry.is_object())
+        .map(fieldglass_zarr::non_finite_count)
+        .sum();
+    if inline == fieldglass_zarr::non_finite_count(&doc) {
+        Ok(doc)
+    } else {
+        Err(error)
+    }
+}
+
 impl KerchunkRefs {
     /// Read a version 1 reference document.
     pub fn parse(text: &str) -> Result<Self, FetchPlanError> {
-        let mut doc: Value = serde_json::from_str(text).map_err(|e| FetchPlanError::Document {
+        let mut doc: Value = read_reference(text).map_err(|e| FetchPlanError::Document {
             dialect: Dialect::Kerchunk,
             detail: e.to_string(),
         })?;
@@ -422,7 +449,8 @@ impl KerchunkRefs {
             return self.entries.contains_key(&key).then_some(false);
         }
         let bytes = self.inline(&format!("{prefix}{V3_METADATA}"))?;
-        match serde_json::from_slice::<Value>(bytes) {
+        // Read as the walk reads it, Python's bare NaN included (#2800).
+        match fieldglass_zarr::read_json(bytes) {
             Ok(node) => (node["node_type"] == "array").then_some(false),
             Err(_) => (!prefix.is_empty()).then_some(true),
         }
@@ -430,7 +458,7 @@ impl KerchunkRefs {
 
     /// An inline entry read as JSON.
     fn json(&self, key: &str) -> Option<Value> {
-        serde_json::from_slice(self.inline(key)?).ok()
+        fieldglass_zarr::read_json(self.inline(key)?).ok()
     }
 
     /// What a walk reads as the store's nodes: see [`Walked`].

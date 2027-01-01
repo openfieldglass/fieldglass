@@ -221,6 +221,80 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
+/// A metadata document is JSON, which has no NaN or infinity (#2800).
+///
+/// Repaired when a document writes Python's bare `NaN`, `Infinity` or
+/// `-Infinity` where a value goes: each is read as the float it names, as
+/// zarr-python 3.3.0 reads every metadata document with Python's
+/// `json.loads`, which takes them. zarr-python 3.3.0 also writes a
+/// non-finite attribute so, in a v2 `.zattrs` and a v3 `zarr.json` alike,
+/// and so do kerchunk 0.2.10 and ujson, so the document is otherwise read
+/// as written: refusing it would lose every attribute in it. Neither
+/// edition says how an attribute writes a non-finite float, and v3's
+/// `attributes` may hold "an arbitrary JSON literal"; for a `fill_value`
+/// both spell one as the string `"NaN"`, `"Infinity"` or `"-Infinity"`.
+/// One finding per document, naming each token it writes.
+pub(crate) static NON_FINITE_JSON: Rule = Rule::new(
+    "zarr.metadata.json",
+    "A Zarr metadata document is JSON, which has no NaN or Infinity: a float fill_value's is \
+     the string \"NaN\", \"Infinity\" or \"-Infinity\"",
+    &[
+        Reference::new(
+            "RFC 8259, 6 Numbers: numeric values that cannot be represented in the grammar, \
+             such as Infinity and NaN, are not permitted",
+            "RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format",
+            "https://www.rfc-editor.org/rfc/rfc8259.html#section-6",
+        ),
+        Reference::new(
+            "Zarr v2, Arrays, Metadata, Fill value encoding: a float fill_value's NaN and \
+             infinities are the strings \"NaN\", \"Infinity\" and \"-Infinity\"",
+            V2,
+            "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#fill-value-encoding",
+        ),
+        Reference::new(
+            "Zarr v3 core, Metadata: metadata documents use the JSON type system of RFC 8259",
+            V3,
+            "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#metadata",
+        ),
+    ],
+);
+
+/// The [`NON_FINITE_JSON`] finding for the document `key`, of the array
+/// `array` when it is one's, which writes each of `tokens` bare, as many
+/// times as its count.
+pub(crate) fn non_finite_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    tokens: &[(&str, usize)],
+) -> Finding {
+    let shown: Vec<String> = tokens
+        .iter()
+        .map(|(token, n)| match n {
+            1 => (*token).to_string(),
+            n => format!("{token} ({n} times)"),
+        })
+        .collect();
+    let shown = match shown.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => shown.concat(),
+    };
+    let found: Vec<&str> = tokens.iter().map(|(token, _)| *token).collect();
+    finding_in(
+        &NON_FINITE_JSON,
+        ReaderAction::Repaired,
+        key.object(),
+        array,
+        format!(
+            "{doc} writes {shown} bare, as Python's json module writes a number JSON has no \
+             way to write; each is read as the float it names, as zarr-python reads it",
+            doc = key.shown(),
+        ),
+    )
+    .with_found(found.join(", "))
+    .with_expected("a JSON value")
+    .with_used(found.join(", "))
+}
+
 /// The CF conventions' `_FillValue`, the value that marks a stored element
 /// missing.
 const CF_FILL_VALUE: Reference = Reference::new(
@@ -581,6 +655,7 @@ pub static RULES: &[&Rule] = &[
     &ATTRIBUTES,
     &NODE_TYPE,
     &FILL_VALUE,
+    &NON_FINITE_JSON,
     &FILL_VALUE_ATTRIBUTE,
     &REFERENCE_FILL_VALUE,
     &DIMENSION_LENGTH,
@@ -867,7 +942,10 @@ pub(crate) fn read_as_group(key: &DocKey, node_type: Option<&Value>) -> Finding 
         format!(
             "{} states {}; read as a group",
             key.shown(),
-            node_type.map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
+            node_type.map_or_else(
+                || "no node_type".to_string(),
+                |t| { format!("node_type {}", crate::json::text(t)) }
+            )
         ),
     )
     .with_expected("array or group")
@@ -884,6 +962,10 @@ pub(crate) fn read_as_group(key: &DocKey, node_type: Option<&Value>) -> Finding 
 /// `false` or `null` as JSON writes them; and a list or an object, which
 /// holds no one value, by its kind.
 pub(crate) fn bare(value: &Value) -> String {
+    // Python's bare token, as the document wrote it (#2800).
+    if let Some((token, _)) = crate::json::non_finite(value) {
+        return token.to_string();
+    }
     match value {
         Value::String(s) => fieldglass_core::bare_text(s),
         Value::Array(_) => "a list".to_string(),
@@ -898,7 +980,7 @@ pub(crate) fn bare(value: &Value) -> String {
 /// writes them; and a list or an object by its kind, as [`bare`] gives it.
 pub(crate) fn as_written(value: &Value) -> String {
     match value {
-        Value::String(s) => quoted(s),
+        Value::String(s) if crate::json::non_finite(value).is_none() => quoted(s),
         other => bare(other),
     }
 }

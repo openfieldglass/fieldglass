@@ -706,6 +706,27 @@
       "title": "An array's fill_value is a value of its data type, spelled as the type allows: for an integer type, a whole number in its range, in v3 with no fraction or exponent part; for a v3 bool, false or true; and for a float's bit pattern, the type's width. A v2 fill_value read as its _FillValue is no number that rounds to zero"
     },
     {
+      "id": "zarr.metadata.json",
+      "references": [
+        {
+          "edition": "RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format",
+          "label": "RFC 8259, 6 Numbers: numeric values that cannot be represented in the grammar, such as Infinity and NaN, are not permitted",
+          "url": "https://www.rfc-editor.org/rfc/rfc8259.html#section-6"
+        },
+        {
+          "edition": "Zarr storage specification version 2",
+          "label": "Zarr v2, Arrays, Metadata, Fill value encoding: a float fill_value's NaN and infinities are the strings \"NaN\", \"Infinity\" and \"-Infinity\"",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#fill-value-encoding"
+        },
+        {
+          "edition": "Zarr core specification version 3.0",
+          "label": "Zarr v3 core, Metadata: metadata documents use the JSON type system of RFC 8259",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#metadata"
+        }
+      ],
+      "title": "A Zarr metadata document is JSON, which has no NaN or Infinity: a float fill_value's is the string \"NaN\", \"Infinity\" or \"-Infinity\""
+    },
+    {
       "id": "zarr.metadata.node-type",
       "references": [
         {

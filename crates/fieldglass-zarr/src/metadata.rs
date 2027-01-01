@@ -778,7 +778,11 @@ pub(crate) enum FillProblem {
 /// `"NaN"`, `"Infinity"` and `"-Infinity"`, and v3 also allows a float's exact
 /// bit pattern as a hex string (`"0x7fc00000"`). Reading only JSON numbers
 /// turned every NaN-filled array's absent chunks into holes rather than NaN,
-/// which is not what zarr-python reads there (#658).
+/// which is not what zarr-python reads there (#658). Python's bare `NaN`,
+/// `Infinity` and `-Infinity`, which neither edition allows, are read on a
+/// float type as the float each names, as zarr-python 3.3.0 reads them, and
+/// are no value of an integer type or a `bool`, which zarr-python refuses
+/// (#2800).
 ///
 /// A float type takes a number, rounded to the nearest value of its width
 /// ("round half to even", v3's Data types, Permitted fill values), so a
@@ -867,6 +871,12 @@ fn fill_of(value: Option<&Value>, dtype: DType) -> Fill {
                         Fill::Value(read)
                     }
                 });
+            }
+            // Python's bare `NaN`, `Infinity` or `-Infinity`, which both
+            // editions spell as a string, read as the float it names, as
+            // zarr-python 3.3.0 reads it; the walk names the token (#2800).
+            if let Some((_, v)) = crate::json::non_finite(value) {
+                return Fill::Value(v);
             }
             match value {
                 Value::String(s) => match s.as_str() {
