@@ -1476,12 +1476,18 @@ fn build_warp_target(
                 let dims =
                     array_raster_dims(ni, nj, columns, on_the_map, max_height, DisplayFloor::On);
                 // A strip keeps every line it draws (#2706): its rows at
-                // their closest spacing in `y` in the window, and its columns
-                // at their density in longitude.
+                // their closest spacing in `y` in the window, with core's
+                // formula and ±85.0511° clamp, and its columns at their
+                // density in longitude.
                 keep_grid_lines(
                     dims,
                     on_the_map,
-                    mercator_row_lines(nj, own, window, down),
+                    row_lines(nj, own, window, &|a: f64, b: f64| {
+                        // The span in `y` between two latitudes, as the
+                        // map itself reads it, over 1° of longitude.
+                        let one_degree = WebMercator::new(0, 0, a, b, 0.0, 1.0, false);
+                        span_y(1.0_f64.to_radians(), one_degree.aspect_ratio())
+                    }),
                     lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
                 )
             };
@@ -1834,7 +1840,7 @@ pub(crate) fn equirect_array_dims(
             DisplayFloor::On => keep_grid_lines(
                 dims,
                 aspect,
-                row_lines(nj, own_down, down),
+                row_lines(nj, own, window, &|a, b| b - a),
                 lines_over(
                     ni,
                     own.lon_max - own.lon_min,
@@ -1863,7 +1869,7 @@ pub(crate) fn equirect_array_dims(
         DisplayFloor::On => keep_grid_lines(
             dims,
             degree_aspect(window),
-            row_lines(nj, own_down, down),
+            row_lines(nj, own, window, &|a, b| b - a),
             lines_over(
                 ni,
                 own.lon_max - own.lon_min,
@@ -1887,75 +1893,103 @@ fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
         .unwrap_or(f64::from(n))
 }
 
-/// The pixel rows a grid of `n` rows over its own span `own_span` needs
-/// over a window `span` tall, in the same units, for each row wholly in the
-/// window to land on one (#2706): the row steps the window spans, rounded
-/// up, plus one. Equirectangular and Web Mercator place their first and
-/// last pixel rows on the window's two edges, `span / (h - 1)` apart
-/// (`span_step` in `fieldglass-core`'s `warp`), so `h` rows sample the
-/// window at `h - 1` steps, and a grid's rows are missed where those steps
-/// are wider than its own. Over the grid's own span it is `n`.
+/// The pixel rows a grid of `nj` rows, even in latitude over its own window
+/// `own`, needs over a `window` for each of its rows wholly in the window
+/// to land on one (#2706). `span(a, b)` is the extent on the map between
+/// latitudes `a < b`: the latitude itself on Equirectangular, Mercator `y`
+/// on Web Mercator.
+///
+/// Both maps place their first and last pixel rows on the window's two
+/// edges, `down / (h - 1)` apart (`span_step` in `fieldglass-core`'s
+/// `warp`), so `h` rows sample the window at `h - 1` steps. A row is on a
+/// pixel wherever those steps are no longer than the extent it is drawn
+/// over, so `h` is the window's span over the smallest such extent in it,
+/// rounded up, plus one:
+///
+/// - A row inside the grid is drawn over one step of latitude. On Web
+///   Mercator that step is `Δφ / cos φ` of `y`, closest at the equator, so
+///   the step taken is that of the pair of adjacent rows holding the
+///   window's latitude nearest the equator, the pair that straddles or
+///   touches it where the window spans it.
+/// - A row on the grid's north or south edge is drawn over only the half
+///   step inside the grid. Where that edge is inside the window, the half
+///   step is the smallest extent to cover. Where the window's edge cuts the
+///   half step instead, its first or last pixel row lands on it, and where
+///   the grid's edge is the window's, as over its own window, so does its
+///   edge pixel; neither needs the half step.
+///
+/// Over the grid's own window that is `nj` on Equirectangular, and on Web
+/// Mercator for a strip, more for a grid whose rows spread in `y` toward
+/// the pole. A grid of one row, or of no span, is taken at its `nj`.
+///
+/// `None` where there are no rows to keep: a window holding none of the
+/// grid's rows, or one holding [`MIN_REPROJECTED_LONG_EDGE`] or more of
+/// them, which is not a strip and keeps the raster it has. The test is on
+/// the grid's rows in view, not the pixel rows they ask for, so the half
+/// steps of its edges cannot tip a strip past it: the pixel rows a strip
+/// asks for may be more than the floor, and are held to the bound in
+/// [`keep_grid_lines`].
 ///
 /// Columns take [`lines_over`]: a window carried a full turn spaces its
 /// pixel columns `span / w` apart, one a column, and a narrower one is held
 /// to the rows it has in view by [`rows_over`] (#2703), which counting
 /// columns this way would undo.
 #[cfg(feature = "render")]
-fn row_lines(n: u32, own_span: f64, span: f64) -> f64 {
-    Some(
-        (f64::from(n.saturating_sub(1)) * span / own_span - 1e-9)
-            .ceil()
-            .max(0.0)
-            + 1.0,
-    )
-    .filter(|l| own_span > 0.0 && l.is_finite())
-    .unwrap_or(f64::from(n))
-}
-
-/// [`row_lines`] on Web Mercator: the pixel rows a grid of `nj` rows, even
-/// in latitude over its own window `own`, needs over a `window` that is
-/// `down` tall in Mercator `y`, for each row wholly in it to land on one
-/// (#2706). The map places its pixel rows edge to edge, even in `y`, as
-/// Equirectangular does in latitude. The grid's rows are not even in `y`:
-/// a step of latitude is `Δφ / cos φ` of it, closest at the equator. So the
-/// rows are counted at the step in `y` of the pair of adjacent rows in the
-/// window nearest the equator, the pair that straddles or touches it where
-/// the window spans it. Over the grid's own window that is `nj` for a strip,
-/// and more for a grid whose rows spread in `y` toward the pole.
-///
-/// `y` is `ln(tan(π/4 + φ/2))`, as `fieldglass-core`'s Web Mercator target
-/// spaces its rows, with latitudes held to its ±85.0511° band. A grid of one
-/// row, or a window holding none of its rows, is taken at [`row_lines`]'s
-/// reading.
-#[cfg(feature = "render")]
-fn mercator_row_lines(nj: u32, own: LonLatBox, window: LonLatBox, down: f64) -> f64 {
-    const MAX_LAT: f64 = 85.051_128_779_806_59;
-    let y = |lat: f64| {
-        let lat = lat.clamp(-MAX_LAT, MAX_LAT).to_radians();
-        (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln()
-    };
+fn row_lines(
+    nj: u32,
+    own: LonLatBox,
+    window: LonLatBox,
+    span: &dyn Fn(f64, f64) -> f64,
+) -> Option<f64> {
     let own_down = own.lat_max - own.lat_min;
-    let fallback = row_lines(nj, y(own.lat_max) - y(own.lat_min), down);
     let (lo, hi) = (
         own.lat_min.max(window.lat_min),
         own.lat_max.min(window.lat_max),
     );
-    // False for a NaN as well as for no span or no rows in view.
-    let has_rows_in_view = own_down > 0.0 && hi >= lo;
-    if nj < 2 || !has_rows_in_view {
-        return fallback;
+    // False for a NaN as well as for no span.
+    let has_span = own_down > 0.0;
+    let floor = f64::from(MIN_REPROJECTED_LONG_EDGE);
+    if nj < 2 || !has_span {
+        return Some(f64::from(nj)).filter(|n| *n < floor);
+    }
+    let rows_in_view = hi >= lo;
+    if !rows_in_view {
+        return None;
     }
     let step = own_down / f64::from(nj - 1);
+    // The grid's own rows in the window: a grid with as many as the floor
+    // is not a strip, and keeps the raster it has.
+    let in_view = ((hi - lo) / step + 1e-9).floor() + 1.0;
+    if in_view >= floor {
+        return None;
+    }
     // The row pair holding the window's latitude nearest the equator.
     let nearest = 0.0_f64.clamp(lo, hi);
     let k = ((nearest - own.lat_min) / step)
         .floor()
         .clamp(0.0, f64::from(nj - 2));
     let first = own.lat_min + k * step;
-    let min_step_y = (y(first + step) - y(first)).abs();
-    Some((down / min_step_y - 1e-9).ceil().max(0.0) + 1.0)
-        .filter(|l| min_step_y > 0.0 && l.is_finite())
-        .unwrap_or(fallback)
+    let mut smallest = span(first, first + step);
+    // An edge row's half step, where the grid's edge is inside the window.
+    let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
+    if own.lat_min > window.lat_min + slack {
+        smallest = smallest.min(
+            Some(span(own.lat_min, own.lat_min + step / 2.0))
+                .filter(|h| *h > 0.0)
+                .unwrap_or(f64::INFINITY),
+        );
+    }
+    if own.lat_max < window.lat_max - slack {
+        smallest = smallest.min(
+            Some(span(own.lat_max - step / 2.0, own.lat_max))
+                .filter(|h| *h > 0.0)
+                .unwrap_or(f64::INFINITY),
+        );
+    }
+    let down = span(window.lat_min, window.lat_max);
+    Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0)
+        .filter(|l| smallest > 0.0 && l.is_finite())
+        .or(Some(in_view))
 }
 
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
@@ -1975,8 +2009,9 @@ fn mercator_row_lines(nj: u32, own: LonLatBox, window: LonLatBox, down: f64) -> 
 /// and one of its two rows is on no pixel, so it can be neither seen nor
 /// probed. It is now 2880 × 2. Web Mercator dropped a row of such a strip
 /// even where its cells are square, at the columns the window covers: a
-/// 1440 × 2 strip of 0.25° cells was 1440 × 1. A grid with at least 720
-/// lines to draw either way is left as it was.
+/// 1440 × 2 strip of 0.25° cells was 1440 × 1. A grid with at least 720 of
+/// its rows in view (`rows` is `None`, [`row_lines`]) and at least 720
+/// columns to draw is left as it was.
 ///
 /// Only where the display floor applies, on [`project`]'s map. With it off,
 /// as for `Session::warp`'s default, the raster stays at about one value a
@@ -1994,7 +2029,12 @@ fn mercator_row_lines(nj: u32, own: LonLatBox, window: LonLatBox, down: f64) -> 
 /// raise a raster it did not need to, within that bound. `None` for
 /// `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
-fn keep_grid_lines(dims: (u32, u32), aspect: Option<f64>, rows: f64, columns: f64) -> (u32, u32) {
+fn keep_grid_lines(
+    dims: (u32, u32),
+    aspect: Option<f64>,
+    rows: Option<f64>,
+    columns: f64,
+) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
         return dims;
     };
@@ -2010,7 +2050,7 @@ fn keep_grid_lines(dims: (u32, u32), aspect: Option<f64>, rows: f64, columns: f6
     // shape inside the budget: `height² × aspect` pixels for the rows, and
     // for the columns the widest, `width² / aspect` pixels.
     let mut height = h;
-    if rows < floor {
+    if let Some(rows) = rows {
         let fit = (budget / aspect).sqrt().floor();
         height = height.max(lines(rows).min(fit));
     }

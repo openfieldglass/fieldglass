@@ -185,13 +185,19 @@ fn cells_shown(map: &Projected, ni: u32) -> (usize, usize) {
 
 /// A global strip of `ni × nj` cells, `dlat` tall, from the equator north.
 fn global_strip(ni: u32, nj: u32, dlat: f64) -> GridGeometry {
+    global_band(ni, nj, dlat, 0.0)
+}
+
+/// A global band of `ni × nj` cells, `dlat` tall, its southern row at
+/// `south`, stored north to south.
+fn global_band(ni: u32, nj: u32, dlat: f64, south: f64) -> GridGeometry {
     let dlon = 360.0 / f64::from(ni);
     GridGeometry::LatLon(LatLonParams {
         ni,
         nj,
-        lat_first: dlat * f64::from(nj - 1),
+        lat_first: south + dlat * f64::from(nj - 1),
         lon_first: dlon / 2.0,
-        lat_last: 0.0,
+        lat_last: south,
         lon_last: 360.0 - dlon / 2.0,
     })
 }
@@ -436,13 +442,14 @@ fn a_band_past_the_bound_keeps_as_many_rows_as_fit() {
 /// pixel (#2706): its rows are counted at their density over the whole
 /// window, not capped at the rows it has. The global 720 × 2 strip of 0.5°
 /// by 0.25° cells, from 0 to 0.25°N, under Bounds from 0.25°S to 0.5°N
-/// spans 3 of its row steps, so 4 pixel rows a step apart from edge to
-/// edge, 1920 × 4, where counting only its 2 rows drew 1440 × 3, one pixel
-/// row on the strip.
+/// has both its edges inside the box. Each edge row is drawn over the half
+/// of its cell inside the strip, 0.125°, so the 0.75° box takes 6 of those
+/// steps, 7 pixel rows from edge to edge, 3360 × 7, where counting only its
+/// 2 rows drew 1440 × 3, one pixel row on the strip.
 #[test]
 fn a_bounds_box_taller_than_a_strip_keeps_its_rows() {
     let map = draw_synthetic(&global_strip(720, 2, 0.25), Some([-0.25, 0.5, 0.0, 360.0]));
-    assert_eq!((map.width, map.height), (1920, 4));
+    assert_eq!((map.width, map.height), (3360, 7));
     assert_eq!(cells_shown(&map, 720), (1440, 2));
 }
 
@@ -468,59 +475,96 @@ fn a_strip_keeps_every_row_on_web_mercator() {
     }
 }
 
+/// A grid [`every_row_wholly_inside_a_bounds_box_is_drawn`] scans: its
+/// target, rows, southern row, the latitudes its short boxes start from,
+/// and the signs its tall boxes reach toward from the equator.
+type ScanGrid = (Projection, u32, f64, &'static [f64], &'static [f64]);
+
 /// Every row wholly inside a Bounds box over a strip is on a pixel (#2706).
 /// The map's first and last pixel rows sit on the box's edges, so `h` rows
 /// sample it at `h - 1` steps; counted to the nearest line, a box from 0 to
 /// 0.5°N over the 0.25° rows below drew 2 pixel rows, at its two edges,
 /// and missed the row at 0.25°N, the one cell wholly inside it. Boxes from
-/// 2 to 4.4 rows tall at every 0.05° offset.
+/// 2 to 6 rows tall at every 0.05° offset.
 ///
 /// Web Mercator spaces its pixel rows evenly in `y`, where the grid's rows
 /// are closest at the equator. Over a 720 × 321 grid of 0.5° by 0.25° cells
 /// from 80°N to the equator, counting rows at their mean step in `y` drew a
-/// box from 0 to 0.75°N at 1440 × 3 and missed a row. Boxes 3 to 6 rows
-/// tall near the equator and near 75°N, and boxes from the equator to 5°N
-/// through 60°N, where the rows' step in `y` doubles across the box and
-/// only the step nearest the equator keeps every row.
+/// box from 0 to 0.75°N at 1440 × 3 and missed a row. Boxes 2 to 6 rows
+/// tall near the equator and near 75°N, and tall boxes from the equator,
+/// where the rows' step in `y` doubles across the box and only the step
+/// nearest the equator keeps every row, over the same grid north of the
+/// equator, south of it, and across it.
+///
+/// A grid's north and south rows are drawn over only the half of their
+/// cell inside the grid, so a box reaching past that edge must sample the
+/// half step: over the 720 × 2 strip at 0 and 0.25°N, the box from 0.2°S
+/// to 0.55°N showed only one row on Equirectangular, and 0.25°S to 0.5°N
+/// only one on Web Mercator. Boxes past each edge of every grid here, by
+/// 0.05° to 0.3°, reaching 0.1° to 0.8° into it.
 #[test]
 fn every_row_wholly_inside_a_bounds_box_is_drawn() {
-    let equirect = (Projection::Equirectangular, 20, (0..=40, 10..=22));
-    let mercator = (Projection::WebMercator, 321, (0..=20, 15..=30));
-    for (projection, nj, (starts, talls)) in [equirect, mercator] {
-        let (ni, dlat) = (720, 0.25);
-        let grid = global_strip(ni, nj, dlat);
-        let bases: &[f64] = if nj > 100 { &[0.0, 74.0] } else { &[0.0] };
-        for base in bases {
-            for start in starts.clone() {
-                let lat_min = base + f64::from(start) * 0.05;
-                for tall in talls.clone() {
-                    let lat_max = lat_min + f64::from(tall) * 0.05;
-                    let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
-                    let map = draw_synthetic_on(&grid, projection, bounds);
-                    assert_rows_in_box_shown(&map, ni, nj, dlat, lat_min, lat_max);
+    use Projection::{Equirectangular, WebMercator};
+    let ni = 720;
+    let dlat = 0.25;
+    // (target, rows, southern row, short boxes at these latitudes, tall
+    // boxes from the equator north, south, or both)
+    let grids: [ScanGrid; 6] = [
+        (Equirectangular, 2, 0.0, &[], &[]),
+        (Equirectangular, 20, 0.0, &[0.0], &[]),
+        (WebMercator, 2, 0.0, &[], &[]),
+        (WebMercator, 321, 0.0, &[0.0, 74.0], &[1.0]),
+        (WebMercator, 321, -80.0, &[-1.5, -75.5], &[-1.0]),
+        (WebMercator, 321, -40.0, &[-0.75], &[1.0, -1.0]),
+    ];
+    for (projection, nj, south, short_at, tall_toward) in grids {
+        let north = south + dlat * f64::from(nj - 1);
+        let grid = global_band(ni, nj, dlat, south);
+        let mut boxes = Vec::new();
+        for base in short_at {
+            for start in 0..=20 {
+                for tall in 10..=30 {
+                    let lat_min = base + f64::from(start) * 0.05;
+                    boxes.push((lat_min, lat_min + f64::from(tall) * 0.05));
                 }
             }
         }
-        if projection == Projection::WebMercator {
-            for top in (5..=60).step_by(5) {
-                let lat_max = f64::from(top);
-                let bounds = Some([0.0, lat_max, 0.0, 360.0]);
-                let map = draw_synthetic_on(&grid, projection, bounds);
-                assert_rows_in_box_shown(&map, ni, nj, dlat, 0.0, lat_max);
+        // Tall boxes from the equator, or across it to 10° the other way
+        // where the grid spans it, reaching 5° to 40° toward `sign`.
+        let across = if south < 0.0 && north > 0.0 {
+            10.0
+        } else {
+            0.0
+        };
+        for sign in tall_toward {
+            for reach in (5..=40).step_by(5) {
+                let (a, b) = (sign * f64::from(reach), -sign * across);
+                boxes.push((a.min(b).max(south), a.max(b).min(north)));
             }
+        }
+        for past in 1..=6 {
+            for into in 2..=16 {
+                let (past, into) = (f64::from(past) * 0.05, f64::from(into) * 0.05);
+                boxes.push((south - past, south + into));
+                boxes.push((north - into, north + past));
+            }
+        }
+        for (lat_min, lat_max) in boxes {
+            let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
+            let map = draw_synthetic_on(&grid, projection, bounds);
+            assert_rows_in_box_shown(&map, (ni, nj, dlat, south), lat_min, lat_max, projection);
         }
     }
 }
 
-/// Every row of a [`global_strip`] wholly inside `lat_min..lat_max` is on a
-/// pixel of `map`.
+/// Every row of a [`global_band`] of `ni × nj` rows `dlat` tall from
+/// `south` wholly inside `lat_min..lat_max` is on a pixel of `map`.
 fn assert_rows_in_box_shown(
     map: &Projected,
-    ni: u32,
-    nj: u32,
-    dlat: f64,
+    (ni, nj, dlat, south): (u32, u32, f64, f64),
     lat_min: f64,
     lat_max: f64,
+    projection: Projection,
 ) {
     let mut shown = std::collections::BTreeSet::new();
     for (v, m) in map.values.iter().zip(&map.mask) {
@@ -529,12 +573,12 @@ fn assert_rows_in_box_shown(
         }
     }
     for j in 0..nj {
-        // Row `j` is centered at `dlat × (nj - 1 - j)` and `dlat` tall.
-        let center = dlat * f64::from(nj - 1 - j);
+        // Row `j` is centered at `south + dlat × (nj - 1 - j)` and `dlat` tall.
+        let center = south + dlat * f64::from(nj - 1 - j);
         if center - dlat / 2.0 >= lat_min - 1e-9 && center + dlat / 2.0 <= lat_max + 1e-9 {
             assert!(
                 shown.contains(&j),
-                "box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
+                "{projection:?} {nj} rows from {south}: box [{lat_min:.2}, {lat_max:.2}] at {} × {} misses row {j}",
                 map.width,
                 map.height
             );

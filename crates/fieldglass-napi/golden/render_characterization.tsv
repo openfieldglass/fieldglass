@@ -693,7 +693,7 @@ grib2/eta_lambert_msg0.grib2#00	render/equirectangular/bilinear	ok w=874 h=415 o
 grib2/eta_lambert_msg0.grib2#00	render/equirectangular/nearest	ok w=874 h=415 opaque=265108	8a9e04bd18aab358
 grib2/eta_lambert_msg0.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=760 h=507 opaque=0	771944b9e9dd41cb
 grib2/eta_lambert_msg0.grib2#00	render/equirectangular/nearest+window/conus	ok w=720 h=300 opaque=216000	f5fa3f24ee390ad5
-grib2/eta_lambert_msg0.grib2#00	render/equirectangular/nearest+window/world	ok w=874 h=437 opaque=21893	72601fd986b0fc4f
+grib2/eta_lambert_msg0.grib2#00	render/equirectangular/nearest+window/world	ok w=942 h=471 opaque=25420	0c211d06c4ffbf5f
 grib2/eta_lambert_msg0.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=13816	531f846c95db1710
 grib2/eta_lambert_msg0.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=13816	23f8d9d452c65de8
 grib2/eta_lambert_msg0.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=8531	ddcf53ebca636573
@@ -1658,7 +1658,7 @@ grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/bilinear	ok w=807 
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest	ok w=807 h=514 opaque=343858	b3ee19b308fa5258
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/afro_eurasia	ok w=807 h=538 opaque=0	dd353da6e72a226b
 grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/conus	ok w=807 h=336 opaque=0	be64fd217a9847c3
-grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/world	ok w=816 h=408 opaque=1108	ab428828628d7a3c
+grib2/transverse_mercator_ukv.grib2#00	render/equirectangular/nearest+window/world	ok w=1018 h=509 opaque=1705	1808690b179a606d
 grib2/transverse_mercator_ukv.grib2#00	render/mollweide/bilinear	ok w=720 h=360 opaque=610	9d478f937dedfc96
 grib2/transverse_mercator_ukv.grib2#00	render/mollweide/nearest	ok w=720 h=360 opaque=610	b5bf32199209bbff
 grib2/transverse_mercator_ukv.grib2#00	render/orthographic/bilinear	ok w=720 h=720 opaque=2802	9076eb6bf03493e6
@@ -3355,9 +3355,9 @@ netcdf/wrf_mercator.nc#T2	render/equal_earth/bilinear	ok w=720 h=350 opaque=5	d7
 netcdf/wrf_mercator.nc#T2	render/equal_earth/nearest	ok w=720 h=350 opaque=5	a64cc35608c52629
 netcdf/wrf_mercator.nc#T2	render/equirectangular/bilinear	ok w=741 h=583 opaque=432003	5d8f466965c29848
 netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest	ok w=741 h=583 opaque=432003	bae43c43857469b0
-netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/afro_eurasia	ok w=741 h=494 opaque=0	77700d968a576109
+netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/afro_eurasia	ok w=767 h=511 opaque=0	5f36b771dd89f6ba
 netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/conus	ok w=741 h=309 opaque=0	66643ecf1e991c5d
-netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/world	ok w=741 h=371 opaque=6	c8234865d617c94c
+netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/world	ok w=1018 h=509 opaque=8	afc0771c16342b31
 netcdf/wrf_mercator.nc#T2	render/mollweide/bilinear	ok w=720 h=360 opaque=6	c862d78f520827fa
 netcdf/wrf_mercator.nc#T2	render/mollweide/nearest	ok w=720 h=360 opaque=6	c2c4b6bd97e0153c
 netcdf/wrf_mercator.nc#T2	render/orthographic/bilinear	ok w=720 h=720 opaque=22	585dd63a201b826c

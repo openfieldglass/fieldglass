@@ -105,7 +105,11 @@ fn global() -> GridGeometry {
 /// the pixels are square, `1440 / 2π = 229.18`, under twice the rows' (721
 /// over the kept ±85.0511°, 2.96884 rad, so 485.7): `229.18 × 1.31696 =
 /// 301.8`, raised to 1 × 720, and `229.18 × 2 × 2.43625 = 1116.7`, so
-/// 1 × 1117.
+/// 1 × 1117. Its 641 rows in view are under the floor, so it keeps each of
+/// them on a pixel (#2706): its rows are closest in `y` at the equator,
+/// 0.25° of it, `4.8725 / 0.0043633 = 1116.7` steps over the box, so
+/// 1117 steps, 1 × 1118, where 1117 rows edge to edge are a hair further
+/// apart than those rows.
 #[test]
 fn a_box_narrower_than_a_column_is_held_to_the_rows_in_view() {
     let grid = global();
@@ -122,7 +126,7 @@ fn a_box_narrower_than_a_column_is_held_to_the_rows_in_view() {
     assert_eq!(drawn(&grid, Projection::WebMercator, Some(tall)), (1, 720));
     assert_eq!(
         drawn(&grid, Projection::WebMercator, Some(hairline)),
-        (1, 1117)
+        (1, 1118)
     );
 }
 
@@ -299,12 +303,24 @@ fn a_high_latitude_grid_keeps_its_columns_on_web_mercator() {
 /// 8 × 720. On Web Mercator its columns' density is `100 / 0.172788 =
 /// 578.7` per unit of `y` (under twice its rows', `200 / 0.172788`), over
 /// the kept band's `π`: 1818.1, so 10 × 1818, where it was 4 × 720.
+///
+/// Both of the grid's edges are inside the box, and its 100 rows, under
+/// the floor, are a strip that keeps every row (#2706). Its north and
+/// south rows are drawn over only the half of their cell inside the grid,
+/// 0.05°, so the box's pixel rows must be no further apart than that:
+/// `90 / 0.05 + 1 = 1801` rows on Equirectangular, 20 × 1801, where 909
+/// rows 0.099° apart could step over an edge row. On Web Mercator the half
+/// step at 40°N is `y(40.05°N) − y(40°N) = 0.00114` over the kept band's
+/// 3.1313 of `y`, 2758 rows, 15 × 2758. Both keep every column, and more.
 #[test]
 fn a_window_taller_than_the_grid_keeps_its_columns() {
     let grid = latlon(100, 100, (49.9, 40.0), (0.0, 9.9));
     let bounds = Some([0.0, 90.0, 4.0, 5.0]);
-    assert_eq!(drawn(&grid, Projection::Equirectangular, bounds), (10, 909));
-    assert_eq!(drawn(&grid, Projection::WebMercator, bounds), (10, 1818));
+    assert_eq!(
+        drawn(&grid, Projection::Equirectangular, bounds),
+        (20, 1801)
+    );
+    assert_eq!(drawn(&grid, Projection::WebMercator, bounds), (15, 2758));
 }
 
 /// The same on a committed fixture: HRRR on Web Mercator under its own
