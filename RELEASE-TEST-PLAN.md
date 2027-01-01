@@ -3099,10 +3099,36 @@ is the real click and the real Ctrl+1 key.
 
 ---
 
+## 62. Compare With across two spectral files shows the full-detail value (#2769)
+
+`crates/fieldglass-napi/src/across.rs`,
+`two_files_combine_messages_as_one_file_for_every_op_and_every_call`, holds
+every op's map, probe, isolines and zonal mean across two files to the same
+pair in one file, for a T383 and a T63 field in each edition, and checks the
+probe across two files carries the full-detail value. What no test sees is
+the readout the panel shows.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/spectral_simple_t383.grib2`** and
+**`spectral_simple_t63.grib2`**, both drawn on the same half-degree grid.
+
+- [ ] **The Compare readout has both values.** Draw the T383 file, then the
+      T63 file. On the T383 map run *Compare With…*, pick the T63 file, then
+      *Difference (A − B)*. Click a point: the readout reads `… shown · … at
+      full detail (T383)`, as a click on the T383 map alone does. Set the
+      difference the other way round, from the T63 map: the `(T383)` part
+      stays. Failure looks like a single value on the difference map.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2765, the busy box on a map too short or narrow to hold it.** No
+  manual check: none of the plan's samples draws so small a map.
+  `extension/src/test/suite/busy-box.test.ts` draws maps about 17, 23 and
+  30 px tall and one narrower than the box, and checks that the whole box is
+  seen and Cancel is on top, in dark, light and both high contrast themes.
 - **#2754, a flag's state in the meaning cell.** No sample the editor
   opens has a flag whose entry gives both states: the one altimeter file,
   `srals3_eumetsat.bufr`, is refused. `crates/fieldglass/tests/bufr_session.rs`

@@ -9,6 +9,7 @@
 use super::*;
 use crate::netcdf_slice_tests::opts;
 use fieldglass::{RangeEnd, RangeRefusalReason, RangeSource};
+use serde_json::json;
 
 const GFS: &[u8] = include_bytes!("../../fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2");
 
@@ -425,6 +426,17 @@ fn refuse_g1() -> RenderOptions {
     with_range(Some(1e9), Some(-1e9))
 }
 
+/// A field combined with itself under `a_plus_b`, as a `Handle` target: the
+/// combined contours are asked of the handle the extension calls (#2769).
+fn itself(field: serde_json::Value) -> serde_json::Value {
+    json!({ "a": field, "b": field, "op": "a_plus_b" })
+}
+
+/// Slice `v` over axes `y` and `x`, every other axis at its first step.
+fn slice(v: u32, y: u32, x: u32) -> serde_json::Value {
+    json!({ "variable": v, "yDim": y, "xDim": x, "selection": {} })
+}
+
 /// Every contour call the extension can make, one per handle and per combined
 /// variant, named: GRIB2 (GFS) with `g2`'s options, the rest with `other`'s.
 fn every_contour_call(
@@ -437,23 +449,23 @@ fn every_contour_call(
     out.push(("grib2", gfs.project_contours(0, g2(), interval)));
     out.push((
         "grib2 combined",
-        gfs.project_contours_combined(0, 0, "a_plus_b".to_string(), g2(), interval),
+        Handle::from_vec(GFS.to_vec())
+            .expect("GFS opens")
+            .project_contours(itself(json!(0)), g2(), interval),
     ));
 
-    let g1 = Grib1File::from_vec(
-        include_bytes!("../../fieldglass-grib1/tests/fixtures/ecmwf_lfpw_msg0.grib1").to_vec(),
-    )
-    .expect("GRIB1 opens");
+    let g1_bytes = include_bytes!("../../fieldglass-grib1/tests/fixtures/ecmwf_lfpw_msg0.grib1");
+    let g1 = Grib1File::from_vec(g1_bytes.to_vec()).expect("GRIB1 opens");
     out.push(("grib1", g1.project_contours(0, other(), interval)));
     out.push((
         "grib1 combined",
-        g1.project_contours_combined(0, 0, "a_plus_b".to_string(), other(), interval),
+        Handle::from_vec(g1_bytes.to_vec())
+            .expect("GRIB1 opens")
+            .project_contours(itself(json!(0)), other(), interval),
     ));
 
-    let nc = NetcdfFile::from_vec(
-        include_bytes!("../../fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc").to_vec(),
-    )
-    .expect("NetCDF opens");
+    let nc_bytes = include_bytes!("../../fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
+    let nc = NetcdfFile::from_vec(nc_bytes.to_vec()).expect("NetCDF opens");
     let var = nc
         .variables()
         .into_iter()
@@ -467,26 +479,17 @@ fn every_contour_call(
     let at = vec![0; var.dims.len()];
     out.push((
         "netcdf",
-        nc.project_contours(v, y, x, at.clone(), other(), interval),
+        nc.project_contours(v, y, x, at, other(), interval),
     ));
     out.push((
         "netcdf combined",
-        nc.project_contours_slice_combined(
-            v,
-            y,
-            x,
-            at.clone(),
-            v,
-            at,
-            "a_plus_b".to_string(),
-            other(),
-            interval,
-        ),
+        Handle::from_vec(nc_bytes.to_vec())
+            .expect("NetCDF opens")
+            .project_contours(itself(slice(v, y, x)), other(), interval),
     ));
 
-    let zarr =
-        ZarrStore::from_directory("../fieldglass-zarr/tests/fixtures/stores/cf_v3".to_string())
-            .expect("the store opens");
+    let cf_v3 = "../fieldglass-zarr/tests/fixtures/stores/cf_v3";
+    let zarr = ZarrStore::from_directory(cf_v3.to_string()).expect("the store opens");
     let t = zarr
         .variables()
         .into_iter()
@@ -500,21 +503,13 @@ fn every_contour_call(
     let at = vec![0; t.dims.len()];
     out.push((
         "zarr",
-        zarr.project_contours(v, y, x, at.clone(), other(), interval),
+        zarr.project_contours(v, y, x, at, other(), interval),
     ));
     out.push((
         "zarr combined",
-        zarr.project_contours_slice_combined(
-            v,
-            y,
-            x,
-            at.clone(),
-            v,
-            at,
-            "a_plus_b".to_string(),
-            other(),
-            interval,
-        ),
+        Handle::from_store(cf_v3.to_string())
+            .expect("the store opens")
+            .project_contours(itself(slice(v, y, x)), other(), interval),
     ));
     out
 }
