@@ -277,12 +277,15 @@ fn assert_falls_back(whole: &[u8], damaged: Vec<u8>) {
         .expect("a damaged DIMENSION_LIST does not fail the file");
 
     let mut want = dimensions_by_variable(&whole_meta);
-    // The other variables' phony axes come first, so `v`'s take the next two.
+    // The other variables' phony axes come first, so `v`'s take the next
+    // two numbers, past the largest the whole file gives (#2752).
     let next = whole_meta
         .dimensions
         .iter()
-        .filter(|d| d.name.starts_with("phony_dim_"))
-        .count();
+        .filter_map(|d| d.name.strip_prefix("phony_dim_")?.parse::<usize>().ok())
+        .max()
+        .expect("the whole file has anonymous axes")
+        + 1;
     let (y, x) = (
         format!("phony_dim_{next}"),
         format!("phony_dim_{}", next + 1),
@@ -380,7 +383,8 @@ fn a_dimension_list_in_an_overlapping_collection_falls_back_to_phony_dimensions(
 /// The anonymous axes of a variable whose list is damaged are numbered after
 /// every other variable's, so the damage renumbers no other variable's axes.
 /// `c` renamed `z`, which sorts after `v`: numbered in name order, `v` would
-/// take `phony_dim_0` and `phony_dim_1` from it.
+/// take `phony_dim_2` and `phony_dim_3` from it, the first two past the
+/// dimension ids of `x` and `y` (#2752).
 #[test]
 fn a_damaged_dimension_list_renumbers_no_other_variables_axes() {
     // `c`'s name in the root group's local heap.
@@ -388,7 +392,7 @@ fn a_damaged_dimension_list_renumbers_no_other_variables_axes() {
     let whole = resolve(&renamed);
     assert_eq!(
         dimensions_by_variable(&whole).get("z"),
-        Some(&vec!["phony_dim_0", "phony_dim_1"])
+        Some(&vec!["phony_dim_2", "phony_dim_3"])
     );
     let mut damaged = renamed.clone();
     damaged[1776..1780].copy_from_slice(&2u32.to_le_bytes());

@@ -3120,6 +3120,26 @@ the readout the panel shows.
 
 ---
 
+## 63. An HDF5 dataset with no dimension scales is on the axes netCDF-C gives it (#2752)
+
+`crates/fieldglass-netcdf/tests/hdf5_phony_groups.rs` compares every
+dimension and every variable's axes in four files with what netCDF-C reads
+back, across groups and beside real dimensions, and reads the values of a
+nested and a joined variable. What no test judges is how the editor's file
+page lists a nested group's unnamed axes.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_phony_groups.h5`**
+
+- [ ] **Each group's axes are its own, numbered across the file.** Open the
+      file. The file page's Dimensions section lists `g/h/phony_dim_0` 3,
+      `g/h/phony_dim_1` 4, `g/phony_dim_2` 5, `g/phony_dim_3` 3 and
+      `phony_dim_4` 3, each once. `g/h/d` is on the first two and draws a
+      ramp 4 cells wide and 3 high, from 1 to 12. Failure looks like
+      `phony_dim_0` to `phony_dim_2` listed without a group, or `a` and
+      `g/c` on one axis.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -4879,6 +4899,15 @@ the readout the panel shows.
   `classic_missing_zero.nc` against the files, through a store and a
   `Session`, and pins the
   `zarr.reference.fill-value` findings.
+- **#2785, which kerchunk references get the `zarr.reference.fill-value`
+  finding.** No manual check: the values read are unchanged, and the editor
+  does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on `plain_hdf5_unwritten_chunk.h5`, whose first chunk is
+  unwritten and whose other array is inline, and none on
+  `mzz_single_zarr_inline.kerchunk.json`;
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
+  coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+  each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

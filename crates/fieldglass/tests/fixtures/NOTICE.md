@@ -1307,6 +1307,50 @@ the reference cannot tell it from HDF5's default fill:
                               variable's fill reaches it so too
 ```
 
+### The chunks a reference holds (#2785)
+
+The same script builds `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5` and
+`SingleHdf5ToZarr`'s reference to it, with an inline threshold of 20 bytes,
+and `kerchunk_netcdf/mzz_single_zarr_inline.kerchunk.json`, a reference
+with no file behind it. `tests/kerchunk_hdf5_default_fill.rs` reads them.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5` | 3816 | `2233eaee16c89beccc51d714fc274ef0e081ddbe7bcca8b4d5c3095b2deae3d1` |
+| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5.kerchunk.json` | 788 | `b78f23048dbeb38217b4503e808ce37f14d60aaf41ecfca792ce3fb34534c3bf` |
+| `kerchunk_netcdf/mzz_single_zarr_inline.kerchunk.json` | 1089 | `7ba68c6153dd7c918d625e10a5cea9f0b20339458e68d227eba9d0a302fdcac8` |
+
+The HDF5 file is plain, from h5py, with no dimension scales:
+
+- `s` (8, int64, chunks of 4), only its second chunk written, 0 to 3. An
+  HDF5 chunk no one wrote has no key in kerchunk's reference, so it holds
+  `s/1`, a range of 32 bytes, and no `s/0`.
+- `c` (8, int16, 0 to 7, contiguous), 16 bytes, under the threshold, so
+  kerchunk writes its one chunk, `c/0`, inline.
+
+```
+  netCDF4-python, the file    s [0, 0, 0, 0, 0, 1, 2, 3]; c [0 .. 7]
+  xarray, the reference       s [nan, nan, nan, nan, nan, 1, 2, 3]; c [nan, 1 .. 7]
+  Fieldglass, the file        as netCDF4-python
+  Fieldglass, the reference   as xarray, with a zarr.reference.fill-value finding for
+                              c and s
+```
+
+The `MultiZarrToZarr` reference combines, along `time`, two zarr-python v2
+stores built in a temporary folder and not kept, each read with
+`kerchunk.zarr.single_zarr`. Each holds an `int16` `t` (1 x 3 on `time`,
+`x`, blosc) with a `fill_value` of 0, `[0, 1, 2]` and `[3, 0, 5]`, and an
+`int32` coordinate `time`. `MultiZarrToZarr`'s default inline threshold is
+500 bytes, so it writes every chunk inline, and the reference names no URL:
+
+```
+  xarray, each store          t [nan, 1, 2] and [3, nan, 5]
+  zarr-python, the reference  t fill_value 0, [0, 1, 2, 3, 0, 5]
+  xarray, the reference       t [nan, 1, 2, 3, nan, 5]
+  Fieldglass, the reference   t [_, 1, 2, 3, _, 5], with no zarr.reference.fill-value
+                              finding, as the stores read the same
+```
+
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
 `kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's

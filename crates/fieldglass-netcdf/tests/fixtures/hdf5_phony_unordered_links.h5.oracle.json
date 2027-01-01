@@ -1,0 +1,29 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "groups": [
+    {
+      "path": "/",
+      "dimensions": [
+        {
+          "name": "x",
+          "length": 2,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "x",
+          "dimensions": [
+            "x"
+          ]
+        },
+        {
+          "name": "v",
+          "dimensions": [
+            "x"
+          ]
+        }
+      ]
+    }
+  ]
+}

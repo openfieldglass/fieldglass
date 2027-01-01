@@ -237,8 +237,123 @@ pub(crate) struct Children {
     unreadable: Unreadables,
     /// The position in `objects` of each of [`Self::dataset_slots`], built
     /// on the first [`Self::dataset_slot`] of a listing of
-    /// [`SLOTS_INDEXED_FROM`] objects or more (#2504).
-    slots: std::sync::OnceLock<Vec<u32>>,
+    /// [`SLOTS_INDEXED_FROM`] objects or more (#2504). A boxed slice rather
+    /// than a `Vec`, so the listing, held while the file is open, is no
+    /// larger for `groups` (docs/performance.md).
+    slots: std::sync::OnceLock<Box<[u32]>>,
+    /// The nested groups, for the order netCDF-C visits them in (#2752).
+    /// `None` for a file none of whose groups tracks creation order, and
+    /// boxed, so it costs the listing one pointer.
+    groups: Option<Box<GroupTable>>,
+}
+
+/// A listing's nested groups, each by its parent and its own link name, so
+/// a group costs its name once and no copy of its path (#921): a path is
+/// found by walking it from the root.
+#[derive(Debug, Clone, Default)]
+struct GroupTable {
+    /// Each nested group, in the order the walk descends into them.
+    groups: Vec<TableGroup>,
+    /// The indexes of `groups`, by parent and then by name.
+    by_name: Box<[u32]>,
+    /// The groups, by index or [`ROOT_GROUP`], that track the creation
+    /// order of their links when some link states none ([`UNORDERED`]).
+    unordered: Vec<u32>,
+}
+
+/// One nested group of a [`GroupTable`].
+#[derive(Debug, Clone)]
+struct TableGroup {
+    /// Its parent's index in the table, or [`ROOT_GROUP`].
+    parent: u32,
+    /// Its link's [`GroupChild::order`] in the parent.
+    order: u32,
+    /// Its link's name in the parent.
+    name: Box<str>,
+}
+
+/// The root group's index in a [`GroupTable`], which lists only nested
+/// groups.
+const ROOT_GROUP: u32 = u32::MAX;
+
+impl GroupTable {
+    /// Fill [`Self::by_name`] once every group is in.
+    fn index(&mut self) {
+        let mut by_name: Vec<u32> = (0..self.groups.len() as u32).collect();
+        by_name.sort_unstable_by_key(|&at| {
+            let group = &self.groups[at as usize];
+            (group.parent, &*group.name)
+        });
+        self.by_name = by_name.into_boxed_slice();
+    }
+
+    /// The group linked from `parent` as `name`.
+    fn find(&self, parent: u32, name: &str) -> Option<u32> {
+        let key = |&at: &u32| {
+            let group = &self.groups[at as usize];
+            (group.parent, &*group.name)
+        };
+        let at = self
+            .by_name
+            .binary_search_by(|at| key(at).cmp(&(parent, name)))
+            .ok()?;
+        Some(self.by_name[at])
+    }
+
+    /// The HDF5 path of the group at `at` as [`shown_path`] gives it,
+    /// read from the names it keeps.
+    fn shown_path(&self, at: u32) -> String {
+        let groups = std::iter::successors(self.groups.get(at as usize), |g| {
+            self.groups.get(g.parent as usize)
+        });
+        shown_path(groups.map(|g| &*g.name))
+    }
+}
+
+/// The most bytes of a group's path that [`shown_path`] keeps.
+const SHOWN_PATH_BYTES: usize = 256;
+
+/// A group's HDF5 path as a finding shows it, from its names leaf first:
+/// `/` for the root, `/G/H` below, or, past [`SHOWN_PATH_BYTES`], its last
+/// bytes after `…`, cut on a character. A deep chain's paths grow with the
+/// square of its depth across its groups, so a finding for each would not
+/// be bounded otherwise (#921); this reads only the names it keeps.
+pub(crate) fn shown_path<'a>(leaf_first: impl IntoIterator<Item = &'a str>) -> String {
+    let mut names = Vec::new();
+    let mut len = 0;
+    let mut cut = false;
+    for name in leaf_first {
+        if len + 1 + name.len() > SHOWN_PATH_BYTES {
+            let room = SHOWN_PATH_BYTES.saturating_sub(len + 1).min(name.len());
+            let mut from = name.len() - room;
+            while !name.is_char_boundary(from) {
+                from += 1;
+            }
+            names.push(&name[from..]);
+            cut = true;
+            break;
+        }
+        names.push(name);
+        len += 1 + name.len();
+    }
+    if names.is_empty() {
+        return "/".to_string();
+    }
+    let mut path = String::with_capacity(len + 4);
+    for (i, name) in names.iter().rev().enumerate() {
+        if i == 0 && cut {
+            path.push('…');
+        } else {
+            path.push('/');
+        }
+        path.push_str(name);
+    }
+    path
+}
+
+/// [`shown_path`] of a group's full HDF5 path, `/` or `/G/H`.
+pub(crate) fn shown_path_of(path: &str) -> String {
+    shown_path(path.rsplit('/').filter(|name| !name.is_empty()))
 }
 
 /// Two listings are equal when they list the same objects, whether or not
@@ -257,6 +372,43 @@ impl Eq for Children {}
 const SLOTS_INDEXED_FROM: usize = 64;
 
 impl Children {
+    /// The [`GroupChild::order`] of the nested group at `path` (`/G/H`) in
+    /// its parent group: [`BY_NAME`] for one visited by name, and for the
+    /// root, which is in no group.
+    pub(crate) fn group_order(&self, path: &str) -> u32 {
+        let Some(table) = self.groups.as_deref() else {
+            return BY_NAME;
+        };
+        let mut at = ROOT_GROUP;
+        for name in path.trim_start_matches('/').split('/') {
+            match table.find(at, name) {
+                Some(group) => at = group,
+                None => return BY_NAME,
+            }
+        }
+        table.groups.get(at as usize).map_or(BY_NAME, |g| g.order)
+    }
+
+    /// Each group that tracks the creation order of its links when some
+    /// link states none, in the order the walk meets them: its links are
+    /// read by name ([`UNORDERED`]). By index, for
+    /// [`Self::shown_group_path`], so no path is built for a group no
+    /// finding names.
+    pub(crate) fn unordered_groups(&self) -> &[u32] {
+        self.groups
+            .as_deref()
+            .map_or(&[], |table| table.unordered.as_slice())
+    }
+
+    /// The HDF5 path of a group [`Self::unordered_groups`] gives, as a
+    /// finding shows it: `/`, `/G/H`, or the last bytes of a long one
+    /// after `…`, at most [`SHOWN_PATH_BYTES`] of them.
+    pub(crate) fn shown_group_path(&self, group: u32) -> String {
+        self.groups
+            .as_deref()
+            .map_or_else(|| "/".to_string(), |table| table.shown_path(group))
+    }
+
     /// Why the header at `address`, an [`ChildKind::Unreadable`] object, could
     /// not be read.
     pub(crate) fn unreadable(&self, address: u64) -> Option<&Unreadable> {
@@ -313,7 +465,30 @@ pub(crate) struct GroupChild {
     pub object_header_address: u64,
     /// What the object header turned out to be.
     pub kind: ChildKind,
+    /// Where netCDF-C's `rec_read_metadata` visits the link among its
+    /// group's others (#2752): its creation order when the group tracks
+    /// that, or [`BY_NAME`] or [`UNORDERED`] when the group is visited by
+    /// name. Within one group every link has the one kind.
+    pub order: u32,
 }
+
+/// [`GroupChild::order`] in a group that does not track the creation order
+/// of its links, which netCDF-C visits by name (`H5_INDEX_NAME`).
+pub(crate) const BY_NAME: u32 = u32::MAX;
+
+/// [`GroupChild::order`] in a group that tracks the creation order of its
+/// links when one of them states none. netCDF-C visits the group in an
+/// order this reader cannot rebuild, so it is read by name, and a dataset
+/// there with no dimension scales joins none of the group's dimensions, as
+/// the order would decide which (#2752).
+pub(crate) const UNORDERED: u32 = u32::MAX - 1;
+
+/// A link of a group as its link structures give it: its name, its target's
+/// object-header address, and its creation order, or [`NO_ORDER`].
+type Link = (String, u64, u32);
+
+/// The creation order of a [`Link`] that states none.
+const NO_ORDER: u32 = u32::MAX;
 
 #[cfg(test)]
 /// Enumerate the root group's immediate children, sorted by name.
@@ -370,7 +545,10 @@ fn group_children<S: ByteSource + ?Sized>(
 
     // A group uses exactly one of the two link layouts. Symbol Table wins if
     // present (legacy files); otherwise Link Info drives the modern path.
-    let mut links: Vec<(String, u64)> = if let Some(msg) = header
+    // Whether the group tracks the creation order of its links, which a
+    // symbol-table group never does.
+    let mut tracked = false;
+    let mut links: Vec<Link> = if let Some(msg) = header
         .messages
         .iter()
         .find(|m| m.msg_type == MSG_SYMBOL_TABLE)
@@ -383,13 +561,15 @@ fn group_children<S: ByteSource + ?Sized>(
             &mut listing.file,
         )?
     } else if let Some(msg) = header.messages.iter().find(|m| m.msg_type == MSG_LINK_INFO) {
-        link_info_links(
+        let (links, tracks) = link_info_links(
             source,
             &header,
             &msg.body,
             (osize, lsize),
             &mut listing.file,
-        )?
+        )?;
+        tracked = tracks;
+        links
     } else {
         // Only the root reaches here: a nested group is walked only once
         // `kind_of` has found one of the two messages. libhdf5 opens any
@@ -407,14 +587,23 @@ fn group_children<S: ByteSource + ?Sized>(
     };
 
     links.sort_by(|a, b| a.0.cmp(&b.0));
+    // netCDF-C visits a group that tracks creation order in that order
+    // (`rec_read_metadata`, `H5_INDEX_CRT_ORDER`), and any other by name.
+    let unordered = tracked && links.iter().any(|l| l.2 == NO_ORDER);
     links
         .into_iter()
-        .map(|(name, addr)| {
+        .map(|(name, addr, created)| {
             let kind = classify(source, addr, probe, listing, unreadable)?;
+            let order = match (tracked, unordered) {
+                (false, _) => BY_NAME,
+                (true, true) => UNORDERED,
+                (true, false) => created,
+            };
             Ok(GroupChild {
                 name,
                 object_header_address: addr,
                 kind,
+                order,
             })
         })
         .collect()
@@ -465,7 +654,7 @@ pub(crate) fn all_children<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<std::sync::Arc<Children>, FieldglassError> {
     probe.cache().children(source, || {
-        walk_all_children(source, probe, None, MAX_LISTED_NAME_BYTES)
+        walk_all_children(source, probe, Groups::None, MAX_LISTED_NAME_BYTES)
     })
 }
 
@@ -478,8 +667,9 @@ pub(crate) fn all_children<S: ByteSource + ?Sized>(
 /// listing refuses is refused here too. A group reached by a second hard link
 /// is listed once, under the path it was first reached by, as the walk
 /// descends it once. Not memoized: the dataset listing is what every call
-/// starts from, and a file's groups are asked for once by the listing and
-/// once by the findings, which `NetcdfArrays` keeps (#2413).
+/// starts from, and a file's groups are asked for once by the listing, and
+/// visited once by the findings ([`visit_groups`]), which `NetcdfArrays`
+/// keeps (#2413).
 ///
 /// Each group's path counts toward the listing's cap on name bytes, as a
 /// dataset's does, since a chain of nested groups repeats every path above
@@ -500,17 +690,48 @@ fn list_groups_within<S: ByteSource + ?Sized>(
 ) -> Result<Vec<(String, u64)>, FieldglassError> {
     let root = super::root_group_address(source, probe)?;
     let mut groups = vec![("/".to_string(), root)];
-    walk_all_children(source, probe, Some(&mut groups), name_cap)?;
+    walk_all_children(source, probe, Groups::List(&mut groups), name_cap)?;
     Ok(groups)
 }
 
-/// The walk behind [`all_children`] and, when `groups` is given, behind
-/// [`list_groups`], which it also fills with each nested group it descends.
+/// Call `visit` with every group in the file as [`list_groups`] lists
+/// them, the root first as `/`, each by its path and its object-header
+/// address, without keeping the paths: the walk holds one, so a deep chain
+/// of groups costs its path once rather than every path above each group
+/// (#921, #2752).
+pub(crate) fn visit_groups<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    mut visit: impl FnMut(&str, u64),
+) -> Result<(), FieldglassError> {
+    visit("/", super::root_group_address(source, probe)?);
+    walk_all_children(
+        source,
+        probe,
+        Groups::Visit(&mut visit),
+        MAX_LISTED_NAME_BYTES,
+    )?;
+    Ok(())
+}
+
+/// What [`walk_all_children`] does with each nested group it descends.
+enum Groups<'a> {
+    /// Nothing.
+    None,
+    /// Adds its path and address, the path charged to the name cap.
+    List(&'a mut Vec<(String, u64)>),
+    /// Calls this with its path and address, which keeps nothing.
+    Visit(&'a mut dyn FnMut(&str, u64)),
+}
+
+/// The walk behind [`all_children`] and, as `groups` says, behind
+/// [`list_groups`], which it also fills with each nested group it
+/// descends, and [`visit_groups`].
 /// The path-qualified names it keeps come to at most `name_cap` bytes.
 fn walk_all_children<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
-    mut groups: Option<&mut Vec<(String, u64)>>,
+    mut groups: Groups<'_>,
     name_cap: usize,
 ) -> Result<Children, FieldglassError> {
     /// One group's in-progress traversal: its children, the next to visit, and
@@ -520,6 +741,13 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         children: Vec<GroupChild>,
         next: usize,
         prefix_len: usize,
+        /// The group's index in the [`GroupTable`].
+        group: u32,
+    }
+    /// Whether a group's links, as listed, are [`UNORDERED`]: every link
+    /// of a group has the one kind of order.
+    fn unordered(children: &[GroupChild]) -> bool {
+        children.first().is_some_and(|c| c.order == UNORDERED)
     }
 
     // Every block the walk reads is claimed once across all its groups and
@@ -530,10 +758,16 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     let mut unreadable = Unreadables::new();
     let mut visited = HashSet::new();
     visited.insert(root);
+    let mut table = GroupTable::default();
+    let root_children = group_children(source, root, probe, &mut listing, &mut unreadable)?;
+    if unordered(&root_children) {
+        table.unordered.push(ROOT_GROUP);
+    }
     let mut stack = vec![Frame {
-        children: group_children(source, root, probe, &mut listing, &mut unreadable)?,
+        children: root_children,
         next: 0,
         prefix_len: 0,
+        group: ROOT_GROUP,
     }];
     // The path of the group being listed. Each frame holds only its length,
     // so a chain of nested groups costs its path once rather than a copy per
@@ -549,6 +783,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         };
         frame.next += 1;
         path.truncate(frame.prefix_len);
+        let parent = frame.group;
         // The `frame` borrow ends here (below only touches `stack` as a whole).
 
         if out.len() >= MAX_CHILDREN {
@@ -572,17 +807,43 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                     Ok(children) => {
                         path.push('/');
                         path.push_str(&child.name);
-                        if let Some(groups) = groups.as_deref_mut() {
-                            name_bytes = name_bytes.saturating_add(path.len());
-                            if name_bytes > name_cap {
-                                return Err(too_large("bytes of path-qualified names", name_cap));
+                        // The group's own name, not its path: a chain of
+                        // groups costs each name once (#921).
+                        name_bytes = name_bytes.saturating_add(child.name.len());
+                        if name_bytes > name_cap {
+                            return Err(too_large("bytes of path-qualified names", name_cap));
+                        }
+                        let group = u32::try_from(table.groups.len())
+                            .ok()
+                            .filter(|&at| at < ROOT_GROUP)
+                            .ok_or_else(|| too_large("groups", ROOT_GROUP as usize))?;
+                        table.groups.push(TableGroup {
+                            parent,
+                            order: child.order,
+                            name: child.name.as_str().into(),
+                        });
+                        if unordered(&children) {
+                            table.unordered.push(group);
+                        }
+                        match &mut groups {
+                            Groups::None => {}
+                            Groups::List(groups) => {
+                                name_bytes = name_bytes.saturating_add(path.len());
+                                if name_bytes > name_cap {
+                                    return Err(too_large(
+                                        "bytes of path-qualified names",
+                                        name_cap,
+                                    ));
+                                }
+                                groups.push((path.clone(), child.object_header_address));
                             }
-                            groups.push((path.clone(), child.object_header_address));
+                            Groups::Visit(visit) => visit(&path, child.object_header_address),
                         }
                         stack.push(Frame {
                             children,
                             next: 0,
                             prefix_len: path.len(),
+                            group,
                         });
                         continue;
                     }
@@ -627,10 +888,18 @@ fn walk_all_children<S: ByteSource + ?Sized>(
             }
         }
     }
+    // A file none of whose groups is visited in creation order keeps no
+    // table: every group is by name.
+    let groups = (!table.unordered.is_empty() || table.groups.iter().any(|g| g.order != BY_NAME))
+        .then(|| {
+            table.index();
+            Box::new(table)
+        });
     Ok(Children {
         objects: out,
         unreadable,
         slots: std::sync::OnceLock::new(),
+        groups,
     })
 }
 
@@ -732,7 +1001,7 @@ fn symbol_table_links<S: ByteSource + ?Sized>(
     (osize, lsize): (u8, u8),
     k: BtreeK,
     file: &mut ClaimedRanges,
-) -> Result<Vec<(String, u64)>, FieldglassError> {
+) -> Result<Vec<Link>, FieldglassError> {
     let o = osize as usize;
     if body.len() < 2 * o {
         return Err(FieldglassError::Parse(
@@ -896,7 +1165,7 @@ fn read_snod<S: ByteSource + ?Sized>(
     heap_data: HeapSegment,
     (osize, lsize): (u8, u8),
     max_entries: usize,
-    out: &mut Vec<(String, u64)>,
+    out: &mut Vec<Link>,
     (nodes, names): (&mut ClaimedRanges, &mut ClaimedRanges),
 ) -> Result<(), FieldglassError> {
     let o = osize as usize;
@@ -942,7 +1211,7 @@ fn read_snod<S: ByteSource + ?Sized>(
         if !name.is_empty() {
             names.claim(name_offset + 1, name.len() as u64, "group member name")?;
         }
-        push_link(out, name, oh_addr)?;
+        push_link(out, (name, oh_addr, NO_ORDER))?;
     }
     Ok(())
 }
@@ -1016,14 +1285,16 @@ fn read_heap_name<S: ByteSource + ?Sized>(
 // ---------------------------------------------------------------------------
 
 /// Resolve links from a Link Info message: either compact Link messages in the
-/// header, or a fractal heap indexed by a version-2 B-tree.
+/// header, or a fractal heap indexed by a version-2 B-tree. With them,
+/// whether the group tracks their creation order, which every link message
+/// then states, in either storage.
 fn link_info_links<S: ByteSource + ?Sized>(
     source: &S,
     header: &object_header::ObjectHeader,
     body: &[u8],
     (osize, lsize): (u8, u8),
     file: &mut ClaimedRanges,
-) -> Result<Vec<(String, u64)>, FieldglassError> {
+) -> Result<(Vec<Link>, bool), FieldglassError> {
     let o = osize as usize;
     // version (1) + flags (1), then an optional maximum creation index, a
     // fixed 8 bytes (specification, "Link Info Message"; libhdf5 reads it with
@@ -1036,7 +1307,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
     super::check_version("link info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
-    if flags & 0x01 != 0 {
+    // Bit 0: creation order is tracked, and the maximum index is stated.
+    let tracked = flags & 0x01 != 0;
+    if tracked {
         pos += 8; // maximum creation index
     }
     let heap_addr = read_uint_le(body, pos, o)?;
@@ -1046,10 +1319,10 @@ fn link_info_links<S: ByteSource + ?Sized>(
         let mut links = Vec::new();
         for msg in header.messages.iter().filter(|m| m.msg_type == MSG_LINK) {
             if let Some(link) = parse_link_message(&msg.body, osize)? {
-                push_link(&mut links, link.0, link.1)?;
+                push_link(&mut links, link)?;
             }
         }
-        return Ok(links);
+        return Ok((links, tracked));
     }
 
     let btree_addr = read_uint_le(body, pos + o, o)?;
@@ -1097,25 +1370,32 @@ fn link_info_links<S: ByteSource + ?Sized>(
             continue;
         };
         if let Some(link) = parse_link_message(&object, osize)? {
-            push_link(&mut links, link.0, link.1)?;
+            push_link(&mut links, link)?;
         }
     }
-    Ok(links)
+    Ok((links, tracked))
 }
 
-/// Parse a Link message body, returning `(name, object_header_address)` for hard
-/// links. Soft/external links (which target a path, not an object header) are
-/// skipped by returning `None`.
-fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, FieldglassError> {
+/// Parse a Link message body, returning `(name, object_header_address,
+/// creation order)` for hard links, the order [`NO_ORDER`] when the message
+/// states none. Soft/external links (which target a path, not an object
+/// header) are skipped by returning `None`.
+fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<Link>, FieldglassError> {
     let mut cur = Cursor::over(body);
     // HDF5 file format specification 3.0, IV.A.2.g "The Link Message": only
     // version 1 is defined.
     cur.version("link message", 1, 1)?;
     let flags = cur.byte()?;
     let link_type = if flags & 0x08 != 0 { cur.byte()? } else { 0 };
-    if flags & 0x04 != 0 {
-        cur.skip(8)?; // creation order
-    }
+    // The creation order, an index libhdf5 counts up from 0 in the group.
+    // One past what a `u32` holds below the two markers sorts with the
+    // largest, by name, which no file libhdf5 writes reaches.
+    let created = if flags & 0x04 != 0 {
+        let raw = cur.uint(8)?;
+        u32::try_from(raw).map_or(UNORDERED - 1, |c| c.min(UNORDERED - 1))
+    } else {
+        NO_ORDER
+    };
     if flags & 0x10 != 0 {
         cur.skip(1)?; // link name character set
     }
@@ -1126,18 +1406,18 @@ fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, F
         return Ok(None); // not a hard link → no object-header target
     }
     let addr = cur.uint(osize as usize)?;
-    Ok(Some((name, addr)))
+    Ok(Some((name, addr, created)))
 }
 
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-fn push_link(out: &mut Vec<(String, u64)>, name: String, addr: u64) -> Result<(), FieldglassError> {
+fn push_link(out: &mut Vec<Link>, link: Link) -> Result<(), FieldglassError> {
     if out.len() >= MAX_CHILDREN {
         return Err(too_large("links in one group", MAX_CHILDREN));
     }
-    out.push((name, addr));
+    out.push(link);
     Ok(())
 }
 
@@ -1169,6 +1449,7 @@ mod tests {
                         name: format!("c{i}"),
                         object_header_address: i as u64,
                         kind: kinds[i % kinds.len()],
+                        order: BY_NAME,
                     })
                     .collect(),
                 ..Children::default()
@@ -1200,7 +1481,8 @@ mod tests {
         let file = include_bytes!("../../tests/fixtures/hdf5_deep_group_chain.h5").as_slice();
         let probe = crate::hdf5::probe(file).unwrap();
         let cap = 1 << 20;
-        let datasets = walk_all_children(file, &probe, None, cap).expect("the dataset fits");
+        let datasets =
+            walk_all_children(file, &probe, Groups::None, cap).expect("the dataset fits");
         assert_eq!(datasets.len(), 1);
         assert!(datasets[0].name.len() > 100_000);
         match list_groups_within(file, &probe, cap) {
@@ -1226,7 +1508,113 @@ mod tests {
         body.extend_from_slice(b"node");
         body.extend_from_slice(&0x1234u64.to_le_bytes());
         let link = parse_link_message(&body, 8).unwrap().unwrap();
-        assert_eq!(link, ("node".to_string(), 0x1234));
+        assert_eq!(link, ("node".to_string(), 0x1234, NO_ORDER));
+    }
+
+    /// A link's creation order is read when its flags say it is there, and
+    /// one past what the markers leave is held below them (#2752).
+    #[test]
+    fn reads_a_link_s_creation_order() {
+        let link = |order: u64| {
+            // flags: creation order present, 1-byte name length.
+            let mut body = vec![1u8, 0x04];
+            body.extend_from_slice(&order.to_le_bytes());
+            body.push(1);
+            body.extend_from_slice(b"n");
+            body.extend_from_slice(&0x40u64.to_le_bytes());
+            parse_link_message(&body, 8).unwrap().unwrap()
+        };
+        assert_eq!(link(3), ("n".to_string(), 0x40, 3));
+        assert_eq!(link(u64::MAX).2, UNORDERED - 1);
+        assert_eq!(link(u64::from(UNORDERED)).2, UNORDERED - 1);
+    }
+
+    /// A group's order is found by its path, each name in its own parent:
+    /// `/a/k` and `/b/k` are two groups (#2752).
+    #[test]
+    fn a_group_s_order_is_found_by_its_path() {
+        let group = |parent, order, name: &str| TableGroup {
+            parent,
+            order,
+            name: name.into(),
+        };
+        let mut table = GroupTable {
+            groups: vec![
+                group(ROOT_GROUP, 1, "b"),
+                group(0, 7, "k"),
+                group(ROOT_GROUP, 0, "a"),
+                group(2, 3, "k"),
+                group(ROOT_GROUP, 2, "k"),
+            ],
+            unordered: vec![3, ROOT_GROUP],
+            ..GroupTable::default()
+        };
+        table.index();
+        let children = Children {
+            groups: Some(Box::new(table)),
+            ..Children::default()
+        };
+        for (path, order) in [
+            ("/a", 0),
+            ("/b", 1),
+            ("/k", 2),
+            ("/a/k", 3),
+            ("/b/k", 7),
+            ("/c", BY_NAME),
+            ("/a/k/x", BY_NAME),
+            ("", BY_NAME),
+        ] {
+            assert_eq!(children.group_order(path), order, "{path}");
+        }
+        let shown: Vec<_> = children
+            .unordered_groups()
+            .iter()
+            .map(|&at| children.shown_group_path(at))
+            .collect();
+        assert_eq!(shown, ["/a/k", "/"]);
+        assert_eq!(Children::default().group_order("/a"), BY_NAME);
+    }
+
+    /// A long path is shown by its last bytes, cut on a character, after
+    /// `…`; a short one whole.
+    #[test]
+    fn a_long_group_path_is_shown_by_its_end() {
+        let mut groups = Vec::new();
+        for i in 0..40u32 {
+            groups.push(TableGroup {
+                parent: if i == 0 { ROOT_GROUP } else { i - 1 },
+                order: i,
+                name: format!("é{i:02}ggg").into(),
+            });
+        }
+        let table = GroupTable {
+            groups,
+            ..GroupTable::default()
+        };
+        let shown = table.shown_path(39);
+        assert!(shown.starts_with('…'), "{shown}");
+        assert!(shown.ends_with("/é37ggg/é38ggg/é39ggg"), "{shown}");
+        assert!(
+            shown.len() <= SHOWN_PATH_BYTES + '…'.len_utf8(),
+            "{}",
+            shown.len()
+        );
+        assert_eq!(table.shown_path(1), "/é00ggg/é01ggg");
+        let one = GroupTable {
+            groups: vec![TableGroup {
+                parent: ROOT_GROUP,
+                order: 0,
+                name: "é".repeat(300).into(),
+            }],
+            ..GroupTable::default()
+        };
+        let shown = one.shown_path(0);
+        assert_eq!(shown, format!("…{}", "é".repeat(SHOWN_PATH_BYTES / 2 - 1)));
+        // A path given whole is shown as the table shows it.
+        let whole: String = (0..40).map(|i| format!("/é{i:02}ggg")).collect();
+        assert_eq!(shown_path_of(&whole), table.shown_path(39));
+        assert_eq!(shown_path_of("/é00ggg/é01ggg"), "/é00ggg/é01ggg");
+        assert_eq!(shown_path_of("/"), "/");
     }
 
     #[test]
@@ -1275,7 +1663,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             links,
-            vec![("alpha".to_string(), 0xAAAA), ("beta".to_string(), 0xBBBB)]
+            vec![
+                ("alpha".to_string(), 0xAAAA, NO_ORDER),
+                ("beta".to_string(), 0xBBBB, NO_ORDER)
+            ]
         );
     }
 

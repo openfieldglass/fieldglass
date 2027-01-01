@@ -1,0 +1,94 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "groups": [
+    {
+      "path": "/",
+      "dimensions": [
+        {
+          "name": "y",
+          "length": 2,
+          "unlimited": false
+        },
+        {
+          "name": "x",
+          "length": 2,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_4",
+          "length": 5,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_5",
+          "length": 6,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "v",
+          "dimensions": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "name": "sf",
+          "dimensions": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "name": "q",
+          "dimensions": [
+            "phony_dim_4"
+          ]
+        },
+        {
+          "name": "p",
+          "dimensions": [
+            "phony_dim_5"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/z",
+      "dimensions": [
+        {
+          "name": "phony_dim_2",
+          "length": 7,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "k",
+          "dimensions": [
+            "phony_dim_2"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/a",
+      "dimensions": [
+        {
+          "name": "phony_dim_3",
+          "length": 7,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "k",
+          "dimensions": [
+            "phony_dim_3"
+          ]
+        }
+      ]
+    }
+  ]
+}

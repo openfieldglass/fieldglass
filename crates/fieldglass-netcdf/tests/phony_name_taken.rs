@@ -112,76 +112,74 @@ fn an_anonymous_axis_is_numbered_past_a_scale_of_its_name() {
 }
 
 /// A scale in the root group named `phony_dim_0` is in scope in a child
-/// group, and netCDF-C numbers the child's anonymous axes past it. The
-/// reader lists every dimension in the root, so the names are netCDF-C's
-/// and only their group differs (`NOTICE.md`).
+/// group, and netCDF-C numbers the child's anonymous axes past it, in the
+/// child group. The reader lists them in the root under the child's path,
+/// as it lists a child's scales (#2752).
 #[test]
 fn a_child_group_s_anonymous_axis_is_numbered_past_the_root_s_scale() {
     let got = listing(IN_CHILD);
     assert_eq!(
         got.0,
-        owned([("phony_dim_0", 7), ("phony_dim_1", 5), ("phony_dim_2", 4)])
+        owned([
+            ("phony_dim_0", 7),
+            ("g/phony_dim_1", 5),
+            ("g/phony_dim_2", 4)
+        ])
     );
     let child = oracle_group(IN_CHILD_ORACLE, "/g");
     let (_, want_b) = child.1.iter().find(|(n, _)| n == "b").unwrap();
+    let want_b: Vec<String> = want_b.iter().map(|d| format!("g/{d}")).collect();
     assert_eq!(axes_of(&got, "g/b"), want_b.as_slice());
-    assert_eq!(&got.0[1..], child.0.as_slice());
 }
 
 /// A scale named `phony_dim_0` in a child group is `g/phony_dim_0` here,
-/// a name no anonymous axis is given, so the root's anonymous axes start
-/// at `phony_dim_0` as on master. netCDF-C numbers them from its count of
-/// dimensions, `phony_dim_1` and `phony_dim_2`, a rule this reader does
-/// not follow in any file that has a scale (`NOTICE.md`).
+/// a name no root axis is given. netCDF-C numbers the root's anonymous axes
+/// past its dimension id, `phony_dim_1` and `phony_dim_2`, and so does the
+/// reader (#2752).
 #[test]
 fn a_child_group_s_scale_takes_no_name_from_the_root() {
     let got = listing(BY_CHILD);
     assert_eq!(
         got.0,
-        owned([("g/phony_dim_0", 7), ("phony_dim_0", 5), ("phony_dim_1", 4)])
+        owned([("g/phony_dim_0", 7), ("phony_dim_1", 5), ("phony_dim_2", 4)])
     );
-    assert_eq!(axes_of(&got, "b"), ["phony_dim_0", "phony_dim_1"]);
+    assert_eq!(axes_of(&got, "b"), ["phony_dim_1", "phony_dim_2"]);
     assert_eq!(axes_of(&got, "g/a"), ["g/phony_dim_0"]);
 }
 
-/// A scale named past the first number free: the reader passes over its
-/// number and goes on, so `b` is on `phony_dim_0` and `phony_dim_2`.
-/// netCDF-C 4.9.3 names `b`'s first axis `phony_dim_1` as well, so its
-/// root group lists two dimensions of that name, and netCDF4-python cannot
-/// open the file. This reader never lists two dimensions of one name.
+/// A scale named past the first number free: netCDF-C numbers the
+/// anonymous axes from its dimension id, 1, so it names `b`'s first axis
+/// `phony_dim_1` as well, its root group lists two dimensions of that name,
+/// and netCDF4-python cannot open the file. This reader never lists two
+/// dimensions of one name: it passes over the scale's number, so `b` is on
+/// `phony_dim_2` and `phony_dim_3`.
 #[test]
 fn a_scale_named_ahead_of_the_numbering_is_passed_over() {
     let got = listing(AHEAD);
     assert_eq!(
         got.0,
-        owned([("phony_dim_1", 7), ("phony_dim_0", 5), ("phony_dim_2", 4)])
+        owned([("phony_dim_1", 7), ("phony_dim_2", 5), ("phony_dim_3", 4)])
     );
-    assert_eq!(axes_of(&got, "b"), ["phony_dim_0", "phony_dim_2"]);
+    assert_eq!(axes_of(&got, "b"), ["phony_dim_2", "phony_dim_3"]);
     assert_eq!(axes_of(&got, "a"), ["phony_dim_1"]);
 }
 
 /// A scale named `phony_dim_0` of the same length as an unnamed axis.
-/// Master listed `phony_dim_0` twice, both of 5, so nothing was misread,
-/// and `c` was on (`phony_dim_0`, `phony_dim_1`, `phony_dim_2`). Its axes
-/// now have new names, so a saved view that held one may need its axis
-/// chosen again. netCDF-C puts `c`'s first axis on the scale's own
-/// dimension, by length, and so keeps master's names; this reader does not
-/// reuse a scale for an unnamed axis (`NOTICE.md`).
+/// netCDF-C puts `c`'s first axis on the scale's own dimension, by length,
+/// and numbers the rest past its id, and so does the reader (#2752). Before
+/// #2640 the file listed `phony_dim_0` twice, both of 5, with `c` on the
+/// same names it has now. From #2640 to #2752 `c` was on `phony_dim_1` to
+/// `phony_dim_3`.
 #[test]
-fn an_unnamed_axis_of_the_scale_s_length_gets_a_name_of_its_own() {
+fn an_unnamed_axis_of_the_scale_s_length_is_put_on_the_scale() {
     let got = listing(SAME_LENGTH);
     assert_eq!(
         got.0,
-        owned([
-            ("phony_dim_0", 5),
-            ("phony_dim_1", 5),
-            ("phony_dim_2", 4),
-            ("phony_dim_3", 3)
-        ])
+        owned([("phony_dim_0", 5), ("phony_dim_1", 4), ("phony_dim_2", 3)])
     );
     assert_eq!(
         axes_of(&got, "c"),
-        ["phony_dim_1", "phony_dim_2", "phony_dim_3"]
+        ["phony_dim_0", "phony_dim_1", "phony_dim_2"]
     );
     assert_eq!(axes_of(&got, "a"), ["phony_dim_0"]);
 }

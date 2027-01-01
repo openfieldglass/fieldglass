@@ -84,20 +84,31 @@
 //! the value is data, as netCDF4-python 1.7.4 reads it. kerchunk 0.2.10
 //! writes the fill as the array's `fill_value` and states no `_FillValue`,
 //! so for a dataset h5py wrote with no fill of its own a stored 0 is
-//! missing, but in a coordinate, which such a fill does not mask (#1305).
+//! missing. In a coordinate, placement keeps its zeros (#1305), but the
+//! array's own read and its axis values mask them.
 //! The reference is read as it states, as xarray 2026.7.0 reads it, and
-//! each array whose `fill_value` of 0 is read as its `_FillValue`, and
-//! whose first chunk the reference reads out of part of the file or holds
-//! inline, has a `zarr.reference.fill-value` finding. An array whose file
+//! each array, a coordinate included, whose `fill_value` of 0 is read as its
+//! `_FillValue` has a `zarr.reference.fill-value` finding when the
+//! reference reads any chunk of it out of a byte range of the file, or
+//! holds its chunks inline and reads some other key out of a byte range,
+//! as kerchunk writes a chunk shorter than its inline threshold (#2785).
+//! A reference whose every key is inline is not listed, so neither is an
+//! HDF5 file small enough for kerchunk to inline all of it, nor a
+//! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
+//! inlined. An array whose file
 //! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
 //! writes a NetCDF-4 variable's `_FillValue` the same way, so the
 //! reference cannot tell the two apart. For the same reason a netCDF
 //! variable whose fill is 0 is listed too, though the file masks its
 //! zeros as well: a NetCDF-4 one whose `_FillValue` is 0, and a classic
 //! one whose `_FillValue` or `missing_value` is 0, which `NetCDF3ToZarr`
-//! moves into the `fill_value`. A reference that points each chunk at a
-//! whole object, as kerchunk's `single_zarr` does for a Zarr store, is not
-//! listed: its chunks read as the store's own do.
+//! moves into the `fill_value`. A reference whose chunks are whole
+//! objects, as kerchunk's `single_zarr` writes for a Zarr store, or that
+//! holds no byte range, as `MultiZarrToZarr` writes over those, is not
+//! listed. Nor is an array with a chunk that is a whole object and none a
+//! range. A reference to a Zarr store that states each chunk as a byte
+//! range, as VirtualiZarr 2.9.0's kerchunk writer does, is listed, though
+//! its chunks read as the store's own do.
 //!
 //! A `double` `_FillValue` or `missing_value` on a `float` that is no
 //! `float`, such as 0.1, is no difference: both read it as the nearest
@@ -143,12 +154,14 @@
 //! xarray 2026.7.0 refuses such a reference, for conflicting sizes of the
 //! dimension, and zarr-python reads the shorter array at its own length.
 //!
-//! Nor is an HDF5 dataset with no dimension scale (#2746). kerchunk 0.2.10
+//! Nor is an HDF5 dataset with no dimension scale, in a file of one group
+//! and no dimension scales where no growing axis has a fixed axis's length
+//! (#2746). kerchunk 0.2.10
 //! names such an axis `phony_dim_N` after its position `N`, so the first
 //! axis of every such dataset of a group has one name whatever its length,
 //! and keeps nothing else that says the axis has no scale. Over a
 //! reference, axis `N` named `phony_dim_N` is read as unnamed, and named by
-//! extent as the file read names it in the root group, unless its group
+//! extent as the file read names it in such a file, unless its group
 //! proves the name real. netCDF-C, nccopy and xarray name real dimensions
 //! so when they convert an HDF5 file with no dimension scales. An array of
 //! the group that states the name on another axis than `N`, which kerchunk
@@ -160,8 +173,20 @@
 //! array states on another axis. An axis of that dimension of another
 //! length is then read as a placeholder of its own.
 //!
-//! Nor is a variable of a group on a dimension of a group enclosing it
-//! (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
+//! In any other file such an axis is named differently (#2752). Opened
+//! with `fieldglass-netcdf`, it is named as netCDF-C names it: numbered
+//! across the whole file, each group's child groups before its own
+//! datasets, from past every dimension id, and put on a dimension of its
+//! group that has its length and agrees about growing, a dimension scale
+//! included, so a growing and a fixed axis of one length are two
+//! dimensions. Over a reference, each
+//! group's anonymous axes are numbered on their own, from the lowest number
+//! the group's named dimensions leave free, by length alone, and none is
+//! put on a named dimension: the reference keeps no dimension ids and no
+//! maximum extents, and does not say which arrays had no scale.
+//!
+//! A variable of a group can also be on a dimension of a group enclosing
+//! it (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
 //! scale's HDF5 path less its leading `/`: `t` for the root's, and `g/y`
 //! for the group `g`'s, from `g` and from every group inside it. Over a
 //! reference, a name with a `/` is read as that path, and a name alone as

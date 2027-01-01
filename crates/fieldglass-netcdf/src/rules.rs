@@ -9,6 +9,10 @@
 //! datatype message version 3 defines it. Those rules cite the HDF5 file
 //! format specification, version 4.0.
 //!
+//! A NetCDF-4 / HDF5 file also has a finding for each group that tracks
+//! the creation order of its links when some link states none, whose links
+//! are read by name (#2752). That rule cites the same specification.
+//!
 //! Either kind of file also has a finding for each `_FillValue` or
 //! `missing_value` entry of an `_Unsigned` variable, or of a byte read as
 //! unsigned by its valid range, that is stated as the unsigned value rather
@@ -70,6 +74,69 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
     &[DATATYPE_FLOAT],
 );
 
+const LINK_INFO: Reference = Reference::new(
+    "HDF5 file format specification 4.0, IV.A.3.c The Link Info Message: Flags bit 0",
+    SPEC,
+    "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
+     #subsubsec_fmt4_dataobject_hdr_msg_linkinfo",
+);
+
+const LINK: Reference = Reference::new(
+    "HDF5 file format specification 4.0, IV.A.3.g The Link Message: Flags bit 2 and Creation \
+     Order",
+    SPEC,
+    "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html\
+     #subsubsec_fmt4_dataobject_hdr_msg_link",
+);
+
+/// A group whose Link Info message says "creation order for the links is
+/// tracked" states it on each of its links: a Link message without the
+/// field means "creation order information is not stored for links in
+/// this group".
+///
+/// Repaired when some link states none: the group's links are read in
+/// name order, as in a group that does not track creation order. netCDF-C
+/// reads a tracked group in creation order, which such a group does not
+/// give, so no axis of a dataset there without dimension scales is put on
+/// one of the group's dimensions, which that order would choose (#2752).
+/// libhdf5 does not write such a group.
+pub(crate) static LINK_CREATION_ORDER: Rule = Rule::new(
+    "hdf5.link.creation-order",
+    "A group that tracks the creation order of its links states it on every link",
+    &[LINK_INFO, LINK],
+);
+
+/// A group of [`LINK_CREATION_ORDER`] that is read by name: its HDF5 path,
+/// or the end of a long one after `…`.
+pub(crate) struct UnorderedGroup(pub(crate) String);
+
+impl UnorderedGroup {
+    /// The finding, at no variable, with the group's HDF5 path as its
+    /// object.
+    pub(crate) fn finding(&self) -> Finding {
+        let group = if self.0 == "/" {
+            "the root group".to_string()
+        } else {
+            format!("group {}", quoted(&self.0))
+        };
+        // Also when no link states one: the group says they are tracked.
+        Finding::new(
+            &LINK_CREATION_ORDER,
+            ReaderAction::Repaired,
+            FieldglassErrorLocation::default(),
+            format!(
+                "not every link in {group} states its creation order, which the group says it \
+                 tracks, so its links are read by name, and an axis of a dataset in it with no \
+                 dimension scale joins none of its dimensions"
+            ),
+        )
+        .with_object(self.0.clone())
+        .with_found("a link with no creation order")
+        .with_expected("a creation order on every link")
+        .with_used("name order")
+    }
+}
+
 /// Every rule this crate's findings can cite, each once: its own, and
 /// core's [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
 /// and [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
@@ -77,24 +144,26 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
 pub static RULES: &[&Rule] = &[
     &FLOAT_BITS,
     &FLOAT_BYTE_ORDER,
+    &LINK_CREATION_ORDER,
     &fieldglass_core::array::UNSIGNED_SENTINEL,
     &fieldglass_core::array::VALUE_OF_TYPE,
 ];
 
 /// One [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
 /// repair: the variable, its type's name and the entry core's rule repairs.
-pub(crate) struct UnsignedSentinel {
-    variable: String,
+pub(crate) struct UnsignedSentinel<'a> {
+    /// Borrowed from the view, so an entry costs no copy of the name.
+    variable: &'a str,
     type_name: &'static str,
     entry: UnsignedSentinelEntry,
 }
 
-impl UnsignedSentinel {
+impl<'a> UnsignedSentinel<'a> {
     /// Every repair the variables of `vars` call for, in the view's order,
     /// the `_FillValue`'s entries before the `missing_value`'s, as
     /// [`CfUnpacking::unsigned_sentinels_nug`] lists a variable's. Read from
     /// the view alone, so it reads nothing from the file.
-    pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
+    pub(crate) fn each(vars: &'a [VarView]) -> Vec<Self> {
         let mut repairs = Vec::new();
         for var in vars {
             let Some(nc_type) = var.nc_type() else {
@@ -104,7 +173,7 @@ impl UnsignedSentinel {
                 CfUnpacking::unsigned_sentinels_nug(&var.array.element_type, &var.array.attributes)
             {
                 repairs.push(Self {
-                    variable: crate::presented_name(var.name()).to_string(),
+                    variable: crate::presented_name(var.name()),
                     type_name: nc_type.name(),
                     entry,
                 });
@@ -116,7 +185,7 @@ impl UnsignedSentinel {
     /// The finding, located at the variable, with the attribute as its
     /// object.
     pub(crate) fn finding(&self) -> Finding {
-        self.entry.finding(&self.variable, self.type_name)
+        self.entry.finding(self.variable, self.type_name)
     }
 }
 
@@ -125,8 +194,9 @@ impl UnsignedSentinel {
 /// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). An entry the
 /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL) repair
 /// reads as a stored value is not one.
-pub(crate) struct OutOfType {
-    variable: String,
+pub(crate) struct OutOfType<'a> {
+    /// Borrowed from the view, so an entry costs no copy of the name.
+    variable: &'a str,
     type_name: &'static str,
     entry: Entry,
     /// The default fill the decode masks in the entry's place: for the
@@ -145,13 +215,13 @@ enum Entry {
     Value(OutOfTypeEntry),
 }
 
-impl OutOfType {
+impl<'a> OutOfType<'a> {
     /// Every such entry of the variables of `vars`, in the view's order, as
     /// [`CfUnpacking::out_of_type_nug`] lists a variable's, after the
     /// attributes it states as text, as [`CfUnpacking::stated_as_text_nug`]
     /// lists them (#2719). Read from the view alone, so it reads nothing
     /// from the file.
-    pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
+    pub(crate) fn each(vars: &'a [VarView]) -> Vec<Self> {
         let mut out = Vec::new();
         for var in vars {
             let Some(nc_type) = var.nc_type() else {
@@ -164,7 +234,7 @@ impl OutOfType {
             // its place, when the type has one; the finding names it then.
             for entry in CfUnpacking::stated_as_text_nug(&var.array.element_type, attributes) {
                 out.push(Self {
-                    variable: variable.to_string(),
+                    variable,
                     type_name: nc_type.name(),
                     in_place: (entry.attribute() == "_FillValue")
                         .then(|| crate::classic::assumed_shown(nc_type))
@@ -185,7 +255,7 @@ impl OutOfType {
                 let is_first = entry.attribute() == "_FillValue"
                     && first.take() == Some(entry.stated().to_bits());
                 out.push(Self {
-                    variable: variable.to_string(),
+                    variable,
                     type_name: nc_type.name(),
                     in_place: is_first
                         .then(|| crate::classic::assumed_shown(nc_type))
@@ -202,36 +272,42 @@ impl OutOfType {
     pub(crate) fn finding(&self) -> Finding {
         let in_place = self.in_place.as_deref();
         match &self.entry {
-            Entry::Text(entry) => entry.finding(&self.variable, self.type_name, in_place),
-            Entry::Value(entry) => entry.finding(&self.variable, self.type_name, in_place),
+            Entry::Text(entry) => entry.finding(self.variable, self.type_name, in_place),
+            Entry::Value(entry) => entry.finding(self.variable, self.type_name, in_place),
         }
     }
 }
 
 /// What a repaired datatype belongs to.
-pub(crate) enum Owner {
+pub(crate) enum Owner<'v, 'g> {
     /// A listed variable, by its name in the view: `v`, or `/group/v` when
     /// nested.
-    Variable(String),
+    Variable(&'v str),
     /// A group, by its HDF5 path: `/` for the root, `/group` for another.
-    Group(String),
+    /// Borrowed from the walk, which holds one path at a time; a repair
+    /// keeps the path as a finding shows it, at most its last 256 bytes.
+    Group(&'g str),
 }
 
 /// One repair of a datatype: whose it is, the attribute when it is an
 /// attribute's, and what was read past.
-pub(crate) struct Repair {
-    owner: OwnerName,
+pub(crate) struct Repair<'v> {
+    owner: OwnerName<'v>,
     attribute: Option<String>,
     kind: RepairKind,
 }
 
 /// [`Owner`], as a finding names it: a variable by the location's
 /// variable, a group by its HDF5 path.
-struct OwnerName {
-    variable: Option<String>,
+struct OwnerName<'v> {
+    /// Borrowed from the view, so a repair costs no copy of the name.
+    variable: Option<&'v str>,
     /// A group's HDF5 path, `/` or `/g`, which its attribute's finding names
-    /// it by in the object and the message, a group having no variable.
-    /// Empty for a variable, which the location's variable names.
+    /// it by in the object and the message, a group having no variable, as
+    /// [`shown_path_of`](crate::hdf5::group::shown_path_of) cuts it: at
+    /// most its last 256 bytes, so a deep chain of repaired groups holds no
+    /// copy of each path above them (#2752). Empty for a variable, which
+    /// the location's variable names.
     path: String,
 }
 
@@ -248,11 +324,11 @@ enum RepairKind {
     StrayBit6 { version: u8, order: ByteOrder },
 }
 
-impl Repair {
+impl<'v> Repair<'v> {
     /// Each repair `repairs` holds for the datatype of `owner`, or of its
     /// attribute `attribute`, read as `datatype`: one per rule.
     pub(crate) fn each(
-        owner: &Owner,
+        owner: &Owner<'v, '_>,
         attribute: Option<&str>,
         datatype: &Datatype,
         repairs: FloatRepairs,
@@ -273,14 +349,14 @@ impl Repair {
             Owner::Variable(name) => {
                 let presented = crate::presented_name(name);
                 OwnerName {
-                    variable: Some(presented.to_string()),
+                    variable: Some(presented),
                     // Not read: the variable names it.
                     path: String::new(),
                 }
             }
             Owner::Group(path) => OwnerName {
                 variable: None,
-                path: path.clone(),
+                path: crate::hdf5::group::shown_path_of(path),
             },
         };
         bits.into_iter()
@@ -310,7 +386,7 @@ impl Repair {
     /// names the same.
     pub(crate) fn finding(&self) -> Finding {
         let location = match &self.owner.variable {
-            Some(name) => FieldglassErrorLocation::variable(name.clone()),
+            Some(name) => FieldglassErrorLocation::variable(name.to_string()),
             None => FieldglassErrorLocation::default(),
         };
         // The subject of the message: the datatype, and whose it is.
@@ -451,7 +527,12 @@ mod unsigned_tests {
             .iter()
             .map(|r| {
                 let e = &r.entry;
-                (r.variable.clone(), e.attribute(), e.stated(), e.stored())
+                (
+                    r.variable.to_string(),
+                    e.attribute(),
+                    e.stated(),
+                    e.stored(),
+                )
             })
             .collect();
         assert_eq!(
@@ -533,7 +614,12 @@ mod unsigned_tests {
             .iter()
             .map(|r| {
                 let e = &r.entry;
-                (r.variable.clone(), e.attribute(), e.stated(), e.stored())
+                (
+                    r.variable.to_string(),
+                    e.attribute(),
+                    e.stated(),
+                    e.stored(),
+                )
             })
             .collect();
         assert_eq!(

@@ -274,12 +274,16 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
 /// none, as xarray reads it, so a reference cannot tell these apart. Read
 /// as written: the reference states the `fill_value`.
 ///
-/// So listed only over a kerchunk reference whose first chunk of the
-/// array is part of another object, `[url, offset, length]`, or inline,
-/// for a `fill_value` of 0 read as the array's `_FillValue`. A whole
+/// So listed only over a kerchunk reference, for a `fill_value` of 0 read
+/// as the array's `_FillValue`, when the reference reads a chunk of the
+/// array, whichever it is, out of part of another object, `[url, offset,
+/// length]`, or holds the array's chunks inline and reads some other key
+/// so (#2785). A coordinate is listed too: placement keeps its zeros
+/// (#1305), but its own read and its axis values mask them. A whole
 /// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
-/// read as that store is. A fill value of another number is not listed:
-/// the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
+/// not listed, nor is an inline chunk of a reference with no range, as
+/// `MultiZarrToZarr` writes over those. A fill value of another number is
+/// not listed: the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
 /// the reference states as a number that rounds to 0, such as 1e-46: the
 /// walk's [`FILL_VALUE`] finding says it masks every stored zero.
 pub(crate) static REFERENCE_FILL_VALUE: Rule = Rule::new(
@@ -352,9 +356,9 @@ pub(crate) fn reference_fill_finding(
         array,
         format!(
             "the fill_value 0 in {doc} of {array} is read as the array's _FillValue, as \
-             xarray reads it, so a stored 0 reads as missing unless the array is a \
-             coordinate, which such a fill does not mask. The file this reference points into may keep those zeros as \
-             values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
+             xarray reads it, so a stored 0 reads as missing. In a coordinate, placement \
+             still keeps its zeros, but the array's own read and its axis values mask them. \
+             The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
              as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
              missing_value there too, cast to the array's type, which the file masks as well",
             doc = key.shown(),
