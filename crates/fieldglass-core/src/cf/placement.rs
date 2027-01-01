@@ -867,8 +867,8 @@ fn pair_degrees(
     // sentinel as the container's physical read compares it, as integers
     // (#2772); the rule would compare it again in `f64`, where `i64::MAX`
     // and the value below it are one number, and mask the neighbor it kept.
-    // Any other type keeps the rule's sentinels: they mask a NaN `_FillValue`
-    // on a `float` latitude, which `masked` does not.
+    // Limited to the types whose integers an `f64` can't hold exactly; any
+    // other type keeps the rule as it was.
     let rule = stated_rule(source, entry);
     let rule = if matches!(
         entry.array.element_type,
