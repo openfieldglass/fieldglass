@@ -1256,9 +1256,10 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// target draws it at its own width ([`array_raster_dims`], #2664), and so
 /// does a rotated or projected grid on Equirectangular without one, at the
 /// width [`reshaped_columns`] gives it (#2683), and a lat/lon or Gaussian grid
-/// whose cells are not square (#2706). On both box targets a grid with fewer
-/// rows or columns to draw than the floor keeps a raster line for each
-/// ([`keep_grid_lines`], #2706); the
+/// whose cells are not square (#2706). On both box targets a lat/lon or
+/// Gaussian grid keeps a raster row for each of its rows in view, and a grid
+/// with fewer columns to draw than the floor a raster column for each,
+/// within the raster's bound ([`keep_grid_lines`], #2706); the
 /// azimuthal discs use a square raster
 /// (`side = max(ni, nj)`) so the globe stays circular rather than elliptical.
 /// Every one of them is then floored by [`raise_to_min_raster`], so a coarse

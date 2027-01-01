@@ -329,9 +329,10 @@ fn a_warp_over_its_own_window_takes_its_shape() {
     assert_eq!((own.width, own.height), (13, 15));
 }
 
-/// A strip keeps every line of its data (#2706): a grid with fewer rows in
-/// view than the 720 display floor keeps a raster row for each, and its
-/// width follows from the window's shape. One pixel a cell in the window's
+/// A strip keeps every line of its data (#2706): a lat/lon grid keeps a
+/// raster row for each of its rows in view, and one with fewer columns in
+/// view than the 720 display floor a raster column for each, and the other
+/// edge follows from the window's shape. One pixel a cell in the window's
 /// shape drew the global 720 × 2 strip of 0.5° by 0.25° cells, 1440 pixels
 /// over a 360° by 0.25° window, at 1440 × 1, and one of its rows was on no
 /// pixel. It is 2880 × 2. The 1440 × 3 strip of 0.25° by 0.125° cells was
