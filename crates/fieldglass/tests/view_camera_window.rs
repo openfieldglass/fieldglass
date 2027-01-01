@@ -185,9 +185,9 @@ fn a_date_line_window_is_read_in_both_forms_and_draws_the_same_box() {
 
 /// The view takes exactly the windows the renderer draws: for each pair of
 /// edges, `read_view` reads the view if and only if `render::project` draws
-/// the same four edges as a Bounds box. The pairs straddle every rule: equal
-/// edges, an east edge just under, at and just over a turn west of the west
-/// one, and boxes wider than a turn.
+/// the same four edges as a Bounds box, on the Equirectangular target, inside
+/// ±90. The pairs straddle every rule: equal edges, an east edge just under,
+/// at and just over a turn west of the west one, and boxes wider than a turn.
 #[test]
 fn the_view_takes_exactly_the_windows_the_renderer_draws() {
     let s = subject();

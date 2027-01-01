@@ -244,9 +244,10 @@ name their source, and a migration for the version 1 records.
     range, and since #2153 a manual range with equal ends, a manual window
     with equal latitudes, and an identity whose surface is `{}` or states
     only its type, and since #2791 a manual window with an edge left out and
-    one whose longitudes are a whole turn apart. The window whose `lonMin`
-    is above its `lonMax`, refused from #2153, is read since #2791 as a
-    window across the antimeridian, as is one written `179` to `-179.5`.
+    one whose `lonMax` is a whole turn or more below its `lonMin`. The
+    window whose `lonMin` is above its `lonMax`, refused from #2153, is read
+    since #2791 as a window across the antimeridian, as is one written `179`
+    to `-179.5`.
     The committed documents and PNGs are the append-only
     collection of saved views the design notes asked for: a new version adds
     files and never edits one. A test pins each by SHA-256 and requires every
