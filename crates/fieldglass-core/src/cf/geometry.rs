@@ -494,31 +494,19 @@ const INDEXED_FROM: usize = 64;
 
 impl<'g> Catalog<'g> {
     pub(crate) fn new(root: &'g Group) -> Self {
-        /// One group of the walk, with the path it is qualified by.
-        struct Scope<'g> {
-            path: String,
+        /// One group of the walk, with the path it is qualified by and the
+        /// group enclosing it. The chain lives on the stack, so a walk whose
+        /// names are all in their own group allocates nothing for it.
+        struct Scope<'s, 'g> {
+            path: &'s str,
             group: &'g Group,
             /// The first of a name the group declares, as a search of its
             /// dimensions in turn finds it: through a map when there are
             /// many, rather than a search per axis (#2495).
             lengths: Option<HashMap<&'g str, u64>>,
+            up: Option<&'s Scope<'s, 'g>>,
         }
-        impl<'g> Scope<'g> {
-            fn new(group: &'g Group, path: String) -> Self {
-                let lengths = (group.dimensions.len() >= INDEXED_FROM).then(|| {
-                    let mut lengths = HashMap::with_capacity(group.dimensions.len());
-                    for d in &group.dimensions {
-                        lengths.entry(d.name.as_str()).or_insert(d.length);
-                    }
-                    lengths
-                });
-                Self {
-                    path,
-                    group,
-                    lengths,
-                }
-            }
-
+        impl<'s, 'g> Scope<'s, 'g> {
             fn length(&self, name: &str) -> Option<u64> {
                 match &self.lengths {
                     Some(lengths) => lengths.get(name).copied(),
@@ -531,26 +519,41 @@ impl<'g> Catalog<'g> {
                 }
             }
         }
-        /// `scopes` holds the group to walk, last, after every group that
-        /// encloses it.
-        fn walk<'g>(scopes: &mut Vec<Scope<'g>>, out: &mut Vec<Entry<'g>>) {
-            let Some(scope) = scopes.last() else {
-                return;
+        fn walk<'g>(
+            group: &'g Group,
+            path: &str,
+            up: Option<&Scope<'_, 'g>>,
+            out: &mut Vec<Entry<'g>>,
+        ) {
+            let lengths = (group.dimensions.len() >= INDEXED_FROM).then(|| {
+                let mut lengths = HashMap::with_capacity(group.dimensions.len());
+                for d in &group.dimensions {
+                    lengths.entry(d.name.as_str()).or_insert(d.length);
+                }
+                lengths
+            });
+            let scope = Scope {
+                path,
+                group,
+                lengths,
+                up,
             };
-            let group = scope.group;
             for array in &group.arrays {
                 let dims = array
                     .dimensions
                     .iter()
                     .map(|name| {
-                        // The nearest group that declares the name, its own
-                        // first, as netCDF-4 scopes a dimension (#2751); its
-                        // own, `0` long, when none does.
-                        let (home, length) = scopes
-                            .iter()
-                            .rev()
-                            .find_map(|s| Some((s.path.as_str(), s.length(name)?)))
-                            .unwrap_or((scope.path.as_str(), 0));
+                        // Its own group's, or the nearest enclosing group's
+                        // that declares the name, as netCDF-4 scopes a
+                        // dimension (#2751); its own, `0` long, when none
+                        // does. The groups above are looked at only for a
+                        // name its own group lacks.
+                        let (home, length) = match scope.length(name) {
+                            Some(length) => (path, length),
+                            None => std::iter::successors(scope.up, |s| s.up)
+                                .find_map(|s| Some((s.path, s.length(name)?)))
+                                .unwrap_or((path, 0)),
+                        };
                         Dimension {
                             name: qualify(home, name),
                             length,
@@ -558,26 +561,23 @@ impl<'g> Catalog<'g> {
                     })
                     .collect();
                 out.push(Entry {
-                    name: qualify(&scope.path, &array.name),
-                    group: scope.path.clone(),
+                    name: qualify(path, &array.name),
+                    group: path.to_string(),
                     array,
                     dims,
                 });
             }
             for child in &group.groups {
-                let path = &scopes.last().expect("walked above").path;
                 let child_path = if child.name.is_empty() {
-                    path.clone()
+                    path.to_string()
                 } else {
                     qualify(path, &child.name)
                 };
-                scopes.push(Scope::new(child, child_path));
-                walk(scopes, out);
-                scopes.pop();
+                walk(child, &child_path, Some(&scope), out);
             }
         }
         let mut entries = Vec::new();
-        walk(&mut vec![Scope::new(root, String::new())], &mut entries);
+        walk(root, "", None, &mut entries);
         Self {
             entries,
             globals: &root.attributes,

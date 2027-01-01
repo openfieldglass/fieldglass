@@ -2785,10 +2785,6 @@ struct Described {
     description: ArrayDescription,
     /// The name its metadata gives each axis, if any.
     stated: Vec<Option<String>>,
-    /// The axes whose stated name is a dimension of a group enclosing the
-    /// array's own, with that group's path: over a kerchunk reference only
-    /// ([`resolve_reference_dimensions`]), and empty otherwise.
-    elsewhere: Vec<(usize, String)>,
     meta: ArrayMetadata,
     presented_fill: bool,
     /// Why its attributes were not read.
@@ -3005,12 +3001,14 @@ fn decimal_digits(n: usize) -> usize {
 /// name another array states with a `/` that is no path, such as the
 /// root's `g/y`, so that no two dimensions share a path in the tree.
 ///
-/// The stated name becomes the dimension's name in its group (`y`), and an
-/// axis whose group is not the array's own is listed in its `elsewhere`.
+/// The stated name becomes the dimension's name in its group (`y`). The
+/// axes whose group is not the array's own are returned by the array's
+/// path, each with that group's path; an array with none is not listed.
 /// Allocates nothing for a reference with no array below the root.
-fn resolve_reference_dimensions(described: &mut [Described]) {
+fn resolve_reference_dimensions(described: &mut [Described]) -> Elsewhere {
+    let mut elsewhere = Elsewhere::new();
     if described.iter().all(|d| parent(&d.path).is_empty()) {
-        return;
+        return elsewhere;
     }
     let mut groups = GroupChain::default();
     let homes: Vec<usize> = described
@@ -3070,7 +3068,10 @@ fn resolve_reference_dimensions(described: &mut [Described]) {
                     .any(|g| declared[g].contains(leaf));
                 if !hidden {
                     if group != own {
-                        d.elsewhere.push((axis, groups.paths[group].clone()));
+                        elsewhere
+                            .entry(d.path.clone())
+                            .or_default()
+                            .push((axis, groups.paths[group].clone()));
                     }
                     *stated = Some(leaf.to_string());
                 }
@@ -3081,13 +3082,21 @@ fn resolve_reference_dimensions(described: &mut [Described]) {
                 .skip(1)
                 .find(|&g| declared[g].contains(name))
             {
-                d.elsewhere.push((axis, groups.paths[group].clone()));
+                elsewhere
+                    .entry(d.path.clone())
+                    .or_default()
+                    .push((axis, groups.paths[group].clone()));
             } else {
                 declared[own].insert(name.to_string());
             }
         }
     }
+    elsewhere
 }
+
+/// The axes of each array, by its path, whose dimension a group enclosing
+/// the array's own declares, each with that group's path (#2751).
+type Elsewhere = BTreeMap<String, Vec<(usize, String)>>;
 
 /// The groups [`resolve_reference_dimensions`] reads, each by a position,
 /// with the position of the group enclosing it: a path is looked up once
@@ -3185,7 +3194,7 @@ fn raise_dimensions(dimensions: &mut [Dimension], names: &[String], shape: &[u64
 fn presented_shapes(
     groups: &BTreeMap<GroupPath, GroupParts>,
     arrays: &BTreeMap<String, StoredArray>,
-    elsewhere: &BTreeMap<String, Vec<(usize, String)>>,
+    elsewhere: &Elsewhere,
     found: &mut Found,
 ) -> BTreeMap<String, Box<[u64]>> {
     let mut presented = BTreeMap::new();
@@ -3593,7 +3602,6 @@ fn build(
             path,
             description,
             stated,
-            elsewhere: Vec::new(),
             meta,
             presented_fill,
             unread,
@@ -3607,9 +3615,10 @@ fn build(
     // takes every array of a group to tell (#2746).
     // Then each name is found in the group that declares it, which may
     // enclose the array's own (#2751).
+    let mut elsewhere_at = Elsewhere::new();
     if unlimited {
         unname_kerchunk_placeholders(&mut described);
-        resolve_reference_dimensions(&mut described);
+        elsewhere_at = resolve_reference_dimensions(&mut described);
     }
     // No anonymous axis of a group may take a name an array of it states:
     // noted before any is named. A name declared in an enclosing group is
@@ -3622,7 +3631,8 @@ fn build(
             let Some(name) = name.as_deref().filter(|n| n.starts_with("phony_dim_")) else {
                 continue;
             };
-            let declared = home_of(&d.elsewhere, axis, own);
+            let elsewhere = elsewhere_at.get(&d.path).map_or(&[][..], Vec::as_slice);
+            let declared = home_of(elsewhere, axis, own);
             let mut group = own;
             loop {
                 phony_of(&mut phony, group).reserve(name);
@@ -3658,14 +3668,13 @@ fn build(
     let mut uneven = false;
     let mut deferred: Vec<(String, usize)> = Vec::new();
     // The axes of each array whose dimension an enclosing group declares.
-    let mut elsewhere_of: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+    let mut elsewhere_of = Elsewhere::new();
     let mut rest = described.into_iter();
     while let Some(d) = rest.next() {
         let Described {
             path,
             mut description,
             stated,
-            elsewhere,
             meta,
             presented_fill,
             mut unread,
@@ -3675,6 +3684,11 @@ fn build(
         } = d;
         let shape = meta.grid().shape();
         let home = parent(&path);
+        let elsewhere = if elsewhere_at.is_empty() {
+            Vec::new()
+        } else {
+            elsewhere_at.remove(&path).unwrap_or_default()
+        };
         let later = rest.as_slice();
         let mut parts = groups.get_mut(home).expect("ensured above");
         let clash = clash_of(&stated, shape, &parts.dimensions, home, later, unlimited);
