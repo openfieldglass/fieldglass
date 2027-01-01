@@ -3642,10 +3642,7 @@ fn build(
                 description: &description,
                 meta: &meta,
                 presented: presented_fill,
-                zeroed: matches!(
-                    crate::metadata::fill_problem(&document, 2),
-                    Some(crate::metadata::FillProblem::Zeroed { .. })
-                ),
+                document: &document,
                 path: &path,
             };
             stated_fill_findings(&stated, unlimited, &key, &mut notes.found);
@@ -4113,10 +4110,9 @@ struct StatedFill<'a> {
     /// Whether its `fill_value` is presented as its `_FillValue`
     /// ([`present_fill_value`]).
     presented: bool,
-    /// Whether its `fill_value` is a number that rounds to zero, such as
-    /// 1e-46, which the walk's `zarr.metadata.fill-value` finding names
-    /// (#2663).
-    zeroed: bool,
+    /// Its `.zarray`, which says whether its `fill_value` is a number that
+    /// only rounds to zero, such as 1e-46 (#2663).
+    document: &'a Value,
     /// The name the store lists it under.
     path: &'a str,
 }
@@ -4147,7 +4143,7 @@ fn stated_fill_findings(
         description,
         meta,
         presented,
-        zeroed,
+        document,
         path,
     } = *array;
     let Some(fill) = meta.fill_value() else {
@@ -4158,9 +4154,15 @@ fn stated_fill_findings(
     if presented {
         // A fill that only rounds to 0 is no HDF5 default, and the walk
         // already says it masks every stored zero.
+        let zeroed = || {
+            matches!(
+                crate::metadata::fill_problem(document, 2),
+                Some(crate::metadata::FillProblem::Zeroed { .. })
+            )
+        };
         if reference
             && fill.to_bits() == 0
-            && !zeroed
+            && !zeroed()
             && found.wants(&crate::rules::HDF5_FILL_VALUE)
         {
             found.push(crate::rules::hdf5_fill_finding(&key(), located, type_name));
@@ -4200,19 +4202,11 @@ fn stated_fill_findings(
         _ => crate::rules::shown_number(value),
     };
     let stated = match &stated.value {
-        AttributeValue::Text(text) => quoted(text),
-        other => other
-            .numbers()
-            .iter()
-            .map(|&n| crate::rules::shown_number(n))
-            .collect::<Vec<_>>()
-            .join(", "),
+        AttributeValue::Text(text) if text.chars().count() <= SHOWN_TEXT => quoted(text),
+        AttributeValue::Text(text) => format!("a text of {} characters", text.chars().count()),
+        other => shown_values(other.numbers()),
     };
-    let used = used
-        .iter()
-        .map(|&n| crate::rules::shown_number(n))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let used = shown_values(used);
     found.push(crate::rules::fill_attribute_finding(
         &key(),
         located,
@@ -4222,6 +4216,28 @@ fn stated_fill_findings(
         &used,
         !fill_marks_unwritten(meta),
     ));
+}
+
+/// The most characters of a text `_FillValue` a finding quotes.
+const SHOWN_TEXT: usize = 64;
+
+/// The most values of a `_FillValue` a finding shows.
+const SHOWN_VALUES: usize = 4;
+
+/// `values` as a finding shows them, at most [`SHOWN_VALUES`] and a count
+/// of the rest, so a crafted attribute of millions of numbers does not
+/// make a finding of millions: `1, 2, 3, 4 and 96 more`.
+fn shown_values(values: &[f64]) -> String {
+    let shown = values
+        .iter()
+        .take(SHOWN_VALUES)
+        .map(|&n| crate::rules::shown_number(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match values.len().checked_sub(SHOWN_VALUES) {
+        Some(rest) if rest > 0 => format!("{shown} and {rest} more"),
+        _ => shown,
+    }
 }
 
 /// What a chunk the store never wrote reads as: the array's fill value, or

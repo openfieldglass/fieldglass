@@ -213,3 +213,47 @@ fn an_unsigned_fill_value_attribute_is_compared_as_the_stored_value_it_stands_fo
                 || f.rule().id() != "zarr.attributes.fill-value")
     );
 }
+
+/// A crafted `_FillValue` of many numbers, or a long text, gives a finding
+/// of a bounded size: at most four values, and a long text by its length.
+#[test]
+fn a_huge_fill_value_attribute_gives_a_short_finding() {
+    use fieldglass_core::bytes::MemoryObjects;
+    let zarray = br#"{"zarr_format":2,"shape":[4],"chunks":[4],"dtype":"<f4","compressor":null,"fill_value":0.0,"filters":null,"order":"C"}"#;
+    let many: Vec<String> = (1..=100_000).map(|n| n.to_string()).collect();
+    let padded = format!("5{}", " ".repeat(100));
+    let objects = MemoryObjects::from_iter([
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("many/.zarray".to_string(), zarray.to_vec()),
+        (
+            "many/.zattrs".to_string(),
+            format!(r#"{{"_FillValue":[{}]}}"#, many.join(",")).into_bytes(),
+        ),
+        ("padded/.zarray".to_string(), zarray.to_vec()),
+        (
+            "padded/.zattrs".to_string(),
+            serde_json::json!({ "_FillValue": padded })
+                .to_string()
+                .into_bytes(),
+        ),
+    ]);
+    let store = ZarrStore::open(objects).expect("opens");
+    let findings: Vec<_> = store
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "zarr.attributes.fill-value")
+        .collect();
+    let [many, padded] = &findings[..] else {
+        panic!("two findings, not {findings:?}");
+    };
+    assert_eq!(many.used(), Some("1, 2, 3, 4 and 99996 more"));
+    assert!(many.message().len() < 400, "{}", many.message());
+    assert_eq!(padded.used(), Some("5"));
+    assert!(
+        padded
+            .message()
+            .contains("_FillValue attribute, a text of 101 characters;"),
+        "{}",
+        padded.message()
+    );
+}
