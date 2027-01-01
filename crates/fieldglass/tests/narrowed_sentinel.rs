@@ -151,12 +151,12 @@ fn check(name: &str, file: &[u8]) {
         "{name}: sz"
     );
 
-    // The raw decode masks the first `missing_value` entry and the
-    // `_FillValue`, each narrowed, as the CF rule does.
+    // The raw decode masks every `missing_value` entry and the
+    // `_FillValue`, each narrowed, as the CF rule does (#2782).
     let source = arrays(file);
     assert_eq!(
         raw(&source, "fm"),
-        [none, some(1.0), some(nearest(-999.9)), some(2.0)],
+        [none, some(1.0), none, some(2.0)],
         "{name}: fm raw"
     );
     assert_eq!(

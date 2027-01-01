@@ -170,8 +170,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// (#2719). The default
     /// fill is matched by value, so a value
     /// that was written and equals it is masked as well, as netCDF4-python
-    /// reads it. A 64-bit integer variable is compared as
-    /// integers, and every entry of its `missing_value` is masked (#2496).
+    /// reads it. Every entry of a `missing_value` is masked, as the CF rule
+    /// masks it (#2782), and a 64-bit integer variable is compared as
+    /// integers (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
     /// thing done to them: the CF `scale_factor` / `add_offset` / `valid_range`

@@ -658,11 +658,10 @@ pub fn apply_scale_offset(raw: &[f64], attrs: &[Attribute]) -> Vec<f64> {
 /// `valid_max` (compared in packed units, inclusive), then map the survivors
 /// through `scale_factor` / `add_offset`.
 ///
-/// Decode has already masked the first `_FillValue` and the first
-/// `missing_value`, and a NetCDF reader also the type's default fill when there
-/// is no `_FillValue` (#2496), an `_Unsigned` variable's included (#2612), so
-/// on its output the sentinel step adds only the further values of a
-/// multi-valued one, which decode leaves standing as ordinary numbers. Points already masked stay
+/// A NetCDF reader's decode has already masked the cells at its
+/// `_FillValue` and at every `missing_value` entry (#2782), and at the
+/// type's default fill when there is no `_FillValue` (#2496), an
+/// `_Unsigned` variable's included (#2612). Points already masked stay
 /// masked. A two-element `valid_range` wins over `valid_min` / `valid_max` and
 /// may be stated either way round; one that is not two numbers is ignored in
 /// favor of them rather than failing the render. A plane with nothing to scale,
@@ -1269,8 +1268,9 @@ mod tests {
         assert_eq!(unpack_cf_data(&plane, &none), plane.to_vec());
     }
 
-    /// Decode masks only the first value of a sentinel; the unpack masks every
-    /// one, so a `missing_value` declaring two codes leaves neither in the field.
+    /// The unpack masks every value of a sentinel, whatever the decode before
+    /// it masked, so a `missing_value` declaring two codes leaves neither in
+    /// the field.
     #[test]
     fn unpack_masks_every_value_of_a_multi_valued_sentinel() {
         let plane = [Some(-1.0), Some(-2.0), Some(3.0), None];

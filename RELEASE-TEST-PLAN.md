@@ -3124,6 +3124,12 @@ the readout the panel shows.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2782, every value of a multi-valued `missing_value` masked in the raw
+  read.** No manual check: the editor reads through a `Session`, whose CF
+  rule already masked every value, so nothing it shows changes.
+  `crates/fieldglass-netcdf/tests/multi_missing_value.rs` reads
+  `multi_missing_value_classic.nc` and `multi_missing_value_netcdf4.nc`
+  raw and physical, and checks both mask the same cells.
 - **#2765, the busy box on a map too short or narrow to hold it.** No
   manual check: none of the plan's samples draws so small a map.
   `extension/src/test/suite/busy-box.test.ts` draws maps about 17, 23 and

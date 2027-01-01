@@ -63,9 +63,9 @@
 //!   stored default fill in the fill's place and reads `[--, 1, 2, 3]`, as
 //!   Fieldglass does (#2612).
 //! - `s2`, a `_FillValue` of 1 and 40000: netCDF4-python ignores the whole
-//!   attribute and reads `[1, 2, 3, 4]`. The decode reads the first entry,
-//!   1, which is a value, and masks it, as it did before (#2496), so
-//!   Fieldglass reads `[--, 2, 3, 4]`. A `_FillValue` is meant to be one
+//!   attribute and reads `[1, 2, 3, 4]`. The decode masks the first entry,
+//!   1, which is a value, as it did before (#2496), and 40000, no value,
+//!   masks nothing, so Fieldglass reads `[--, 2, 3, 4]`. A `_FillValue` is meant to be one
 //!   value.
 
 // A region over a one-dimensional array is a slice of one range.
