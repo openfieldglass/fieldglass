@@ -155,3 +155,71 @@ fn a_latitude_at_a_missing_value_stated_as_text_is_refused() {
         .to_string();
     assert!(message.contains("a fill value at index 1"), "{message}");
 }
+
+/// A Zarr `|i1` array with a valid range of 0 to 255 reads as signed bytes
+/// whether the range is stated as JSON numbers or as text (#2784): a Zarr
+/// attribute has no type of its own, so the NUG's byte exception, a bound
+/// "of a signed integral type", never applies here. 255 is no byte, so the
+/// range and the `missing_value` are not used either way, and nothing is
+/// masked. A netCDF reader reads the numeric form as unsigned and the text
+/// one as signed (`fieldglass-netcdf` `tests/text_cf_attributes.rs`).
+#[test]
+fn a_zarr_byte_range_reads_as_signed_stated_as_numbers_or_as_text() {
+    let zarray = br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "|i1",
+        "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#;
+    let bytes = [0_i8, 100, -128, -1].map(i8::to_ne_bytes).concat();
+    let objects = MemoryObjects::from_iter([
+        (".zgroup".to_owned(), br#"{"zarr_format": 2}"#.to_vec()),
+        ("t/.zarray".to_owned(), zarray.to_vec()),
+        (
+            "t/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["x"], "valid_range": "0 255", "missing_value": "255"}"#
+                .to_vec(),
+        ),
+        ("t/0".to_owned(), bytes.clone()),
+        ("n/.zarray".to_owned(), zarray.to_vec()),
+        (
+            "n/.zattrs".to_owned(),
+            br#"{"_ARRAY_DIMENSIONS": ["x"], "valid_range": [0, 255], "missing_value": 255}"#
+                .to_vec(),
+        ),
+        ("n/0".to_owned(), bytes),
+    ]);
+    let store = ZarrStore::open(&objects).expect("the store opens");
+    let signed = [Some(0.0), Some(100.0), Some(-128.0), Some(-1.0)];
+    for array in ["t", "n"] {
+        assert_eq!(
+            store.read_region_physical(array, &[0..4]).expect("reads"),
+            signed,
+            "{array}"
+        );
+        let found: Vec<_> = store
+            .findings()
+            .into_iter()
+            .filter(|f| f.location().variable.as_deref() == Some(array))
+            .map(|f| {
+                (
+                    f.rule().id().to_string(),
+                    f.action(),
+                    f.object().map(str::to_string),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "cf.attribute.value-of-type".to_string(),
+                    ReaderAction::Ignored,
+                    Some("attribute \"missing_value\"".to_string())
+                ),
+                (
+                    "cf.attribute.value-of-type".to_string(),
+                    ReaderAction::Ignored,
+                    Some("attribute \"valid_range\"".to_string())
+                ),
+            ],
+            "{array}"
+        );
+    }
+}

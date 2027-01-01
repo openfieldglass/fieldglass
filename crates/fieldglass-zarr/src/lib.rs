@@ -39,7 +39,9 @@
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
 //! NetCDF Users Guide allows. Through a kerchunk reference to the same file
 //! it reads as signed bytes, as any Zarr `|i1` array does: the reference
-//! states the bounds as JSON numbers and does not record its source format.
+//! states the bounds as JSON numbers, or from a classic file as text
+//! (below), and does not record its source format. The file reads a range
+//! stated as text as signed bytes too (#2784).
 //! A bound past 127 is then reported under `cf.attribute.value-of-type` and
 //! not used, and a `valid_range` with such an end is not used at all. A
 //! `_FillValue` or `missing_value` attribute past 127 matches no stored byte
