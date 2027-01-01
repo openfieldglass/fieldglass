@@ -84,26 +84,31 @@
 //! the value is data, as netCDF4-python 1.7.4 reads it. kerchunk 0.2.10
 //! writes the fill as the array's `fill_value` and states no `_FillValue`,
 //! so for a dataset h5py wrote with no fill of its own a stored 0 is
-//! missing, but in a coordinate, which such a fill does not mask (#1305).
+//! missing. In a coordinate, placement keeps its zeros (#1305), but the
+//! array's own read and its axis values mask them.
 //! The reference is read as it states, as xarray 2026.7.0 reads it, and
-//! each array but a coordinate whose `fill_value` of 0 is read as its
+//! each array, a coordinate included, whose `fill_value` of 0 is read as its
 //! `_FillValue` has a `zarr.reference.fill-value` finding when the
 //! reference reads any chunk of it out of a byte range of the file, or
 //! holds its chunks inline and reads some other key out of a byte range,
 //! as kerchunk writes a chunk shorter than its inline threshold (#2785).
 //! A reference whose every key is inline is not listed, so neither is an
-//! HDF5 file small enough for kerchunk to inline all of it. An array whose file
+//! HDF5 file small enough for kerchunk to inline all of it, nor a
+//! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
+//! inlined. An array whose file
 //! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
 //! writes a NetCDF-4 variable's `_FillValue` the same way, so the
 //! reference cannot tell the two apart. For the same reason a netCDF
 //! variable whose fill is 0 is listed too, though the file masks its
 //! zeros as well: a NetCDF-4 one whose `_FillValue` is 0, and a classic
 //! one whose `_FillValue` or `missing_value` is 0, which `NetCDF3ToZarr`
-//! moves into the `fill_value`. A reference to a Zarr store is not
-//! listed, as its chunks read as the store's own do: kerchunk's
-//! `single_zarr` points each chunk at a whole object, and
-//! `MultiZarrToZarr` over such references writes the short ones inline.
-//! So is an array with a chunk that is a whole object and none a range.
+//! moves into the `fill_value`. A reference whose chunks are whole
+//! objects, as kerchunk's `single_zarr` writes for a Zarr store, or that
+//! holds no byte range, as `MultiZarrToZarr` writes over those, is not
+//! listed. Nor is an array with a chunk that is a whole object and none a
+//! range. A reference to a Zarr store that states each chunk as a byte
+//! range, as VirtualiZarr 2.9.0's kerchunk writer does, is listed, though
+//! its chunks read as the store's own do.
 //!
 //! A `double` `_FillValue` or `missing_value` on a `float` that is no
 //! `float`, such as 0.1, is no difference: both read it as the nearest

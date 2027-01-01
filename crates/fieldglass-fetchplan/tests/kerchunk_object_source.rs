@@ -770,26 +770,25 @@ fn a_reference_fill_of_zero_is_said_once() {
     );
     assert_eq!(rules("1", &[("0", ranged())], &[]), none);
 
-    // A coordinate is not listed: such a fill does not mask one (#1305).
-    // `a` is one when named after its own dimension.
+    // A coordinate is listed too: placement keeps its zeros (#1305), but
+    // its own read masks them. `a` is one when named after its own
+    // dimension.
     let on = |dims: &str| {
         (
             "a/.zattrs",
             serde_json::json!(format!(r#"{{"_ARRAY_DIMENSIONS":{dims}}}"#)),
         )
     };
-    assert_eq!(rules("0", &[("0", ranged())], &[on(r#"["a"]"#)]), none);
+    assert_eq!(rules("0", &[("0", ranged())], &[on(r#"["a"]"#)]), said);
     assert_eq!(rules("0", &[("0", ranged())], &[on(r#"["t"]"#)]), said);
 }
 
-/// A coordinate, as a CF reader finds one, has no `zarr.reference.fill-value`
-/// finding (#2785): a one-dimensional array named after its own dimension,
-/// which its own group declares, as the root's `x` and `g/y` are. `g/x`
-/// names `x`, which the root's coordinate `x` declares at the same length,
-/// so it is on the root's `x` (#2751) and is no coordinate, and its zeros
-/// are masked.
+/// A coordinate has a `zarr.reference.fill-value` finding as any array
+/// does (#2785): placement keeps its zeros (#1305), but its own read masks
+/// them, and so do its axis values. The root's `x` and `g/y` are
+/// coordinates, and `g/x` is on the root's `x` (#2751).
 #[test]
-fn a_reference_fill_of_zero_on_a_coordinate_is_not_listed() {
+fn a_reference_fill_of_zero_on_a_coordinate_is_listed() {
     let on_x = r#"{"_ARRAY_DIMENSIONS":["x"]}"#;
     let refs = serde_json::json!({
         V2_ROOT.0: V2_ROOT.1,
@@ -810,10 +809,8 @@ fn a_reference_fill_of_zero_on_a_coordinate_is_not_listed() {
         .iter()
         .map(|f| (f.rule().id(), f.location().variable.clone()))
         .collect();
-    assert_eq!(
-        listed,
-        [("zarr.reference.fill-value", Some("g/x".to_string()))]
-    );
+    let named = |n: &str| ("zarr.reference.fill-value", Some(n.to_string()));
+    assert_eq!(listed, [named("g/x"), named("g/y"), named("x")]);
 }
 
 /// The documents, under one root, that state no `zarr_format` in `names`.

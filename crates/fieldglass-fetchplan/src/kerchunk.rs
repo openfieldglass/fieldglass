@@ -956,7 +956,7 @@ impl KerchunkRefs {
     /// * The store's findings of how a v2 array's `fill_value` is read
     ///   beside its attributes, `zarr.attributes.fill-value` (#2692) and
     ///   `zarr.reference.fill-value` (#2777), are not listed here. A store
-    ///   makes them after its walk, from each array's attributes, axes and
+    ///   makes them after its walk, from each array's attributes and
     ///   chunks, not from its documents alone.
     ///
     /// Empty when no document has any of these. At most

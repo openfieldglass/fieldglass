@@ -117,8 +117,8 @@ fn findings(source: &dyn ArraySource) -> Vec<(String, Option<String>)> {
 
 /// The arrays of a reference to a plain HDF5 file whose `fill_value` is
 /// HDF5's default 0, each with a `zarr.reference.fill-value` finding
-/// (#2777) but for a coordinate (#2785). No value of these fixtures is 0,
-/// so none reads differently.
+/// (#2777), a coordinate's included. No value of these fixtures is 0, so
+/// none reads differently.
 const DEFAULT_FILL: &str = "zarr.reference.fill-value";
 
 /// A finding as [`findings`] lists it: its rule and its variable.
@@ -327,8 +327,9 @@ fn a_reference_reads_a_short_fixed_scale_as_an_unlimited_one() {
         rest,
         [("zarr.dimension.length".to_string(), Some("x".to_string()))]
     );
-    // `x` is a coordinate, which such a fill does not mask (#2785).
-    assert_eq!(default_fill, named(&["d"]));
+    // `x` is a coordinate, and listed too: its own read and its axis
+    // values mask its zeros.
+    assert_eq!(default_fill, named(&["d", "x"]));
 }
 
 const PHONY_NAMED: Case = Case {
@@ -377,9 +378,8 @@ fn a_reference_keeps_a_dimension_scale_named_phony_dim() {
     );
     let (rest, default_fill) = split_default_fill(&store);
     assert_eq!(rest, findings(&file));
-    // The scale `phony_dim_0` is a coordinate, which such a fill does not
-    // mask (#2785).
-    assert_eq!(default_fill, named(&["a", "v"]));
+    // The scale `phony_dim_0` is a coordinate, and listed too.
+    assert_eq!(default_fill, named(&["a", "phony_dim_0", "v"]));
     // `v`'s axis is the coordinate's, whose values both read.
     let values = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
     assert_eq!(

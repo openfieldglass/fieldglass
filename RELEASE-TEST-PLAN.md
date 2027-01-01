@@ -4879,8 +4879,8 @@ the readout the panel shows.
   pins the finding on `plain_hdf5_unwritten_chunk.h5`, whose first chunk is
   unwritten and whose other array is inline, and none on
   `mzz_single_zarr_inline.kerchunk.json`;
-  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins none on a
-  coordinate, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
+  coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
