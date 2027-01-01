@@ -525,7 +525,8 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "uv_mismatch_grib2/vector_mismatch/u_past_the_end",
     // A view document or PNG each host must refuse alike (#1528): newer,
     // version 1, a name no list holds, an identity that does not say which
-    // field, a newer writer's name, a cut document, a cut or foreign PNG, a
+    // field, a newer writer's name, a manual window with only some of its
+    // edges or none of longitude (#2791), a cut document, a cut or foreign PNG, a
     // view chunk damaged, doubled, compressed or not UTF-8, and a view
     // refused on its way into a PNG.
     "view/error/png/bad_crc",
@@ -542,15 +543,16 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "view/error/read/equal_range",
     "view/error/read/equal_window",
     "view/error/read/identity_wrong_type",
-    "view/error/read/inverted_lon_window",
     "view/error/read/inverted_range",
     "view/error/read/inverted_window",
     "view/error/read/newer",
     "view/error/read/newer_writer",
     "view/error/read/not_json",
     "view/error/read/partial_surface",
+    "view/error/read/partial_window",
     "view/error/read/record_v1",
     "view/error/read/short_identity",
+    "view/error/read/turn_lon_window",
     "view/error/read/unknown_target",
     "zarr/left_out_v3/variable_chunk_grid",
     "zarr/left_out_v3/variable_damaged",
