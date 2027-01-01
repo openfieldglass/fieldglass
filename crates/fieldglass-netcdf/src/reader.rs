@@ -163,7 +163,11 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// for, -1, and so does one from 128 to 255 on a `byte` read as unsigned
     /// because its valid range is one of unsigned bytes (#2596). On a
     /// `float`, a sentinel that is no `float` but rounds to one, such as a
-    /// `double` 1e20, masks that nearest `float` (#2700). The default
+    /// `double` 1e20, masks that nearest `float` (#2700). A `_FillValue` or
+    /// `missing_value` stated as text on a variable of numbers masks the
+    /// number it holds when the CF rule reads it so: one number for a
+    /// `_FillValue`, one or more for a `missing_value`, and nothing else
+    /// (#2719). The default
     /// fill is matched by value, so a value
     /// that was written and equals it is masked as well, as netCDF4-python
     /// reads it. A 64-bit integer variable is compared as

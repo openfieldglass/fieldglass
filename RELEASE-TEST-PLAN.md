@@ -4807,6 +4807,14 @@ is the real click and the real Ctrl+1 key.
   `crates/fieldglass/tests/kerchunk_unsigned_sentinel.rs` checks that
   kerchunk's reference to `netcdf4_unsigned.nc`, and one to the classic
   file, read `mvu` as the file does.
+- **#2719, a CF fill value or valid range stated as text, and kerchunk's
+  dropped `_FillValue`.** No manual check: no sample has either, and the
+  editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`
+  reads kerchunk's own references to `cf_packed_data.nc` and
+  `missing_value_classic.nc` against the files, through a store and a
+  `Session`; `crates/fieldglass-zarr/tests/text_cf_attributes.rs` and
+  `crates/fieldglass-netcdf/tests/text_cf_attributes.rs` pin the values and
+  findings of text that holds numbers and text that does not.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and

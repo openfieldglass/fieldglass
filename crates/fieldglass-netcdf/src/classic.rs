@@ -434,23 +434,45 @@ impl MaskSource<'_> {
     /// `a_64_bit_attributes_display_text_is_its_exact_integer` pins that
     /// dependency. A float attribute's element is an integer when it is a
     /// whole number, as NumPy casts it.
+    ///
+    /// A `_FillValue` or `missing_value` stated as text gives the numbers
+    /// core's CF rule reads it as, when it reads it
+    /// ([`fieldglass_core::array::cf_text_numbers`], #2719), so the decode
+    /// masks what the rule masks. Each is the `f64` its text reads as, and
+    /// the integer its text states, or failing that the whole number the
+    /// `f64` is, so a 64-bit sentinel no `f64` holds masks itself and not
+    /// its neighbor. The text is an `NC_CHAR` or an `NC_STRING` attribute,
+    /// each of which a listing gives as `Char`. (A `char` variable, whose
+    /// `_FillValue` is text of its type, has no values decoded.)
     fn entries(self) -> impl Iterator<Item = (f64, Option<i128>)> {
+        // Every finite `f64` below 2^127 in magnitude converts exactly.
+        let whole_of = |value: f64| {
+            (value.is_finite() && value.fract() == 0.0 && value.abs() < 1.7e38)
+                .then_some(value as i128)
+        };
+        let stated_as_text = if self.nc_type == NcType::Char {
+            fieldglass_core::array::cf_text_numbers(self.name, self.display).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let integer = !matches!(
             self.nc_type,
             NcType::Float | NcType::Double | NcType::Float16 | NcType::Char
         );
         let mut text = integer.then(|| self.display.split(','));
-        self.values.iter().map(move |&value| {
-            let parsed = text
-                .as_mut()
-                .and_then(|text| text.next()?.trim().parse::<i128>().ok());
-            let whole = parsed.or_else(|| {
-                // Every finite `f64` below 2^127 in magnitude converts exactly.
-                (value.is_finite() && value.fract() == 0.0 && value.abs() < 1.7e38)
-                    .then_some(value as i128)
-            });
-            (value, whole)
-        })
+        self.values
+            .iter()
+            .map(move |&value| {
+                let parsed = text
+                    .as_mut()
+                    .and_then(|text| text.next()?.trim().parse::<i128>().ok());
+                (value, parsed.or_else(|| whole_of(value)))
+            })
+            .chain(
+                stated_as_text
+                    .into_iter()
+                    .map(move |(value, whole)| (value, whole.or_else(|| whole_of(value)))),
+            )
     }
 }
 

@@ -1,0 +1,17 @@
+{
+ "refs": {
+  ".zattrs": "{\"title\":\"Synthetic CF missing_value masking fixture\"}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "temp/.zarray": "{\"shape\":[2,3],\"chunks\":[2,3],\"dtype\":\">i2\",\"fill_value\":-8888,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "temp/.zattrs": "{\"units\":\"kelvin\",\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"]}",
+  "temp/0.0": [
+   "{{u}}",
+   248,
+   12
+  ]
+ },
+ "templates": {
+  "u": "missing_value_classic.nc"
+ },
+ "version": 1
+}
