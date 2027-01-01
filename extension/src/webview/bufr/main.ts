@@ -13,6 +13,7 @@
 
 import { counted } from "../../counted";
 import type { ColorRange, ElementKey, Report } from "../../api.generated";
+import { keepFocusAcrossVisits } from "../focus-return";
 import { readPageData } from "../page-data";
 import { MAP_PROJECTIONS } from "../render-panel/shared";
 import {
@@ -636,6 +637,9 @@ if (typeof ResizeObserver === "function") {
   for (const el of [document.querySelector("h1"), status]) if (el) above.observe(el);
 }
 
+// Ctrl+1 and a click on the page's tab give the focus back to what had
+// it, with its ring (#2678).
+keepFocusAcrossVisits();
 buildList();
 buildPickers();
 setMessagesStart();
