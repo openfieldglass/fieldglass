@@ -136,77 +136,153 @@ impl ElementEntry {
         &self.value
     }
 
-    /// The code or flag table entries for the value: the entry for a code
-    /// figure, or the entry for each flag set, bit 1 being the most
-    /// significant of the element's width. A flag table's 0 sets no flag, so
-    /// it gives the entries whose text says what a clear flag means, as
-    /// 0 31 031's "0 = Data present, 1 = Data not present" does, and none
-    /// when no entry says. Empty for an element that isn't a code or flag
-    /// table, a missing value, a value its table doesn't list, a flag
-    /// table's 0 that no entry gives a meaning, an element whose table the
-    /// WMO publishes elsewhere (see
+    /// The code or flag table entries for the value: for a code table, the
+    /// entry for the figure; for a flag table, the entry of each of
+    /// [`flag_meanings`](Self::flag_meanings), in its order. Empty for an
+    /// element that isn't a code or flag table, a missing value, a code
+    /// figure its table doesn't list, a flag table value that sets no bit an
+    /// entry names and has no entry that says what a clear bit means, an
+    /// element whose table the WMO publishes elsewhere (see
     /// [`tables::code_table`]), and a local element, whose code tables
     /// aren't bundled.
     #[cfg(feature = "code-tables")]
     pub fn meanings(&self) -> Vec<&'static tables::CodeEntry> {
-        use tables::{Figure, ValueKind};
-        let (Some(element), Value::Number(number)) = (self.element(), &self.value) else {
+        let Some((kind, table, figure)) = self.coded() else {
             return Vec::new();
         };
-        if element.is_local() {
-            return Vec::new();
-        }
-        let Some(table) = tables::code_table(self.descriptor) else {
-            return Vec::new();
-        };
-        if *number < 0.0 || number.fract() != 0.0 || *number > f64::from(u32::MAX) {
-            return Vec::new();
-        }
-        let figure = *number as u32;
-        let within = |first: u8, last: u8| {
-            (first..=last).all(|bit| bit >= 1 && u32::from(bit) <= self.width)
-        };
-        match element.kind() {
-            ValueKind::CodeTable => table.for_code(figure).collect(),
-            ValueKind::FlagTable if figure == 0 => table
-                .entries()
+        match kind {
+            tables::ValueKind::CodeTable => table.for_code(figure).collect(),
+            tables::ValueKind::FlagTable => self
+                .flag_meanings()
                 .iter()
-                .filter(|entry| match entry.figure() {
-                    Figure::Bits { first, last } => {
-                        within(first, last) && says_what_clear_means(entry.name())
-                    }
-                    _ => false,
-                })
-                .collect(),
-            ValueKind::FlagTable => table
-                .entries()
-                .iter()
-                .filter(|entry| match entry.figure() {
-                    Figure::Bits { first, last } => (first..=last).any(|bit| {
-                        let bit = u32::from(bit);
-                        bit >= 1
-                            && bit <= self.width
-                            && (u64::from(figure) >> (self.width - bit)) & 1 == 1
-                    }),
-                    _ => false,
-                })
+                .filter_map(FlagMeaning::entry)
                 .collect(),
             _ => Vec::new(),
         }
     }
+
+    /// What a flag table value means, bit by bit, bit 1 being the most
+    /// significant of the element's width. In table order, which is bit
+    /// order, with a set bit no entry names at its place:
+    ///
+    /// - [`FlagMeaning::Set`] for each entry whose text says what its bits
+    ///   mean when set ([`FlagStates::Set`](tables::FlagStates::Set)) and
+    ///   that has a bit set;
+    /// - [`FlagMeaning::State`] for each entry of one bit whose text gives
+    ///   both states ([`FlagStates::Both`](tables::FlagStates::Both)), set or
+    ///   clear, with which it is, so a flag reads the same whatever the
+    ///   other bits are (#2754);
+    /// - [`FlagMeaning::Legend`] for each entry of several bits whose text
+    ///   is a key to each of them
+    ///   ([`FlagStates::Legend`](tables::FlagStates::Legend)), at every
+    ///   value;
+    /// - [`FlagMeaning::Unlisted`] for each bit set that no entry covers.
+    ///
+    /// Only bits within the element's width count, so an element 2 06 reads
+    /// at fewer bits than its table counts has no entries past its width.
+    /// Empty for an element that isn't a flag table, a missing value, a
+    /// value with no bit set and no entry that gives a clear bit a meaning,
+    /// an element whose table isn't bundled, and a local element.
+    #[cfg(feature = "code-tables")]
+    pub fn flag_meanings(&self) -> Vec<FlagMeaning> {
+        use tables::{Figure, FlagStates, ValueKind};
+        let Some((ValueKind::FlagTable, table, figure)) = self.coded() else {
+            return Vec::new();
+        };
+        let width = self.width;
+        // Called only with a bit from 1 to the width.
+        let set = |bit: u32| (u64::from(figure) >> (width - bit)) & 1 == 1;
+        // (the bit it sits at, the meaning), sorted by bit at the end.
+        let mut out: Vec<(u32, FlagMeaning)> = Vec::new();
+        for entry in table.entries() {
+            let Figure::Bits { first, last } = entry.figure() else {
+                continue;
+            };
+            let bits = (u32::from(first)..=u32::from(last)).filter(|bit| (1..=width).contains(bit));
+            let (mut any, mut any_set) = (false, false);
+            for bit in bits {
+                any = true;
+                any_set |= set(bit);
+            }
+            let meaning = match entry.states() {
+                FlagStates::Both if any => FlagMeaning::State {
+                    entry,
+                    set: any_set,
+                },
+                FlagStates::Legend if any => FlagMeaning::Legend(entry),
+                _ if any_set => FlagMeaning::Set(entry),
+                _ => continue,
+            };
+            out.push((u32::from(first), meaning));
+        }
+        for bit in 1..=width {
+            let named = table.entries().iter().any(|entry| {
+                matches!(entry.figure(), Figure::Bits { first, last }
+                    if (u32::from(first)..=u32::from(last)).contains(&bit))
+            });
+            if set(bit) && !named {
+                out.push((bit, FlagMeaning::Unlisted { bit }));
+            }
+        }
+        out.sort_by_key(|(bit, _)| *bit);
+        out.into_iter().map(|(_, meaning)| meaning).collect()
+    }
+
+    /// The element's kind, its bundled code or flag table and its figure,
+    /// when it is a code or flag table element of the WMO's with a value
+    /// that can be a figure.
+    #[cfg(feature = "code-tables")]
+    fn coded(&self) -> Option<(tables::ValueKind, tables::CodeTable, u32)> {
+        let (Some(element), Value::Number(number)) = (self.element(), &self.value) else {
+            return None;
+        };
+        if element.is_local() {
+            return None;
+        }
+        let table = tables::code_table(self.descriptor)?;
+        if *number < 0.0 || number.fract() != 0.0 || *number > f64::from(u32::MAX) {
+            return None;
+        }
+        Some((element.kind(), table, *number as u32))
+    }
 }
 
-/// Whether a flag table entry's text says what its flag means when clear:
-/// it gives the figure 0, as `0 = Data present` or `(0 = On, 1 = Off)` do.
-/// A `0` that ends a longer number (`10 = `, `1.0 =`) is not one.
+/// What one entry or bit of a flag table value means; see
+/// [`ElementEntry::flag_meanings`].
 #[cfg(feature = "code-tables")]
-fn says_what_clear_means(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.iter().enumerate().any(|(i, &b)| {
-        b == b'0'
-            && (i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.'))
-            && text[i + 1..].trim_start().starts_with('=')
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FlagMeaning {
+    /// An entry with a bit set, whose text says what its bits mean when set.
+    Set(&'static tables::CodeEntry),
+    /// An entry of one bit whose text gives both states, as "C band status
+    /// (0 = On, 1 = Off)" does, and whether the bit is set.
+    State {
+        /// The entry.
+        entry: &'static tables::CodeEntry,
+        /// Whether its bit is set.
+        set: bool,
+    },
+    /// An entry of several bits whose text is a key to each of them, set or
+    /// clear, as 0 33 052's "0 = valid measurement, 1 = invalid" is.
+    Legend(&'static tables::CodeEntry),
+    /// A bit within the element's width that is set and that no entry of
+    /// the table covers.
+    Unlisted {
+        /// The bit, 1 being the most significant of the element's width.
+        bit: u32,
+    },
+}
+
+#[cfg(feature = "code-tables")]
+impl FlagMeaning {
+    /// The table entry, or `None` for [`FlagMeaning::Unlisted`].
+    pub fn entry(&self) -> Option<&'static tables::CodeEntry> {
+        match *self {
+            Self::Set(entry) | Self::State { entry, .. } | Self::Legend(entry) => Some(entry),
+            Self::Unlisted { .. } => None,
+        }
+    }
 }
 
 /// An element's value.
@@ -911,32 +987,4 @@ fn too_wide_reference(descriptor: Descriptor, width: u32) -> Refusal {
         counted(width, "bit")
     ))
     .naming(descriptor)
-}
-
-#[cfg(all(test, feature = "code-tables"))]
-mod tests {
-    use super::says_what_clear_means;
-
-    /// The flag table texts that give a clear flag's meaning are found, and a
-    /// `0` that ends another number is not taken for one.
-    #[test]
-    fn a_text_that_gives_the_figure_0_is_found() {
-        for text in [
-            "0 = Data present, 1 = Data not present",
-            "C band status (0 = On, 1 = Off)",
-            "one per data block containing: 0 = valid measurement, 1=invalid",
-            "0=clear",
-        ] {
-            assert!(says_what_clear_means(text), "{text}");
-        }
-        for text in [
-            "Mean sea-surface (MSS) interpolation flag",
-            "10 = ten",
-            "1.0 = one",
-            "Reserved for 0 values",
-            "",
-        ] {
-            assert!(!says_what_clear_means(text), "{text}");
-        }
-    }
 }

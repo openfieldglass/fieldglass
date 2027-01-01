@@ -3015,6 +3015,14 @@ Tab presses in a real window, which the tests stand in for.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2754, a flag's state in the meaning cell.** No sample the editor
+  opens has a flag whose entry gives both states: the one altimeter file,
+  `srals3_eumetsat.bufr`, is refused. `crates/fieldglass/tests/bufr_session.rs`
+  (`a_flag_cell_says_the_state_of_each_flag_and_names_unlisted_bits`) reads
+  `flags.bufr`, eccodes-encoded 0 40 023, 0 40 011, 0 33 052 and 0 25 096
+  values, and holds the exact cell text of each; `fieldglass-bufr`'s
+  `decode.rs`, `hostile.rs` and `code_flag_tables.rs` hold the meanings bit
+  by bit, a flag narrowed by 2 06, and the list of marked entries.
 - **#2737, a GRIB group's cells are indexed by position.** The sliders show
   what they showed; only the time a drag step takes changed, and only on a
   group far larger than a committed sample. `extension/src/test/unit/grib-groups.test.ts`

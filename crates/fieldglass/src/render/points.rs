@@ -675,7 +675,8 @@ mod tests {
 
     /// A group spread under 1° each way is at one place and gets the 10°
     /// window; one spread 2° keeps its own margin of 1°, so a city network
-    /// isn't drawn small in the middle of a regional map (#2677).
+    /// isn't drawn small in the middle of a regional map (#2677). One spread
+    /// exactly 1° keeps its margin too: "under" is strict.
     #[test]
     fn only_a_group_at_one_place_gets_the_least_extent() {
         let span = |p: &LatLonParams| {
@@ -698,6 +699,16 @@ mod tests {
         assert!(
             city.lat_last <= 47.0 + 1e-9 && city.lat_last > 47.0 - 0.02,
             "2° keeps the margin of 1°: {city:?}"
+        );
+        // Exactly 1° is not one place: the window is the spread and a
+        // margin of 1° each side, 3° each way, not 10° (#2754).
+        let edge = params(&[48.0, 49.0], &[11.0, 12.0]);
+        assert!((edge.lat_first - 50.0).abs() < 1e-9, "{edge:?}");
+        assert!((edge.lon_first - 10.0).abs() < 1e-9, "{edge:?}");
+        assert!((edge.lon_last - 13.0).abs() < 1e-6, "{edge:?}");
+        assert!(
+            edge.lat_last <= 47.0 + 1e-9 && edge.lat_last > 47.0 - 0.02,
+            "1° keeps the margin of 1°: {edge:?}"
         );
     }
 

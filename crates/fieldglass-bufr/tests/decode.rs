@@ -55,6 +55,10 @@ fn fixture(name: &str) -> (&'static [u8], &'static str) {
             include_bytes!("fixtures/compressed.bufr"),
             include_str!("fixtures/compressed.bufr.values.json"),
         ),
+        "flags" => (
+            include_bytes!("fixtures/flags.bufr"),
+            include_str!("fixtures/flags.bufr.values.json"),
+        ),
         _ => panic!("no fixture {name}"),
     }
 }
@@ -637,6 +641,7 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
             .join(" ")
     };
     let mut elsewhere = BTreeSet::new();
+    let mut cleared = Vec::new();
     let mut checked = 0;
     for name in [
         "dwd_synop",
@@ -699,7 +704,15 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
                         .map(|m| (m[0].as_u64().unwrap(), words(m[1].as_str().unwrap())))
                         .collect();
                     // One (figure, words) per code figure or flag bit set,
-                    // as eccodes' tables list them.
+                    // as eccodes' tables list them. An entry the reader
+                    // gives for a clear flag, because its text gives both
+                    // states or is a key (`FlagStates`, #2754), names no
+                    // bit set and so adds
+                    // nothing here: eccodes' flag tables give the meaning
+                    // of a bit set and nothing for one clear, so there is
+                    // no oracle for it. These fixtures have no such entry
+                    // (`cleared` holds that); `flags.bufr` and
+                    // `compressed.bufr` test them below.
                     let figure = *value as u64;
                     let width = entry.width();
                     let found: Vec<(u64, String)> = entry
@@ -721,6 +734,9 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
                                     .collect(),
                                 other => panic!("{place}: {other:?}"),
                             };
+                            if figures.is_empty() {
+                                cleared.push(place.clone());
+                            }
                             figures.into_iter().map(|f| (f, words(m.name())))
                         })
                         .collect();
@@ -744,6 +760,10 @@ fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
     // 0 01 033, the originating center (C-1); 0 02 011, the radiosonde type
     // (C-2); 0 02 014, the tracking technique (C-7).
     assert_eq!(elsewhere, BTreeSet::from([1033, 2011, 2014]));
+    assert!(
+        cleared.is_empty(),
+        "clear flag entries eccodes can't check: {cleared:?}"
+    );
     assert!(checked > 1500, "{checked}");
 }
 
@@ -775,5 +795,96 @@ fn a_flag_table_zero_gives_the_entries_that_say_what_a_clear_flag_means() {
             ["0 = Data present, 1 = Data not present"],
             "subset {s}"
         );
+    }
+}
+
+/// A flag table value bit by bit (#2754). An entry of one bit whose text
+/// gives both states (0 40 023's four, 0 40 011's bits 2 to 4, 0 25 096's
+/// four) is a `State` at every value, with its bit; one that means only
+/// "set" (0 40 011's bit 1) is a `Set` when its bit is; 0 33 052's key to
+/// bits 1 to 20 is a `Legend` at every value; and a set bit no entry covers
+/// (0 40 023's bit 5, 0 40 011's bit 8, 0 33 052's bit 21) is `Unlisted`,
+/// at its place in bit order. All ones is missing and has none.
+/// eccodes 2.48.0 wrote `flags.bufr`, and its values are checked against
+/// eccodes first.
+#[cfg(feature = "code-tables")]
+#[test]
+fn a_flag_value_reads_bit_by_bit_whatever_the_other_bits_are() {
+    use fieldglass_bufr::FlagMeaning;
+    use fieldglass_bufr::tables::Figure;
+    check_message("flags", 0);
+    let reader = reader("flags");
+    let subset = reader.subset(0, 0).unwrap();
+    let mut flat = Vec::new();
+    flatten(subset.entries(), &mut flat);
+    // Each meaning as (first bit, 'S'et / 'B'oth / 'L'egend / 'U'nlisted,
+    // the bit's value for a `State`).
+    type Read = Vec<(u32, char, Option<bool>)>;
+    let got: Vec<(String, Read)> = flat
+        .iter()
+        .map(|e| {
+            let first = |m: &FlagMeaning| match m.entry().map(|e| e.figure()) {
+                Some(Figure::Bits { first, .. }) => u32::from(first),
+                other => panic!("{other:?}"),
+            };
+            let meanings = e
+                .flag_meanings()
+                .iter()
+                .map(|m| match *m {
+                    FlagMeaning::Set(_) => (first(m), 'S', None),
+                    FlagMeaning::State { set, .. } => (first(m), 'B', Some(set)),
+                    FlagMeaning::Legend(_) => (first(m), 'L', None),
+                    FlagMeaning::Unlisted { bit } => (bit, 'U', None),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            (e.descriptor().to_string(), meanings)
+        })
+        .collect();
+    let states = |bits: &[u8]| -> Read {
+        bits.iter()
+            .enumerate()
+            .map(|(i, &b)| (i as u32 + 1, 'B', Some(b == 1)))
+            .collect()
+    };
+    let with = |mut v: Read, extra: (u32, char, Option<bool>)| {
+        v.push(extra);
+        v.sort_by_key(|m| m.0);
+        v
+    };
+    let tides = |b: [u8; 3]| -> Read {
+        b.iter()
+            .enumerate()
+            .map(|(i, &b)| (i as u32 + 2, 'B', Some(b == 1)))
+            .collect()
+    };
+    let row = |d: &str, m: Read| (d.to_string(), m);
+    let expected = vec![
+        row("0 40 023", states(&[1, 0, 0, 0])),
+        row("0 40 023", states(&[0, 1, 0, 1])),
+        row("0 40 023", states(&[0, 0, 0, 0])),
+        row("0 40 023", states(&[1, 1, 1, 1])),
+        row("0 40 023", with(states(&[0, 1, 1, 1]), (5, 'U', None))),
+        row("0 40 023", states(&[0, 1, 0, 0])),
+        row("0 40 023", with(states(&[0, 0, 0, 0]), (5, 'U', None))),
+        row("0 40 023", vec![]),
+        row("0 40 011", with(tides([0, 0, 0]), (1, 'S', None))),
+        row("0 40 011", tides([1, 0, 0])),
+        row("0 40 011", tides([0, 0, 0])),
+        row("0 40 011", with(tides([0, 0, 0]), (8, 'U', None))),
+        row("0 33 052", vec![(1, 'L', None), (21, 'U', None)]),
+        row("0 33 052", vec![(1, 'L', None)]),
+        row("0 25 096", states(&[1, 0, 1, 0])),
+        row("0 25 096", states(&[0, 0, 0, 0])),
+    ];
+    assert_eq!(got, expected);
+    // `meanings` is the entries of those, in the same order.
+    for e in &flat {
+        let entries: Vec<_> = e
+            .flag_meanings()
+            .iter()
+            .filter_map(FlagMeaning::entry)
+            .collect();
+        assert_eq!(e.meanings(), entries, "{}", e.descriptor());
     }
 }

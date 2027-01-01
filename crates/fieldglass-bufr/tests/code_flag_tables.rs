@@ -116,3 +116,59 @@ fn a_code_finds_every_entry_that_holds_it() {
             .any(|e| e.figure() == Figure::AllBits(4))
     );
 }
+
+/// Every flag table entry the generator marks as giving both states or as a
+/// key to several bits (#2754), which `ElementEntry::flag_meanings` lists
+/// whether its bits are set or clear. The generator reads the mark from the
+/// text ("0 = …", "0 if …", "if zero", "set to 0"); this holds the list, so
+/// a regeneration that marks one more, or one fewer, fails here.
+#[test]
+fn the_entries_marked_as_giving_both_states_are_these() {
+    use fieldglass_bufr::tables::FlagStates;
+    let mut marked = Vec::new();
+    for number in descriptors() {
+        let Some(table) = code_table(number) else {
+            continue;
+        };
+        for entry in table.entries() {
+            let states = entry.states();
+            if states != FlagStates::Set {
+                let (_, first, last) = parts(entry.figure());
+                assert_eq!(parts(entry.figure()).0, "bits", "{number}: {entry:?}");
+                marked.push((number, first, last, states));
+            }
+        }
+    }
+    let both = |number, bit| (number, bit, bit, FlagStates::Both);
+    let legend = |number, last| (number, 1, last, FlagStates::Legend);
+    assert_eq!(
+        marked,
+        [
+            both(21069, 9),
+            both(21070, 19),
+            both(21070, 20),
+            legend(25045, 20),
+            legend(25046, 4),
+            legend(25047, 3),
+            legend(25048, 15),
+            legend(25049, 5),
+            legend(25051, 6),
+            both(25095, 1),
+            both(25096, 1),
+            both(25096, 2),
+            both(25096, 3),
+            both(25096, 4),
+            both(31031, 1),
+            legend(33052, 20),
+            legend(33053, 20),
+            both(33113, 1),
+            both(40011, 2),
+            both(40011, 3),
+            both(40011, 4),
+            both(40023, 1),
+            both(40023, 2),
+            both(40023, 3),
+            both(40023, 4),
+        ]
+    );
+}

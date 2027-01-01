@@ -57,10 +57,15 @@ which `dump` spreads back over the subsets. Their fixtures:
   * `compressed.bufr`: messages eccodes 2.48.0 encodes compressed, and
     messages written here bit by bit for what it can't encode or reads
     against the specification and BUFRLIB (see `compressed_cases`).
+  * `flags.bufr` (#2754): flag table values with flags both set and clear
+    (see `flag_cases`).
 
 Run from the repository root:
 
-    python3 tools/build_bufr_decode_fixtures.py [--from DIR]
+    python3 tools/build_bufr_decode_fixtures.py [--from DIR] [--only NAME]
+
+`--only flags.bufr` rebuilds one hand-built file and skips the download and
+the real fixtures.
 """
 from __future__ import annotations
 
@@ -637,7 +642,40 @@ def cases() -> dict[str, list[dict]]:
         "replications.bufr": replications,
         "divergences.bufr": divergences,
         "compressed.bufr": compressed_cases(),
+        "flags.bufr": flag_cases(),
     }
+
+
+def flag_cases() -> list[dict]:
+    """`flags.bufr` (#2754): flag table values with some flags set and some
+    clear, of tables whose entries say what a clear flag means: 0 40 023,
+    0 40 011 and 0 25 096 one flag per entry, and 0 33 052 one entry for
+    twenty bits; and set bits no entry names. eccodes 2.48.0 encodes it.
+    (0 31 031, one bit wide, is in `compressed.bufr`; eccodes won't set a
+    class 31 element by key.)"""
+    return [
+        {
+            "name": "flag tables with flags both set and clear",
+            "bytes": encoded(
+                [40023] * 8 + [40011] * 4 + [33052] * 2 + [25096] * 2,
+                {
+                    # 5 bits: bit 1 alone, bits 2 and 4, none, bits 1 to 4,
+                    # bits 2 to 5, bit 2 alone, bit 5 alone (no entry names
+                    # it), and all five (missing).
+                    "auxiliaryAltimeterStateFlags": [
+                        0b10000, 0b01010, 0, 0b11110, 0b01111, 0b01000, 0b00001, MISSING,
+                    ],
+                    # 8 bits: bit 1 alone, bit 2 alone, none, and bit 8
+                    # alone (no entry names it).
+                    "interpolationFlag": [0b10000000, 0b01000000, 0, 0b00000001],
+                    # 21 bits: bit 21 alone, which no entry names, and none.
+                    "sBandOceanRetrackingQuality": [1, 0],
+                    # 5 bits: bits 1 and 3, and none.
+                    "radiometerStateFlag": [0b10100, 0],
+                },
+            ),
+        },
+    ]
 
 
 def compressed_cases() -> list[dict]:
@@ -903,12 +941,22 @@ def synop(from_dir: Path | None) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--from", dest="from_dir", type=Path, help="read the download from here")
+    parser.add_argument(
+        "--only", action="append", metavar="NAME", help="build only this hand-built file, as flags.bufr; repeatable"
+    )
     args = parser.parse_args()
     check_versions()
-    synop(args.from_dir)
-    for name in ["dwd_temp.bufr", "ecmwf_tc_tracks.bufr", "ecmwf_tc_ensemble.bufr", "synop_compressed.bufr"]:
-        real(name)
-    for name, built in cases().items():
+    built_cases = cases()
+    if args.only:
+        unknown = sorted(set(args.only) - set(built_cases))
+        if unknown:
+            raise SystemExit(f"no hand-built file {', '.join(unknown)}")
+        built_cases = {name: built for name, built in built_cases.items() if name in args.only}
+    else:
+        synop(args.from_dir)
+        for name in ["dwd_temp.bufr", "ecmwf_tc_tracks.bufr", "ecmwf_tc_ensemble.bufr", "synop_compressed.bufr"]:
+            real(name)
+    for name, built in built_cases.items():
         path = FIXTURES / name
         path.write_bytes(b"".join(case["bytes"] for case in built))
         write_values(path, oracle_for(path, built))
