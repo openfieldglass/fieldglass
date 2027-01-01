@@ -30,9 +30,25 @@ with one variable:
     stored 0 too, so the two read the same, though the reference cannot
     tell it from a plain HDF5 dataset's default fill.
 
-Each reference is written beside its file as `<file>.kerchunk.json`, with
-inline threshold 0 and the URL moved to a template `u` holding the bare
-file name, as `tools/build_kerchunk_phony_dims_fixtures.py` writes its
+For #2785 it writes `plain_hdf5_unwritten_chunk.h5`, from h5py, with no
+dimension scales, translated with an inline threshold of 20 bytes:
+
+  * `s` (8, int64, chunks of 4): only its second chunk written, 0 to 3, so
+    kerchunk writes no `s/0` key and `s/1` as a byte range. The file reads
+    its unwritten first chunk as HDF5's fill, 0, and keeps the stored 0;
+  * `c` (8, int16, 0 to 7, contiguous): 16 bytes, so kerchunk writes its
+    one chunk inline, beside `s`'s range of 32.
+
+And `mzz_single_zarr_inline.kerchunk.json`: two zarr-python v2 stores, each
+with an `int16` `t` (1 x 3 on `time`, `x`) whose `fill_value` is 0 and which
+holds a 0, and a `time` coordinate, read with `kerchunk.zarr.single_zarr`
+and combined by `MultiZarrToZarr(concat_dims=["time"])` at its default
+inline threshold of 500, which writes every chunk inline. The stores are
+built in a temporary folder and not kept: the document needs none of them.
+
+Each file's reference is written beside it as `<file>.kerchunk.json`, with
+inline threshold 0 (but as above) and the URL moved to a template `u`
+holding the bare file name, as `tools/build_kerchunk_phony_dims_fixtures.py` writes its
 references. It prints what netCDF4-python (netCDF-C) reads from the file,
 and what zarr-python and xarray read through the reference, for NOTICE.md.
 
@@ -48,6 +64,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -58,14 +75,19 @@ import netCDF4
 import numpy as np
 import xarray
 import zarr
+from kerchunk.combine import MultiZarrToZarr
 from kerchunk.hdf import SingleHdf5ToZarr
 from kerchunk.netCDF3 import NetCDF3ToZarr
+from kerchunk.zarr import single_zarr
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "crates/fieldglass/tests/fixtures/kerchunk_netcdf"
 H5 = OUT / "plain_hdf5_fill.h5"
 NAMES = ("g/b", "n", "t", "z")
 CLASSIC = OUT / "classic_missing_zero.nc"
+UNWRITTEN = OUT / "plain_hdf5_unwritten_chunk.h5"
+UNWRITTEN_INLINE = 20
+MZZ = OUT / "mzz_single_zarr_inline.kerchunk.json"
 
 EXPECTED_KERCHUNK = "0.2.10"
 
@@ -88,13 +110,57 @@ def write_classic(path: Path) -> None:
         m[:] = np.arange(4, dtype="i2")
 
 
-def translate(path: Path) -> dict:
+def write_unwritten(path: Path) -> None:
+    with h5py.File(path, "w") as f:
+        s = f.create_dataset("s", shape=(8,), dtype="<i8", chunks=(4,))
+        s[4:] = np.arange(4, dtype="<i8")
+        f.create_dataset("c", data=np.arange(8, dtype="<i2"))
+
+
+def write_mzz(path: Path) -> dict:
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+        refs = []
+        for n, values in enumerate(([0, 1, 2], [3, 0, 5])):
+            store = Path(folder) / f"part{n}.zarr"
+            group = zarr.open_group(str(store), mode="w", zarr_format=2)
+            t = group.create_array("t", shape=(1, 3), chunks=(1, 3), dtype="<i2", fill_value=0)
+            t[...] = np.array([values], dtype="<i2")
+            t.attrs["_ARRAY_DIMENSIONS"] = ["time", "x"]
+            time = group.create_array("time", shape=(1,), chunks=(1,), dtype="<i4", fill_value=0)
+            time[...] = np.array([n], dtype="<i4")
+            time.attrs["_ARRAY_DIMENSIONS"] = ["time"]
+            direct = xarray.open_dataset(str(store), engine="zarr", consolidated=False)
+            print(f"  xarray on the store part{n}.zarr t {direct['t'].values.ravel().tolist()}")
+            refs.append(single_zarr(str(store)))
+        combined = MultiZarrToZarr(
+            refs, concat_dims=["time"], remote_protocol="file"
+        ).translate()
+    for key, value in combined["refs"].items():
+        assert not isinstance(value, list), (key, value)
+    path.write_text(json.dumps(combined, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return combined
+
+
+def report_mzz(path: Path, refs: dict) -> None:
+    print(f"{path.name} ({path.stat().st_size} B), every key inline")
+    fs = fsspec.filesystem("reference", fo=refs)
+    store = zarr.storage.FsspecStore(fs, read_only=True, path="")
+    array = zarr.open_group(store, mode="r", zarr_format=2)["t"]
+    print(
+        f"  zarr-python t fill_value {array.fill_value!r} attrs {dict(array.attrs)}"
+        f" {np.asarray(array[...]).ravel().tolist()}"
+    )
+    ds = xarray.open_dataset(store, engine="zarr", consolidated=False)
+    print(f"  xarray t {ds['t'].values.ravel().tolist()}")
+
+
+def translate(path: Path, inline: int = 0) -> dict:
     url = str(path)
     if path.suffix == ".nc":
-        refs = NetCDF3ToZarr(url, inline_threshold=0).translate()
+        refs = NetCDF3ToZarr(url, inline_threshold=inline).translate()
     else:
         with open(path, "rb") as f:
-            refs = SingleHdf5ToZarr(f, url, inline_threshold=0).translate()
+            refs = SingleHdf5ToZarr(f, url, inline_threshold=inline).translate()
     for key, value in refs["refs"].items():
         if isinstance(value, list):
             assert value[0] == url, (key, value)
@@ -157,6 +223,26 @@ def report(path: Path, refs: dict) -> None:
     print(f"  xarray g/b {g['b'].values.ravel().tolist()}")
 
 
+def report_unwritten(path: Path, refs: dict) -> None:
+    print(f"{path.name} ({path.stat().st_size} B)")
+    print(f"  keys {sorted(k for k in refs['refs'] if not k.split('/')[-1].startswith('.z'))}")
+    print(f"  s/1 {refs['refs']['s/1']!r}, c/0 inline: {not isinstance(refs['refs']['c/0'], list)}")
+    with netCDF4.Dataset(path) as f, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for name in ("s", "c"):
+            print(f"  netCDF4-python {name} {show(f[name][...])}")
+    fs = fsspec.filesystem("reference", fo=resolved(refs, path.parent), remote_protocol="file")
+    store = zarr.storage.FsspecStore(fs, read_only=True, path="")
+    group = zarr.open_group(store, mode="r", zarr_format=2)
+    ds = xarray.open_dataset(store, engine="zarr", consolidated=False)
+    for name in ("s", "c"):
+        array = group[name]
+        print(
+            f"  zarr-python {name} fill_value {array.fill_value!r}"
+            f" {np.asarray(array[...]).ravel().tolist()}; xarray {ds[name].values.ravel().tolist()}"
+        )
+
+
 def main() -> int:
     if kerchunk.__version__ != EXPECTED_KERCHUNK:
         print(
@@ -171,14 +257,19 @@ def main() -> int:
         f" libhdf5 {netCDF4.__hdf5libversion__}), xarray {xarray.__version__}"
     )
     OUT.mkdir(parents=True, exist_ok=True)
+    (ROOT / "target").mkdir(exist_ok=True)
     write_h5(H5)
     write_classic(CLASSIC)
-    for path, shown in ((H5, report), (CLASSIC, report_classic)):
-        refs = translate(path)
+    write_unwritten(UNWRITTEN)
+    cases = ((H5, report, 0), (CLASSIC, report_classic, 0), (UNWRITTEN, report_unwritten, UNWRITTEN_INLINE))
+    for path, shown, inline in cases:
+        refs = translate(path, inline)
         (OUT / f"{path.name}.kerchunk.json").write_text(
             json.dumps(refs, indent=1, sort_keys=True) + "\n", encoding="utf-8"
         )
         shown(path, refs)
+    print("the stores of mzz_single_zarr_inline.kerchunk.json")
+    report_mzz(MZZ, write_mzz(MZZ))
     return 0
 
 

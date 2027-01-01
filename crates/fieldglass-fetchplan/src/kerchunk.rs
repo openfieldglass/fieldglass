@@ -953,6 +953,11 @@ impl KerchunkRefs {
     /// * With no root document there is no walk. Only repairs are listed,
     ///   for the document each array is read from
     ///   ([`array`](Self::array)), or a group's `zarr.json`.
+    /// * The store's findings of how a v2 array's `fill_value` is read
+    ///   beside its attributes, `zarr.attributes.fill-value` (#2692) and
+    ///   `zarr.reference.fill-value` (#2777), are not listed here. A store
+    ///   makes them after its walk, from each array's attributes and
+    ///   chunks, not from its documents alone.
     ///
     /// Empty when no document has any of these. At most
     /// [`fieldglass_core::FINDINGS_PER_RULE`] of each rule are listed, the
