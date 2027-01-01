@@ -434,55 +434,56 @@ impl Subject<'_> {
     /// cell, and `b_minus_a` is the sign mirror of the first. So the used range,
     /// the mask and the palette differ per op, and a render that ignored `op`
     /// could not match more than one of them.
-    fn render_combined(&self, o: RenderOptions, op: &str) -> napi::Result<RenderedGrid> {
-        let op = op.to_string();
-        match self {
-            Self::Grib1(h, i) => h.render_grid_combined(*i, *i, op, o).map_err(Into::into),
-            Self::Grib2(h, i) => h.render_grid_combined(*i, *i, op, o).map_err(Into::into),
-            Self::Netcdf(h, v, y, x, idx) => h
-                .render_slice_combined(*v, *y, *x, idx.clone(), *v, idx.clone(), op, o)
-                .map_err(Into::into),
-        }
+    fn render_combined(
+        &self,
+        on: &Handle,
+        o: RenderOptions,
+        op: &str,
+    ) -> napi::Result<RenderedGrid> {
+        on.render_grid(self.combined_target(op)?, o)
+            .map_err(Into::into)
     }
 
     /// The point probe over the combined field — the #329 seam, which reads the
     /// combined values rather than field A's.
     fn probe_combined(
         &self,
+        on: &Handle,
         o: RenderOptions,
         op: &str,
         px: u32,
         py: u32,
     ) -> napi::Result<Option<ProbeResult>> {
-        let op = op.to_string();
-        match self {
-            Self::Grib1(h, i) => h.probe_combined(*i, *i, op, o, px, py).map_err(Into::into),
-            Self::Grib2(h, i) => h.probe_combined(*i, *i, op, o, px, py).map_err(Into::into),
-            Self::Netcdf(h, v, y, x, idx) => h
-                .probe_slice_combined(*v, *y, *x, idx.clone(), *v, idx.clone(), op, o, px, py)
-                .map_err(Into::into),
-        }
+        on.probe_pixel(self.combined_target(op)?, o, px, py)
+            .map_err(Into::into)
     }
 
     /// Contours over the combined field — the other half of the #329 seam.
-    fn contours_combined(&self, o: RenderOptions, op: &str) -> napi::Result<ProjectedOverlay> {
-        let op = op.to_string();
-        let drawn = match self {
-            Self::Grib1(h, i) => h.project_contours_combined(*i, *i, op, o, None),
-            Self::Grib2(h, i) => h.project_contours_combined(*i, *i, op, o, None),
-            Self::Netcdf(h, v, y, x, idx) => h.project_contours_slice_combined(
-                *v,
-                *y,
-                *x,
-                idx.clone(),
-                *v,
-                idx.clone(),
-                op,
-                o,
-                None,
-            ),
+    fn contours_combined(
+        &self,
+        on: &Handle,
+        o: RenderOptions,
+        op: &str,
+    ) -> napi::Result<ProjectedOverlay> {
+        on.project_contours(self.combined_target(op)?, o, None)
+            .map_err(Into::into)
+    }
+
+    /// This field combined with itself under `op`, as the target `Handle`
+    /// reads (#2769): the combined calls go through the handle the extension
+    /// calls, so what this golden records is what a combined map on one
+    /// handle gives, whichever container's methods it reaches.
+    fn combined_target(&self, op: &str) -> napi::Result<serde_json::Value> {
+        let field = match self {
+            Self::Grib1(_, i) | Self::Grib2(_, i) => serde_json::json!(i),
+            Self::Netcdf(h, v, y, x, idx) => serde_json::json!({
+                "variable": v,
+                "yDim": y,
+                "xDim": x,
+                "selection": h.selection_at(*v, *y, *x, idx)?,
+            }),
         };
-        drawn.map_err(Into::into)
+        Ok(serde_json::json!({ "a": field, "b": field, "op": op }))
     }
 }
 
@@ -537,8 +538,9 @@ pub(crate) fn stem(path: &std::path::Path) -> String {
 enum Visit<'a> {
     /// A fixture file, with whether it parsed and how many fields it produced.
     File { parsed: bool, fields: usize },
-    /// One message or slice of that file.
-    Field(&'a Subject<'a>),
+    /// One message or slice of that file, and a `Handle` over the same
+    /// bytes, which the combined cases are drawn through.
+    Field(&'a Subject<'a>, &'a Handle),
 }
 
 /// Visit the committed corpus in a fixed order: every file, and every field
@@ -554,7 +556,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
         for path in fixtures(CORPUS[0].1, extension) {
             let file = format!("grib1/{}", stem(&path));
             let bytes = std::fs::read(&path).expect("fixture bytes");
-            let Ok(handle) = Grib1File::from_vec(bytes) else {
+            let Ok(handle) = Grib1File::from_vec(bytes.clone()) else {
                 f(
                     file,
                     Visit::File {
@@ -565,6 +567,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
                 continue;
             };
             let count = handle.stream.session.count() as usize;
+            let on = Handle::from_vec(bytes).expect("a file its own handle opens");
             f(
                 file.clone(),
                 Visit::File {
@@ -575,7 +578,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
             for i in 0..count {
                 f(
                     format!("{file}#{i:02}"),
-                    Visit::Field(&Subject::Grib1(&handle, i as u32)),
+                    Visit::Field(&Subject::Grib1(&handle, i as u32), &on),
                 );
             }
         }
@@ -583,7 +586,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
     for path in fixtures(CORPUS[1].1, CORPUS[1].2[0]) {
         let file = format!("grib2/{}", stem(&path));
         let bytes = std::fs::read(&path).expect("fixture bytes");
-        let Ok(handle) = Grib2File::from_vec(bytes) else {
+        let Ok(handle) = Grib2File::from_vec(bytes.clone()) else {
             f(
                 file,
                 Visit::File {
@@ -594,6 +597,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
             continue;
         };
         let count = handle.stream.session.count() as usize;
+        let on = Handle::from_vec(bytes).expect("a file its own handle opens");
         f(
             file.clone(),
             Visit::File {
@@ -604,7 +608,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
         for i in 0..count {
             f(
                 format!("{file}#{i:02}"),
-                Visit::Field(&Subject::Grib2(&handle, i as u32)),
+                Visit::Field(&Subject::Grib2(&handle, i as u32), &on),
             );
         }
     }
@@ -612,7 +616,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
         for path in fixtures(CORPUS[2].1, extension) {
             let file_id = format!("netcdf/{}", stem(&path));
             let bytes = std::fs::read(&path).expect("fixture bytes");
-            let Ok(netcdf) = NetcdfFile::from_vec(bytes) else {
+            let Ok(netcdf) = NetcdfFile::from_vec(bytes.clone()) else {
                 f(
                     file_id,
                     Visit::File {
@@ -637,6 +641,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
                 continue;
             };
             let variables = handle.variables();
+            let on = Handle::from_vec(bytes).expect("a file its own handle opens");
             f(
                 file_id.clone(),
                 Visit::File {
@@ -648,7 +653,7 @@ fn for_each_visit(mut f: impl FnMut(String, Visit<'_>)) {
                 let (y, x) = slice_axes(&v);
                 let indices = vec![0u32; v.dims.len()];
                 let subject = Subject::Netcdf(handle, v.variable_index as u32, y, x, indices);
-                f(format!("{file_id}#{}", v.name), Visit::Field(&subject));
+                f(format!("{file_id}#{}", v.name), Visit::Field(&subject, &on));
             }
         }
     }
@@ -1008,7 +1013,7 @@ fn csv_row(subject: &Subject<'_>, format: fieldglass::CsvFormat) -> Row {
 }
 
 /// Every case of one field, in a fixed order.
-fn cases(id: &str, subject: &Subject<'_>, into: &mut Golden) {
+fn cases(id: &str, subject: &Subject<'_>, on: &Handle, into: &mut Golden) {
     let mut record = |case: String, row: Row| {
         let previous = into.insert((id.to_string(), case.clone()), row);
         assert!(previous.is_none(), "{id}: duplicate case {case}");
@@ -1028,7 +1033,7 @@ fn cases(id: &str, subject: &Subject<'_>, into: &mut Golden) {
     // per-op arithmetic and the two other combined seams are below.
     record(
         "combine/a_minus_b/render/source/nearest".to_string(),
-        rendered_row(subject.render_combined(options("source", "nearest"), "a_minus_b")),
+        rendered_row(subject.render_combined(on, options("source", "nearest"), "a_minus_b")),
     );
     if !DEEP_FIELDS.contains(&id) {
         return;
@@ -1089,25 +1094,31 @@ fn cases(id: &str, subject: &Subject<'_>, into: &mut Golden) {
     for op in COMBINE_OPS {
         record(
             format!("combine/{op}/render/equirectangular/nearest"),
-            rendered_row(subject.render_combined(options("equirectangular", "nearest"), op)),
+            rendered_row(subject.render_combined(on, options("equirectangular", "nearest"), op)),
         );
         if op != "a_minus_b" {
             record(
                 format!("combine/{op}/render/source/nearest"),
-                rendered_row(subject.render_combined(options("source", "nearest"), op)),
+                rendered_row(subject.render_combined(on, options("source", "nearest"), op)),
             );
         }
         record(
             format!("combine/{op}/probe/source/0,0"),
-            probed_row(subject.probe_combined(options("source", "nearest"), op, 0, 0)),
+            probed_row(subject.probe_combined(on, options("source", "nearest"), op, 0, 0)),
         );
         record(
             format!("combine/{op}/probe/equirectangular/359,180"),
-            probed_row(subject.probe_combined(options("equirectangular", "nearest"), op, 359, 180)),
+            probed_row(subject.probe_combined(
+                on,
+                options("equirectangular", "nearest"),
+                op,
+                359,
+                180,
+            )),
         );
         record(
             format!("combine/{op}/contours/source/auto"),
-            contoured_row(subject.contours_combined(options("source", "nearest"), op)),
+            contoured_row(subject.contours_combined(on, options("source", "nearest"), op)),
         );
     }
 }
@@ -1116,7 +1127,7 @@ fn cases(id: &str, subject: &Subject<'_>, into: &mut Golden) {
 fn observed() -> Golden {
     let mut golden = Golden::new();
     for_each_visit(|id, visit| match visit {
-        Visit::Field(subject) => cases(&id, subject, &mut golden),
+        Visit::Field(subject, on) => cases(&id, subject, on, &mut golden),
         Visit::File { parsed, fields } => {
             let portable = format!("parsed={parsed} fields={fields}");
             let mut h = hasher();
