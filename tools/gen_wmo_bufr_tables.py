@@ -794,6 +794,7 @@ def run_on_heading_self_test() -> None:
 
     check_no_run_on_heading({33113: [bits(1, 1, "General quality (0 if bits 2 to 11 are all 0, 1 otherwise)")]})
     check_no_run_on_heading({33052: [bits(1, 20, "Bit 1 applies to the 20th data block")]})
+    check_no_run_on_heading({33052: [bits(1, 20, "Bit 20 applies to the 1st data block")]})
     check_no_run_on_heading({2025: [CodeEntry("heading", 0, 0, "Group 2 - bits 3 to 5:", ())]})
     for name in ("Flag (0 if off) Bits 3 and 4 follow", "Channels:", "Flag, see bit 7"):
         try:
