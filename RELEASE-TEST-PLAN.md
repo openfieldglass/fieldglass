@@ -3224,6 +3224,17 @@ page lists a nested group's unnamed axes.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2793, the edge rows and columns of a grid are drawn over its own area.**
+  The change moves the map's edge pixels by an ulp, which is too small to
+  judge by eye except as a blank line of pixels at an edge or a lost row of
+  a two-row strip, both of which the tests count. `crates/fieldglass/tests/box_edge_pixels.rs` pins it
+  through `render::project` on Equirectangular and Web Mercator: 1440 × 2
+  strips at every whole degree from the equator to 80°N keep both rows,
+  1440 × 40, 1440 × 8 and a 20 × 20 grid at 50°N keep every row with no
+  blank edge, a sweep of regional lat/lon grids moved in small steps has no
+  blank edge row or column, and so do the N8 Gaussian band and Mercator
+  grids. The `warp` unit test `a_box_targets_edge_pixels_are_its_window_edges`
+  checks the edge pixels are the window's edges exactly.
 - **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
   true shape.** The owner judges the change from the before and after
   renders in the PR (the `samples/` O32 grid is drawn 9% less wide for its
