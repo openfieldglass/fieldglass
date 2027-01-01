@@ -2606,9 +2606,39 @@ impl Handle {
         let Some(file_b) = file_b else {
             return self.probe_pixel(target, options, px, py);
         };
-        self.across(file_b, target, "probe_pixel", |warps, a, b, op| {
-            across::probe(warps, a, b, op, &options, (px, py))
-        })
+        // `across`'s sequence, and then each band-limited side's full detail
+        // at the cell the probe landed on, as one handle's combined probe
+        // reads it (#2769). `a`'s is worked out under `a`'s lock, which is
+        // then let go of before `b`'s is taken again, so the two are still
+        // never held at once.
+        let (field_a, field_b, op) = combined_across(target)?;
+        let b = file_b
+            .inner()?
+            .read()
+            .operand(field_b.clone(), true, "probe_pixel")?;
+        let (a, mut probed, detail_a) = {
+            let shared = self.inner()?;
+            let held = shared.read();
+            let a = held.operand(field_a.clone(), false, "probe_pixel")?;
+            let probed = across::probe(held.warps()?, &a, &b, &op, &options, (px, py))?;
+            let detail_a = match &probed {
+                Some(p) if a.band_limited() => held.full_detail(field_a, p.grid_i, p.grid_j)?,
+                _ => None,
+            };
+            (a, probed, detail_a)
+        };
+        if let Some(p) = probed.as_mut() {
+            let detail_b = if b.band_limited() {
+                file_b
+                    .inner()?
+                    .read()
+                    .full_detail(field_b, p.grid_i, p.grid_j)?
+            } else {
+                None
+            };
+            across::with_full_detail(p, &a, &b, detail_a.as_ref(), detail_b.as_ref(), &op)?;
+        }
+        Ok(probed)
     }
 
     /// `zonal_mean`, with `b` read from `file_b` when given.
@@ -2644,14 +2674,7 @@ impl Handle {
             &str,
         ) -> Result<T, RenderError>,
     ) -> Result<T, RenderError> {
-        let GridTarget::Combined { a, b, op } = grid_target(target)? else {
-            return Err(unreadable(
-                "target",
-                &"`fileB` names the file a combined target's `b` is read from, and a single \
-                  field has no `b`",
-            ));
-        };
-        fieldglass::op_from_wire(&op).into_refusal()?;
+        let (a, b, op) = combined_across(target)?;
         let b = file_b.inner()?.read().operand(b, true, called)?;
         let shared = self.inner()?;
         let held = shared.read();
@@ -2674,6 +2697,24 @@ impl Handle {
     }
 }
 
+/// A combined target whose `b` is read from another handle, read strictly:
+/// a single field is refused, as it has no `b`, and so is an op this build
+/// does not know, before either field is read, as a combine on one handle
+/// refuses it.
+fn combined_across(
+    target: serde_json::Value,
+) -> Result<(GridField, GridField, String), RenderError> {
+    let GridTarget::Combined { a, b, op } = grid_target(target)? else {
+        return Err(unreadable(
+            "target",
+            &"`fileB` names the file a combined target's `b` is read from, and a single \
+              field has no `b`",
+        ));
+    };
+    fieldglass::op_from_wire(&op).into_refusal()?;
+    Ok((a, b, op))
+}
+
 /// What a container answers for one field of a combined map read across two
 /// handles (#1070).
 impl Inner {
@@ -2692,6 +2733,23 @@ impl Inner {
             (Inner::Netcdf(h), GridField::Slice(s)) => h.store()?.operand(&s, kept),
             (Inner::Zarr(h), GridField::Slice(s)) => h.operand(&s, kept),
             (inner, _) => Err(wrong_target(inner, called)),
+        }
+    }
+
+    /// The full-detail value of field `field` at cell `(grid_i, grid_j)`,
+    /// as `MessageStream::full_detail` answers it: `None` for a slice, whose
+    /// values are the file's own.
+    fn full_detail(
+        &self,
+        field: GridField,
+        grid_i: Option<i32>,
+        grid_j: Option<i32>,
+    ) -> Result<Option<fieldglass::FullDetail>, RenderError> {
+        match (self, field) {
+            (Inner::Grib1(h), GridField::Message(i)) => h.stream.full_detail(i, grid_i, grid_j),
+            (Inner::Grib2(h), GridField::Message(i)) => h.stream.full_detail(i, grid_i, grid_j),
+            (Inner::Netcdf(_) | Inner::Zarr(_), GridField::Slice(_)) => Ok(None),
+            (inner, _) => Err(wrong_target(inner, "probe_pixel")),
         }
     }
 

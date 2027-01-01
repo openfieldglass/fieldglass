@@ -8,7 +8,9 @@
 //! arithmetic are `fieldglass::combine_values`' (through `combined_field`), the
 //! result is placed as `a` is, and the paint, the probe, the contours and the
 //! zonal mean are the same helpers a single field goes through, over `a`'s
-//! warp memo.
+//! warp memo. A probe's full-detail readout, where either field is a
+//! band-limited spectral map, is filled by the rule one handle's combined
+//! probe fills it by (#2769).
 //!
 //! The two handles are never held at once: `b` is read first and its handle let
 //! go of before `a`'s is taken, so two calls comparing the same two files in
@@ -59,6 +61,12 @@ impl Operand {
             OperandCells::Message(v) => v,
             OperandCells::Slice(s) => &s.values,
         }
+    }
+
+    /// Whether the field is a band-limited spectral map, whose probe reads
+    /// a full-detail value beside the one the map shows (#637).
+    pub(crate) fn band_limited(&self) -> bool {
+        self.truncation.is_some()
     }
 
     /// The field as its handle keeps it, which a summary is kept by.
@@ -139,7 +147,9 @@ pub(crate) fn render(
 }
 
 /// The combined map's cell under pixel `(px, py)`, with each operand's origin
-/// and whether it has a value there (#1973).
+/// and whether it has a value there (#1973). Its full-detail readout is not
+/// here: each side's is read from its own handle once this cell is known, and
+/// [`with_full_detail`] fills it in.
 pub(crate) fn probe(
     warps: &fieldglass::WarpMemo,
     a: &Operand,
@@ -157,6 +167,29 @@ pub(crate) fn probe(
         (px, py),
         &[(a.origin.clone(), a.cells()), (b.origin.clone(), b.cells())],
     )
+}
+
+/// Fill probe `p` of the combined map with the operation applied at full
+/// detail, from `detail_a` and `detail_b`, each side's full-detail value at
+/// the probed cell, where either side is band-limited: the rule one handle's
+/// combined probe fills it by.
+pub(crate) fn with_full_detail(
+    p: &mut ProbeResult,
+    a: &Operand,
+    b: &Operand,
+    detail_a: Option<&fieldglass::FullDetail>,
+    detail_b: Option<&fieldglass::FullDetail>,
+    op: &str,
+) -> Result<(), RenderError> {
+    let op = fieldglass::op_from_wire(op).into_refusal()?;
+    crate::fill_combined_full_detail(
+        p,
+        a.placed.ni,
+        (detail_a, a.cells()),
+        (detail_b, b.cells()),
+        op,
+    );
+    Ok(())
 }
 
 /// The combined map's isolines, projected onto its raster.
@@ -246,6 +279,15 @@ mod tests {
         include_bytes!("../../fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
     const GRIB2: &[u8] =
         include_bytes!("../../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2");
+    const T383: &[u8] =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/spectral_simple_t383.grib2");
+    const T63: &[u8] =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/spectral_simple_t63.grib2");
+    const T383_GRIB1: &[u8] =
+        include_bytes!("../../fieldglass-grib1/tests/fixtures/spectral_simple_t383.grib1");
+    const T63_GRIB1: &[u8] =
+        include_bytes!("../../fieldglass-grib1/tests/fixtures/spectral_simple_t63.grib1");
+    const CF_V3: &str = "../fieldglass-zarr/tests/fixtures/stores/cf_v3";
 
     /// A slice of ERSST's `lat × lon` plane.
     fn slice(variable: u32) -> serde_json::Value {
@@ -337,6 +379,197 @@ mod tests {
         assert_eq!(bits(&zonal.values), bits(&within.values));
         assert_ne!(bits(&zonal.values), bits(&of_a.values), "B is read from B");
         assert_eq!(zonal.variable.as_deref(), Some("sst"));
+    }
+
+    /// Two band-limited spectral maps and two the grid carries, one file
+    /// per edition: a T383 message, then a T63 one, which both synthesize
+    /// onto the same 0.5° grid (#637).
+    fn spectral_pair(t383: &[u8], t63: &[u8]) -> Vec<u8> {
+        [t383, t63].concat()
+    }
+
+    /// What a call answered, in a form two answers are compared by: every
+    /// field of a value, or the refusal's code and words.
+    fn answer<T>(r: Result<T, crate::RenderError>, key: impl Fn(&T) -> String) -> String {
+        match r {
+            Ok(v) => key(&v),
+            Err(e) => format!("refused {:?}: {}", code(&e), e.reason()),
+        }
+    }
+
+    /// A map as a key: every field `Debug` prints, then each RGBA byte.
+    fn drawn(r: &crate::RenderedGrid) -> String {
+        format!("{r:?} {:?}", &r.rgba[..])
+    }
+
+    /// Isolines as a key: their points and run lengths, to the bit.
+    fn traced(c: &crate::ProjectedOverlay) -> String {
+        let bits: Vec<u64> = c.xy.iter().map(|v| v.to_bits()).collect();
+        format!("{bits:?} {:?}", &c.seg_lengths[..])
+    }
+
+    /// Every op, for every pair of fields `open` reads, gives the same
+    /// probe at each of `pixels` and the same zonal mean with `b` on the
+    /// map's own handle as with `b` read from a second handle over the same
+    /// bytes (#2769), so the one-handle combine and the combine across two
+    /// files cannot drift. The map and its isolines are compared too, on each
+    /// of `views`: the first pair's under every op, the others' under
+    /// `a_minus_b`.
+    fn assert_parity(
+        label: &str,
+        open: impl Fn() -> Handle,
+        pairs: &[(serde_json::Value, serde_json::Value)],
+        views: &[&str],
+        pixels: &[(&str, u32, u32)],
+    ) {
+        let (one, a, b) = (open(), open(), open());
+        for (n, (field_a, field_b)) in pairs.iter().enumerate() {
+            for op in fieldglass::combine_ops() {
+                let target = json!({ "a": field_a, "b": field_b, "op": op.value });
+                let what = format!("{label} {target}");
+                // The map and its isolines under every op for the first
+                // pair, and under one op for the rest, which is enough to
+                // see each side's band limit on the map's label: on a 0.5°
+                // grid each is about a second in a debug build.
+                let views = if n == 0 || op.value == "a_minus_b" {
+                    views
+                } else {
+                    &[]
+                };
+                for &projection in views {
+                    let within = answer(one.render_grid(target.clone(), opts(projection)), drawn);
+                    let across = answer(
+                        a.render_grid_with(Some(&b), target.clone(), opts(projection)),
+                        drawn,
+                    );
+                    assert!(
+                        within == across,
+                        "{what} {projection}: render\n{within:.600}\n{across:.600}"
+                    );
+                    let within = answer(
+                        one.project_contours(target.clone(), opts(projection), None),
+                        traced,
+                    );
+                    let across = answer(
+                        a.project_contours_with(Some(&b), target.clone(), opts(projection), None),
+                        traced,
+                    );
+                    assert!(within == across, "{what} {projection}: contours");
+                }
+                for &(projection, px, py) in pixels {
+                    let within = answer(
+                        one.probe_pixel(target.clone(), opts(projection), px, py),
+                        |p| format!("{p:?}"),
+                    );
+                    let across = answer(
+                        a.probe_pixel_with(Some(&b), target.clone(), opts(projection), px, py),
+                        |p| format!("{p:?}"),
+                    );
+                    assert_eq!(within, across, "{what} {projection} ({px}, {py}): probe");
+                }
+                let within = answer(one.zonal_mean(target.clone()), |z| format!("{z:?}"));
+                let across = answer(a.zonal_mean_with(Some(&b), target.clone()), |z| {
+                    format!("{z:?}")
+                });
+                assert_eq!(within, across, "{what}: zonal mean");
+            }
+        }
+    }
+
+    /// A band-limited spectral pair's probe carries the full-detail readout
+    /// across two files as within one, with either side or both band-limited.
+    /// The map and its isolines are compared on the source view, the one the
+    /// full-detail cell is read on; the probe on a reprojected one as well.
+    #[test]
+    fn two_files_combine_messages_as_one_file_for_every_op_and_every_call() {
+        // (240, 89) of the source view is 120°E, 45.5°N on the 0.5° grid, and
+        // (359, 180) lands on the equirectangular raster's middle.
+        let pixels = [
+            ("source", 240, 89),
+            ("source", 0, 0),
+            ("equirectangular", 359, 180),
+        ];
+        let messages = [
+            (json!(0), json!(1)),
+            (json!(1), json!(0)),
+            (json!(0), json!(0)),
+            (json!(1), json!(1)),
+        ];
+        for (edition, bytes) in [
+            ("grib2", spectral_pair(T383, T63)),
+            ("grib1", spectral_pair(T383_GRIB1, T63_GRIB1)),
+        ] {
+            assert_parity(
+                edition,
+                || Handle::from_vec(bytes.clone()).expect("opens"),
+                &messages,
+                &["source"],
+                &pixels,
+            );
+        }
+        // And the probe the extension shows does carry it, so the parity
+        // above is not two empty readouts agreeing.
+        let bytes = spectral_pair(T383, T63);
+        let (a, b) = (
+            Handle::from_vec(bytes.clone()).expect("opens"),
+            Handle::from_vec(bytes).expect("opens"),
+        );
+        for (field_a, field_b) in &messages[..3] {
+            let p = a
+                .probe_pixel_with(
+                    Some(&b),
+                    json!({ "a": field_a, "b": field_b, "op": "a_minus_b" }),
+                    opts("source"),
+                    240,
+                    89,
+                )
+                .expect("probes")
+                .expect("on the raster");
+            assert!(
+                p.full_detail_value.is_some(),
+                "{field_a} - {field_b}: {p:?}"
+            );
+            assert_eq!(p.full_detail_truncation, Some(383), "{field_a} - {field_b}");
+        }
+    }
+
+    /// And a slice pair, whose probe has no full detail to carry.
+    #[test]
+    fn two_files_combine_slices_as_one_file_for_every_op_and_every_call() {
+        let (_, _, sst, ssta) = two_files();
+        let slices = [
+            (sst.clone(), ssta.clone()),
+            (ssta, sst.clone()),
+            (sst.clone(), sst),
+        ];
+        assert_parity(
+            "netcdf",
+            || Handle::from_vec(ERSST.to_vec()).expect("opens"),
+            &slices,
+            &["source", "equirectangular"],
+            &[
+                ("source", 90, 45),
+                ("source", 0, 0),
+                ("equirectangular", 359, 180),
+            ],
+        );
+        let store = || Handle::from_store(CF_V3.to_string()).expect("opens");
+        let index = store()
+            .variables()
+            .expect("lists")
+            .into_iter()
+            .find(|v| v.name == "t")
+            .map(|v| v.index)
+            .expect("t");
+        // `t` is `lat × lon`.
+        let t = json!({ "variable": index, "yDim": 0, "xDim": 1, "selection": {} });
+        assert_parity(
+            "zarr",
+            store,
+            &[(t.clone(), t)],
+            &["source", "equirectangular"],
+            &[("source", 1, 1), ("equirectangular", 359, 180)],
+        );
     }
 
     #[test]

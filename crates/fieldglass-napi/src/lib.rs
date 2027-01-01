@@ -1894,26 +1894,13 @@ impl MessageStream {
         if let Some(p) = probed.as_mut() {
             let detail_a = self.full_detail(index_a, p.grid_i, p.grid_j)?;
             let detail_b = self.full_detail(index_b, p.grid_i, p.grid_j)?;
-            // The two are aligned cell for cell (`combined_field` refused
-            // them otherwise), so one index reads the same cell of each.
-            let ni = placed_a.ni as usize;
-            let cell = p.grid_i.zip(p.grid_j).and_then(|(i, j)| {
-                usize::try_from(j)
-                    .ok()?
-                    .checked_mul(ni)?
-                    .checked_add(usize::try_from(i).ok()?)
-            });
-            let shown = |raw: &[Option<f64>]| cell.and_then(|k| raw.get(k).copied().flatten());
-            if let Some(d) = fieldglass::combine_full_detail(
-                detail_a.as_ref(),
-                shown(raw_a.as_ref()),
-                detail_b.as_ref(),
-                shown(raw_b.as_ref()),
+            fill_combined_full_detail(
+                p,
+                placed_a.ni,
+                (detail_a.as_ref(), raw_a.as_ref()),
+                (detail_b.as_ref(), raw_b.as_ref()),
                 op,
-            ) {
-                p.full_detail_value = d.value;
-                p.full_detail_truncation = Some(d.truncation.declared);
-            }
+            );
         }
         Ok(probed)
     }
@@ -1992,6 +1979,36 @@ impl MessageStream {
             self.memo().unpin();
         }
         combined
+    }
+}
+
+/// Fill probe `p` of a combined map with `op` applied at full detail, where
+/// either operand is band-limited (#637): each side's full-detail value at
+/// the probed cell, or where it has none the value its map shows there, by
+/// the umbrella's `combine_full_detail`. Each side is its full detail, if
+/// any, and its cells; `ni` is the width of the raster both are aligned on
+/// (`combined_field` refused them otherwise), so one index reads the same
+/// cell of each. A combined probe on one handle and one across two handles
+/// both fill it here (#2769).
+fn fill_combined_full_detail(
+    p: &mut ProbeResult,
+    ni: u32,
+    (detail_a, raw_a): (Option<&fieldglass::FullDetail>, &[Option<f64>]),
+    (detail_b, raw_b): (Option<&fieldglass::FullDetail>, &[Option<f64>]),
+    op: fieldglass::CombineOp,
+) {
+    let cell = p.grid_i.zip(p.grid_j).and_then(|(i, j)| {
+        usize::try_from(j)
+            .ok()?
+            .checked_mul(ni as usize)?
+            .checked_add(usize::try_from(i).ok()?)
+    });
+    let shown = |raw: &[Option<f64>]| cell.and_then(|k| raw.get(k).copied().flatten());
+    if let Some(d) =
+        fieldglass::combine_full_detail(detail_a, shown(raw_a), detail_b, shown(raw_b), op)
+    {
+        p.full_detail_value = d.value;
+        p.full_detail_truncation = Some(d.truncation.declared);
     }
 }
 
