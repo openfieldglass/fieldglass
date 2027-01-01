@@ -1,10 +1,10 @@
 //! A NetCDF coordinate value at any entry of its own `missing_value` is no
 //! position (#1305).
 //!
-//! The reader's raw decode masks only the first entry of a multi-valued
-//! `missing_value`, as `libnetcdf` does. CF placement reads a coordinate's
-//! values by every fill value it states, so a latitude at the second entry
-//! is refused rather than placed as a row at that latitude, as 0.6.1 did.
+//! CF placement reads a coordinate's values by every fill value it states,
+//! so a latitude at the second entry of a multi-valued `missing_value` is
+//! refused rather than placed as a row at that latitude, as 0.6.1 did. The
+//! reader's raw decode masks every entry too (#2782).
 //!
 //! The file is a minimal CDF-1 dataset built here and read through the real
 //! reader: `t(lat, lon)` on its own `lat` and `lon` axes.
@@ -149,8 +149,8 @@ fn latitudes(arrays: &NetcdfArrays) -> Vec<Option<f64>> {
 #[test]
 fn a_latitude_at_the_second_missing_value_is_refused() {
     let arrays = arrays(dataset(&[10.0, 20.0, 30.0], &[-1.0, 20.0]));
-    // The reader masks the first entry only, so the raw read keeps 20.
-    assert_eq!(latitudes(&arrays), [Some(10.0), Some(20.0), Some(30.0)]);
+    // The reader masks every entry, 20 included (#2782).
+    assert_eq!(latitudes(&arrays), [Some(10.0), None, Some(30.0)]);
     let err = slice_placement(&arrays, "t", 0, 1).expect_err("refused");
     let message = err.to_string();
     assert!(

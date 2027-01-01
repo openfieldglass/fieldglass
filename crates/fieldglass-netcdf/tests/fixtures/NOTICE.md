@@ -3664,16 +3664,15 @@ So it reads, raw and then physical:
 ```
 var    raw                                 physical
 nb     [--, 0, 5, -128, 127, -2]           [--, 0, 5, 128, 127, 254]
-nbm    [--, -128, -1, 0, 1, 2]             [--, --, 255, 0, 1, 2]
+nbm    [--, --, -1, 0, 1, 2]               [--, --, 255, 0, 1, 2]
 nbu    [-1, 0, 5, -128, 127, -2]           [-1, 0, 5, -128, 127, -2]
 hnb    [--, 0, 5, -128, 127, -2]           [--, 0, 5, 128, 127, 254]
 ```
 
 and places `lat2` at [[--, 37], [36.5, 36]] degrees north, `lat3` at
 [[--, --], [36.5, 36]] and `ulat` at [[--, --], [35, 35.001]]. The raw
-decode masks the first `missing_value` entry only, as it does on any
-variable; the CF rule masks the rest, and so does placement, which reads a
-coordinate's every stated sentinel. `ulat` is #2550's repair: netCDF4-python
+decode masks every `missing_value` entry, as the CF rule does (#2782), and
+so does placement, which reads a coordinate's every stated sentinel. `ulat` is #2550's repair: netCDF4-python
 ignores the `int` 65534 and 65535 on a short and places the stored -1 and
 -2 at 65.535 and 65.534 degrees. `nbm`'s 300 is no byte either way and masks
 nothing. Each repaired entry is a `netcdf.attribute.unsigned-sentinel`
@@ -3721,15 +3720,15 @@ nothing, and is reported as ignored. So Fieldglass reads, raw and then physical:
 
 ```
 var  raw                         physical
-fm   [--, 1, -999.9, 2]          [--, 1, --, 2]
+fm   [--, 1, --, 2]              [--, 1, --, 2]
 fz   [0, 3.4028235e38, 1, 2]     [0, 3.4028235e38, 1, 2]
 fp   [--, 1, 2, 3]               [--, 2, 4, 6]
 sf   [--, 1, 9.96921e36, 2]      [--, 1, 9.96921e36, 2]
 sz   [0, 1, --, 2]               [0, 1, --, 2]
 ```
 
-The raw decode masks the first `missing_value` entry only, as on any
-variable, and the CF rule the rest. `sf`'s narrowed `_FillValue` is used,
+The raw decode masks every `missing_value` entry, as the CF rule does
+(#2782). `sf`'s narrowed `_FillValue` is used,
 so the default fill there is data; `sz`'s is not, so the default fill is
 masked in its place (`crates/fieldglass/tests/narrowed_sentinel.rs`).
 
@@ -3951,3 +3950,42 @@ physical read alike, as `tests/text_cf_attributes.rs` asserts: the
 `f64` it reads as, which is 2^53. So are 2^63 and 2^64, which are no value
 of their types, so nothing is masked and the finding says the text is not
 used.
+
+## A `missing_value` of more than one value (`multi_missing_value_classic.nc`, `multi_missing_value_netcdf4.nc`)
+
+Built by `tools/build_netcdf_multi_missing_value_fixtures.py` with
+netCDF4-python 1.7.4 (netCDF-C 4.9.3), for #2782, reproducible byte for
+byte. `multi_missing_value_classic.nc` (448 bytes) is NETCDF3_CLASSIC and
+`multi_missing_value_netcdf4.nc` (9348 bytes) NETCDF4. Each variable is on
+`x` (8), written with no `_FillValue`:
+
+- `short` `t` with `missing_value` the `NC_CHAR` text `"1 2 3"`;
+- `short` `n` with `missing_value` the `short`s 1, 2 and 3;
+- `short` `u` with `_Unsigned = "true"` and `missing_value` the `int`s
+  65534 and 65535;
+- `float` `f` with `missing_value` the `double`s 1e20 and 2.5;
+- NetCDF-4 only: `short` `s` with `missing_value` the `NC_STRING` `"1 2"`.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on reads both files alike,
+`--` being a masked cell:
+
+```
+var  netCDF4-python                                   stored
+t    [-50, 0, 1, 2, 3, 5000, --, 7]                   [-50, 0, 1, 2, 3, 5000, -32767, 7]
+n    [-50, 0, --, --, --, 5000, --, 7]                as t
+u    [65486, 0, 65534, 65535, 3, 5000, 32769, 7]      [-50, 0, -2, -1, 3, 5000, -32767, 7]
+f    [-50, 0, 1e20, 2.5, 3, 5000, --, 7]              [-50, 0, 1e20, 2.5, 3, 5000, 9.96921e36, 7]
+s    [-50, 0, 1, 2, 3, 5000, --, 7]                   as t
+```
+
+It masks every entry of a numeric `missing_value` of the variable's type,
+and warns "missing_value not used since it cannot be safely cast to
+variable data type" for the rest. Fieldglass reads text that holds numbers
+alone as those numbers (#2719), an `_Unsigned` variable's sentinel stated
+as an unsigned value as the stored value it stands for (#2550), and a
+`double` on a `float` as the nearest `float` (#2700); those are the known
+divergences recorded above. Then it masks every entry, in the raw read as
+in the physical one, as `tests/multi_missing_value.rs` asserts: `t` and `n`
+mask 1, 2, 3 and -32767, `s` 1, 2 and -32767, `u` -2, -1 and -32767, and
+`f` 1e20, 2.5 and the default fill. Before #2782 the raw read masked only
+the first entry.
