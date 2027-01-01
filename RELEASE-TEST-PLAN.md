@@ -3171,6 +3171,15 @@ the readout the panel shows.
   reads `nested_group_dimensions.nc` directly and through its reference, and
   holds the two to the same dimensions, axes, shapes and values, and the
   same `Session::dimensions` and `Session::variables`.
+- **#2776, a group's dimension of another length than the one above,
+  through a reference.** The editor opens no kerchunk reference as a store,
+  as for #2694. `a_group_that_gives_a_name_another_length_keeps_its_own_dimension`
+  in `crates/fieldglass-zarr/src/store.rs` opens one Zarr store as a
+  directory and as a reference and holds the two to the same dimensions,
+  axes, values and findings. `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs`
+  reads `unlimited_nested_chunked.nc` and `unlimited_sibling_chunked.nc`
+  directly and through their references, and holds the two to the same
+  dimensions, axes and values.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the
