@@ -2254,10 +2254,19 @@ pub struct PhonyDimension {
     pub unlimited: bool,
 }
 
-/// Names the axes of arrays that name none, by netCDF-C's rule, so that
-/// `ncdump -h`, the NetCDF-4 reader and the Zarr walker all call the same axis
-/// the same thing (moved from `fieldglass-netcdf` for #704, so the Zarr walker
-/// uses it rather than a second rule).
+/// Names the axes of arrays that name none, `phony_dim_0` and so on (moved
+/// from `fieldglass-netcdf` for #704, so the Zarr walker uses it rather than
+/// a second rule).
+///
+/// It has two rules, which differ by design. [`axes_for`](Self::axes_for)
+/// is the rule of 0.6, described below, which the Zarr walker uses: an axis
+/// reuses an anonymous axis of its extent, in one numbering.
+/// [`axes_in`](Self::axes_in) is netCDF-C's (`create_phony_dims` in
+/// `libhdf5/hdf5open.c`), which the NetCDF-4 reader uses since #2752: an
+/// axis reuses only one of its own group that agrees with it about growing,
+/// and the numbering runs across the groups. For the arrays of one group
+/// where no extensible axis has a fixed axis's extent, the two give the same
+/// names, and they are the names `ncdump -h` gives.
 ///
 /// Measured against netCDF-C (through netCDF4-python) on a file whose datasets
 /// deliberately repeat, differ and transpose their shapes:
@@ -2268,36 +2277,58 @@ pub struct PhonyDimension {
 /// e_1d7 → (phony_dim_4=7)
 /// ```
 ///
-/// So the rule is per *axis*, not per shape: reuse the lowest-numbered existing
-/// anonymous axis of that extent which this array is not already using, and
-/// otherwise allocate the next number. `a_8x8` is the case that rules out
+/// So `axes_for`'s rule is per *axis*, not per shape: reuse the
+/// lowest-numbered existing anonymous axis of that extent which this array is
+/// not already using, and otherwise allocate the next number. `a_8x8` is the case that rules out
 /// deduplicating by length alone — both its axes are 8 long and it still gets
 /// two — and `d_6x4` is the case that rules out matching whole shapes, since it
 /// reuses `c_4x6`'s pair transposed.
+///
+/// Through [`axes_in`](Self::axes_in), an axis reuses only an anonymous
+/// axis that agrees with it about growing: an extensible axis one that is
+/// unlimited, a fixed axis one that is fixed, as `create_phony_dims`
+/// matches them (#2752). [`axes_for`](Self::axes_for) matches by extent
+/// alone.
+///
+/// # Groups
+///
+/// netCDF-C reuses an anonymous axis only within one group, and numbers
+/// them across the whole file from one counter, the next dimension id
+/// (#2752). [`axes_in`](Self::axes_in) takes the group, as a number the
+/// caller gives each of its groups, and [`number_from`](Self::number_from)
+/// starts the counter past the dimensions a container names itself.
+/// [`axes_for`](Self::axes_for) works in group 0.
 #[derive(Debug, Default)]
 pub struct PhonyDimensions {
-    /// The length of `phony_dim_N`, indexed by `N`.
-    lengths: Vec<u64>,
-    /// What `phony_dim_N` is: an axis of fixed length, an extensible one, or
-    /// a reserved number passed over. netCDF-C carries `H5S_UNLIMITED`
-    /// through to the dimension it invents — `hdf5_ea_chunk_index.h5` reads
-    /// back as `phony_dim_0 = 600 (unlimited)` — so this does too.
-    slots: Vec<PhonySlot>,
-    /// The numbers [`reserve`](Self::reserve) took out of use: a dimension
-    /// the container names itself already has the name.
-    reserved: std::collections::BTreeSet<usize>,
+    /// Every anonymous axis handed out, in the order it was, which is the
+    /// order of its number.
+    handed: Vec<PhonyEntry>,
+    /// The axes of each group and length, as indices into `handed`, in the
+    /// order they were handed out. An axis reuses the first of its list it
+    /// can, so this finds it without a walk of every axis.
+    by_extent: std::collections::HashMap<(usize, u64), Vec<usize>>,
+    /// The number the next new axis is given, unless it is reserved. A
+    /// `u64`, so a start past every dimension id a file states, which is an
+    /// `i64` at most, leaves room for every axis this could hold.
+    next: u64,
+    /// The numbers [`reserve_in`](Self::reserve_in) took out of use in a
+    /// group: a dimension the container names itself already has the name.
+    reserved: std::collections::BTreeSet<(usize, u64)>,
 }
 
-/// What one `phony_dim_N` number of [`PhonyDimensions`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PhonySlot {
-    Fixed,
-    Unlimited,
-    /// A reserved number passed over: no axis.
-    Passed,
+/// One axis [`PhonyDimensions`] handed out.
+#[derive(Debug, Clone, Copy)]
+struct PhonyEntry {
+    number: u64,
+    group: usize,
+    length: u64,
+    /// What netCDF-C carries through from `H5S_UNLIMITED` to the dimension
+    /// it invents: `hdf5_ea_chunk_index.h5` reads back as `phony_dim_0 =
+    /// 600 (unlimited)`, so this does too.
+    unlimited: bool,
 }
 
-/// Past this many axes, [`PhonyDimensions::axes_for`] marks the numbers an
+/// Past this many axes, [`PhonyDimensions::axes_in`] marks the axes an
 /// array already uses in a table rather than searching its list of them, so
 /// a crafted rank costs the square of the rank and not its cube (#2459).
 const PHONY_TABLE_RANK: usize = 16;
@@ -2305,46 +2336,86 @@ const PHONY_TABLE_RANK: usize = 16;
 impl PhonyDimensions {
     /// The ordered axis names for an array of these extents, allocating as it
     /// goes. `unlimited_axes` may be shorter than `extents`; a missing entry is
-    /// a fixed axis.
+    /// a fixed axis. An axis reuses an anonymous axis of its extent whether
+    /// or not the two agree about growing, and the one they share is
+    /// unlimited if any array using it says it can grow. This is the rule of
+    /// 0.6; [`axes_in`](Self::axes_in) is netCDF-C's. Use one of the two on
+    /// one value.
     pub fn axes_for(&mut self, extents: &[u64], unlimited_axes: &[bool]) -> Vec<String> {
+        self.allocate(0, extents, unlimited_axes, false)
+    }
+
+    /// The ordered axis names for an array of these extents in `group`,
+    /// allocating as it goes. An axis reuses only an axis of its own group;
+    /// a new one takes the next number, counted across every group.
+    /// `unlimited_axes` may be shorter than `extents`; a missing entry is a
+    /// fixed axis. The names are bare, `phony_dim_N`: where a group's
+    /// dimensions are listed, and under what name, is the caller's. An axis
+    /// reuses only an axis that agrees with it about growing.
+    pub fn axes_in(
+        &mut self,
+        group: usize,
+        extents: &[u64],
+        unlimited_axes: &[bool],
+    ) -> Vec<String> {
+        self.allocate(group, extents, unlimited_axes, true)
+    }
+
+    /// [`axes_in`](Self::axes_in) when `agree`, and otherwise
+    /// [`axes_for`](Self::axes_for)'s rule of 0.6 in `group`.
+    fn allocate(
+        &mut self,
+        group: usize,
+        extents: &[u64],
+        unlimited_axes: &[bool],
+        agree: bool,
+    ) -> Vec<String> {
         let mut taken: Vec<usize> = Vec::with_capacity(extents.len());
-        // Which numbers `taken` holds, for a large rank only: a small one
+        // Which entries `taken` holds, for a large rank only: a small one
         // searches `taken`, which allocates nothing more.
         let mut in_use: Vec<bool> = Vec::new();
         let table = extents.len() > PHONY_TABLE_RANK;
         for (axis, &length) in extents.iter().enumerate() {
-            let extensible = unlimited_axes.get(axis).copied().unwrap_or(false);
-            let existing = (0..self.lengths.len()).find(|i| {
-                self.lengths[*i] == length
-                    && self.slots[*i] != PhonySlot::Passed
-                    && !if table {
-                        in_use.get(*i).copied().unwrap_or(false)
-                    } else {
-                        taken.contains(i)
-                    }
+            let unlimited = unlimited_axes.get(axis).copied().unwrap_or(false);
+            let key = (group, length);
+            let existing = self.by_extent.get(&key).and_then(|entries| {
+                entries.iter().copied().find(|&i| {
+                    (!agree || self.handed[i].unlimited == unlimited)
+                        && !if table {
+                            in_use.get(i).copied().unwrap_or(false)
+                        } else {
+                            taken.contains(&i)
+                        }
+                })
             });
             let index = match existing {
-                Some(i) => i,
+                Some(i) => {
+                    // Shared whatever the two say, under the rule of 0.6:
+                    // one writer saying it grows is enough, as the dimension
+                    // describes what the container permits.
+                    self.handed[i].unlimited |= unlimited;
+                    i
+                }
                 None => {
                     // A reserved number is passed over, so no axis is named
                     // after a dimension the container states. Each is passed
                     // once, so this costs one step per reserved number below
                     // the next one handed out.
-                    while self.reserved.contains(&self.lengths.len()) {
-                        self.lengths.push(0);
-                        self.slots.push(PhonySlot::Passed);
+                    while self.reserved.contains(&(group, self.next)) {
+                        self.next = self.next.saturating_add(1);
                     }
-                    self.lengths.push(length);
-                    self.slots.push(PhonySlot::Fixed);
-                    self.lengths.len() - 1
+                    let index = self.handed.len();
+                    self.handed.push(PhonyEntry {
+                        number: self.next,
+                        group,
+                        length,
+                        unlimited,
+                    });
+                    self.next = self.next.saturating_add(1);
+                    self.by_extent.entry(key).or_default().push(index);
+                    index
                 }
             };
-            // Shared by extent, so two arrays can disagree about whether the
-            // axis grows. One writer saying it does is enough: the dimension
-            // describes what the container permits, not what any one array uses.
-            if extensible {
-                self.slots[index] = PhonySlot::Unlimited;
-            }
             if table {
                 if in_use.len() <= index {
                     in_use.resize(index + 1, false);
@@ -2353,42 +2424,75 @@ impl PhonyDimensions {
             }
             taken.push(index);
         }
-        taken.iter().map(|i| format!("phony_dim_{i}")).collect()
+        taken
+            .iter()
+            .map(|&i| format!("phony_dim_{}", self.handed[i].number))
+            .collect()
+    }
+
+    /// Hand out no number below `first`: netCDF-C names an anonymous axis
+    /// after the next dimension id, so the first is past every id the
+    /// dimensions the container names itself were given (#2752). A number
+    /// already handed out is kept, and the counter never moves back.
+    pub fn number_from(&mut self, first: u64) {
+        self.next = self.next.max(first);
     }
 
     /// Never hand out `name`, because a dimension the container names
     /// itself has it: an axis named `phony_dim_0` by the container and one
     /// named here would otherwise be one dimension of two lengths (#2459).
-    /// Only a name [`axes_for`](Self::axes_for) could give, `phony_dim_N`
-    /// with `N` written as it writes it, takes a number out of use; any
-    /// other name is ignored. Call it before `axes_for`: a name already
-    /// handed out stays in use, as only numbers not yet reached are passed
-    /// over. netCDF-C reserves nothing, and can give a group two dimensions
-    /// of one name; this departs from its rule so that names never repeat
-    /// in a group (#2640).
+    /// The same as [`reserve_in`](Self::reserve_in) for group 0.
     pub fn reserve(&mut self, name: &str) {
+        self.reserve_in(0, name);
+    }
+
+    /// Never hand out `name` in `group`, because a dimension of that group
+    /// that the container names itself has it (#2459). Only a name
+    /// [`axes_in`](Self::axes_in) could give, `phony_dim_N` with `N` written
+    /// as it writes it, takes a number out of use; any other name is
+    /// ignored. Call it before `axes_in`: a name already handed out stays in
+    /// use, as only numbers not yet reached are passed over. Another group
+    /// may still be given the number; once `group` has passed over it, as
+    /// the counter is one, none is. netCDF-C
+    /// reserves nothing, and can give a group two dimensions of one name;
+    /// this departs from its rule so that names never repeat in a group
+    /// (#2640).
+    pub fn reserve_in(&mut self, group: usize, name: &str) {
         let Some(number) = name.strip_prefix("phony_dim_") else {
             return;
         };
         // `phony_dim_01` and `phony_dim_+1` are not names this gives.
-        if let Ok(n) = number.parse::<usize>()
+        if let Ok(n) = number.parse::<u64>()
             && n.to_string() == number
         {
-            self.reserved.insert(n);
+            self.reserved.insert((group, n));
         }
     }
 
-    /// Everything allocated so far, in allocation order, without the
-    /// numbers [`reserve`](Self::reserve) passed over.
+    /// Everything allocated so far, in every group, in allocation order,
+    /// which is the order of their numbers, without the numbers
+    /// [`reserve`](Self::reserve) passed over.
     pub fn dimensions(&self) -> Vec<PhonyDimension> {
-        self.lengths
+        self.grouped_dimensions()
+            .into_iter()
+            .map(|(_, d)| d)
+            .collect()
+    }
+
+    /// [`dimensions`](Self::dimensions), each with the group
+    /// [`axes_in`](Self::axes_in) was given for it.
+    pub fn grouped_dimensions(&self) -> Vec<(usize, PhonyDimension)> {
+        self.handed
             .iter()
-            .enumerate()
-            .filter(|(index, _)| self.slots[*index] != PhonySlot::Passed)
-            .map(|(index, &length)| PhonyDimension {
-                name: format!("phony_dim_{index}"),
-                length,
-                unlimited: self.slots[index] == PhonySlot::Unlimited,
+            .map(|entry| {
+                (
+                    entry.group,
+                    PhonyDimension {
+                        name: format!("phony_dim_{}", entry.number),
+                        length: entry.length,
+                        unlimited: entry.unlimited,
+                    },
+                )
             })
             .collect()
     }
@@ -6114,9 +6218,43 @@ mod phony_tests {
         assert_eq!(lengths(&phony), [5, 5, 5]);
     }
 
-    /// A dimension is shared by extent, so two arrays can disagree about
-    /// whether that axis grows. One writer saying it does is enough — the
-    /// dimension describes what the container permits.
+    /// An extensible axis and a fixed one of the same extent are two
+    /// dimensions, as netCDF-C's `create_phony_dims` matches only a phony
+    /// dimension that agrees about growing (`unlim_mix.h5` reads back as
+    /// `phony_dim_0 = 4 (unlimited)` and `phony_dim_1 = 4`, #2752).
+    #[test]
+    fn an_axis_reuses_only_a_dimension_that_agrees_about_growing() {
+        let mut phony = PhonyDimensions::default();
+        assert_eq!(phony.axes_in(0, &[4], &[true]), ["phony_dim_0"]);
+        assert_eq!(phony.axes_in(0, &[4], &[false]), ["phony_dim_1"]);
+        assert_eq!(phony.axes_in(0, &[4], &[true]), ["phony_dim_0"]);
+        assert_eq!(phony.axes_in(0, &[4], &[]), ["phony_dim_1"]);
+        assert_eq!(
+            phony
+                .dimensions()
+                .iter()
+                .map(|d| d.unlimited)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+
+        // Per axis: one array can hold one of each.
+        let mut mixed = PhonyDimensions::default();
+        assert_eq!(
+            mixed.axes_in(0, &[4, 9], &[true, false]),
+            ["phony_dim_0", "phony_dim_1"]
+        );
+        assert_eq!(
+            mixed.axes_in(0, &[9, 4], &[false, true]),
+            ["phony_dim_1", "phony_dim_0"]
+        );
+        assert_eq!(mixed.axes_in(0, &[9], &[true]), ["phony_dim_2"]);
+    }
+
+    /// Through `axes_for`, as in 0.6, a dimension is shared by extent, so two
+    /// arrays can disagree about whether that axis grows. One writer saying
+    /// it does is enough: the dimension describes what the container
+    /// permits.
     #[test]
     fn a_shared_dimension_is_unlimited_if_any_user_says_so() {
         let mut phony = PhonyDimensions::default();
@@ -6135,6 +6273,70 @@ mod phony_tests {
                 .map(|d| d.unlimited)
                 .collect::<Vec<_>>(),
             [true, false]
+        );
+    }
+
+    /// netCDF-C's numbering across groups (#2752): an axis reuses only an
+    /// axis of its own group, and every new one takes the next number of
+    /// one counter. `groups.h5` reads back with `/g/h`'s `d` (3 x 4) on
+    /// `phony_dim_0`, `phony_dim_1`, `/g`'s `b` (5) and `c` (3) on
+    /// `phony_dim_2`, `phony_dim_3`, and the root's `a` (3) on `phony_dim_4`.
+    #[test]
+    fn an_axis_is_reused_within_its_group_and_numbered_across_them() {
+        let mut phony = PhonyDimensions::default();
+        assert_eq!(
+            phony.axes_in(2, &[3, 4], &[]),
+            ["phony_dim_0", "phony_dim_1"]
+        );
+        assert_eq!(phony.axes_in(1, &[5], &[]), ["phony_dim_2"]);
+        assert_eq!(phony.axes_in(1, &[3], &[]), ["phony_dim_3"]);
+        assert_eq!(phony.axes_in(0, &[3], &[]), ["phony_dim_4"]);
+        // Within a group, reused as before.
+        assert_eq!(
+            phony.axes_in(2, &[4, 3], &[]),
+            ["phony_dim_1", "phony_dim_0"]
+        );
+        assert_eq!(phony.axes_for(&[3], &[]), ["phony_dim_4"]);
+        assert_eq!(
+            phony
+                .grouped_dimensions()
+                .into_iter()
+                .map(|(g, d)| (g, d.name, d.length))
+                .collect::<Vec<_>>(),
+            [
+                (2, "phony_dim_0".to_string(), 3),
+                (2, "phony_dim_1".to_string(), 4),
+                (1, "phony_dim_2".to_string(), 5),
+                (1, "phony_dim_3".to_string(), 3),
+                (0, "phony_dim_4".to_string(), 3),
+            ]
+        );
+    }
+
+    /// The counter starts where the caller says, never moves back, and a
+    /// name is reserved only in its own group (#2752).
+    #[test]
+    fn numbering_starts_past_the_named_dimensions_and_reserves_per_group() {
+        let mut phony = PhonyDimensions::default();
+        phony.number_from(2);
+        phony.reserve_in(1, "phony_dim_3");
+        assert_eq!(phony.axes_in(0, &[5], &[]), ["phony_dim_2"]);
+        // 3 is reserved in group 1 only, so group 0 takes it.
+        assert_eq!(phony.axes_in(0, &[6], &[]), ["phony_dim_3"]);
+        phony.reserve_in(1, "phony_dim_4");
+        assert_eq!(phony.axes_in(1, &[7], &[]), ["phony_dim_5"]);
+        phony.number_from(1);
+        assert_eq!(phony.axes_in(0, &[8], &[]), ["phony_dim_6"]);
+        // The largest start a file's dimension ids can call for still
+        // leaves each new axis a number of its own.
+        let past_every_id = i64::MAX.unsigned_abs() + 1;
+        phony.number_from(past_every_id);
+        assert_eq!(
+            phony.axes_in(0, &[9, 10], &[]),
+            [
+                format!("phony_dim_{past_every_id}"),
+                format!("phony_dim_{}", past_every_id + 1)
+            ]
         );
     }
 

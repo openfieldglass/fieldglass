@@ -41,6 +41,14 @@ const LINKS: &[u8] = include_bytes!("fixtures/hdf5_shared_link_storage.h5");
 const LOCAL_HEAP: &[u8] = include_bytes!("fixtures/hdf5_shared_local_heap.h5");
 /// 600 nested groups named with 200 characters, and one dataset at the bottom.
 const CHAIN: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain.h5");
+/// The same chain, every group tracking the creation order of its links.
+const CHAIN_TRACKED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_tracked.h5");
+/// The tracked chain, each group's one link stating no creation order.
+const CHAIN_UNORDERED: &[u8] = include_bytes!("fixtures/hdf5_deep_group_chain_unordered.h5");
+/// The untracked chain, each group with a `float32` attribute `a` that sets
+/// byte-order bit 6 in a version-1 datatype message.
+const CHAIN_FLOAT_ATTRIBUTES: &[u8] =
+    include_bytes!("fixtures/hdf5_deep_group_chain_float_attributes.h5");
 /// One dataset with twelve attributes in dense storage, linked as `v` and `w`.
 const HARD_LINKED: &[u8] = include_bytes!("fixtures/hdf5_hard_linked_dense_attributes.h5");
 /// 100 nested groups named with 360 characters, and one dataset with 2,001
@@ -334,6 +342,100 @@ fn a_deep_chain_of_groups_lists_at_the_cost_of_its_path() {
     assert_eq!(meta.variables[0].name, format!("{path}/v"));
     let values = reader.decode_variable_raw(0).unwrap();
     assert_eq!(values, vec![Some(0.0), Some(1.0), Some(2.0), Some(3.0)]);
+}
+
+/// A chain of groups that track creation order, as every group netCDF-C
+/// writes does, costs its path once too, and its metadata as little: the
+/// order of each group is kept by its name and its parent, with no copy of
+/// its path (#2752). A copy per level took 153 MB of RSS over 1,200
+/// levels.
+#[test]
+fn a_deep_chain_of_tracked_groups_lists_at_the_cost_of_its_path() {
+    let reader = open(CHAIN_TRACKED);
+    let (peak, listed) = peak_while(|| list(&reader));
+    assert_eq!(listed.expect("a valid file lists"), 1);
+    assert!(peak < 4 * MB, "peak {peak}");
+
+    let path: String = (0..600)
+        .map(|i| format!("/{i:05}{}", "g".repeat(195)))
+        .collect();
+    let (peak, meta) = peak_while(|| {
+        NetcdfReader::from_bytes(CHAIN_TRACKED.to_vec())
+            .unwrap()
+            .hdf5_metadata()
+            .map(|m| m.variables)
+    });
+    let variables = meta.unwrap();
+    assert_eq!(variables.len(), 1);
+    assert_eq!(variables[0].name, format!("{path}/v"));
+    assert!(peak < 4 * MB, "peak {peak}");
+}
+
+/// Every group of a deep chain that tracks creation order with links that
+/// state none is reported, and its findings cost no more than the listing:
+/// a path is built only for a finding that is listed, and shows its last
+/// bytes. Building all 601 paths up front took 177 MB of RSS over 1,200
+/// levels (#2752).
+#[test]
+fn the_findings_of_a_deep_unordered_chain_cost_no_path_per_group() {
+    use fieldglass_core::array::ArraySource;
+    let (peak, findings) = peak_while(|| {
+        let reader = NetcdfReader::from_bytes(CHAIN_UNORDERED.to_vec()).unwrap();
+        let arrays = fieldglass_netcdf::NetcdfArrays::open(reader).unwrap();
+        arrays.findings()
+    });
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.rule().id() == "hdf5.link.creation-order")
+        .collect();
+    assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+    assert_eq!(findings[0].object(), Some("/"));
+    assert_eq!(
+        findings[1].object(),
+        Some(format!("/00000{}", "g".repeat(195)).as_str())
+    );
+    let deep = findings[99].object().unwrap();
+    assert!(deep.starts_with('…') && deep.len() < 300, "{deep}");
+    assert!(
+        deep.ends_with(&format!("/00098{}", "g".repeat(195))),
+        "{deep}"
+    );
+    assert!(findings.iter().all(|f| f.message().len() < 600));
+    assert_eq!(findings[99].unlisted(), 501);
+    assert!(peak < 4 * MB, "peak {peak}");
+}
+
+/// A repaired attribute on every group of a deep chain is reported, and
+/// its findings cost no more than the listing: a repair keeps its group's
+/// path cut to its last 256 bytes, and the walk holds one path. Keeping
+/// each full path took 586 MB over 2,400 levels (#2752).
+#[test]
+fn the_findings_of_a_deep_chain_of_repaired_attributes_cost_no_path_per_group() {
+    use fieldglass_core::array::ArraySource;
+    let (peak, findings) = peak_while(|| {
+        let reader = NetcdfReader::from_bytes(CHAIN_FLOAT_ATTRIBUTES.to_vec()).unwrap();
+        let arrays = fieldglass_netcdf::NetcdfArrays::open(reader).unwrap();
+        arrays.findings()
+    });
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.rule().id() == "hdf5.datatype.float-byte-order")
+        .collect();
+    assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+    assert_eq!(findings[99].unlisted(), 500);
+    let first = format!("/00000{}", "g".repeat(195));
+    assert_eq!(
+        findings[0].object(),
+        Some(format!("{first} attribute \"a\"").as_str())
+    );
+    let deep = findings[99].object().unwrap();
+    assert!(deep.starts_with('…') && deep.len() < 300, "{deep}");
+    assert!(
+        deep.ends_with(&format!("/00099{} attribute \"a\"", "g".repeat(195))),
+        "{deep}"
+    );
+    assert!(findings.iter().all(|f| f.message().len() < 600));
+    assert!(peak < 4 * MB, "peak {peak}");
 }
 
 #[test]

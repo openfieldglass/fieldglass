@@ -3120,10 +3120,38 @@ the readout the panel shows.
 
 ---
 
+## 63. An HDF5 dataset with no dimension scales is on the axes netCDF-C gives it (#2752)
+
+`crates/fieldglass-netcdf/tests/hdf5_phony_groups.rs` compares every
+dimension and every variable's axes in four files with what netCDF-C reads
+back, across groups and beside real dimensions, and reads the values of a
+nested and a joined variable. What no test judges is how the editor's file
+page lists a nested group's unnamed axes.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_phony_groups.h5`**
+
+- [ ] **Each group's axes are its own, numbered across the file.** Open the
+      file. The file page's Dimensions section lists `g/h/phony_dim_0` 3,
+      `g/h/phony_dim_1` 4, `g/phony_dim_2` 5, `g/phony_dim_3` 3 and
+      `phony_dim_4` 3, each once. `g/h/d` is on the first two and draws a
+      ramp 4 cells wide and 3 high, from 1 to 12. Failure looks like
+      `phony_dim_0` to `phony_dim_2` listed without a group, or `a` and
+      `g/c` on one axis.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2766, a Bounds box with only some of its edges is refused.** No manual
+  check: the panel never sends one. It sends all four edges or none, so an
+  emptied field draws the grid's own window, as before.
+  `extension/src/test/suite/bounds-dateline.test.ts` empties each of the 14
+  partial sets of fields and checks that no message carries a partial box
+  and the grid's own window is drawn. `crates/fieldglass/tests/partial_bounds.rs`
+  checks that Rust refuses each set on Equirectangular and Web Mercator,
+  naming the edges left out, and ignores it on every other target.
 - **#2782, every value of a multi-valued `missing_value` masked in the raw
   read.** No manual check: the editor reads through a `Session`, whose CF
   rule already masked every value, so nothing it shows changes.
@@ -3196,6 +3224,17 @@ the readout the panel shows.
   (`a_warp_over_a_window_takes_the_cells_it_covers`: a 1° square on the
   global 0.25° `ecmwf_ccsds_latlon.grib2` is 4 × 4, where 0.6.2 gave
   1440 × 721) and for `warp_display` in `crates/fieldglass/tests/display_field.rs`.
+- **#2793, the edge rows and columns of a grid are drawn over its own area.**
+  The change moves the map's edge pixels by an ulp, which is too small to
+  judge by eye except as a blank line of pixels at an edge or a lost row of
+  a two-row strip, both of which the tests count. `crates/fieldglass/tests/box_edge_pixels.rs` pins it
+  through `render::project` on Equirectangular and Web Mercator: 1440 × 2
+  strips at every whole degree from the equator to 80°N keep both rows,
+  1440 × 40, 1440 × 8 and a 20 × 20 grid at 50°N keep every row with no
+  blank edge, a sweep of regional lat/lon grids moved in small steps has no
+  blank edge row or column, and so do the N8 Gaussian band and Mercator
+  grids. The `warp` unit test `a_box_targets_edge_pixels_are_its_window_edges`
+  checks the edge pixels are the window's edges exactly.
 - **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
   true shape.** The owner judges the change from the before and after
   renders in the PR (the `samples/` O32 grid is drawn 9% less wide for its
@@ -4892,6 +4931,15 @@ the readout the panel shows.
   `classic_missing_zero.nc` against the files, through a store and a
   `Session`, and pins the
   `zarr.reference.fill-value` findings.
+- **#2785, which kerchunk references get the `zarr.reference.fill-value`
+  finding.** No manual check: the values read are unchanged, and the editor
+  does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on `plain_hdf5_unwritten_chunk.h5`, whose first chunk is
+  unwritten and whose other array is inline, and none on
+  `mzz_single_zarr_inline.kerchunk.json`;
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
+  coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
+  each chunk form and none on `clash_v2.kerchunk.json`.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

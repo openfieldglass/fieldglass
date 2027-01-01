@@ -41,11 +41,13 @@ fn offered(bytes: &[u8], name: &str) -> (Vec<(String, u64)>, Vec<f64>) {
     (dims, field.values.to_f64().into_owned())
 }
 
-fn expected() -> (Vec<(String, u64)>, Vec<f64>) {
+/// `b`'s axes, under `group`'s path as a nested group's dimensions are
+/// named, and its 20 values.
+fn expected(group: &str) -> (Vec<(String, u64)>, Vec<f64>) {
     (
         vec![
-            ("phony_dim_1".to_string(), 5),
-            ("phony_dim_2".to_string(), 4),
+            (format!("{group}phony_dim_1"), 5),
+            (format!("{group}phony_dim_2"), 4),
         ],
         (0..20).map(f64::from).collect(),
     )
@@ -55,12 +57,13 @@ fn expected() -> (Vec<(String, u64)>, Vec<f64>) {
 fn a_variable_beside_a_scale_named_phony_dim_0_reads_its_own_values() {
     let (dims, values) = offered(FLAT, "b");
     assert_eq!(values.len(), 20);
-    assert_eq!((dims, values), expected());
+    assert_eq!((dims, values), expected(""));
 }
 
 #[test]
 fn a_child_group_s_variable_beside_a_root_scale_named_phony_dim_0_reads_its_own_values() {
+    // The axes are `g`'s own, as netCDF-C makes them (#2752).
     let (dims, values) = offered(IN_CHILD, "g/b");
     assert_eq!(values.len(), 20);
-    assert_eq!((dims, values), expected());
+    assert_eq!((dims, values), expected("g/"));
 }

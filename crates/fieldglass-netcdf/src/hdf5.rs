@@ -2634,8 +2634,9 @@ mod declared_tests {
     }
 
     /// A `DIMENSION_LIST` past the heap-object cap is the attribute skipped
-    /// (#997): `t` keeps its values and falls back to an anonymous axis, as a
-    /// variable with no `DIMENSION_LIST` does. It stays listed (#1681), and
+    /// (#997): `t` keeps its values and gets the axis a variable with no
+    /// `DIMENSION_LIST` does, here the scale `x` of its length, as netCDF-C
+    /// puts such an axis (#2752). It stays listed (#1681), and
     /// the report says it lacks an attribute whose name was not read, so a
     /// host can say why its axis is anonymous (#1569, #1604).
     #[test]
@@ -2649,7 +2650,7 @@ mod declared_tests {
         );
         assert!(meta.unsupported.is_empty(), "{:?}", meta.unsupported);
         let t = meta.variables.iter().find(|v| v.name == "t").unwrap();
-        assert_eq!(t.dimensions, ["phony_dim_0"]);
+        assert_eq!(t.dimensions, ["x"]);
         assert!(!names(&t.attributes).contains(&"comment"));
         assert_eq!(
             unread.variable("t"),
@@ -2658,17 +2659,21 @@ mod declared_tests {
     }
 
     /// A variable whose `DIMENSION_LIST` is the attribute the cap left unread
-    /// is numbered in name order with the rest, as 0.6.0 numbered it: 0.6.0
+    /// is numbered in turn with the rest, as 0.6.0 numbered it: 0.6.0
     /// skipped the oversized attribute too (#997), and the reader cannot
     /// tell a lost list from none (#1688). Only a damaged list, which 0.6.0
-    /// read onto named axes, is numbered last (#1695). `x` made a plain
+    /// read onto named axes, is numbered last (#1695); that `t` is not is
+    /// what `a_dimension_list_past_the_cap_falls_back_to_phony_dimensions`
+    /// shows, as a deferred axis joins no scale. `x` made a plain
     /// variable of length 3, with no `DIMENSION_LIST`, so it is on an
     /// anonymous axis too: its `CLASS` attribute renamed `CLASZ`, and its
     /// dataspace's size and maximum 4 made 3, in its version-2 header at
-    /// 8189, whose chunk's checksum is at 8509. `t` sorts first and takes
-    /// `phony_dim_0`, as in 0.6.0.
+    /// 8189, whose chunk's checksum is at 8509. The file tracks the creation
+    /// order of its links, and `x` was made before `t`, so netCDF-C, and
+    /// this reader since #2752, visits `x` first and gives it
+    /// `phony_dim_0`, where 0.6.0 visited them by name.
     #[test]
-    fn a_dimension_list_past_the_cap_keeps_the_0_6_0_numbering() {
+    fn a_dimension_list_past_the_cap_is_numbered_in_turn() {
         const HEADER: usize = 8189;
         const CHECKSUM: usize = 8509;
         let mut file = dimension_list_past_the_cap(true);
@@ -2691,14 +2696,14 @@ mod declared_tests {
             let v = meta.variables.iter().find(|v| v.name == name).unwrap();
             v.dimensions.clone()
         };
-        assert_eq!(axes("t"), ["phony_dim_0"]);
-        assert_eq!(axes("x"), ["phony_dim_1"]);
+        assert_eq!(axes("x"), ["phony_dim_0"]);
+        assert_eq!(axes("t"), ["phony_dim_1"]);
         let lengths: Vec<(&str, u64)> = meta
             .dimensions
             .iter()
             .map(|d| (d.name.as_str(), d.length))
             .collect();
-        assert_eq!(lengths, [("phony_dim_0", 4), ("phony_dim_1", 3)]);
+        assert_eq!(lengths, [("phony_dim_0", 3), ("phony_dim_1", 4)]);
         assert_eq!(
             unread.variable("t"),
             Some(one_attribute_past_the_cap().as_str())

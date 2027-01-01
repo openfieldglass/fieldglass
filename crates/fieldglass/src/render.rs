@@ -431,17 +431,18 @@ pub struct RenderOptions {
     /// symmetric about it. Validated like the two ends.
     pub range_center: Option<f64>,
     /// South edge of a manual render window (degrees). With all four `Some`
-    /// the box is drawn; with any of them `None` the window is the grid's own
+    /// the box is drawn; with all four `None` the window is the grid's own
     /// extent. `lon_min`/`lon_max` may lie outside [-180, 180] to describe a
     /// window that crosses the antimeridian, and a `lon_max` below `lon_min`
     /// is read the same way, as `lon_max + 360`: `179` to `-179.5` is the
     /// window `179` to `180.5` (#2695). The window is read by the
     /// [`Projection::Equirectangular`] and [`Projection::WebMercator`]
-    /// targets only, and on those a box that encloses no area (a south edge
-    /// not below the north one, a `lon_max` still not above `lon_min` after
-    /// that turn, or an edge that is not finite) is refused as
-    /// [`Error::InvalidOption`] rather than drawn as the grid's own window.
-    /// Every other target ignores the four fields, whatever they hold.
+    /// targets only. On those, a box with only one to three of its edges set
+    /// is refused as [`Error::InvalidOption`], naming the edges left out
+    /// (#2766), and so is a box that encloses no area (a south edge not below
+    /// the north one, a `lon_max` still not above `lon_min` after that turn,
+    /// or an edge that is not finite). Neither is drawn as the grid's own
+    /// window. Every other target ignores the four fields, whatever they hold.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -782,17 +783,45 @@ pub enum TargetKind {
 }
 
 /// The caller's manual render window, from the four optional [`RenderOptions`]
-/// fields: `None` unless every edge is present, which is the grid's own
-/// window, and otherwise the box as [`asked_window`] reads it.
+/// fields: `None` when no edge is present, which is the grid's own window,
+/// and the box as [`asked_window`] reads it when all four are.
+///
+/// One to three edges is refused as [`Error::InvalidOption`], naming the
+/// edges left out (#2766). Such a box drew the grid's own window with no
+/// word, as a box with no area did before #2695. [`crate::WarpOptions::bounds`]
+/// takes all four edges or none, and this now reads the same way.
 #[cfg(feature = "render")]
 fn manual_render_window(o: &RenderOptions) -> Result<Option<LonLatBox>, Error> {
-    let (Some(lat_min), Some(lat_max), Some(lon_min), Some(lon_max)) = (
-        o.bounds_lat_min,
-        o.bounds_lat_max,
-        o.bounds_lon_min,
-        o.bounds_lon_max,
-    ) else {
-        return Ok(None);
+    let edges = [
+        ("south", o.bounds_lat_min),
+        ("north", o.bounds_lat_max),
+        ("west", o.bounds_lon_min),
+        ("east", o.bounds_lon_max),
+    ];
+    let missing: Vec<&str> = edges
+        .iter()
+        .filter(|(_, edge)| edge.is_none())
+        .map(|(name, _)| *name)
+        .collect();
+    let [
+        (_, Some(lat_min)),
+        (_, Some(lat_max)),
+        (_, Some(lon_min)),
+        (_, Some(lon_max)),
+    ] = edges
+    else {
+        if missing.len() == edges.len() {
+            return Ok(None);
+        }
+        let named = match missing.split_last() {
+            Some((last, [])) => format!("{last} edge"),
+            Some((last, rest)) => format!("{} and {last} edges", rest.join(", ")),
+            None => String::new(),
+        };
+        return Err(Error::invalid_option(format!(
+            "the window is missing its {named}: it needs all four edges, or none for \
+             the grid's own window"
+        )));
     };
     asked_window(LonLatBox::new(lat_min, lat_max, lon_min, lon_max)).map(Some)
 }
@@ -955,9 +984,10 @@ impl ResolvedOptions {
             options.colormap.as_deref(),
         )?;
         // Only the two lat/lon targets draw a manual window, so only they
-        // refuse one that encloses no area. The others ignore the box, as
-        // they did before #2695: a host that keeps Bounds set and switches
-        // to the globe or the source view is not refused for it.
+        // refuse one that encloses no area (#2695) or has only some of its
+        // edges (#2766). The others ignore the box, as they did before: a
+        // host that keeps Bounds set and switches to the globe or the source
+        // view is not refused for it.
         let bounds = if matches!(
             target,
             TargetKind::Warp(WarpTarget::Equirectangular | WarpTarget::WebMercator)
@@ -6796,9 +6826,24 @@ mod resolved_options_tests {
         o.bounds_lon_max = Some(-32.0);
         assert!(ResolvedOptions::parse(&o).unwrap().bounds.is_some());
 
-        // Partial box → None (the grid's own window).
+        // Partial box → refused, naming the edge left out (#2766).
         o.bounds_lon_max = None;
+        match ResolvedOptions::parse(&o) {
+            Err(e @ Error::InvalidOption { .. }) => assert_eq!(
+                e.to_string(),
+                "the window is missing its east edge: it needs all four edges, or none \
+                 for the grid's own window"
+            ),
+            other => panic!("{:?}", other.map(|r| r.bounds)),
+        }
+
+        // No edge → None (the grid's own window).
+        o.bounds_lat_min = None;
+        o.bounds_lat_max = None;
+        o.bounds_lon_min = None;
         assert!(ResolvedOptions::parse(&o).unwrap().bounds.is_none());
+        o.bounds_lat_min = Some(10.0);
+        o.bounds_lat_max = Some(50.0);
 
         // A west edge east of the east one crosses the antimeridian (#2695).
         o.bounds_lon_min = Some(50.0);

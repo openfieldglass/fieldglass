@@ -1,0 +1,155 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "groups": [
+    {
+      "path": "/",
+      "dimensions": [
+        {
+          "name": "p",
+          "length": 0,
+          "unlimited": true
+        },
+        {
+          "name": "t",
+          "length": 3,
+          "unlimited": true
+        },
+        {
+          "name": "x",
+          "length": 5,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_14",
+          "length": 4,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_15",
+          "length": 2,
+          "unlimited": true
+        },
+        {
+          "name": "phony_dim_16",
+          "length": 3,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_17",
+          "length": 4,
+          "unlimited": true
+        }
+      ],
+      "variables": [
+        {
+          "name": "b",
+          "dimensions": [
+            "phony_dim_14"
+          ]
+        },
+        {
+          "name": "e",
+          "dimensions": [
+            "phony_dim_15"
+          ]
+        },
+        {
+          "name": "f",
+          "dimensions": [
+            "phony_dim_16"
+          ]
+        },
+        {
+          "name": "s",
+          "dimensions": [
+            "t"
+          ]
+        },
+        {
+          "name": "t",
+          "dimensions": [
+            "t"
+          ]
+        },
+        {
+          "name": "u",
+          "dimensions": [
+            "phony_dim_17"
+          ]
+        },
+        {
+          "name": "x",
+          "dimensions": [
+            "x"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/g",
+      "dimensions": [
+        {
+          "name": "a",
+          "length": 4,
+          "unlimited": false
+        },
+        {
+          "name": "c",
+          "length": 4,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_12",
+          "length": 4,
+          "unlimited": false
+        },
+        {
+          "name": "phony_dim_13",
+          "length": 5,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "a",
+          "dimensions": [
+            "a"
+          ]
+        },
+        {
+          "name": "c",
+          "dimensions": [
+            "c"
+          ]
+        },
+        {
+          "name": "m",
+          "dimensions": [
+            "a",
+            "c",
+            "phony_dim_12"
+          ]
+        },
+        {
+          "name": "n",
+          "dimensions": [
+            "phony_dim_13"
+          ]
+        },
+        {
+          "name": "q",
+          "dimensions": [
+            "a",
+            "c"
+          ]
+        },
+        {
+          "name": "w",
+          "dimensions": [
+            "a"
+          ]
+        }
+      ]
+    }
+  ]
+}

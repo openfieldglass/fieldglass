@@ -239,8 +239,8 @@ fn a_dimension_of_another_fixed_length_leaves_the_variable_on_its_own_extents() 
         assert_eq!(
             dims,
             [
-                ("phony_dim_2".to_string(), 4),
-                ("phony_dim_3".to_string(), 5)
+                ("phony_dim_4".to_string(), 4),
+                ("phony_dim_5".to_string(), 5)
             ],
             "x of length {length}"
         );

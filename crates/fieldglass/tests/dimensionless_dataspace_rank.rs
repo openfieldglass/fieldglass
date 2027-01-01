@@ -179,7 +179,7 @@ fn a_dimension_list_whose_dataspace_states_a_rank_it_cannot_have_is_damaged() {
         let dims: Vec<(String, u64)> = v.dims.into_iter().map(|d| (d.name, d.length)).collect();
         assert_eq!(
             dims,
-            owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)]),
+            owned(&[("phony_dim_4", 4), ("phony_dim_5", 5)]),
             "{class}"
         );
         assert_eq!(v.units.as_deref(), Some("K"), "{class}");

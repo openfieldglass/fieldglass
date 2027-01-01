@@ -11,7 +11,13 @@
 //! `zarr.reference.fill-value` finding on each such array. The crate docs
 //! of `fieldglass-zarr` list the difference.
 //!
-//! `plain_hdf5_fill.h5` and its reference are built by
+//! The finding is given whichever chunk of the array the reference reads
+//! out of part of the file, and for an array whose chunks it holds inline
+//! beside ranges of the file, and not for a reference to Zarr stores whose
+//! chunks kerchunk inlined (#2785).
+//!
+//! `plain_hdf5_fill.h5`, `plain_hdf5_unwritten_chunk.h5`, their references
+//! and `mzz_single_zarr_inline.kerchunk.json` are built by
 //! `tools/build_kerchunk_hdf5_default_fill_fixture.py` (provenance in
 //! `tests/fixtures/NOTICE.md`). The inputs are embedded with
 //! `include_bytes!`, so the `wasm32-wasip1` run reads no file.
@@ -29,6 +35,12 @@ use fieldglass_zarr::ZarrStore;
 const NAME: &str = "plain_hdf5_fill.h5";
 const FILE: &[u8] = include_bytes!("fixtures/kerchunk_netcdf/plain_hdf5_fill.h5");
 const REFS: &str = include_str!("fixtures/kerchunk_netcdf/plain_hdf5_fill.h5.kerchunk.json");
+const UNWRITTEN_NAME: &str = "plain_hdf5_unwritten_chunk.h5";
+const UNWRITTEN: &[u8] = include_bytes!("fixtures/kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5");
+const UNWRITTEN_REFS: &str =
+    include_str!("fixtures/kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5.kerchunk.json");
+const MZZ_REFS: &str =
+    include_str!("fixtures/kerchunk_netcdf/mzz_single_zarr_inline.kerchunk.json");
 const CLASSIC_NAME: &str = "classic_missing_zero.nc";
 const CLASSIC: &[u8] = include_bytes!("fixtures/kerchunk_netcdf/classic_missing_zero.nc");
 const CLASSIC_REFS: &str =
@@ -109,9 +121,9 @@ fn a_stored_zero_of_a_plain_hdf5_dataset_is_missing_through_its_reference_and_sa
     assert_eq!(
         message,
         "the fill_value 0 in \"g/b/.zarray\" of the int32 \"g/b\" is read as the array's \
-         _FillValue, as xarray reads it, so a stored 0 reads as missing unless the array is a \
-         coordinate, which such a fill does not mask. The file this reference points into may \
-         keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no \
+         _FillValue, as xarray reads it, so a stored 0 reads as missing. In a coordinate, \
+         placement still keeps its zeros, but the array's own read and its axis values mask \
+         them. The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no \
          fill value, as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
          missing_value there too, cast to the array's type, which the file masks as well"
     );
@@ -229,5 +241,88 @@ fn a_classic_missing_value_of_zero_is_listed_and_read_as_the_file_reads_it() {
         message.contains("netCDF variable's _FillValue or missing_value")
             && message.contains("which the file masks as well"),
         "{message}"
+    );
+}
+
+/// An HDF5 chunk no one wrote has no key in kerchunk 0.2.10's reference, so
+/// `s`, whose first chunk is unwritten, holds only `s/1`, a range of the
+/// file (#2785). The file reads the unwritten chunk as HDF5's fill, 0, and
+/// keeps the stored 0; the reference masks both. `c` is 16 bytes, under
+/// the threshold of 20 the reference was built with, so kerchunk wrote its
+/// one chunk inline, beside `s`'s range. Both are listed.
+#[test]
+fn a_reference_whose_first_chunk_is_unwritten_or_inline_is_said() {
+    let refs = KerchunkRefs::parse(UNWRITTEN_REFS).expect("the committed reference parses");
+    assert!(refs.inline("s/0").is_none() && refs.range_of("s/0").is_none());
+    assert!(refs.range_of("s/1").is_some());
+    assert!(refs.inline("c/0").is_some());
+    let mut objects = KerchunkObjects::new(refs);
+    objects.insert(UNWRITTEN_NAME, UNWRITTEN.to_vec());
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    let direct = NetcdfArrays::open(NetcdfReader::from_bytes(UNWRITTEN.to_vec()).expect("opens"))
+        .expect("lists");
+    let values = |v: &[f64]| v.iter().map(|&v| Some(v)).collect::<Vec<_>>();
+    let mut stored = values(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
+    assert_eq!(
+        direct.read_region_physical("s", &[0..8]).expect("reads"),
+        stored,
+        "the file keeps the unwritten chunk's 0 and the stored 0"
+    );
+    stored[..5].fill(None);
+    assert_eq!(
+        store.read_region_physical("s", &[0..8]).expect("reads"),
+        stored,
+        "the reference masks both, as xarray does"
+    );
+    let mut c = values(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+    assert_eq!(direct.read_region_physical("c", &[0..8]).expect("reads"), c);
+    c[0] = None;
+    assert_eq!(store.read_region_physical("c", &[0..8]).expect("reads"), c);
+    assert_eq!(
+        default_fill_findings(&store),
+        [
+            (Some("c".to_string()), Some("c/.zarray".to_string())),
+            (Some("s".to_string()), Some("s/.zarray".to_string())),
+        ]
+    );
+    let session = Session::open_store(objects).expect("the reference opens");
+    let arrays: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "zarr.reference.fill-value")
+        .map(|f| f.object().map(str::to_string))
+        .collect();
+    assert_eq!(
+        arrays,
+        [Some("c/.zarray".to_string()), Some("s/.zarray".to_string())]
+    );
+}
+
+/// `MultiZarrToZarr` over `single_zarr` references to two Zarr v2 stores
+/// inlines every chunk shorter than its threshold, 500 bytes by default, so
+/// the reference holds each chunk of `t` inline and reads no range of any
+/// file. `t`'s `fill_value` 0 masks its stored zeros, as a read of the
+/// stores does (xarray 2026.7.0 reads them `[_, 1, 2]` and `[3, _, 5]`), so
+/// nothing is listed (#2785).
+#[test]
+fn a_reference_to_zarr_stores_whose_chunks_are_inline_is_not_listed() {
+    let objects: KerchunkObjects<Vec<u8>> = KerchunkObjects::new(
+        KerchunkRefs::parse(MZZ_REFS).expect("the committed reference parses"),
+    );
+    assert!(objects.urls().is_empty(), "every key is inline");
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    assert_eq!(
+        store
+            .read_region_physical("t", &[0..2, 0..3])
+            .expect("reads"),
+        [None, Some(1.0), Some(2.0), Some(3.0), None, Some(5.0)]
+    );
+    assert_eq!(default_fill_findings(&store), []);
+    let session = Session::open_store(objects).expect("the reference opens");
+    assert!(
+        session
+            .findings()
+            .iter()
+            .all(|f| f.rule() != "zarr.reference.fill-value")
     );
 }

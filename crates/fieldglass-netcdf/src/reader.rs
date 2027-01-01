@@ -736,8 +736,11 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// floating-point datatype this reader read past a fault in (#2413),
     /// one finding per fault. First each listed HDF5 variable's own type,
     /// then the attributes on it, in the view's order; then the attributes
-    /// on each group, the root first. Empty for a classic file, whose types
-    /// have no such fields.
+    /// on each group, the root first. Then each group that tracks the
+    /// creation order of its links when some link states none, whose
+    /// links are read by name (#2752), in the order the walk meets them.
+    /// Empty for a classic file, whose types and groups have no such
+    /// fields.
     ///
     /// Made from the messages the listing read: the walk of the datasets and
     /// each object header come from the probe's memo, and are read again only
@@ -773,7 +776,13 @@ impl<S: ByteSource> NetcdfReader<S> {
         let mut repairs = Vec::new();
         // The attributes on the object at `address`, read as the listing
         // reads them, that were read past a fault.
-        let on_object = |address: u64, owner: &Owner, repairs: &mut Vec<Repair>| {
+        // The signature names the one lifetime a repair keeps: the view's,
+        // which its variable names borrow. A group's path is the walk's, and
+        // borrowed only for the call.
+        fn for_owners<'v, F: Fn(u64, &Owner<'v, '_>, &mut Vec<Repair<'v>>)>(f: F) -> F {
+            f
+        }
+        let on_object = for_owners(|address, owner, repairs| {
             let mut claimed = hdf5::source::ClaimedRanges::default();
             if let Ok(bodies) =
                 hdf5::attribute::message_bodies_in(&file, address, probe, &mut claimed)
@@ -785,7 +794,7 @@ impl<S: ByteSource> NetcdfReader<S> {
                     repairs.extend(Repair::each(owner, Some(&name), &datatype, found));
                 }
             }
-        };
+        });
         for var in vars {
             let Some(&address) = datasets.get(var.decode_index) else {
                 continue;
@@ -797,7 +806,7 @@ impl<S: ByteSource> NetcdfReader<S> {
             if children.unreadable(address).is_some() {
                 continue;
             }
-            let owner = Owner::Variable(var.name().to_string());
+            let owner = Owner::Variable(var.name());
             if let Ok(header) = probe.header(&file, address)
                 && let Some(Ok(body)) = hdf5::shared::find(
                     &file,
@@ -812,16 +821,27 @@ impl<S: ByteSource> NetcdfReader<S> {
             }
             on_object(address, &owner, &mut repairs);
         }
-        if let Ok(groups) = hdf5::group::list_groups(&file, probe) {
-            for (path, address) in groups {
-                on_object(address, &Owner::Group(path), &mut repairs);
-            }
-        }
-        let findings = fieldglass_core::listed(
+        // Visited rather than listed: a deep chain's paths are never all
+        // held at once (#2752).
+        let _ = hdf5::group::visit_groups(&file, probe, |path, address| {
+            on_object(address, &Owner::Group(path), &mut repairs);
+        });
+        let mut findings = fieldglass_core::listed(
             &repairs,
             |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
             Repair::finding,
         );
+        // A path is built only for a finding that is listed.
+        findings.extend(fieldglass_core::listed(
+            children.unordered_groups(),
+            |_| {
+                (
+                    &crate::rules::LINK_CREATION_ORDER,
+                    fieldglass_core::ReaderAction::Repaired,
+                )
+            },
+            |&group| crate::rules::UnorderedGroup(children.shown_group_path(group)).finding(),
+        ));
         (findings, complete())
     }
 }

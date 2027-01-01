@@ -396,7 +396,7 @@ of the second shape, 8,192 references to one `SNOD`, made a 197 KB file use
 3.85 GB. `tests/hdf5_shared_snod.rs` checks both refusals through a
 recording source.
 
-## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
+## Shared block fixtures (`hdf5_shared_continuation.h5`, `hdf5_shared_attribute_storage.h5`, `hdf5_shared_link_storage.h5`, `hdf5_shared_local_heap.h5`, `hdf5_deep_group_chain.h5`, `hdf5_deep_group_chain_tracked.h5`, `hdf5_deep_group_chain_unordered.h5`, `hdf5_deep_group_chain_float_attributes.h5`, `hdf5_hard_linked_dense_attributes.h5`, `hdf5_deep_group_chain_past_name_cap.h5`, `hdf5_btree_in_two_roles.h5`)
 
 Seven files for #921 and one for #1005, built by `tools/build_hdf5_shared_block_fixtures.py`
 (reproducible byte for byte) from h5py 3.16.0 files (libhdf5 2.0.0). In the
@@ -428,6 +428,30 @@ shapes with `K` times the objects, for measuring.
 - `hdf5_deep_group_chain.h5` (212,863 bytes, `libver='latest'`): 600 nested
   groups named with 200 characters, and a dataset `v` = `[0, 1, 2, 3]` at the
   bottom. A valid file, not patched; h5py visits all 601 objects.
+- `hdf5_deep_group_chain_tracked.h5` (254,923 bytes, `libver='latest'`): the
+  same chain, with every group, the root included, made with
+  `track_order=True`, so each tracks the creation order of its links, as
+  every group netCDF-C writes does. A valid file, not patched. Listing it
+  keeps each group's order by its name and parent, not by its path, which
+  cost 36 MB of path copies (#2752).
+- `hdf5_deep_group_chain_unordered.h5` (254,923 bytes, `libver='latest'`):
+  the tracked chain, with each group's one Link message, in a continuation
+  chunk, patched to state no creation order: flag bit 2 cleared, the 8-byte
+  field taken out, 8 zero bytes at the end to keep its size, and each
+  chunk's checksum remade. libhdf5 never writes such a group; h5dump reads
+  it and h5py visits all 601 objects. All 601 groups are reported under
+  `hdf5.link.creation-order`, 100 listed and the rest counted, and a listed
+  path is shown by its last 256 bytes. Building every path up front cost
+  177 MB over 1,200 levels (#2752).
+- `hdf5_deep_group_chain_float_attributes.h5` (212,863 bytes,
+  `libver='latest'`): the 600-level chain, untracked, each group with a
+  `float32` attribute `a` holding its level, whose datatype message
+  (version 1) is patched to set byte-order bit 6, which version 3 first
+  defines, and each header's checksum remade. h5dump reads it and h5py reads
+  `a` as `float32`. Each of the 600 attributes is reported under
+  `hdf5.datatype.float-byte-order`, 100 listed and the rest counted, and a
+  listed path is shown by its last 256 bytes. Keeping each full path cost
+  586 MB over 2,400 levels (#2752).
 - `hdf5_hard_linked_dense_attributes.h5` (3,088 bytes, `libver='latest'`):
   dataset `v`, `[0, 1, 2, 3]` with twelve `int32` attributes `a00` to `a11` in
   dense storage, also linked as `w`. A valid file, not patched; h5py lists the
@@ -1352,33 +1376,28 @@ and `c`, 5 x 4 x 3 with the values 0 to 59 and no scales:
 | file | scale | `b` | netCDF-C 4.9.3 | this reader |
 |---|---|---|---|---|
 | `netcdf4_phony_name_taken.nc` | `/phony_dim_0` | `/b` | `/`: `phony_dim_0` 7, `phony_dim_1` 5, `phony_dim_2` 4; `b` on (`phony_dim_1`, `phony_dim_2`) | the same |
-| `_in_child.nc` | `/phony_dim_0` | `/g/b` | `/`: `phony_dim_0` 7; `/g`: `phony_dim_1` 5, `phony_dim_2` 4; `b` on (`phony_dim_1`, `phony_dim_2`) | the same names, all in the root |
-| `_by_child.nc` | `/g/phony_dim_0` | `/b` | `/`: `phony_dim_1` 5, `phony_dim_2` 4; `/g`: `phony_dim_0` 7 | `g/phony_dim_0` 7, `phony_dim_0` 5, `phony_dim_1` 4 |
-| `_ahead.nc` | `/phony_dim_1` | `/b` | `/`: `phony_dim_1` 7 (id 0), `phony_dim_1` 5 (id 1), `phony_dim_2` 4 (id 2); `b` on ids 1, 2. netCDF4-python does not open it (`AttributeError: 'NoneType' object has no attribute 'dimensions'`) | `phony_dim_1` 7, `phony_dim_0` 5, `phony_dim_2` 4 |
-| `_same_length.nc` | `/phony_dim_0` (5) | `/c` | `phony_dim_0` 5, `phony_dim_1` 4, `phony_dim_2` 3; `c` on (`phony_dim_0`, `phony_dim_1`, `phony_dim_2`) | `phony_dim_0` 5, `phony_dim_1` 5, `phony_dim_2` 4, `phony_dim_3` 3; `c` on 1, 2, 3 |
+| `_in_child.nc` | `/phony_dim_0` | `/g/b` | `/`: `phony_dim_0` 7; `/g`: `phony_dim_1` 5, `phony_dim_2` 4; `b` on (`phony_dim_1`, `phony_dim_2`) | the same, `/g`'s as `/g/phony_dim_1` and `/g/phony_dim_2` |
+| `_by_child.nc` | `/g/phony_dim_0` | `/b` | `/`: `phony_dim_1` 5, `phony_dim_2` 4; `/g`: `phony_dim_0` 7 | the same |
+| `_ahead.nc` | `/phony_dim_1` | `/b` | `/`: `phony_dim_1` 7 (id 0), `phony_dim_1` 5 (id 1), `phony_dim_2` 4 (id 2); `b` on ids 1, 2. netCDF4-python does not open it (`AttributeError: 'NoneType' object has no attribute 'dimensions'`) | `phony_dim_1` 7, `phony_dim_2` 5, `phony_dim_3` 4 |
+| `_same_length.nc` | `/phony_dim_0` (5) | `/c` | `phony_dim_0` 5, `phony_dim_1` 4, `phony_dim_2` 3; `c` on (`phony_dim_0`, `phony_dim_1`, `phony_dim_2`) | the same |
 
 Each `<file>.oracle.json` holds what netCDF4-python 1.7.4 (libnetcdf
 4.9.3, HDF5 1.14.6) reads back. Where netCDF4-python fails, it also holds
 the root group as libnetcdf itself gives it, called through `ctypes`
-(`libnetcdf_root`). Known divergences, from netCDF-C's rule: it names an
-anonymous axis `phony_dim_<next dimension id>`, counting every dimension in
-the file, lists it in the dataset's own group, and puts it on any
-dimension of the group that already has its length, a real one included.
-It reserves no name. This reader lists every dimension in the root, a nested
-one under its path, and numbers anonymous axes from 0 past any root
-dimension already named `phony_dim_N`. So in `_by_child.nc`, where the
-scale is `g/phony_dim_0` here, `b` keeps the `phony_dim_0` and
-`phony_dim_1` it had before #2640. A file with any scale not named
-`phony_dim_N` beside an unattached dataset differs the same way, and did
-before. In `_ahead.nc` netCDF-C gives `b`'s first axis the scale's own name,
-so one group has two dimensions called `phony_dim_1`, of 7 and 5. This
-reader departs from netCDF-C there on purpose: it never lists two
-dimensions with one name, and passes over `phony_dim_1`. In
-`_same_length.nc` netCDF-C puts `c`'s first axis on the scale itself, by
-length. This reader does not reuse a scale for an unnamed axis, so `c` is
-on `phony_dim_1` to `phony_dim_3`. Before #2640 it listed `phony_dim_0`
-twice, both of 5, and `c` was on `phony_dim_0` to `phony_dim_2`, the
-names netCDF-C gives.
+(`libnetcdf_root`). netCDF-C names an anonymous axis
+`phony_dim_<next dimension id>`, counting every dimension in the file,
+lists it in the dataset's own group, and puts it on any dimension of the
+group that already has its length, a real one included. Since #2752 this
+reader does too; see the phony-group fixtures below. It lists every
+dimension in the root, a nested one under its group's path. The one
+divergence left is `_ahead.nc`: netCDF-C reserves no name, so it gives
+`b`'s first axis the scale's own name, and one group has two dimensions
+called `phony_dim_1`, of 7 and 5. This reader departs from netCDF-C there
+on purpose: it never lists two dimensions with one name in a group, and
+passes over `phony_dim_1`. Before #2752 `_in_child.nc` listed `b`'s axes
+in the root, `_by_child.nc` numbered `b`'s axes from 0, `_same_length.nc`
+put `c` on `phony_dim_1` to `phony_dim_3` and `_ahead.nc` gave `b`
+`phony_dim_0` and `phony_dim_2`.
 
 Self-generated by `tools/build_netcdf4_phony_name_taken_fixtures.py` (run
 from the repo root; needs `h5py`, `netCDF4` and `numpy`), with h5py 3.16.0
@@ -1387,6 +1406,80 @@ upstream provenance or licensing constraint**.
 `tests/phony_name_taken.rs` pins the table, and
 `crates/fieldglass/tests/phony_name_taken.rs` what `Session` offers and
 reads.
+
+## Phony-group fixtures (`hdf5_phony_*.h5`, `netcdf4_phony_past_dimids.nc`)
+
+Targets for #2752: how netCDF-C names the axes of a dataset with no
+dimension scales attached when the file has groups, or has real dimensions
+too. Read from netCDF-C 4.9.3's `libhdf5/hdf5open.c`: `rec_read_metadata`
+reads every group, its own links first and then each child group, and
+`read_scale` gives each dimension scale its `_Netcdf4Dimid`, or the next
+dimension id when it has none (`nc4_dim_list_add` in
+`libsrc4/nc4internal.c`). Once every group is read, `rec_match_dimscales`
+visits each group's child groups and then its own variables, and
+`create_phony_dims` puts each axis of a variable with no dimension scales
+on the first dimension of its own group, in the order the group's
+dimensions were made (its scales, then its anonymous axes), that has the
+axis's length, is unlimited exactly when the axis is, and is not on the
+variable already. Otherwise the axis gets a new dimension in that group,
+`phony_dim_<next dimension id>`. A pure dimension's length is set when its
+scale is read (`nc4_find_dim_len` over the variables read before it), and
+netCDF-C writes the scale before any variable on it, so an unlimited one is
+0 when axes are matched. A group's links are iterated by name unless it
+tracks their creation order (`H5P_CRT_ORDER_TRACKED`, the Link Info
+message's flag bit 0), as every group netCDF-C writes does; then they are
+iterated in that order, which each link message states. A scale's length,
+and whether it can grow, are its first axis's (`read_scale`), so a
+coordinate variable `x(x, time)` is on a fixed `x` when only `time` grows.
+
+| file | what it holds | netCDF-C 4.9.3 and this reader |
+|---|---|---|
+| `hdf5_phony_groups.h5` | no scales; `a` (3) in `/`, `b` (5) and `c` (3) in `/g`, `d` (3 x 4) in `/g/h` | `/g/h`: `phony_dim_0` 3, `phony_dim_1` 4; `/g`: `phony_dim_2` 5, `phony_dim_3` 3; `/`: `phony_dim_4` 3 |
+| `hdf5_phony_beside_scales.h5` | scale `x` (4), `v` on it; `w` (4) and `z` (3 x 5) with no scales | `x` 4, `phony_dim_1` 3, `phony_dim_2` 5; `w` on `x`, `z` on (`phony_dim_1`, `phony_dim_2`) |
+| `hdf5_phony_join_rules.h5` | `/`: unlimited coordinate `t` (3 written), `s` (unlimited, 3), `f` (3), `u` (unlimited, 4), `b` (4), pure unlimited dimension `p` (2 written), `e` (unlimited, 2), scale `x` (5, `_Netcdf4Dimid` 9). `/g`: scales `a` and `c` (4 each); `m` (4 x 4 x 4), `n` (5), `q` (4 x 4), `w` (4) | `/g`: `m` on (`a`, `c`, `phony_dim_12`), `n` on `phony_dim_13` 5, `q` on (`a`, `c`), `w` on `a`. `/`: `s` on `t`, `b` on `phony_dim_14` 4, `e` on `phony_dim_15` 2 (unlimited), not on `p`, which netCDF-C reads as 0 long, `f` on `phony_dim_16` 3, `u` on `phony_dim_17` 4 (unlimited) |
+| `netcdf4_phony_creation_order.nc` | written by netCDF-C: `y` (2) made before `x` (2), `v` on (`y`, `x`), groups `z` then `a`; then by h5py `sf` (2 x 2), `q` (5) then `p` (6), and `k` (7) in `/z` and `/a` | `sf` on (`y`, `x`), not (`x`, `y`) as name order gives; `/z/k` on `phony_dim_2`, `/a/k` on `phony_dim_3`; `q` on `phony_dim_4`, `p` on `phony_dim_5` |
+| `netcdf4_phony_scale_first_axis.nc` | written by netCDF-C: `x` (4), unlimited `time`, coordinate variable `x` on (`x`, `time`) with 2 records; then `w` (4) by h5py | `x` fixed, `w` on `x` |
+| `hdf5_phony_unordered_links.h5` | by h5py, a root that tracks creation order: scale `x` (2), then `v` (2); `v`'s link message then patched to state no creation order (flag bit 2 cleared, the 8-byte field taken out, 8 zero bytes at the end to keep its size, checksum remade) | `v` on `x` (the known divergence below) |
+| `netcdf4_phony_past_dimids.nc` | written by netCDF-C: `x` (4), `y` (3), unlimited `t` (`tv`, 3 records), `v` (`y`, `x`); then `q` (4), `r` (5) and `s` (unlimited, 3) with no scales, added by h5py | `q` on `x`, `r` on `phony_dim_3` 5, `s` on `phony_dim_4` 3 (unlimited), not on `t` |
+
+This reader lists every dimension in the root, a nested group's under the
+group's path (`/g/h/phony_dim_0`), as it lists the group's scales. Each
+`<file>.oracle.json` holds what netCDF4-python 1.7.4 (libnetcdf 4.9.3,
+HDF5 1.14.6) reads back: each group's dimensions, their lengths and whether
+they are unlimited, and each variable's dimensions.
+`tests/hdf5_phony_groups.rs` compares every dimension and every variable's
+axes with it.
+
+Known divergences, none in these files:
+- A group that tracks the creation order of its links, one of which
+  states none, is not one libhdf5 writes: the Link Info message says the
+  order is tracked (IV.A.3.c, flag bit 0), and a Link message without the
+  field says it is "not stored for links in this group" (IV.A.3.g, flag
+  bit 2). libhdf5 reads the missing order as 0, which another link may
+  have too, so the order netCDF-C visits the group in is not defined. This
+  reader visits it by name, puts no axis of it on a dimension scale, which
+  the order would choose, and reports the group as repaired under
+  `hdf5.link.creation-order`. `hdf5_phony_unordered_links.h5` is the case:
+  netCDF-C puts `v` on `x`, and this reader puts it on `phony_dim_1`.
+- A dataset this reader leaves out, such as one of a float layout it does
+  not decode (`f32_prec24` in `hdf5_fixed_point_precision.h5`), or one
+  reached by a soft link (`hdf5_btree_k_sb1.h5`), takes no anonymous axes,
+  where netCDF-C reads it and numbers its axes. The variables after it are
+  numbered from a lower number.
+- A dataset whose `DIMENSION_LIST` is damaged is put on anonymous axes of
+  its own group, numbered after every other, and joins no real dimension
+  (#1695). netCDF-C reads such a list, or fails.
+- In `hdf5_sizes_o8_l4.h5` (4-byte lengths), libhdf5 reads `time`'s maximum
+  of `0xFFFFFFFF` as a fixed size, so netCDF-C puts the 3-long axes of
+  `contig` and `many_attrs` on it. This reader reads a maximum of all
+  bits set in a field of any length size as `H5S_UNLIMITED`, as it did
+  before #2752, so `time` is unlimited and those axes are not put on it.
+  Which of the two is right for a 4-byte length is not settled here.
+
+Self-generated by `tools/build_hdf5_phony_groups_fixtures.py` (run from the
+repo root; needs `h5py`, `netCDF4` and `numpy`), with h5py 3.16.0 over HDF5
+2.0.0 and netCDF4-python 1.7.4 (libnetcdf 4.9.3); the build is reproducible
+byte for byte. There is **no upstream provenance or licensing constraint**.
 
 ## Fixed-point precision fixture (`hdf5_fixed_point_precision.h5`)
 
