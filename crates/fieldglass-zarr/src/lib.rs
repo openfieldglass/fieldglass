@@ -257,6 +257,17 @@
 //! names. A `missing_value` so stated is masked by both. The cases are in
 //! `tests/unsigned_sentinel.rs`, and the oracle in `tests/fixtures/NOTICE.md`.
 //!
+//! An `int64` or `uint64` array's `_FillValue`, `missing_value` and
+//! presented `fill_value` mask only the stored integer they state (#2772),
+//! as netCDF-C compares them. xarray 2026.7.0 widens both to `float64`
+//! first, where `i64::MAX` and `i64::MAX - 1` are one number, 2^63, so a
+//! `missing_value` of `i64::MAX` masks its neighbor too, and a
+//! `missing_value` of 2^63, which is no `int64`, masks both. Here that one
+//! masks nothing, and is a `cf.attribute.value-of-type` finding. The cases
+//! are `tests/fixtures/zips/wide_sentinel_v2.zarr.zip` and
+//! `wide_sentinel_v3.zarr.zip`. A `valid_range`, `valid_min` or
+//! `valid_max` on such an array is still compared in `f64`.
+//!
 //! # Decoding one chunk you already hold
 //!
 //! For the low-level path, `ChunkDecoder` reads an array's metadata document

@@ -1548,6 +1548,53 @@ reading that cell as data is a known difference, listed in the
 | `kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` | 1327 | `1e0e93953e8dbff455b739fae6e603a56a85482993246389a4b8e3cc222c0536` |
 | `kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` | 520 | `77eadc8cfddd966e8f53a7df995142616fb91e012b0e0a27806b8a4161771f21` |
 
+## A NetCDF-4 file of 64-bit sentinels and its kerchunk reference (#2772)
+
+`kerchunk_netcdf/wide_sentinel.nc` is written by netCDF4-python 1.7.4
+(netCDF-C 4.9.3) from `tools/build_wide_sentinel_fixtures.py`, and
+`kerchunk_netcdf/wide_sentinel.nc.kerchunk.json` is kerchunk 0.2.10's
+`SingleHdf5ToZarr` output for it, with the settings of the references
+above: inline threshold 0, and the URL moved to a template `u` holding the
+bare file name. The same script writes the Zarr stores
+`fieldglass-zarr/tests/fixtures/zips/wide_sentinel_*` (that crate's
+`NOTICE.md`). It runs under a 4 GiB memory cap and rebuilds every file byte
+for byte. `tests/kerchunk_wide_sentinel.rs` reads the file and the
+reference.
+
+Four variables of 4 on `x`, contiguous: `i64_number`, `int64` storing
+`i64::MIN`, `i64::MAX`, `i64::MAX - 1`, 0, with `missing_value`
+9223372036854775807; `i64_text`, the same with `missing_value` the string
+`"9223372036854775807 9223372036854775808"`; `u64_number`, `uint64`
+storing 0, `u64::MAX`, `u64::MAX - 1`, 1, with `missing_value`
+18446744073709551615; each with a `_FillValue` of 7, which no cell holds;
+and `i64_fill`, the `int64` data with `_FillValue` 9223372036854775806. The
+first three state a `_FillValue` because kerchunk writes `fill_value` null
+for a variable without one, where netCDF-C reads the type's default fill
+(`u64::MAX - 1` on a `uint64`), a known difference the `fieldglass-zarr`
+crate docs list.
+
+Read on 2027-01-01 (`_` is missing):
+
+```
+variable     netCDF4-python 1.7.4        xarray 2026.7.0          Fieldglass, file and reference
+i64_number   [MIN, _, MAX-1, 0]          [MIN, _, _, 0]           [MIN, _, MAX-1, 0]
+i64_text     not used ("cannot be        [MIN, MAX, MAX, 0]       [MIN, _, MAX-1, 0], repaired
+             safely cast")
+u64_number   [0, _, MAX-1, 1]            [0, _, _, 1]             [0, _, MAX-1, 1]
+i64_fill     [MIN, MAX, _, 0]            [MIN, _, _, 0]           [MIN, MAX, _, 0]
+```
+
+netCDF4-python compares the stored integer and is the oracle where it reads
+the attribute. xarray compares in `float64` and masks the neighbor too, a
+known divergence. A text `missing_value` is read as the numbers it holds,
+as #2719 reads one, and its second number, 2^63, is reported as no value of
+the type.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/wide_sentinel.nc` | 9371 | `f7b2abe393d7fe106a51f41f43a0a8f9be89745d365c9c0c222df237f7f19afe` |
+| `kerchunk_netcdf/wide_sentinel.nc.kerchunk.json` | 1498 | `d8957946de0dfe3ea56f796639a8bbd8426c1c69830b33a54cdca9a32b84f1ad` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so
