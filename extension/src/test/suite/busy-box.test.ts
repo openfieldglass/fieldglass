@@ -9,20 +9,29 @@
 // note that marks the picture as the last one drawn (#1509), it sits below
 // the note rather than over its words.
 //
+// A map shorter or narrower than the box does not cut it off (#2765): the
+// box runs past it, over what is under or beside it.
+//
 // Driven through the real page: the render is held, so the box stays up, and
 // the boxes and hits are the page's own layout.
 
 import * as assert from "assert";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
+import { loadNative } from "../../native";
 import { atWidth, grib2Fixture, openFile, openPanel, type Opened, unplaceable } from "./header-hosts";
+import { inThemes } from "./themed-panel";
 import {
   answerToRender,
+  classicNetcdf,
   extensionPath,
   holdCalls,
   isType,
   marked,
+  openEditor,
+  openReal,
   type Box,
   type Msg,
   type PageState,
@@ -43,6 +52,9 @@ const HOSTS = [
  *  leaves an image narrower than the box on one line, so it wraps. */
 const WIDTHS = [["wide", null], ["narrow", 450], ["very narrow", 250]] as const;
 
+/** A grid of one row, drawn as a strip. */
+const SHORT = "single_row_gaussian_n8.grib2";
+
 const EPS = 0.5;
 const within = (inner: Box, outer: Box) =>
   inner.left >= outer.left - EPS && inner.top >= outer.top - EPS && inner.right <= outer.right + EPS && inner.bottom <= outer.bottom + EPS;
@@ -59,6 +71,29 @@ async function busyUp(panel: RealPanel): Promise<PageState> {
   }
   assert.ok(state.busy?.shown && state.busy.showDone && state.busy.visibility === "visible", `the busy box is up: ${JSON.stringify(state.busy)}`);
   return state;
+}
+
+/** A render panel on the variable `name` of a NetCDF file written for the
+ *  test. */
+async function netcdfPanel(bytes: Buffer, name: string): Promise<{ panel: RealPanel; close: () => void }> {
+  const p = await provider();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2765-"));
+  const file = path.join(dir, "short.nc");
+  fs.writeFileSync(file, bytes);
+  const native = loadNative();
+  assert.ok(native, "native binding required");
+  const v = native.open(bytes).variables().find((x) => x.name === name);
+  assert.ok(v, `${name} is renderable`);
+  const editor = await openEditor(p, file);
+  const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: v.index }));
+  return {
+    panel,
+    close: () => {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 /** The busy box is in the map image's top-left corner, clear of the color
@@ -84,8 +119,23 @@ function assertPlaced(state: PageState, what: string): void {
   }
   if (place.colorbar) assert.ok(!meets(box, place.colorbar), `${what}: the box ${JSON.stringify(box)} meets the color bar ${JSON.stringify(place.colorbar)}`);
   assert.strictEqual(place.hits["cancel-work"], true, `${what}: Cancel can be pressed`);
+  // What is said over the map takes the pointer from it only at Cancel's box.
+  assert.strictEqual(place.mapMiddle, "canvas", `${what}: the map is on top at its middle`);
   // A drag that starts on its words is a pan of the map, not a selection.
   assert.strictEqual(place.userSelect, "none", `${what}: its words cannot be selected`);
+}
+
+/** The whole busy box is in sight, on top everywhere, and its Cancel can be
+ *  pressed. */
+function assertWhole(state: PageState, what: string): void {
+  const place = state.busyPlace;
+  assert.ok(place && place.box && place.cancel, `${what}: the box and its Cancel are laid out`);
+  assert.ok(within(place.box, place.seen), `${what}: the box ${JSON.stringify(place.box)} is cut by ${JSON.stringify(place.seen)}`);
+  assert.ok(within(place.cancel, place.seen), `${what}: Cancel ${JSON.stringify(place.cancel)} is cut by ${JSON.stringify(place.seen)}`);
+  assert.deepStrictEqual(place.covered, [], `${what}: something is on top of the box`);
+  assert.strictEqual(place.hits["cancel-work"], true, `${what}: Cancel can be pressed`);
+  // Past the map too, the pointer is not the map's crosshair.
+  assert.strictEqual(place.cursor, "default", `${what}: the pointer over the box`);
 }
 
 /** While the busy box is up, Controls (and on the editor's page Open in New
@@ -271,39 +321,266 @@ suite("The busy box sits on the map (#2687)", () => {
       await opened.close();
     }
   });
-  // On a flat image the box wraps, and Cancel's line goes on top, inside
-  // the image, rather than below it where the map's wrapper cuts it off.
-  // An image under about 25 px tall still cuts Cancel off: its middle is
-  // that far below the image's top (single_row_gaussian_n8.grib2 at 300 px,
-  // 23 px tall).
-  for (const [name, px] of [
-    ["regular_gaussian_f32.grib2", 250],
-    ["single_row_gaussian_n8.grib2", 360],
+  // A map shorter than the box (#2765): the box runs past its foot, over the
+  // X axis and the status lines, and nothing cuts it off or covers it. The
+  // single-row grid is drawn about 17, 23 and 30 px tall at these widths.
+  for (const [host, open] of [["a render panel", openPanel], ["the editor", openFile]] as const) {
+    for (const [px, least, most] of [[250, 0, 24], [300, 0, 24], [360, 26, 34]] as const) {
+      test(`${host}: on a map about ${most} px tall at ${px} px, the whole box is seen and Cancel can be pressed`, async function () {
+        this.timeout(120_000);
+        const p = await provider();
+        const opened = await open(p, SHORT, grib2Fixture(SHORT));
+        const { panel } = opened;
+        try {
+          await panel.waitSent(isType("gridReady"), 0, "the first render");
+          await atWidth(panel, px);
+          const gate = panel.hold(isType("gridReady"));
+          try {
+            await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+            const state = await busyUp(panel);
+            const height = state.image.bottom - state.image.top;
+            // The editor's page may give the map less of the width.
+            if (host === "a render panel") assert.ok(height >= least && height < most, `the image is ${height} px tall`);
+            else assert.ok(height < most, `the image is ${height} px tall`);
+            assertWhole(state, `${host} at ${px} px`);
+            await assertMovesNothing(panel, state, `${host} at ${px} px`);
+            // Pressed out past the map's foot, Cancel is heard and no value read.
+            const asked = panel.received.length;
+            await panel.drive([{ id: "cancel-work", press: true }]);
+            await panel.pageTimer(200);
+            const said = panel.received.slice(asked).map((m: Msg) => m.type);
+            assert.ok(said.includes("cancel") && !said.includes("probeRequest"), `Cancel was heard, alone: ${said}`);
+          } finally {
+            await gate.release();
+          }
+        } finally {
+          await opened.close();
+        }
+      });
+    }
+  }
+
+  test("on a short map, the box is whole and drawn over what is under it in every theme", async function () {
+    this.timeout(180_000);
+    const p = await provider();
+    const opened = await openPanel(p, SHORT, grib2Fixture(SHORT));
+    const { panel } = opened;
+    await panel.waitSent(isType("gridReady"), 0, "the first render");
+    await atWidth(panel, 300);
+    const gate = panel.hold(isType("gridReady"));
+    await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+    await busyUp(panel);
+    await inThemes(
+      { panel, close: () => { void gate.release(); void opened.close(); } },
+      [
+        ["Default Dark Modern", "vscode-dark"],
+        ["Default Light Modern", "vscode-light"],
+        ["Default High Contrast", "vscode-high-contrast"],
+        ["Default High Contrast Light", "vscode-high-contrast-light"],
+      ],
+      (state, theme) => {
+        assertWhole(state, theme);
+        const paint = state.busyPlace?.paint;
+        assert.ok(paint && !/rgba\(.*, 0\)|transparent/.test(paint.background), `${theme}: the box hides what is under it: ${paint?.background}`);
+        if (theme.includes("Contrast")) assert.ok(!/rgba\(.*, 0\)|transparent/.test(paint.border), `${theme}: the box has a border: ${paint.border}`);
+      },
+    );
+  });
+
+  // A 2 x 366 slice is held to eight times as tall as wide (#1226), and so
+  // is narrower than the box.
+  test("on a map narrower than the box, the whole box is seen and Cancel can be pressed", async function () {
+    this.timeout(120_000);
+    const { panel, close } = await netcdfPanel(classicNetcdf([["y", 366], ["x", 2]], [
+      { name: "v", dims: ["y", "x"], attrs: {}, values: Array.from({ length: 732 }, (_, i) => i) },
+    ]), "v");
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      await panel.pageTimer(60);
+      const gate = panel.hold(isType("gridReady"));
+      try {
+        await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+        const state = await busyUp(panel);
+        const place = state.busyPlace;
+        assert.ok(place && place.box && place.box.right > place.image.right,
+          `the box ${JSON.stringify(place?.box)} is wider than the image ${JSON.stringify(place?.image)}`);
+        assertWhole(state, "a narrow map");
+      } finally {
+        await gate.release();
+      }
+    } finally {
+      close();
+    }
+  });
+
+  // A level x longitude section two levels deep is a strip with an X axis
+  // under it, which the box runs over.
+  test("on a short cross-section, the box is over the X axis", async function () {
+    this.timeout(120_000);
+    const { panel, close } = await netcdfPanel(classicNetcdf([["lev", 2], ["lat", 3], ["lon", 200]], [
+      { name: "lev", dims: ["lev"], attrs: { units: "millibar", positive: "down" }, values: [500, 1000] },
+      { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: [-10, 0, 10] },
+      { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: Array.from({ length: 200 }, (_, i) => i) },
+      { name: "air", dims: ["lev", "lat", "lon"], attrs: {}, values: Array.from({ length: 1200 }, (_, i) => i) },
+    ]), "air");
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      await atWidth(panel, 300);
+      // Y = lev, X = lon.
+      const from = panel.sent.length;
+      await panel.drive([{ id: "slice-y", value: 0 }, { id: "slice-x", value: 2 }]);
+      await panel.waitSent((m: Msg) => m.type === "gridReady" && m.width === 200 && m.height === 2, from, "the section");
+      await panel.pageTimer(200);
+      const gate = panel.hold(isType("gridReady"));
+      try {
+        await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
+        const state = await busyUp(panel);
+        const place = state.busyPlace;
+        const axis = place?.others["axis-x"];
+        assert.ok(place && place.box && axis, "the section has an X axis");
+        assert.ok(meets(place.box, axis), `the box ${JSON.stringify(place.box)} is over the X axis ${JSON.stringify(axis)}`);
+        assertWhole(state, "a short cross-section");
+      } finally {
+        await gate.release();
+      }
+    } finally {
+      close();
+    }
+  });
+
+  test("on a short map with a kept picture, the note ends at the map's foot and the box is under it", async function () {
+    this.timeout(120_000);
+    const p = await provider();
+    const opened = await openPanel(p, SHORT, grib2Fixture(SHORT));
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      await atWidth(panel, 300);
+      let from = panel.sent.length;
+      await panel.drive([
+        { selector: 'input[name="range-mode"][value="manual"]', checked: true },
+        { id: "range-min", value: 300 },
+        { id: "range-max", value: 290 },
+        { id: "range-max", blur: true },
+      ]);
+      await panel.waitSent(isType("gridError"), from, "the refused range");
+      await panel.pageTimer(60);
+      const gate = panel.hold(isType("gridReady"));
+      try {
+        from = panel.received.length;
+        await panel.drive([{ selector: 'input[name="range-mode"][value="auto"]', checked: true }]);
+        await waitUntil(() => panel.received.slice(from).find(isType("rerenderRequest")), "the render Auto asks for");
+        const state = await busyUp(panel);
+        const place = state.busyPlace;
+        assert.ok(place && place.box && place.keptNote, "the box and the note are both up");
+        assert.ok(Math.abs(place.keptNote.bottom - place.image.bottom) < EPS,
+          `the note ${JSON.stringify(place.keptNote)} is cut off at the map's foot ${JSON.stringify(place.image)}, no sooner`);
+        assert.ok(place.box.top >= place.keptNote.bottom - EPS, "the box is under the note");
+        assert.ok(place.box.top - place.keptNote.bottom < 12, "right under it");
+        assertWhole(state, "a short map with a kept picture");
+      } finally {
+        await gate.release();
+      }
+    } finally {
+      await opened.close();
+    }
+  });
+
+  // A window tall and narrow, then one wide and flat: the box runs past the
+  // map's right side, then past its foot. A press out there is not on the
+  // map, so a drag from it is not a pan.
+  for (const [past, lat, lon] of [
+    ["side", [-80, 80], [0, 3]],
+    ["foot", [0, 10], [-180, 180]],
   ] as const) {
-    test(`on the flat image of ${name} at ${px} px, Cancel can be pressed`, async function () {
+    test(`a drag from the box out past a small map's ${past} moves no map`, async function () {
       this.timeout(120_000);
       const p = await provider();
-      const opened = await openPanel(p, name, grib2Fixture(name));
+      const opened = await openPanel(p, "busy.grib2", GRIB());
       const { panel } = opened;
       try {
         await panel.waitSent(isType("gridReady"), 0, "the first render");
-        await atWidth(panel, px);
-        const gate = panel.hold(isType("gridReady"));
+        // A warped map, which a drag pans (#1147).
+        const from = panel.sent.length;
+        await panel.drive([{ id: "picker-projection", value: "equirectangular" }]);
+        await panel.waitSent(isType("gridReady"), from, "the warped map");
+        const bounded = panel.sent.length;
+        await panel.drive([
+          { selector: 'input[name="bounds-mode"][value="manual"]', checked: true },
+          { id: "bounds-lat-min", value: lat[0] },
+          { id: "bounds-lat-max", value: lat[1] },
+          { id: "bounds-lon-min", value: lon[0] },
+          { id: "bounds-lon-max", value: lon[1] },
+          { id: "bounds-lon-max", blur: true },
+        ]);
+        await panel.waitSent(isType("gridReady"), bounded, "the window");
+        await atWidth(panel, 300);
+        const panned = marked(panel);
+        // A whole image width, which is past the few pixels that are still a
+        // click even on the narrow map.
+        await panel.drag([0.5, 0.5], [-0.5, 0.5]);
+        assert.strictEqual((await answerToRender(panel, panned, "the pan")).type, "gridReady", "a drag on the image pans the map");
+        await panel.pageTimer(60);
+        const hold = holdCalls(p, ["renderGrid"]);
         try {
           await panel.drive([{ id: "picker-colormap", value: "plasma" }]);
-          const state = await busyUp(panel);
-          const place = state.busyPlace;
-          assert.ok(place && place.box && place.cancel, "the box and its Cancel are laid out");
-          assert.strictEqual(place.hits["cancel-work"], true,
-            `Cancel ${JSON.stringify(place.cancel)} can be pressed on the image ${JSON.stringify(place.image)}`);
+          await waitUntil(() => (hold.held() >= 1 ? true : undefined), "the draw held");
+          const up = await busyUp(panel);
+          const place = up.busyPlace;
+          assert.ok(place && place.box, "the box is laid out");
+          const { box, image } = place;
+          assert.ok(past === "side" ? box.right > image.right + 8 : box.bottom > image.bottom + 8,
+            `the box ${JSON.stringify(box)} runs past the ${past} of the image ${JSON.stringify(image)}`);
+          assertWhole(up, `past the ${past}`);
+          // The corner of the box that is off the map this way and on it the
+          // other, so that only this edge keeps the press off the map.
+          const at: [number, number] = past === "side" ? [box.right - 4, box.top + 4] : [box.left + 4, box.bottom - 4];
+          assert.ok(past === "side" ? at[0] > image.right && at[1] < image.bottom : at[1] > image.bottom && at[0] < image.right,
+            `${JSON.stringify(at)} is past the ${past} alone of ${JSON.stringify(image)}`);
+          const asked = panel.received.length;
+          await panel.drag({ client: at }, { client: [at[0] + 80, at[1] + 40] }, false, "busy");
+          await panel.pageTimer(400);
+          assert.deepStrictEqual(panel.received.slice(asked).filter(isType("rerenderRequest")), [], "a drag from past the map asks for no render");
         } finally {
-          await gate.release();
+          hold.release();
         }
       } finally {
         await opened.close();
       }
     });
   }
+
+  // The clip went from the map's box to the picture's own (#2765).
+  test("a pan's preview is still cut off at the map's box", async function () {
+    this.timeout(120_000);
+    const p = await provider();
+    const opened = await openPanel(p, "busy.grib2", GRIB());
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      const from = panel.sent.length;
+      await panel.drive([{ id: "picker-projection", value: "equirectangular" }]);
+      await panel.waitSent(isType("gridReady"), from, "the warped map");
+      await panel.pageTimer(60);
+      const hold = holdCalls(p, ["renderGrid"]);
+      try {
+        const before = await panel.drive([]);
+        // Dragged right and then left, the render held, so the moved
+        // picture stays up.
+        for (const to of [0.9, -0.3]) {
+          await panel.drag([0.5, 0.5], [to, 0.5]);
+          await panel.pageTimer(60);
+          const state = await panel.drive([]);
+          assert.ok(Math.abs(state.image.left - before.image.left) > 20, "the picture is moved");
+          assert.deepStrictEqual(state.busyPlace?.pictureOutside, [], "and cut off at the map's box");
+        }
+      } finally {
+        hold.release();
+      }
+    } finally {
+      await opened.close();
+    }
+  });
 
   test("the header's opened list goes over the box, not under it", async function () {
     this.timeout(120_000);
