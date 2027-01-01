@@ -3099,7 +3099,7 @@ is the real click and the real Ctrl+1 key.
 
 ---
 
-## 62. An HDF5 dataset with no dimension scales is on the axes netCDF-C gives it (#2752)
+## 63. An HDF5 dataset with no dimension scales is on the axes netCDF-C gives it (#2752)
 
 `crates/fieldglass-netcdf/tests/hdf5_phony_groups.rs` compares every
 dimension and every variable's axes in four files with what netCDF-C reads
