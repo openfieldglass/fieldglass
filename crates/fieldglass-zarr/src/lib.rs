@@ -92,10 +92,19 @@
 //! reference reads any chunk of it out of a byte range of the file, or
 //! holds its chunks inline and reads some other key out of a byte range,
 //! as kerchunk writes a chunk shorter than its inline threshold (#2785).
+//! So does an array the reference holds no chunk of, beside a byte range:
+//! kerchunk writes no key for a chunk no one wrote, so a dataset never
+//! written, which the file reads as its fill, all zeros, reads as missing
+//! through the reference (#2803). Its finding says the reference holds no
+//! chunk of it. An array whose stated shape has no cells, such as a
+//! dataset of shape `(0,)`, is not listed: the file holds no value of it.
+//! Through a reference it can still read longer, all missing, on a
+//! dimension another array makes longer (#2751).
 //! A reference whose every key is inline is not listed, so neither is an
 //! HDF5 file small enough for kerchunk to inline all of it, nor a
 //! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
-//! inlined. An array whose file
+//! inlined, nor one to an HDF5 file none of whose datasets was written,
+//! which holds no chunk at all. An array whose file
 //! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
 //! writes a NetCDF-4 variable's `_FillValue` the same way, so the
 //! reference cannot tell the two apart. For the same reason a netCDF
@@ -230,6 +239,16 @@
 //!   worth of records, as one chunked by one record does. The reference
 //!   then reads as a Zarr store whose group gives a name another length:
 //!   `g` has a `t` of its own.
+//!
+//! A NetCDF-4 variable named like a dimension of its group that is not
+//! its coordinate variable, such as `x(t, x)`, is no difference (#2768).
+//! netCDF-C stores it as `_nc4_non_coord_x`, as the dimension's scale has
+//! the name, and lists it as `x`; kerchunk 0.2.10 keeps the stored name.
+//! Over a reference such an array is listed without the prefix, as
+//! [`without_non_coord_prefix`](fieldglass_core::array::without_non_coord_prefix)
+//! takes it off, unless the store has another array, or a node that may be
+//! one, at the shorter name. Its chunks are read from under the stored
+//! name.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
@@ -687,6 +706,24 @@ impl ChunkDecoder {
     ///
     /// The bytes are in the array's stored byte order; [`Self::dtype`] says
     /// which. Use [`Self::decode_raw_values`] to get numbers.
+    ///
+    /// A compressed chunk that decodes to more than 256 MiB
+    /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
+    /// refused before it is decompressed, as
+    /// [`ArrayError::ChunkTooLarge`],
+    /// the refusal the HDF5 reader gives it (#2804).
+    ///
+    /// # Errors
+    ///
+    /// Among others: [`FieldglassError::WrongLayout`] for an array whose
+    /// chunks are shards,
+    /// which [`Self::decode_shard`] reads.
+    /// [`ArrayError::ChunkTooLarge`] for a chain with a decompressor (`blosc`,
+    /// `zlib`, `gzip`, `zstd`, `lz4`) whose chunk decodes to more than
+    /// 256 MiB, or whose codes behind a `fixedscaleoffset` filter do, before
+    /// anything is decompressed. [`FieldglassError::Parse`] for stored bytes
+    /// the chain does not decode, or decodes to another length than the
+    /// chunk's.
     pub fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, FieldglassError> {
         self.chain.decode(
             stored,
@@ -811,6 +848,35 @@ impl ChunkDecoder {
         self.chain.split_at_sharding().is_some()
     }
 
+    /// Refuse, before a chunk is fetched, what [`Self::decode`] or
+    /// [`Self::decode_shard`] would refuse as past the ceiling (#2804): a
+    /// compressed chunk that decodes past it, a shard compressed whole past
+    /// it, or a compressed inner chunk of a shard past it. A store calls this
+    /// before it names a chunk for a host to fetch. A `grib` chunk is held to
+    /// the field cap instead, which [`Self::decode_grib`] checks.
+    pub(crate) fn check_ceiling(&self) -> Result<(), FieldglassError> {
+        if self.chain.grib().is_some() {
+            return Ok(());
+        }
+        let Some((_, sharding, after)) = self.chain.split_at_sharding() else {
+            return self
+                .chain
+                .check_ceiling(self.chunk_bytes()?, self.dtype.size);
+        };
+        // In the order `decode_shard` meets them: the codecs over the shard,
+        // then each inner chunk.
+        if !after.is_empty() {
+            let order = self.chain.shard_order(self.chunk_shape.len())?;
+            let outer = StoredShape::permuted(
+                std::borrow::Cow::Borrowed(&self.chunk_shape),
+                order.as_deref(),
+            );
+            let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
+            crate::codec::check_unwrap(after, self.chunk_bytes()?, bound)?;
+        }
+        sharding.check_ceiling(self.dtype.size)
+    }
+
     /// Decode one stored shard into its inner chunks.
     ///
     /// Only for an array whose chain holds `sharding_indexed`
@@ -822,7 +888,11 @@ impl ChunkDecoder {
     /// The bytes→bytes codecs after the sharding codec, such as a `gzip` over
     /// the whole shard, are undone first (#1303). Each is held to what the
     /// sharding codec can have written: every inner chunk grown by its own
-    /// codecs at their worst, and the index.
+    /// codecs at their worst, and the index. A shard decompressed whole so is
+    /// held to the 256 MiB a chunk may decode to, as is each compressed inner
+    /// chunk, and one past it is refused as [`ArrayError::ChunkTooLarge`]
+    /// before anything is decompressed (#2804). So is a shard whose codecs
+    /// could be asked to write more than twice that, as unsupported.
     ///
     /// The inner grid and each inner chunk are in the array's own axis order,
     /// also when a `transpose` before the sharding codec stored them in
@@ -845,7 +915,7 @@ impl ChunkDecoder {
             stored
         } else {
             let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
-            unwrapped = crate::codec::unwrap_shard(after, stored, bound)?;
+            unwrapped = crate::codec::unwrap_shard(after, stored, self.chunk_bytes()?, bound)?;
             &unwrapped
         };
         let shard = sharding.decode(stored, &outer, self.dtype.size)?;

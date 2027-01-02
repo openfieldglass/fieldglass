@@ -707,7 +707,8 @@ fn with_no_root_only_repairs_are_listed() {
 /// whole object, `[url]`, as kerchunk's `single_zarr` refers to a Zarr
 /// store's chunks, reads as that store does, and so does an inline chunk
 /// of a reference with no range, as `MultiZarrToZarr` writes over those.
-/// An array whose chunks the reference does not hold is not listed.
+/// An array whose chunks the reference does not hold is read as one it
+/// holds inline (#2803).
 #[test]
 fn a_reference_fill_of_zero_is_said_once() {
     // The rules listed for the array `a`, whose chunks are `chunks`, beside
@@ -761,9 +762,11 @@ fn a_reference_fill_of_zero_is_said_once() {
     assert_eq!(rules("0", &[("0", whole())], &[]), none);
     assert_eq!(rules("0", &[("0", whole())], &other), none);
     assert_eq!(rules("0", &[("0", inline()), ("1", whole())], &other), none);
-    // No chunk held: only the array's documents, which are inline.
+    // No chunk held: only the array's documents, which are inline. Beside
+    // a range it is read as all inline, as kerchunk writes no key for an
+    // HDF5 chunk no one wrote (#2803).
     assert_eq!(rules("0", &[], &[]), none);
-    assert_eq!(rules("0", &[], &other), none);
+    assert_eq!(rules("0", &[], &other), said);
     assert_eq!(
         rules("1e-46", &[("0", ranged())], &[]),
         ["zarr.metadata.fill-value"]

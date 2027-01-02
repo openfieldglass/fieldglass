@@ -1818,7 +1818,9 @@ repo root; needs `h5py` and `hdf5plugin`), with h5py 3.16.0 over HDF5 2.0.0
 and hdf5plugin 7.0.0; the build is reproducible byte for byte. There is **no
 upstream provenance or licensing constraint**. `tests/hdf5_chunk_ceiling.rs`
 and the umbrella's `a_variable_in_chunks_too_large_to_decode_is_unsupported`
-read it, the latter also under `wasm32-wasip1`.
+read it, the latter also under `wasm32-wasip1`. The umbrella's
+`tests/kerchunk_chunk_ceiling.rs` reads it through kerchunk's reference to
+it, built by `tools/build_kerchunk_chunk_ceiling_fixture.py` (#2804).
 
 ## Non-finite coordinate fixture (`non_finite_coordinates.nc`)
 
@@ -4127,6 +4129,87 @@ in the physical one, as `tests/multi_missing_value.rs` asserts: `t` and `n`
 mask 1, 2, 3 and -32767, `s` 1, 2 and -32767, `u` -2, -1 and -32767, and
 `f` 1e20, 2.5 and the default fill. Before #2782 the raw read masked only
 the first entry.
+
+## Variables stored under `_nc4_non_coord_` (`netcdf4_non_coord_named_dims.nc`, `hdf5_non_coord_prefix.h5`)
+
+Built by `tools/build_netcdf4_non_coord_fixtures.py` under a 4 GiB memory
+cap, for #2768, reproducible byte for byte: netCDF4-python 1.7.4
+(netCDF-C 4.9.3, libhdf5 1.14.6) for the NetCDF-4 file, h5py 3.16.0
+(libhdf5 2.0.0, `libver=("earliest", "v108")`) for the HDF5 one. The same
+script writes each file's kerchunk reference, recorded in
+`crates/fieldglass/tests/fixtures/NOTICE.md`.
+
+netCDF-C stores a variable that is named like a dimension of its group,
+but is not that dimension's coordinate variable, under the HDF5 name
+`_nc4_non_coord_<name>`, as the dimension's scale has the name
+(`give_var_secret_name` in `libhdf5/hdf5var.c`, the prefix
+`NON_COORD_PREPEND` in `libhdf5/hdf5internal.h`). A variable whose first
+dimension has its name is that dimension's coordinate variable, a scale of
+its rank, and keeps its own name. On reading, `read_var` in
+`libhdf5/hdf5open.c` takes the prefix off any dataset name that starts
+with it and is longer than it. It does so in any HDF5 file it opens, with
+or without `_NCProperties`, and h5netcdf 1.x does the same (`core.py`,
+`name.replace("_nc4_non_coord_", "")`).
+
+`netcdf4_non_coord_named_dims.nc` (10751 bytes) has the dimensions `time`
+(2), `y` (3) and `x` (4); `lat(y, x)` in `degrees_north`; `x(y, x)` in
+`degrees_east`, stored as `_nc4_non_coord_x`, with a `missing_value` of
+`"-999"` stated as text; `v(time, y, x)` (0 to 23) with `coordinates =
+"lat x"`; and in the group `g` the dimension `z` (2) and `z(time, z)` (1 to
+4), stored as `g/_nc4_non_coord_z`.
+
+`hdf5_non_coord_prefix.h5` (14128 bytes) is plain HDF5 with the names
+netCDF-C never writes:
+
+- the dimension scale `x` (1, 2, 3) and `_nc4_non_coord_x` (11, 12, 13) on
+  it;
+- the group `w` and the dataset `_nc4_non_coord_w` (21, 22);
+- `_nc4_non_coord_y` (31, 32, 33), with no scale and no `y` beside it;
+- `_nc4_non_coord_` (41, 42), the prefix alone, and `_NC4_NON_COORD_u`
+  (51, 52), in capitals;
+- the dimension scale `_nc4_non_coord_s` (61, 62) and `t` (71, 72) on it;
+- `_nc4_non_coord_r` (1), an object reference, which netCDF-C leaves out;
+- `_nc4_non_coord_q` (81, 82, 83), stored with HDF5's scale-offset filter.
+
+Each `<file>.oracle.json` is netCDF4-python's listing, every variable with
+its dimensions and values, and libnetcdf's own list of the root's
+variables by id through `ctypes`:
+
+```
+netcdf4_non_coord_named_dims.nc   / lat (y, x), x (y, x), v (time, y, x); /g z (time, z)
+hdf5_non_coord_prefix.h5          / _NC4_NON_COORD_u, _nc4_non_coord_, s, w, t on _nc4_non_coord_s
+                                    x (x) = 1, 2, 3; y (x) = 31, 32, 33; q (x) = 81, 82, 83
+  libnetcdf, by id                  _NC4_NON_COORD_u, _nc4_non_coord_, q, s, w, x, y, t, x
+  nc_inq_varid("x")                 8, the second x, which is the scale x
+```
+
+netCDF-C names a dimension by its scale's HDF5 name, so the scale
+`_nc4_non_coord_s` is the dimension `_nc4_non_coord_s` and the variable
+`s`. `y`, `w` and the other scale-less datasets join a dimension of their
+length as `create_phony_dims` puts them (#2752). Fieldglass reads both
+files as these listings give them, `tests/hdf5_non_coord_names.rs`
+asserting each name, axis and value, with one known divergence: the root
+of `hdf5_non_coord_prefix.h5` has the variable `x` already, so
+`_nc4_non_coord_x` keeps its name. netCDF-C lists two variables named `x`,
+a lookup by the name finding the one read last, and netCDF4-python, which
+keys variables by name, shows only that one. Fieldglass lists both, each
+under a name of its own. A group `w` does not keep `_nc4_non_coord_w` from
+`w`, as netCDF-C lists the two side by side. `_nc4_non_coord_r` is left out
+as `r`, and `q` is listed and named among the arrays a read cannot decode,
+as Fieldglass does not undo the scale-offset filter.
+
+The test `a_read_names_the_variable_by_its_listed_name` patches the
+contiguous data address of `_nc4_non_coord_y` (stated at 8224, 12 bytes)
+and of `_nc4_non_coord_x` (2060, 12 bytes) in a copy of
+`hdf5_non_coord_prefix.h5` to 2^40, so the read runs past the file. The
+file's object headers are version 1, which carry no checksum.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `netcdf4_non_coord_named_dims.nc` | 10751 | `cfdfad9f019f37173756684c56107704064e15ed6cd09892ba2a9ab010b86c35` |
+| `netcdf4_non_coord_named_dims.nc.oracle.json` | 2548 | `269c27de0f7cc11bed97bd68780c7b3dc331e30d828fd2b44abf6d36a07caca5` |
+| `hdf5_non_coord_prefix.h5` | 14128 | `29094ef59d9c8ff7895efac86cfc9082c061a4b73c01fe39b31ae5a78bd74801` |
+| `hdf5_non_coord_prefix.h5.oracle.json` | 2744 | `e89f013761ac2309b88661580d48a4be38627853f3af46ffe0a8a04d344e913e` |
 
 ## A `NaN` `_FillValue` or `missing_value` (`nan_sentinel_classic.nc`, `nan_sentinel_netcdf4.nc`)
 

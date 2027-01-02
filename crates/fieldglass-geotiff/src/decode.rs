@@ -33,8 +33,9 @@ use crate::codec::{self, Codec};
 use crate::ifd::{Block, BlockLayout, ByteOrder, Ifd, SampleType};
 use crate::parse::ifd_location;
 
-/// The most bytes one strip or tile may decode to: 256 MiB, the NetCDF
-/// reader's limit on one HDF5 chunk. A block is decoded whole, so a larger
+/// The most bytes one strip or tile may decode to: 256 MiB, core's
+/// [`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES), the limit
+/// the NetCDF and Zarr readers hold one chunk to. A block is decoded whole, so a larger
 /// one is refused before it is read, and the refusal says the file may be
 /// fine or damaged, as the block's size is one the file states (#2508). A
 /// block is also held to the most samples one field may hold
@@ -43,7 +44,7 @@ use crate::parse::ifd_location;
 /// that comes before this limit, so only a block of 64-bit samples reaches
 /// this one, as [`ArrayError::ChunkTooLarge`]. GDAL's own COGs use tiles of
 /// 512 x 512, 2 MiB of `f64`.
-pub(crate) const MAX_BLOCK_BYTES: u64 = 256 << 20;
+pub(crate) const MAX_BLOCK_BYTES: u64 = fieldglass_core::array::MAX_CHUNK_BYTES;
 
 /// The most bytes a compressed block may be stored as: twice
 /// [`MAX_BLOCK_BYTES`]. No codec here stores a block at more than about one
