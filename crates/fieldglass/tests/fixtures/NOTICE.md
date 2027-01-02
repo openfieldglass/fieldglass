@@ -1611,7 +1611,7 @@ such as `"missing_value": ["1", "2"]`, and each one string, `NC_STRING` or
 `f`, whose `_FillValue` of two strings h5py wrote: kerchunk quashes a
 `TypeError` from its fill encoding and drops the variable. zarr-python
 3.3.0 reads every other array through it as stored, -50, 0, 1 and 2.
-Fieldglass reads them so too, the pairs `po`, `ps` and `pl` unpacked by
+Fieldglass reads them so too, the pairs `po`, `ps`, `pl` and `pt` unpacked by
 neither of the two, and lists each attribute as one ignored
 `cf.attribute.value-of-type` or `cf.attribute.packing-type` finding, as the
 file read does.

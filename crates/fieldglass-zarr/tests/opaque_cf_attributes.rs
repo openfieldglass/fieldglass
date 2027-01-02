@@ -168,3 +168,54 @@ fn a_long_list_of_strings_is_named_in_part_and_escaped() {
         Some(r#"["a\"b","\u0007","\u{200b}","4","5","6","7","8","9","10"]"#)
     );
 }
+
+/// A JSON `null`, which zarr-python writes for an attribute set to `None`,
+/// is no attribute stated: a `null` `add_offset` leaves the `scale_factor`
+/// beside it used, and a `null` `scale_factor` the `add_offset`, as xarray
+/// 2026.7.0 reads both, and a `null` `missing_value` is no finding (#2783).
+/// An empty list is no number, and still unpacks neither of its pair, as
+/// xarray refuses it.
+#[test]
+fn a_null_cf_attribute_is_absent_and_an_empty_list_is_not() {
+    let zarray = br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "<i2",
+        "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#;
+    let shorts: Vec<u8> = [-50_i16, 0, 1, 2]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    let mut objects = vec![(".zgroup".to_owned(), br#"{"zarr_format": 2}"#.to_vec())];
+    for (name, attrs) in [
+        ("sn", r#""scale_factor": 2.0, "add_offset": null"#),
+        ("ns", r#""scale_factor": null, "add_offset": 10"#),
+        ("mn", r#""missing_value": null"#),
+        ("se", r#""scale_factor": 2.0, "add_offset": []"#),
+    ] {
+        objects.push((format!("{name}/.zarray"), zarray.to_vec()));
+        objects.push((
+            format!("{name}/.zattrs"),
+            format!(r#"{{"_ARRAY_DIMENSIONS": ["x"], {attrs}}}"#).into_bytes(),
+        ));
+        objects.push((format!("{name}/0"), shorts.clone()));
+    }
+    let objects = MemoryObjects::from_iter(objects);
+    let store = ZarrStore::open(&objects).expect("the store opens");
+    let read = |name: &str| store.read_region_physical(name, &[0..4]).expect("reads");
+    assert_eq!(read("sn"), [Some(-100.0), Some(0.0), Some(2.0), Some(4.0)]);
+    assert_eq!(
+        read("ns"),
+        [Some(-40.0), Some(10.0), Some(11.0), Some(12.0)]
+    );
+    assert_eq!(read("mn"), [Some(-50.0), Some(0.0), Some(1.0), Some(2.0)]);
+    assert_eq!(read("se"), [Some(-50.0), Some(0.0), Some(1.0), Some(2.0)]);
+
+    let findings = store.findings();
+    let [finding] = &findings[..] else {
+        panic!("one finding, for the empty list, not {findings:?}");
+    };
+    assert_eq!(finding.rule().id(), "cf.attribute.packing-type");
+    assert_eq!(finding.object(), Some("attribute \"add_offset\""));
+    assert_eq!(
+        finding.message(),
+        r#"add_offset is stated as the JSON value [] on the int16 "se", not as a number, so the variable is not unpacked"#
+    );
+}

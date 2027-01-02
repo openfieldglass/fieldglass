@@ -3108,10 +3108,12 @@ pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
 ///
 /// Ignored when one is stated as anything else, text included, such as a
 /// `scale_factor` of `"0.5"` or an `add_offset` of several strings (#2783):
-/// then neither is used and the array is not unpacked, as netCDF4-python
-/// 1.7.4 does no unpacking ("invalid scale_factor or add_offset attribute,
-/// no unpacking done"). A `scale_factor` applied without the `add_offset`
-/// beside it would give values in no unit ([`TextStatedEntry`]).
+/// then neither is used and the array is not unpacked. netCDF4-python 1.7.4
+/// does no unpacking by a list of strings ("invalid scale_factor or
+/// add_offset attribute, no unpacking done"), and fails to read the
+/// variable by a single text. A `scale_factor` applied without the
+/// `add_offset` beside it would give values in no unit
+/// ([`TextStatedEntry`]). A Zarr `null` is read as no attribute stated.
 pub static PACKING_TYPE: crate::Rule = crate::Rule::new(
     "cf.attribute.packing-type",
     "An array's scale_factor and add_offset are numbers of the type of its unpacked data",
@@ -3487,12 +3489,24 @@ const CF_PACKING_ATTRIBUTES: [&str; 2] = ["scale_factor", "add_offset"];
 
 /// The text or rendering of a `scale_factor` or `add_offset` stated as no
 /// number, which no rule unpacks by (#2783): text, or a value no reader
-/// interprets. `None` for numbers.
+/// interprets, such as several strings or an empty list. `None` for
+/// numbers, and for a JSON `null`, which is read as absent ([`is_null`]).
 fn unusable_packing(value: &AttributeValue) -> Option<&str> {
     match value {
+        _ if is_null(value) => None,
         AttributeValue::Text(text) | AttributeValue::Opaque(text) => Some(text),
         AttributeValue::Numbers(_) => None,
     }
+}
+
+/// Whether `value` is a Zarr attribute's JSON `null`, which the CF rule
+/// reads as an attribute that is not stated (#2783): zarr-python writes
+/// `null` for an attribute set to `None`, and xarray reads such a
+/// `scale_factor` or `add_offset` as absent. A Zarr reader keeps it as the
+/// opaque rendering `null`, the store's own JSON; a NetCDF reader's opaque
+/// value is a list of quoted strings, so never that.
+fn is_null(value: &AttributeValue) -> bool {
+    matches!(value, AttributeValue::Opaque(rendering) if rendering == "null")
 }
 
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
@@ -3973,7 +3987,10 @@ impl CfUnpacking {
     ///
     /// When `scale_factor` or `add_offset` is stated as anything but
     /// numbers, text included, neither is used, and the rule unpacks
-    /// nothing, as netCDF4-python does no unpacking then (#2783).
+    /// nothing (#2783): netCDF4-python does no unpacking by a list of
+    /// strings, and fails to read the variable by a single text. A Zarr
+    /// `null` for either is read as absent. A `null` `_FillValue`,
+    /// `missing_value` or bound is absent too.
     pub fn from_attributes(attributes: &[Attribute]) -> Self {
         // A pair with one of the two stated as no number unpacks nothing:
         // scaled but not offset, a value is in no unit (#2783).
@@ -4442,7 +4459,8 @@ impl CfUnpacking {
         let mut out: Vec<TextStatedEntry> = CF_NUMERIC_ATTRIBUTES
             .into_iter()
             .filter_map(|name| {
-                let text = match attribute(attributes, name)? {
+                // A `null` is no attribute stated (#2783).
+                let text = match attribute(attributes, name).filter(|v| !is_null(v))? {
                     AttributeValue::Text(text) => text,
                     // Several strings, or another value no number is read
                     // from (#2783).
@@ -4537,14 +4555,18 @@ impl CfUnpacking {
         Some([a.min(b), a.max(b)])
     }
 
-    /// `scale_factor`, defaulting to 1, and 1 when the pair is not used
-    /// because one of it is no number (#2783).
+    /// `scale_factor`, defaulting to 1 when it is absent or `null`. 1 as well
+    /// when either of `scale_factor` and `add_offset` is stated as no
+    /// number, text included, even when the other is a number: the pair is
+    /// then not used (#2783).
     pub fn scale(&self) -> f64 {
         self.scale
     }
 
-    /// `add_offset`, defaulting to 0, and 0 when the pair is not used
-    /// because one of it is no number (#2783).
+    /// `add_offset`, defaulting to 0 when it is absent or `null`. 0 as well
+    /// when either of `scale_factor` and `add_offset` is stated as no
+    /// number, text included, even when the other is a number: the pair is
+    /// then not used (#2783).
     pub fn offset(&self) -> f64 {
         self.offset
     }
