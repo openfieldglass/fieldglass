@@ -722,13 +722,11 @@ fn place_inner_chunks<'s>(
         let stored = fetch(range)?;
         // In the array's axis order, as `inner` and `position` are.
         let raw = decoder.decode_inner(&stored, sharded.order.as_deref())?;
-        let origin: Vec<u64> = (0..at.shard.len())
-            .map(|axis| {
-                let extent = sharded.shard_shape.as_slice()[sharded.stored_axis(axis)] as u64;
-                at.shard[axis] * extent + position[axis] * inner[axis]
-            })
-            .collect();
-        super::place_elements(decoder.dtype(), raw, &inner, &origin, region, exact, out)?;
+        let origin = |axis: usize| {
+            let extent = sharded.shard_shape.as_slice()[sharded.stored_axis(axis)] as u64;
+            at.shard[axis] * extent + position[axis] * inner[axis]
+        };
+        super::place_elements(decoder.dtype(), raw, &inner, origin, region, exact, out)?;
     }
     Ok(())
 }

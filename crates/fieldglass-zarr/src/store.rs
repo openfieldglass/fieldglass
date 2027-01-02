@@ -1406,8 +1406,8 @@ pub(super) fn element_values(
 
 /// Copy into `out`, which holds `region` in C order, the part of one decoded
 /// block that lies inside it: `bytes`, the elements of `dtype` of a block of
-/// `shape` whose first element is at `origin`, each with `exact` masked when
-/// it is given ([`element_values`]).
+/// `shape` whose first element is at `origin(axis)` on each axis, each with
+/// `exact` masked when it is given ([`element_values`]).
 ///
 /// Only the elements inside the region are read as values (#2813). A block
 /// is decoded whole, but its values are sixteen bytes each, so a `uint8`
@@ -1416,12 +1416,14 @@ pub(super) fn element_values(
 /// decoded bytes and the region, never the block's values. A block wholly
 /// inside the region is read out whole, and its bytes are freed before its
 /// values are wrapped, so it is held twice at most, not three times (#743).
+/// Its corner is gathered only once its values are, so the read holds nothing
+/// more at its peak than one that widened the block whole.
 #[cfg(feature = "codecs")]
 pub(super) fn place_elements(
     dtype: DType,
     bytes: Vec<u8>,
     shape: &[u64],
-    origin: &[u64],
+    origin: impl Fn(usize) -> u64,
     region: &[Range<u64>],
     exact: Option<&fieldglass_core::array::ExactSentinels>,
     out: &mut [Option<f64>],
@@ -1431,8 +1433,12 @@ pub(super) fn place_elements(
     let inside = region.len() == shape.len()
         && region
             .iter()
-            .zip(shape.iter().zip(origin))
-            .all(|(r, (&extent, &at))| r.start <= at && at.saturating_add(extent) <= r.end);
+            .zip(shape)
+            .enumerate()
+            .all(|(axis, (r, &extent))| {
+                let at = origin(axis);
+                r.start <= at && at.saturating_add(extent) <= r.end
+            });
     if inside {
         // No larger than the region, which `read` has held to the field cap.
         let values = match exact {
@@ -1443,9 +1449,12 @@ pub(super) fn place_elements(
                 raw.into_iter().map(Some).collect()
             }
         };
-        fieldglass_core::array::copy_block(&values, shape, origin, region, out);
+        let origin: Vec<u64> = (0..shape.len()).map(origin).collect();
+        fieldglass_core::array::copy_block(&values, shape, &origin, region, out);
         return Ok(());
     }
+    let origin: Vec<u64> = (0..shape.len()).map(origin).collect();
+    let origin = origin.as_slice();
     // The block's part of the region, in the array's coordinates.
     let part: Vec<Range<u64>> = region
         .iter()
@@ -5216,7 +5225,6 @@ fn read<O: ObjectSource>(
         let Some(stored) = objects.get(key)? else {
             continue;
         };
-        let origin = || -> Vec<u64> { index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect() };
         // The `grib` codec decodes to floats only (`GribCodec::check`), so
         // `exact`, which is a 64-bit integer array's, never meets it.
         if let (Some(grib), Some(chunk_len)) = (grib, grib_len) {
@@ -5229,7 +5237,8 @@ fn read<O: ObjectSource>(
                     key = quoted(key)
                 )));
             }
-            fieldglass_core::array::copy_block(&block, chunk_shape, &origin(), region, &mut out);
+            let origin: Vec<u64> = index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect();
+            fieldglass_core::array::copy_block(&block, chunk_shape, &origin, region, &mut out);
         } else if let Some(plan) = &whole_shards {
             sharded::read_whole(
                 (&decoder, sentinels),
@@ -5246,7 +5255,7 @@ fn read<O: ObjectSource>(
                 decoder.dtype(),
                 bytes,
                 chunk_shape,
-                &origin(),
+                |axis| index[axis] * chunk_shape[axis],
                 region,
                 sentinels,
                 &mut out,
