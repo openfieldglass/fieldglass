@@ -4163,3 +4163,44 @@ file's object headers are version 1, which carry no checksum.
 | `netcdf4_non_coord_named_dims.nc.oracle.json` | 2548 | `269c27de0f7cc11bed97bd68780c7b3dc331e30d828fd2b44abf6d36a07caca5` |
 | `hdf5_non_coord_prefix.h5` | 14128 | `29094ef59d9c8ff7895efac86cfc9082c061a4b73c01fe39b31ae5a78bd74801` |
 | `hdf5_non_coord_prefix.h5.oracle.json` | 2744 | `e89f013761ac2309b88661580d48a4be38627853f3af46ffe0a8a04d344e913e` |
+
+## A `NaN` `_FillValue` or `missing_value` (`nan_sentinel_classic.nc`, `nan_sentinel_netcdf4.nc`)
+
+Built by `tools/build_netcdf_nan_sentinel_fixtures.py` with netCDF4-python
+1.7.4 (netCDF-C 4.9.3), for #2788, reproducible byte for byte.
+`nan_sentinel_classic.nc` (308 bytes) is NETCDF3_CLASSIC and
+`nan_sentinel_netcdf4.nc` (17336 bytes) NETCDF4. On `x` (4):
+
+- `float` `fv` with `_FillValue` NaN, holding 1, NaN, 3, 4;
+- `double` `mv` with `missing_value` NaN and no `_FillValue`, holding 1,
+  NaN, 3, 4;
+- `float` `nn` with `_FillValue` -999, holding 1, NaN, 3, -999.
+
+The NETCDF4 file also has, on the unlimited `t`, `float` `full` holding 1,
+2, 3, 4, which makes `t` 4 long, and `float` `part` with `_FillValue` NaN,
+written for records 0 and 1 only, in chunks of 4. Its dataset is 2 long, so
+records 2 and 3 are read past its extent as its fill, NaN. It also has
+`double` `lat` (3) with `_FillValue` NaN holding 10, NaN, 30, as xarray
+writes a float coordinate, `double` `lon` (2) holding 0, 1, and `float`
+`field` on them, all ones, whose slice `crates/fieldglass/tests/non_finite_coordinates.rs`
+checks is refused as a latitude at a fill value.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on reads both files alike,
+`--` being a masked cell:
+
+```
+var   netCDF4-python
+fv    [1.0, --, 3.0, 4.0]
+mv    [1.0, --, 3.0, 4.0]
+nn    [1.0, nan, 3.0, --]
+full  [1.0, 2.0, 3.0, 4.0]
+part  [1.0, 2.0, --, --]
+lat   [10.0, --, 30.0]
+lon   [0.0, 1.0]
+```
+
+A NaN sentinel masks every NaN cell, and a NaN cell is data when no
+sentinel is NaN. Fieldglass's raw and physical reads mask the same cells as
+netCDF4-python in each, as `tests/nan_sentinel.rs` asserts. Before #2788
+the raw read compared with `==`, so it masked no NaN cell of `fv`, `mv` or
+`part`, while the physical read did.
