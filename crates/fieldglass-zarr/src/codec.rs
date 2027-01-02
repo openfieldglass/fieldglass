@@ -32,7 +32,7 @@ use crate::grib::GribCodec;
 use crate::shard::Sharding;
 use crate::{blosc, crc32c, deflate, lz4, shuffle, zstd};
 use fieldglass_core::FieldglassError;
-use fieldglass_core::array::{ArrayError, MAX_CHUNK_BYTES, check_chunk_bytes};
+use fieldglass_core::array::{MAX_CHUNK_BYTES, check_chunk_bytes};
 use fieldglass_core::error::counted;
 use fieldglass_core::output_limits;
 use fieldglass_core::quoted;
@@ -560,7 +560,8 @@ impl CodecChain {
     ///
     /// Those lengths are the metadata's, so a compressed chunk past 256 MiB
     /// ([`MAX_CHUNK_BYTES`]) is refused before any step runs, as
-    /// [`ArrayError::ChunkTooLarge`] ([`Self::check_ceiling`], #2804).
+    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge)
+    /// ([`Self::check_ceiling`], #2804).
     pub(crate) fn decode(
         &self,
         stored: &[u8],
@@ -603,10 +604,11 @@ impl CodecChain {
         Ok(data)
     }
 
-    /// Refuse, as [`ArrayError::ChunkTooLarge`], a compressed chunk that
-    /// decodes to more than [`MAX_CHUNK_BYTES`], or whose decompressors would
-    /// be asked to produce more than that (#2804): the refusal the HDF5
-    /// reader gives the same chunk read out of its file.
+    /// Refuse, as
+    /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge),
+    /// a compressed chunk that decodes to more than [`MAX_CHUNK_BYTES`], or
+    /// whose decompressors would be asked to produce more than that (#2804):
+    /// the refusal the HDF5 reader gives the same chunk read out of its file.
     ///
     /// `expected` is the chunk's decoded length, as [`Self::decode`] takes
     /// it. A chain with a decompressor anywhere in it (`blosc`, `zlib`,
@@ -805,17 +807,8 @@ fn undo(
 ///
 /// `bound` is the most the sharding codec can have written
 /// ([`Sharding::encoded_bound`]), which the last codec undone is held to,
-/// as a plain chunk's codecs are held to the chunk.
-///
-/// A shard so wrapped is decompressed whole, so when a codec after the
-/// sharding codec decompresses, the shard is held to the ceiling a chunk is
-/// (#2804): `shard_bytes`, the elements it holds, past
-/// [`MAX_CHUNK_BYTES`] is refused as [`ArrayError::ChunkTooLarge`], and so
-/// is a `bound` past twice it, the most the HDF5 reader lets a codec behind
-/// another grow a chunk to. A real shard under the ceiling is bounded by far
-/// less: each inner chunk's codecs add well under 1% and a few dozen bytes,
-/// and the index 16 bytes a chunk. Past that `bound` is the size the message
-/// gives.
+/// as a plain chunk's codecs are held to the chunk. [`check_unwrap`] holds
+/// both to the ceiling first.
 pub(crate) fn unwrap_shard(
     after: &[Codec],
     stored: &[u8],
@@ -823,17 +816,45 @@ pub(crate) fn unwrap_shard(
     bound: usize,
 ) -> Result<Vec<u8>, FieldglassError> {
     check_after_sharding(after)?;
-    if after.iter().any(Codec::decompresses) {
-        check_chunk_bytes(shard_bytes as u64)?;
-        if bound as u64 > MAX_CHUNK_BYTES.saturating_mul(2) {
-            return Err(ArrayError::ChunkTooLarge {
-                bytes: bound as u64,
-                limit: MAX_CHUNK_BYTES,
-            }
-            .into());
-        }
-    }
+    check_unwrap(after, shard_bytes, bound)?;
     undo(after, stored, bound, &[], 1)
+}
+
+/// Refuse a shard whose codecs `after` the sharding codec decompress it
+/// whole (#2804), as [`unwrap_shard`] would be asked to, before it is read.
+///
+/// When one of them decompresses, the shard is held to the ceiling a chunk
+/// is: `shard_bytes`, the elements it holds, past [`MAX_CHUNK_BYTES`] is
+/// refused as
+/// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge).
+/// `bound`, the most those codecs may then be asked to produce (the inner
+/// chunks at their own codecs' worst, and the index), is held to twice the
+/// ceiling, the most the HDF5 reader
+/// lets a codec behind another grow a chunk to. A real shard under the
+/// ceiling is bounded by far less: each inner chunk's codecs add well under
+/// 1% and a few dozen bytes, and the index 16 bytes a chunk. Past it the
+/// shard is refused as unsupported, with that bound, which is not what it
+/// decodes to: the shard's inner chunks are small and many, or wrapped in
+/// many codecs.
+pub(crate) fn check_unwrap(
+    after: &[Codec],
+    shard_bytes: usize,
+    bound: usize,
+) -> Result<(), FieldglassError> {
+    if !after.iter().any(Codec::decompresses) {
+        return Ok(());
+    }
+    check_chunk_bytes(shard_bytes as u64)?;
+    let most = MAX_CHUNK_BYTES.saturating_mul(2);
+    if bound as u64 > most {
+        return Err(FieldglassError::UnsupportedSection(format!(
+            "this array's shards are compressed whole, and the codecs inside one \
+             could write up to {bound} bytes of it, more than the {most} this \
+             reader lets the codecs over a shard decompress to. The file may be \
+             fine, or it may be damaged."
+        )));
+    }
+    Ok(())
 }
 
 /// Refuse a codec after a sharding codec that is not bytes→bytes. The

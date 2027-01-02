@@ -817,6 +817,35 @@ impl ChunkDecoder {
         self.chain.split_at_sharding().is_some()
     }
 
+    /// Refuse, before a chunk is fetched, what [`Self::decode`] or
+    /// [`Self::decode_shard`] would refuse as past the ceiling (#2804): a
+    /// compressed chunk that decodes past it, a shard compressed whole past
+    /// it, or a compressed inner chunk of a shard past it. A store calls this
+    /// before it names a chunk for a host to fetch. A `grib` chunk is held to
+    /// the field cap instead, which [`Self::decode_grib`] checks.
+    pub(crate) fn check_ceiling(&self) -> Result<(), FieldglassError> {
+        if self.chain.grib().is_some() {
+            return Ok(());
+        }
+        let Some((_, sharding, after)) = self.chain.split_at_sharding() else {
+            return self
+                .chain
+                .check_ceiling(self.chunk_bytes()?, self.dtype.size);
+        };
+        // In the order `decode_shard` meets them: the codecs over the shard,
+        // then each inner chunk.
+        if !after.is_empty() {
+            let order = self.chain.shard_order(self.chunk_shape.len())?;
+            let outer = StoredShape::permuted(
+                std::borrow::Cow::Borrowed(&self.chunk_shape),
+                order.as_deref(),
+            );
+            let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
+            crate::codec::check_unwrap(after, self.chunk_bytes()?, bound)?;
+        }
+        sharding.check_ceiling(self.dtype.size)
+    }
+
     /// Decode one stored shard into its inner chunks.
     ///
     /// Only for an array whose chain holds `sharding_indexed`
@@ -830,9 +859,9 @@ impl ChunkDecoder {
     /// sharding codec can have written: every inner chunk grown by its own
     /// codecs at their worst, and the index. A shard decompressed whole so is
     /// held to the 256 MiB a chunk may decode to, as is each compressed inner
-    /// chunk, and one past it is refused as
-    /// [`ArrayError::ChunkTooLarge`]
-    /// before anything is decompressed (#2804).
+    /// chunk, and one past it is refused as [`ArrayError::ChunkTooLarge`]
+    /// before anything is decompressed (#2804). So is a shard whose codecs
+    /// could be asked to write more than twice that, as unsupported.
     ///
     /// The inner grid and each inner chunk are in the array's own axis order,
     /// also when a `transpose` before the sharding codec stored them in

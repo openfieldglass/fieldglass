@@ -9,10 +9,14 @@
 //! editions, with the inner chunks of a shard, a shard compressed whole, and
 //! the codes a `fixedscaleoffset` filter is handed.
 #![cfg(feature = "codecs")]
+// A region of one axis is one range.
+#![allow(clippy::single_range_in_vec_init)]
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::array::ArraySource;
 use fieldglass_core::array::{ArrayError, MAX_CHUNK_BYTES};
-use fieldglass_zarr::ChunkDecoder;
+use fieldglass_core::bytes::PrefetchedObjects;
+use fieldglass_zarr::{ChunkDecoder, ZarrStore};
 
 /// Bytes that no codec here reads as a stream.
 const GARBAGE: [u8; 64] = [0xA5; 64];
@@ -258,7 +262,8 @@ fn a_shard_compressed_whole_past_the_ceiling_is_refused() {
     // `gzip`s each, which could write 585 bytes of each 8 (each `gzip`'s
     // worst case, `deflateBound` and its 18-byte wrapper, in turn), and an
     // index of 16 bytes each: 601 MiB, past twice the ceiling, the most the
-    // shard's `gzip` may then be let write.
+    // shard's `gzip` may then be let write. That is no size the shard decodes
+    // to, so it is refused as unsupported, with the bound.
     let count = 1u64 << 20;
     let chain = [gzip; 12].join(", ");
     let inner = format!(
@@ -267,8 +272,120 @@ fn a_shard_compressed_whole_past_the_ceiling_is_refused() {
             "index_codecs": [{BYTES}], "index_location": "end"}}}}"#
     );
     let decoder = v3(&format!("[{count}]"), &format!("[{inner}, {gzip}]"));
+    let refused = decoder.decode_shard(&GARBAGE).expect_err("refused");
+    let bound = count * 585 + count * 16;
+    assert!(
+        matches!(&refused, FieldglassError::UnsupportedSection(m)
+            if m.contains(&format!("could write up to {bound} bytes of it, more than the {}", 2 * MAX_CHUNK_BYTES))
+                && m.ends_with("The file may be fine, or it may be damaged.")),
+        "{refused:?}"
+    );
+}
+
+/// A store of one v3 `float64` array `a` of one chunk of `shape`, encoded
+/// by `codecs`, whose chunk the source was never given: the metadata only.
+fn unfetched_store(shape: &str, codecs: &str) -> ZarrStore<PrefetchedObjects> {
+    let meta = format!(
+        r#"{{"zarr_format": 3, "node_type": "array", "shape": {shape},
+            "data_type": "float64",
+            "chunk_grid": {{"name": "regular", "configuration": {{"chunk_shape": {shape}}}}},
+            "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+            "codecs": {codecs}}}"#
+    );
+    let mut objects = PrefetchedObjects::new();
+    objects.insert(
+        "zarr.json",
+        br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+    );
+    objects.insert("a/zarr.json", meta.into_bytes());
+    ZarrStore::open(objects).expect("the store opens")
+}
+
+/// A read, and a host's plan of what to fetch for it, refuse a chunk past
+/// the ceiling before naming it for a host to fetch: the host downloads
+/// nothing it cannot read. A chunk no codec compresses is still named.
+#[test]
+fn a_chunk_past_the_ceiling_is_refused_before_it_is_fetched() {
+    let zstd = r#"{"name": "zstd", "configuration": {"level": 1, "checksum": false}}"#;
+    let gzip = r#"{"name": "gzip", "configuration": {"level": 1}}"#;
+    let half = PAST.div_ceil(2);
+    let cases = [
+        (format!("[{PAST}]"), format!("[{BYTES}, {zstd}]"), PAST * 8),
+        (
+            format!("[{PAST}]"),
+            format!("[{}]", sharding(&format!("[{PAST}]"))),
+            PAST * 8,
+        ),
+        (
+            format!("[2, {half}]"),
+            format!("[{}, {gzip}]", sharding(&format!("[1, {half}]"))),
+            2 * half * 8,
+        ),
+    ];
+    for (shape, codecs, bytes) in cases {
+        let store = unfetched_store(&shape, &codecs);
+        let rank = shape.matches(',').count() + 1;
+        let region = vec![0..1; rank];
+        assert_eq!(
+            array_error(store.read_region("a", &region)),
+            Some(too_large(bytes)),
+            "{codecs}"
+        );
+        assert_eq!(
+            array_error(store.unfetched_keys_for("a", &region)),
+            Some(too_large(bytes)),
+            "{codecs}: the plan"
+        );
+        assert_eq!(
+            array_error(store.unfetched_for("a", &region)),
+            Some(too_large(bytes)),
+            "{codecs}: the plan, in words"
+        );
+    }
+
+    let bare = unfetched_store(&format!("[{PAST}]"), &format!("[{BYTES}]"));
+    assert!(
+        matches!(
+            bare.read_region("a", &[0..1]).unwrap_err().kind(),
+            FieldglassError::NotFetched { .. }
+        ),
+        "an uncompressed chunk is named for the host to fetch"
+    );
     assert_eq!(
-        array_error(decoder.decode_shard(&GARBAGE)),
-        Some(too_large(count * 585 + count * 16))
+        bare.unfetched_keys_for("a", &[0..1]).expect("planned"),
+        ["a/c/0"]
+    );
+}
+
+/// A chunk the source says the store does not hold is the fill value, not
+/// refused, whatever it would decode to: as the HDF5 reader reads a chunk
+/// its index does not store.
+#[test]
+fn an_absent_chunk_past_the_ceiling_reads_as_the_fill_value() {
+    let zstd = r#"{"name": "zstd", "configuration": {"level": 1, "checksum": false}}"#;
+    let meta = format!(
+        r#"{{"zarr_format": 3, "node_type": "array", "shape": [4],
+            "data_type": "float64",
+            "chunk_grid": {{"name": "regular", "configuration": {{"chunk_shape": [{PAST}]}}}},
+            "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+            "codecs": [{BYTES}, {zstd}]}}"#
+    );
+    let mut objects = PrefetchedObjects::new();
+    objects.insert(
+        "zarr.json",
+        br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+    );
+    objects.insert("a/zarr.json", meta.into_bytes());
+    objects.insert_absent("a/c/0");
+    let store = ZarrStore::open(objects).expect("the store opens");
+    assert_eq!(
+        store.read_region("a", &[0..4]).expect("reads"),
+        vec![Some(0.0); 4]
+    );
+    assert!(
+        store
+            .unfetched_keys_for("a", &[0..4])
+            .expect("planned")
+            .is_empty()
     );
 }

@@ -119,12 +119,19 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 /// which may legally dwarf the array. The compression ratio is unbounded, so a
 /// few kilobytes on disk can ask for an allocation of any size, and on a
 /// 32-bit target (the browser host's `wasm32`) that is a real allocation, not
-/// a lazily mapped one. Real chunks are far smaller: libhdf5's chunk cache
-/// defaults to 1 MiB, Zarr writers size chunks in single-digit megabytes, and
-/// GDAL writes COG tiles of 512 x 512. So a chunk past this is refused before
-/// it is read, as [`ArrayError::ChunkTooLarge`] ([`check_chunk_bytes`]).
+/// a lazily mapped one. So a chunk past this is refused before it is read,
+/// as [`ArrayError::ChunkTooLarge`] ([`check_chunk_bytes`]).
 ///
-/// One number for every reader, so a chunk read out of a file and the same
+/// Most chunks are far smaller: libhdf5's chunk cache defaults to 1 MiB, and
+/// GDAL writes COG tiles of 512 x 512. Cloud Zarr stores are not: their
+/// producers aim at about 100 MB a chunk, so ARCO-ERA5's decode to 146.5 MiB,
+/// MUR SST's to 122.9 MiB and CMIP6 CESM2 `tas`'s to 126.6 MiB, all under the
+/// limit. Some are past it, such as the NOAA National Water Model
+/// retrospective forcing, whose `[672, 350, 350]` `float32` chunks decode to
+/// 314 MiB, and those are refused.
+///
+/// The number is the one the HDF5 reader has held a chunk to since #970,
+/// made one for every reader, so a chunk read out of a file and the same
 /// chunk read through a kerchunk reference to it are refused alike (#2804).
 /// The limit may rise in a later release, never fall.
 pub const MAX_CHUNK_BYTES: u64 = 256 << 20;

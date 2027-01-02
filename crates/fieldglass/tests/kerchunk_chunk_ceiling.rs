@@ -147,6 +147,47 @@ fn a_chunk_past_the_ceiling_is_refused_through_its_reference_as_out_of_its_file(
         vec![None; 16]
     );
 
+    // Given the reference but not the file, the read refuses the chunk from
+    // its size in the document, before it asks for the file: without the
+    // check it reads the chunk and fails for the missing file instead. The
+    // chunk held inline is refused the same way.
+    let unfetched: KerchunkObjects<Vec<u8>> =
+        KerchunkObjects::new(KerchunkRefs::parse(REFS).expect("parses"));
+    let bare = ZarrStore::open(&unfetched).expect("the reference opens");
+    for name in ["zstd_f8_past_ceiling", "deflate_f8_bomb"] {
+        assert_eq!(
+            array_error(bare.read_region_physical(name, &all()), name),
+            too_large,
+            "{name} with nothing fetched"
+        );
+    }
+    // A reference names no key for a host to fetch: it is given a source
+    // per object instead, which is not read here.
+    assert!(
+        bare.unfetched_keys_for("zstd_f8_past_ceiling", &all())
+            .expect("planned")
+            .is_empty()
+    );
+    let session = Session::open_store(KerchunkObjects::<Vec<u8>>::new(
+        KerchunkRefs::parse(REFS).expect("parses"),
+    ))
+    .expect("the reference opens");
+    let var = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name.trim_start_matches('/') == "zstd_f8_past_ceiling")
+        .expect("listed");
+    let refused = session
+        .decode_slice(
+            var.index,
+            0,
+            1,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
+        .expect_err("refused");
+    assert_eq!(refused.code(), "unsupported", "{refused:?}");
+
     // A host sees the same refusal from either: `unsupported`, in the same
     // words.
     let refusal = |session: &Session| {
