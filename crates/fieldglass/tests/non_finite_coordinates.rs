@@ -82,6 +82,22 @@ fn a_netcdf_coordinate_that_is_not_finite_is_refused_naming_it() {
     assert_eq!(field.georef.kind, "latlon", "{:?}", field.georef);
 }
 
+/// A NetCDF latitude whose `_FillValue` is NaN, as xarray writes a float
+/// coordinate, and that holds a NaN: the raw read masks that NaN as the
+/// fill it is (#2788), so the axis is refused as holding a fill value, not
+/// as holding NaN. Built by `tools/build_netcdf_nan_sentinel_fixtures.py`.
+#[cfg(feature = "netcdf")]
+#[test]
+fn a_netcdf_latitude_at_its_nan_fill_is_refused_as_a_fill_value() {
+    const NAN_FILL: &[u8] =
+        include_bytes!("../../fieldglass-netcdf/tests/fixtures/nan_sentinel_netcdf4.nc");
+    let session = Session::open(NAN_FILL.to_vec()).expect("opens");
+    assert_refused(&session, "field", &["\"lat\"", "a fill value", "index 1"]);
+    for err in refusals(&session, "field") {
+        assert!(!err.message().contains("NaN"), "{err}");
+    }
+}
+
 // ---- Zarr, built in memory ---------------------------------------------------
 
 const V3_GROUP: &[u8] = b"{\"zarr_format\":3,\"node_type\":\"group\",\"attributes\":{}}";
