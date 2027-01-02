@@ -1,0 +1,13 @@
+{
+  "_ARRAY_DIMENSIONS": [
+    "x"
+  ],
+  "missing_value": [
+    -999.0,
+    NaN
+  ],
+  "valid_min": -Infinity,
+  "valid_max": Infinity,
+  "units": "NaN",
+  "long_name": "v"
+}
