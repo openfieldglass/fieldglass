@@ -3243,7 +3243,11 @@ page lists a nested group's unnamed axes.
   holds the two to the same dimensions, axes, placement and values, with
   the same `Session::dimensions` and `Session::variables` for the first
   three. The one difference is the second axis of `p/station`, unnamed
-  through the reference, as nothing in it names `p`'s `nv`.
+  through the reference, as nothing in it names `p`'s `nv`. It also reads
+  `scale_guess_station.nc`, `scale_guess_level.nc` and
+  `scale_square_repeat.nc`, where the reference puts the axis on a
+  dimension the file doesn't, and holds each to its
+  `zarr.reference.scale-axis` finding.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

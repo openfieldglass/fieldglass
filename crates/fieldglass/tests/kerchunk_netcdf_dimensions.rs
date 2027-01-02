@@ -722,9 +722,39 @@ fn axes_qualified(group: &Group) -> Vec<(String, Vec<String>)> {
     axes
 }
 
+/// The rule of a later axis of a dimension scale named by length alone
+/// (#2802).
+const SCALE_AXIS: &str = "zarr.reference.scale-axis";
+
+/// Each [`SCALE_AXIS`] finding of `source`, as the array it is about and
+/// the dimension it says the axis was read on, `None` when unnamed.
+fn scale_axis(source: &dyn ArraySource) -> Vec<(String, Option<String>)> {
+    let mut found: Vec<_> = source
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == SCALE_AXIS)
+        .map(|f| {
+            let array = f.location().variable.clone().unwrap_or_default();
+            (array, f.used().map(str::to_string))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// [`findings`] but for the [`DEFAULT_FILL`] and [`SCALE_AXIS`] ones.
+fn other_findings(source: &dyn ArraySource) -> Vec<Listed> {
+    split_default_fill(source)
+        .0
+        .into_iter()
+        .filter(|(rule, _)| rule != SCALE_AXIS)
+        .collect()
+}
+
 /// The reference reads a file with a coordinate variable of two dimensions
 /// as the file reads: the same dimensions, axes, drawn arrays and their
-/// placement, values and findings, and no array's names left unread.
+/// placement, values and findings, and no array's names left unread. The
+/// reference's own [`SCALE_AXIS`] findings are the caller's to check.
 fn reads_a_scale_as_the_file(case: &Case) -> (NetcdfArrays, ZarrStore<KerchunkObjects<Vec<u8>>>) {
     let name = case.name;
     let file = direct(case);
@@ -754,8 +784,7 @@ fn reads_a_scale_as_the_file(case: &Case) -> (NetcdfArrays, ZarrStore<KerchunkOb
         );
         assert_eq!(store.attributes_not_read(&array), None, "{name} {array}");
     }
-    let (rest, _) = split_default_fill(&store);
-    assert_eq!(rest, findings(&file), "{name}");
+    assert_eq!(other_findings(&store), findings(&file), "{name}");
     (file, store)
 }
 
@@ -777,6 +806,10 @@ fn a_reference_puts_a_two_dimensional_scale_on_the_files_dimensions() {
         store.array("lat").expect("listed").dimensions,
         ["lat", "lon"]
     );
+    assert_eq!(
+        scale_axis(&store),
+        [("lat".to_string(), Some("lon".to_string()))]
+    );
 }
 
 /// At 3 x 3 the scale's second axis has the length of its first, and is on
@@ -793,6 +826,10 @@ fn a_reference_puts_a_square_scale_on_the_files_dimensions() {
         placement(file.group()).contains(&("v".to_string(), Some(0), Some(1))),
         "{:?}",
         placement(file.group())
+    );
+    assert_eq!(
+        scale_axis(&store),
+        [("lat".to_string(), Some("lon".to_string()))]
     );
 }
 
@@ -813,6 +850,10 @@ fn a_reference_puts_a_scale_in_a_group_on_an_enclosing_dimension() {
             .contains(&("g/lat".to_string(), axes(&[("g/lat", 3), ("lon", 4)]))),
         "{:?}",
         drawable_axes(store.group())
+    );
+    assert_eq!(
+        scale_axis(&store),
+        [("g/lat".to_string(), Some("lon".to_string()))]
     );
 }
 
@@ -860,6 +901,99 @@ fn a_reference_reads_a_station_coordinate_as_the_file() {
             "{array}"
         );
     }
-    let (rest, _) = split_default_fill(&store);
-    assert_eq!(rest, findings(&file));
+    assert_eq!(other_findings(&store), findings(&file));
+    // `station`'s `nv` is named by length, as `station_bnds` is on it, and
+    // `p/station`'s is left unnamed; each is said.
+    assert_eq!(
+        scale_axis(&store),
+        [
+            ("p/station".to_string(), None),
+            ("station".to_string(), Some("nv".to_string()))
+        ]
+    );
+}
+
+const GUESS_STATION: Case = Case {
+    name: "scale_guess_station.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_guess_station.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_guess_station.nc.kerchunk.json"),
+};
+
+const GUESS_LEVEL: Case = Case {
+    name: "scale_guess_level.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_guess_level.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_guess_level.nc.kerchunk.json"),
+};
+
+const SQUARE_REPEAT: Case = Case {
+    name: "scale_square_repeat.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_square_repeat.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_square_repeat.nc.kerchunk.json"),
+};
+
+/// The axes `array` is on in `source`, path-qualified.
+fn axes_of(source: &dyn ArraySource, array: &str) -> Vec<String> {
+    resolved_axes(source.group(), array)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Where the reference cannot tell which dimension the file means, the
+/// axis is read on the one of its length all the same, and a
+/// [`SCALE_AXIS`] finding says it was chosen by length alone (#2802):
+///
+/// * `station(station, nv)`, nothing but the scale on `nv`, beside
+///   `time_bnds(time, bnds)` with `bnds` 2 long too: read on `bnds`;
+/// * `lat(lat, lon)`, nothing but the scale on `lon`, beside `level` of 4:
+///   read on `level`;
+/// * `t(t, t)`, a coordinate that names its own dimension twice, beside `x`
+///   of 3: read on `x`. kerchunk writes it as it writes `lat(lat, lon)`.
+///
+/// Each value reads as in the file, and the file lists no such finding.
+#[test]
+fn a_scale_axis_chosen_by_length_alone_is_reported() {
+    for (case, array, file_axes, read) in [
+        (&GUESS_STATION, "station", ["station", "nv"], "bnds"),
+        (&GUESS_LEVEL, "lat", ["lat", "lon"], "level"),
+        (&SQUARE_REPEAT, "t", ["t", "t"], "x"),
+    ] {
+        let name = case.name;
+        let file = direct(case);
+        let store = ZarrStore::open(objects(case)).expect("the reference opens");
+        assert_eq!(axes_of(&file, array), file_axes, "{name}");
+        assert_eq!(axes_of(&store, array), [file_axes[0], read], "{name}");
+        assert_eq!(
+            scale_axis(&store),
+            [(array.to_string(), Some(read.to_string()))],
+            "{name}"
+        );
+        assert!(scale_axis(&file).is_empty(), "{name}");
+        let finding = store
+            .findings()
+            .into_iter()
+            .find(|f| f.rule().id() == SCALE_AXIS)
+            .expect("listed");
+        assert_eq!(finding.found(), Some(array), "{name}");
+        assert_eq!(
+            finding.object(),
+            Some(format!("{array}/.zattrs").as_str()),
+            "{name}"
+        );
+        assert!(
+            finding.message().contains("axis 1 of")
+                && finding.message().contains("chosen by length alone"),
+            "{name}: {}",
+            finding.message()
+        );
+        assert_eq!(other_findings(&store), findings(&file), "{name}");
+        for (array, _) in axes_qualified(file.group()) {
+            let region = whole_qualified(file.group(), &array);
+            assert_eq!(
+                store.read_region_physical(&array, &region).expect("reads"),
+                file.read_region_physical(&array, &region).expect("reads"),
+                "{name} {array}"
+            );
+        }
+    }
 }

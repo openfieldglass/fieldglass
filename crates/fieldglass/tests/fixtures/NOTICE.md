@@ -1532,6 +1532,54 @@ it refuses two of these references and reads the square one on
 | `kerchunk_netcdf/station_coordinate.nc` | 9869 | `3bad3b9708aff9e4798b11cf8d211e4289c8704a1fd17190c1a73bccc0e20938` |
 | `kerchunk_netcdf/station_coordinate.nc.kerchunk.json` | 1774 | `80c4ecb6270b61b3fe397360f16b4d59285d648282076176fc40dd653f65b947` |
 
+### Where the reference cannot tell which dimension is meant (#2802)
+
+The same builder writes `kerchunk_netcdf/scale_guess_station.nc`,
+`scale_guess_level.nc` and `scale_square_repeat.nc` and their references,
+with the same versions and settings, reproducible byte for byte:
+
+- `scale_guess_station.nc`: `station` (3), `nv` (2), `time` (5) and `bnds`
+  (2); `station (station, nv)` (1 to 6), `time (time)` (0 to 4),
+  `time_bnds (time, bnds)` (1 to 10) and `v (time, station)` (1 to 15);
+- `scale_guess_level.nc`: `lat` (3), `lon` (4) and `level` (4); `lat (lat,
+  lon)` (degrees_north, 40 to 51) and `level (level)` (0 to 3);
+- `scale_square_repeat.nc`: `t` (3) and `x` (3); `t (t, t)` (100 to 108)
+  and `v (t, x)` (1 to 9).
+
+Read under a 4 GiB memory cap:
+
+```
+scale_guess_station.nc
+  netCDF4-python, the file         station (station, nv); time_bnds (time, bnds)
+  kerchunk _ARRAY_DIMENSIONS       station [station, station]; time_bnds [time, bnds]; no nv
+  xarray, the reference            refuses: conflicting sizes for dimension 'station'
+  Fieldglass, the reference        station on (station, bnds), with a
+                                   zarr.reference.scale-axis finding
+scale_guess_level.nc
+  netCDF4-python, the file         lat (lat, lon); level (level)
+  kerchunk _ARRAY_DIMENSIONS       lat [lat, lat]; level [level]; no lon
+  xarray, the reference            refuses: conflicting sizes for dimension 'lat'
+  Fieldglass, the reference        lat on (lat, level), with the finding
+scale_square_repeat.nc
+  netCDF4-python, the file         t (t, t); v (t, x)
+  kerchunk _ARRAY_DIMENSIONS       t [t, t]; v [t, x]
+  xarray, the reference            t on (t, t)
+  Fieldglass, the reference        t on (t, x), with the finding; before #2802 (t, t)
+```
+
+kerchunk writes no array for a dimension that only the scale is on, and
+writes `t (t, t)` as it writes `lat (lat, lon)`, so the reference cannot
+tell these from the files above. Each value reads as in the file.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/scale_guess_station.nc` | 10032 | `172787402461ea2bbe3851f20c4a20696d578204525c98b22fe6c76422b209e0` |
+| `kerchunk_netcdf/scale_guess_station.nc.kerchunk.json` | 1380 | `4a90b51d8910bd3ebb8987fab4f089dea6764b1c3b8fab0954a38b02bbdfe296` |
+| `kerchunk_netcdf/scale_guess_level.nc` | 3574 | `c4b0a4764d1c93d6ecb16d87ce07e04ce688fa965e53ac9cd95b2502fce3a7a7` |
+| `kerchunk_netcdf/scale_guess_level.nc.kerchunk.json` | 765 | `18393352bde38718a971d7aec8df71bf53769c273fcd0f9195d8a4051c765c21` |
+| `kerchunk_netcdf/scale_square_repeat.nc` | 9199 | `28b5bc68677ac043ceb630d7ae634e54e34ff443cdfaa3a3745c6a5cb6e8f9de` |
+| `kerchunk_netcdf/scale_square_repeat.nc.kerchunk.json` | 725 | `263964807f731186c8b84f87d42b0782d29699964028a00bd19eb36d75010f2b` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk
