@@ -360,16 +360,18 @@ impl Sharded {
         let inner = self.inner_shape();
         let per = self.per_shard();
         let extent: Vec<u64> = inner.iter().zip(&per).map(|(i, p)| i * p).collect();
-        // The region's part of this shard, from the shard's own corner.
-        let mut local = Vec::with_capacity(region.len());
-        for ((r, &at), &n) in region.iter().zip(shard).zip(&extent) {
-            let start = at.saturating_mul(n);
-            let (lo, hi) = (r.start.max(start), r.end.min(start.saturating_add(n)));
-            if lo >= hi {
-                return Ok(Vec::new());
-            }
-            local.push(lo - start..hi - start);
-        }
+        // The region's part of this shard, from the shard's own corner. The
+        // shard is one the region covers, so no part is empty.
+        let local: Vec<Range<u64>> = region
+            .iter()
+            .zip(shard)
+            .zip(&extent)
+            .map(|((r, &at), &n)| {
+                let start = at.saturating_mul(n);
+                let end = start.saturating_add(n);
+                r.start.clamp(start, end) - start..r.end.clamp(start, end) - start
+            })
+            .collect();
         let grid = ChunkGrid::new(extent, inner)?;
         grid.chunks_covering(&local)?
             .into_iter()
