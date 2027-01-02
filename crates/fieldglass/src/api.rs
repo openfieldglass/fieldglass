@@ -487,7 +487,7 @@ api_type! {
         /// (#1855): a 1-D axis, either array of a 2-D pair, WRF's `XLAT` or
         /// `XLONG`, or a geostationary scan angle.
         pub not_placed: Option<String>,
-        /// Which chunks of the coordinates the variable opens on the store
+        /// Which chunks of the coordinates of the variable's axes the store
         /// never wrote, and the fill value they read as, or `None` (#1305).
         ///
         /// A Zarr chunk the store holds no object for is the array's

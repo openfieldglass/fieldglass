@@ -6635,7 +6635,7 @@ export interface VariableInfo {
    */
   notPlaced: string | null;
   /**
-   * Which chunks of the coordinates the variable opens on the store
+   * Which chunks of the coordinates of the variable's axes the store
    * never wrote, and the fill value they read as, or `None` (#1305).
    *
    * A Zarr chunk the store holds no object for is the array's
