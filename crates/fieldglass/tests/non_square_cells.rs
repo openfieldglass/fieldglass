@@ -1010,6 +1010,86 @@ fn no_derived_edge_passes_the_limit() {
     println!("longest derived edge over the thin boxes: {longest}");
 }
 
+/// `Session::warp` with no size is held to the same 32,767 on a side
+/// (#2828): the browser host draws its values to a canvas. Over the fixtures
+/// and thin boxes of [`no_derived_edge_passes_the_limit`], the list of cells
+/// `icon_ch2_constants.grib2` warped 283,876 × 1 under the box 0.0001° tall
+/// round the world and 2 × 130,509 under the box 0.001° wide, and the
+/// 0.0005° grid of `netcdf4_unsigned.nc` and `netcdf_unsigned_classic.nc`
+/// 1 × 120,000 under that one, the rows the grid has in those 60°. Each is
+/// now scaled into the limit, keeping its shape: that grid is 1 × 32,767, one
+/// column at the long edge's limit.
+#[test]
+fn no_default_warp_edge_passes_the_limit() {
+    let limit = 32_767;
+    let icon = open("tests/fixtures/icon_ch2_constants.grib2")
+        .decode(0, &DecodeOptions::default())
+        .expect("the ICON constants decode");
+    let mut fields = vec![("icon_ch2_constants.grib2".to_string(), icon)];
+    #[cfg(feature = "netcdf")]
+    for (name, variable) in [
+        ("netcdf4_unsigned.nc", "g"),
+        ("netcdf_unsigned_classic.nc", "t"),
+        ("goes16_abi_cmip.nc", "CMI"),
+        ("wrf_polar.nc", "XLAT"),
+    ] {
+        fields.push((format!("{name}#{variable}"), netcdf(name, variable)));
+    }
+    // `warp` reads nothing off the session it is called on.
+    let session = open("tests/fixtures/icon_ch2_constants.grib2");
+    let mut held = Vec::new();
+    for (label, field) in &fields {
+        for bounds in [
+            [45.09995, 45.10005, 0.0, 360.0],
+            [0.0, 60.0, 10.0, 10.001],
+            [-0.00005, 0.00005, 180.0, 540.0],
+        ] {
+            let mut options = WarpOptions::new(Resampling::Nearest);
+            options.bounds = Some(bounds);
+            let Ok(warped) = session.warp(field, &options) else {
+                continue;
+            };
+            assert_eq!(
+                warped.values.len(),
+                warped.width as usize * warped.height as usize,
+                "{label}: the buffer is the raster it says it is"
+            );
+            assert!(
+                warped.width <= limit && warped.height <= limit,
+                "{label} under {bounds:?}: {} × {}",
+                warped.width,
+                warped.height
+            );
+            held.push((label.clone(), bounds, (warped.width, warped.height)));
+        }
+    }
+    let size = |label: &str, bounds: [f64; 4]| {
+        held.iter()
+            .find(|(l, b, _)| l == label && *b == bounds)
+            .map(|(_, _, dims)| *dims)
+            .unwrap_or_else(|| panic!("{label} warps under {bounds:?}"))
+    };
+    // The list's 283,876 × 1 is scaled by `32_767 / 283_876`, which floors
+    // to 32,766, as the map's is, and its one row keeps one; its
+    // 2 × 130,509 keeps one column.
+    assert_eq!(
+        size("icon_ch2_constants.grib2", [45.09995, 45.10005, 0.0, 360.0]),
+        (32_766, 1)
+    );
+    assert_eq!(
+        size("icon_ch2_constants.grib2", [0.0, 60.0, 10.0, 10.001]),
+        (1, 32_767)
+    );
+    #[cfg(feature = "netcdf")]
+    for label in ["netcdf4_unsigned.nc#g", "netcdf_unsigned_classic.nc#t"] {
+        assert_eq!(
+            size(label, [0.0, 60.0, 10.0, 10.001]),
+            (1, 32_767),
+            "{label}"
+        );
+    }
+}
+
 /// A raise that lands the pixel rows on more of a grid's rows is made even
 /// where it cannot reach all of them (#2792): a gate on the share of the
 /// window the grid takes left these blank where #2706 drew a row. A 2-row

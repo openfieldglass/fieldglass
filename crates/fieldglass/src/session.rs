@@ -6177,7 +6177,9 @@ impl Session {
     ///
     /// A default other than the field's own `ni × nj` is held to
     /// [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS),
-    /// keeping its shape. A caller that wants the old size names it: `width`
+    /// keeping its shape, and then to 32,767 values on a side, what a browser
+    /// canvas takes, as the rasters the render path derives are (#2792,
+    /// #2828). A caller that wants the old size names it: `width`
     /// and `height` set to the field's `ni` and `nj`. The default needs a
     /// field holding one value per cell of its stated shape; one that does not
     /// is refused as [`Error::InvalidOption`] (#913).
@@ -6189,8 +6191,11 @@ impl Session {
     /// many pixels as it has cells, in the proportions of the window in
     /// degrees, as [`crate::RenderOptions`]' lat/lon map targets size it. Each
     /// edge keeps at least one pixel and at most one a cell, and the raster
-    /// is held to [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS).
-    /// ICON-D2 warps to 941 × 576 over its own extent (#2083). With no window
+    /// is held to [`render::MAX_DERIVED_RASTER_PIXELS`](crate::render::MAX_DERIVED_RASTER_PIXELS)
+    /// and to 32,767 on a side. ICON-D2 warps to 941 × 576 over its own
+    /// extent (#2083), and under a box 0.0001° tall from 4°W to 20°E to
+    /// 32,767 × 1, where the cell count in that box's shape is 360,679 × 2
+    /// (#2828). With no window
     /// named, the cells of a lookup grid that have a position and enclose no
     /// area, a single cell or cells that share a latitude or a longitude, are
     /// drawn over a square of their longer side centered on them, or of 1°
@@ -7152,7 +7157,9 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // cells over its own window. With no window every grid keeps its
     // `ni × nj` (`render::warp_default_dims`). A raster other than the field's own
     // `ni × nj` is held to the pixel budget a raster the engine derives is
-    // held to there, but not to the edge limit a drawn raster is (#2792).
+    // held to there, and then to the edge limit a drawn raster is (#2792):
+    // the browser host draws these values to a canvas, which takes 32,767
+    // pixels on a side (#2828).
     // That default reads the field's stated shape, so it must be the shape of
     // the values the field holds (#913). A named raster samples by index and
     // needs no such check. The default also gets the allocation check a named

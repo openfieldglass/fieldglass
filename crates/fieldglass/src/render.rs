@@ -2283,7 +2283,9 @@ fn half_row(
 /// The longest edge of a raster [`project`] derives for a map target, in
 /// pixels: the 32,767 a Chromium canvas takes on a side, where the panel
 /// draws it (#2792). [`keep_grid_lines`] raises no edge past it, and every
-/// derived raster is then scaled into it ([`hold_to_edge_limit`]).
+/// derived raster is then scaled into it ([`hold_to_edge_limit`]), as is the
+/// default raster of `Session::warp` other than the field's own `ni × nj`
+/// ([`warp_default_dims`], #2828).
 #[cfg(feature = "render")]
 const MAX_DERIVED_RASTER_EDGE: u32 = 32_767;
 
@@ -2452,13 +2454,18 @@ fn rows_over(own_rows: f64, own_down: f64, down: f64, ni: u32, nj: u32) -> f64 {
 /// With no window named, every grid but a list of cells keeps its own
 /// `ni × nj`. Under a window an array grid takes [`equirect_array_dims`]
 /// with the display floor off (#2688), held to [`MAX_DERIVED_RASTER_PIXELS`]
-/// unless it is the grid's own `ni × nj`, the raster the field already holds
-/// a value for each cell of. So a rotated or projected grid's own window
+/// and then to [`MAX_DERIVED_RASTER_EDGE`] on a side ([`hold_to_edge_limit`],
+/// #2828) unless it is the grid's own `ni × nj`, the raster the field already
+/// holds a value for each cell of. So a rotated or projected grid's own window
 /// named as a window, or a lat/lon or Gaussian grid's whose cells are not
 /// square (#2706), is drawn in that window's shape, as render draws it,
 /// and not at the `ni × nj` it has with no window. A list of cells
 /// ([`lists_cells`]) takes [`list_raster_dims`] over the window, held to the
-/// same budget (#2083), and any other lookup grid its `ni × nj`.
+/// same budget and edge limit (#2083, #2828), and any other lookup grid its
+/// `ni × nj`. Both holds are what [`project`] applies to the rasters it
+/// derives, so a host that draws a warp's values to a canvas gets one the
+/// canvas takes: ICON-D2 under a box 0.0001° tall from 4°W to 20°E was
+/// 360,679 × 2, and is now 32,767 × 1.
 #[cfg(feature = "render")]
 pub(crate) fn warp_default_dims(
     geometry: &GridGeometry,
@@ -2468,10 +2475,10 @@ pub(crate) fn warp_default_dims(
     bounded: bool,
 ) -> (u32, u32) {
     if lists_cells(geometry, ni, nj) {
-        return fit_derived_raster(list_raster_dims(
+        return hold_to_edge_limit(fit_derived_raster(list_raster_dims(
             u64::from(ni) * u64::from(nj),
             degree_aspect(window),
-        ));
+        )));
     }
     // With no window every grid keeps its `ni × nj`, a rotated or projected
     // one included, where render reshapes it (#2683): the default changed
@@ -2483,7 +2490,7 @@ pub(crate) fn warp_default_dims(
     if dims == (ni, nj) {
         dims
     } else {
-        fit_derived_raster(dims)
+        hold_to_edge_limit(fit_derived_raster(dims))
     }
 }
 
