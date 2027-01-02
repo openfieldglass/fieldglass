@@ -3144,6 +3144,16 @@ page lists a nested group's unnamed axes.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
+  `missing_value`.** No manual check: the editor reads values through a
+  `Session`, whose CF rule already masked such a cell. The one change it
+  shows is the wording of a refusal: a latitude or longitude axis whose fill
+  is NaN and that holds a NaN is refused as holding a fill value rather than
+  NaN, and it was refused either way.
+  `crates/fieldglass-netcdf/tests/nan_sentinel.rs` reads
+  `nan_sentinel_classic.nc` and `nan_sentinel_netcdf4.nc` raw and physical,
+  and checks both mask the same cells;
+  `crates/fieldglass/tests/non_finite_coordinates.rs` checks the refusal.
 - **#2766, a Bounds box with only some of its edges is refused.** No manual
   check: the panel never sends one. It sends all four edges or none, so an
   emptied field draws the grid's own window, as before.
