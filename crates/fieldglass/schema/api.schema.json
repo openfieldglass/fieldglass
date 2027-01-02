@@ -1651,7 +1651,7 @@
           "description": "Where the raster sits in the [`proj4`](Self::proj4) plane. `None`\nfor a family with no plane — a list of cell centers, spectral\ncoefficients, HEALPix, a template this build does not model — and\nfor a grid whose plane states no extent to place it in."
         },
         "boundsLonlat": {
-          "description": "`[lat_min, lat_max, lon_min, lon_max]` in degrees. `lon_min` may\nfall below -180 (or `lon_max` above 180) to describe a window\nspanning the antimeridian; do not normalize it into range without\ncollapsing the span.\n\nThis is where the data is, the geometry's `lonlat_bbox`. A map is\nframed by the geometry's `render_window`, held to ±90 when framed\n(#2810), which can be wider: a periodic grid's\nruns the full turn, and a lookup grid whose cells with a position\nlie on one meridian, parallel or point is framed over a square\naround them (#2614, #2630). The window a draw used is in its own\n`bounds`.",
+          "description": "`[lat_min, lat_max, lon_min, lon_max]` in degrees. `lon_min` may\nfall below -180 (or `lon_max` above 180) to describe a window\nspanning the antimeridian; do not normalize it into range without\ncollapsing the span.\n\nThis is where the data is, the geometry's `lonlat_bbox`. A map is\nframed by the geometry's `render_window`, with its latitudes held\nto ±90 (#2810). That window can be wider: a periodic grid's\nruns the full turn, and a lookup grid whose cells with a position\nlie on one meridian, parallel or point is framed over a square\naround them (#2614, #2630). The window a draw used is in its own\n`bounds`.",
           "items": {
             "format": "double",
             "type": "number"

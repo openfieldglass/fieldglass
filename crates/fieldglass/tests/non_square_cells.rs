@@ -994,9 +994,10 @@ fn no_derived_edge_passes_the_limit() {
         for projection in both {
             for bounds in [[45.09995, 45.10005, 0.0, 360.0], [0.0, 60.0, 10.0, 10.001]] {
                 let opts = options_on(projection, Some(bounds));
-                let Ok(map) = project(&field.source(), &cells(field), &opts) else {
-                    continue;
-                };
+                // Every field here draws under every box; a refusal would
+                // hide an edge from the check, so it fails the test.
+                let map = project(&field.source(), &cells(field), &opts)
+                    .unwrap_or_else(|e| panic!("{label} {projection:?} under {bounds:?}: {e}"));
                 longest = longest.max(map.width.max(map.height));
                 assert!(
                     map.width <= limit && map.height <= limit,
@@ -1046,9 +1047,10 @@ fn no_default_warp_edge_passes_the_limit() {
         ] {
             let mut options = WarpOptions::new(Resampling::Nearest);
             options.bounds = Some(bounds);
-            let Ok(warped) = session.warp(field, &options) else {
-                continue;
-            };
+            // As above: every field warps under every box.
+            let warped = session
+                .warp(field, &options)
+                .unwrap_or_else(|e| panic!("{label} under {bounds:?}: {e}"));
             assert_eq!(
                 warped.values.len(),
                 warped.width as usize * warped.height as usize,
