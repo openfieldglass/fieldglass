@@ -1775,6 +1775,44 @@ reading that cell as data is a known difference, listed in the
 | `kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` | 1327 | `1e0e93953e8dbff455b739fae6e603a56a85482993246389a4b8e3cc222c0536` |
 | `kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` | 520 | `77eadc8cfddd966e8f53a7df995142616fb91e012b0e0a27806b8a4161771f21` |
 
+## kerchunk references to variables stored under `_nc4_non_coord_` (#2768)
+
+`kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json` and
+`kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` are kerchunk
+0.2.10's `SingleHdf5ToZarr` references to the two fixtures of that name in
+`crates/fieldglass-netcdf/tests/fixtures/` (their provenance is in that
+directory's `NOTICE.md`), written by
+`tools/build_netcdf4_non_coord_fixtures.py` in the pre-commit venv under a
+4 GiB memory cap, reproducible byte for byte, with inline threshold 0 and
+the URL moved to a template `u` holding the bare file name, as the sections
+above write theirs. `tests/kerchunk_netcdf_dimensions.rs` reads them
+beside the files.
+
+kerchunk keeps each HDF5 name as its array's key, so the references name
+netCDF-C's stored names, and leave out the pure dimensions, as above:
+
+```
+netcdf4_non_coord_named_dims.nc   _nc4_non_coord_x [y, x], g/_nc4_non_coord_z [time, g/z], lat, v
+hdf5_non_coord_prefix.h5          _NC4_NON_COORD_u, _nc4_non_coord_, _nc4_non_coord_q,
+                                  _nc4_non_coord_r, _nc4_non_coord_s, _nc4_non_coord_w,
+                                  _nc4_non_coord_x, _nc4_non_coord_y, t, x
+```
+
+Over a reference Fieldglass lists each array as the direct read lists the
+file: without the prefix, as netCDF-C does, unless the store has another
+array at the shorter name. So the first lists `g/z`, `lat`, `v` and `x`,
+on the file's axes and with its values, its chunks read from under the
+stored name, and the second the names the direct read gives, among them
+`_nc4_non_coord_x` beside the array `x`, and leaves out `r` as the
+direct read does. kerchunk writes `_nc4_non_coord_q`, stored with HDF5's
+scale-offset filter, with no filter, so its values through the reference
+are the packed bytes and are not compared.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json` | 1611 | `30c808a8cdc17deab20789c9c6b4edd1653cd8655571fea59bd887216cc611a6` |
+| `kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` | 3512 | `4dd217ad4cd897bd33f00a4e8be383c857f6b886a1258580e494fc8fc806955a` |
+
 ## A kerchunk reference to CF attributes stated as strings (#2783)
 
 `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` is kerchunk

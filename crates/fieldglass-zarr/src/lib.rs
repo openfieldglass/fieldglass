@@ -277,6 +277,16 @@
 //!   then reads as a Zarr store whose group gives a name another length:
 //!   `g` has a `t` of its own.
 //!
+//! A NetCDF-4 variable named like a dimension of its group that is not
+//! its coordinate variable, such as `x(t, x)`, is no difference (#2768).
+//! netCDF-C stores it as `_nc4_non_coord_x`, as the dimension's scale has
+//! the name, and lists it as `x`; kerchunk 0.2.10 keeps the stored name.
+//! Over a reference such an array is listed without the prefix, as
+//! [`without_non_coord_prefix`](fieldglass_core::array::without_non_coord_prefix)
+//! takes it off, unless the store has another array, or a node that may be
+//! one, at the shorter name. Its chunks are read from under the stored
+//! name.
+//!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with
 //! the others on anonymous axes (#2459), its `phony_dim_N` names are
