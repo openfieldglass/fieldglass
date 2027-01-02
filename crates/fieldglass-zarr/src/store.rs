@@ -795,7 +795,8 @@ impl<O: ObjectSource> ZarrStore<O> {
         Ok((stored, std::borrow::Cow::Owned(held)))
     }
 
-    /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+    /// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE)
     /// findings of the arrays' stated attributes, which
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
     /// so it reads nothing.
@@ -841,11 +842,12 @@ impl<O: ObjectSource> ZarrStore<O> {
         }
         fieldglass_core::listed(
             &each,
-            |_| {
-                (
+            |(_, _, entry)| match entry {
+                Entry::Text(entry) => (entry.rule(), ReaderAction::Ignored),
+                Entry::Value(_) => (
                     &fieldglass_core::array::VALUE_OF_TYPE,
                     ReaderAction::Ignored,
-                )
+                ),
             },
             |(name, type_name, entry)| match entry {
                 Entry::Text(entry) => entry.finding(name, type_name, None),
@@ -1173,7 +1175,13 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
     /// lists them (#2719): a repair when the rule uses a number the text
     /// holds, and ignored otherwise, when the finding says why; a number of
-    /// an ignored text is no entry of the next kind as well. Then
+    /// an ignored text is no entry of the next kind as well. Each of these
+    /// stated as a JSON value that is neither numbers nor one string, such
+    /// as a list of strings, is ignored too (#2783). After them, a
+    /// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE) finding for
+    /// a `scale_factor` and then an `add_offset` stated as anything but
+    /// numbers, when neither of the pair is used and the array is not
+    /// unpacked (#2783). Then
     /// one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
     /// is no value of its data type, as
@@ -4889,6 +4897,13 @@ fn read<O: ObjectSource>(
     };
     let sentinels = exact.map(|e| e.sentinels);
 
+    // What the decode would refuse any stored chunk of this array as, past
+    // the ceiling one chunk may decode to, known from the metadata (#2804).
+    // It is given before the chunk is fetched or read: in place of naming it
+    // for a host to fetch, and, for a source that holds it, once the source
+    // says it is there. A chunk the store never wrote is the fill value, as
+    // the HDF5 reader reads a chunk its index does not store.
+    let mut too_large = decoder.check_ceiling().err();
     let keys = keys_of(array, &covering)?;
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     // A chunk the source was never given is not one the store left unwritten,
@@ -4902,8 +4917,13 @@ fn read<O: ObjectSource>(
     if !ranged.is_empty() {
         let owed = sharded::owed_of(objects, array, region, &covering, &keys, &ranged)?;
         // The keys as data, so a host fetches them and reads again (#1171).
-        // One the store does not hold is given as absent (a 404).
+        // One the store does not hold is given as absent (a 404). A chunk
+        // the decode would refuse as too large is refused first, so a host
+        // fetches nothing it cannot read (#2804).
         if !owed.is_empty() {
+            if let Some(refusal) = too_large {
+                return Err(refusal);
+            }
             return Err(FieldglassError::not_fetched(sharded::Owed::keys(&owed)));
         }
     }
@@ -4930,6 +4950,14 @@ fn read<O: ObjectSource>(
     for (index, key) in covering.iter().zip(&keys) {
         // Once a chunk, or a shard (#1527).
         fieldglass_core::cancel::check()?;
+        // Asked of the source's size for the key, which a reference document
+        // states without a read.
+        if too_large.is_some()
+            && objects.object_size(key)?.is_some()
+            && let Some(refusal) = too_large.take()
+        {
+            return Err(refusal);
+        }
         if let Some(plan) = &by_range
             && ranged.contains(key)
         {

@@ -1392,6 +1392,28 @@ CF §2.5.1 allows no missing data in a coordinate variable, and placement
 masks a coordinate only by a fill value it states (#1305). So the axis
 values follow the file and placement, not xarray's read of the reference.
 
+## A kerchunk reference to chunks past the decode ceiling (#2804)
+
+`kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` is kerchunk
+0.2.10's `SingleHdf5ToZarr` reference to `fieldglass-netcdf`'s committed
+`hdf5_chunk_past_ceiling.h5` (#970; its provenance is in that crate's
+`tests/fixtures/NOTICE.md`). It is built by
+`tools/build_kerchunk_chunk_ceiling_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, h5py 3.16.0, hdf5plugin 7.0.0), under a 4 GiB memory cap,
+reproducible byte for byte, at kerchunk's default inline threshold of 100
+bytes and with the URL moved to a template `u` holding the bare file name.
+kerchunk reads only the file's metadata and chunk index, so no chunk is
+decoded. `deflate_f8_bomb`'s 17-byte chunk is inline; the two zstd chunks
+are byte ranges (4056 + 32782 and 39774 + 10254, where the file's oracle
+places them), and `deflate_f8_unwritten` has no chunk key. kerchunk writes
+each HDF5 filter as a v2 filter with no compressor. Nothing reads the
+chunks back through zarr-python: each decodes to 320 MiB or 1 GiB.
+`tests/kerchunk_chunk_ceiling.rs` reads it.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` | 1726 | `4fcb30ff12f368398a93cb62b8be0e1fc2a1fde4ad32da11067ab0c736775378` |
+
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
 `kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's
@@ -1632,6 +1654,34 @@ reading that cell as data is a known difference, listed in the
 |---|---|---|
 | `kerchunk_netcdf/cf_packed_data.nc.kerchunk.json` | 1327 | `1e0e93953e8dbff455b739fae6e603a56a85482993246389a4b8e3cc222c0536` |
 | `kerchunk_netcdf/missing_value_classic.nc.kerchunk.json` | 520 | `77eadc8cfddd966e8f53a7df995142616fb91e012b0e0a27806b8a4161771f21` |
+
+## A kerchunk reference to CF attributes stated as strings (#2783)
+
+`kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` is kerchunk
+0.2.10's `SingleHdf5ToZarr` output for
+`fieldglass-netcdf/tests/fixtures/string_array_cf_attributes.nc` (its
+`NOTICE.md`), which is not copied here. Built with that file by
+`tools/build_netcdf4_string_array_cf_attribute_fixtures.py` with the
+pre-commit venv's kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0 and
+netCDF4-python 1.7.4 (netCDF-C 4.9.3), under a 4 GiB memory cap,
+reproducible byte for byte, with inline threshold 0 and the URL moved to a
+template `u` holding the bare file name.
+`tests/kerchunk_netcdf_string_array_attributes.rs` reads it.
+
+The reference states each list of `NC_STRING`s as a JSON list of strings,
+such as `"missing_value": ["1", "2"]`, and each one string, `NC_STRING` or
+`NC_CHAR`, as a JSON string, such as `"scale_factor": "0.5"`. It leaves out
+`f`, whose `_FillValue` of two strings h5py wrote: kerchunk quashes a
+`TypeError` from its fill encoding and drops the variable. zarr-python
+3.3.0 reads every other array through it as stored, -50, 0, 1 and 2.
+Fieldglass reads them so too, the pairs `po`, `ps`, `pl` and `pt` unpacked by
+neither of the two, and lists each attribute as one ignored
+`cf.attribute.value-of-type` or `cf.attribute.packing-type` finding, as the
+file read does.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` | 3629 | `614c485b28f5faf473378190bab8b06c61e38e470b806204f51d171d732a5ca3` |
 
 ## A NetCDF-4 file of 64-bit sentinels and its kerchunk reference (#2772)
 

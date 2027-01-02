@@ -1818,7 +1818,9 @@ repo root; needs `h5py` and `hdf5plugin`), with h5py 3.16.0 over HDF5 2.0.0
 and hdf5plugin 7.0.0; the build is reproducible byte for byte. There is **no
 upstream provenance or licensing constraint**. `tests/hdf5_chunk_ceiling.rs`
 and the umbrella's `a_variable_in_chunks_too_large_to_decode_is_unsupported`
-read it, the latter also under `wasm32-wasip1`.
+read it, the latter also under `wasm32-wasip1`. The umbrella's
+`tests/kerchunk_chunk_ceiling.rs` reads it through kerchunk's reference to
+it, built by `tools/build_kerchunk_chunk_ceiling_fixture.py` (#2804).
 
 ## Non-finite coordinate fixture (`non_finite_coordinates.nc`)
 
@@ -4043,6 +4045,51 @@ physical read alike, as `tests/text_cf_attributes.rs` asserts: the
 `f64` it reads as, which is 2^53. So are 2^63 and 2^64, which are no value
 of their types, so nothing is masked and the finding says the text is not
 used.
+
+## CF attributes stated as strings (`string_array_cf_attributes.nc`)
+
+Built by `tools/build_netcdf4_string_array_cf_attribute_fixtures.py` with
+netCDF4-python 1.7.4 (netCDF-C 4.9.3) and h5py 3.16.0, for #2783,
+reproducible byte for byte. `string_array_cf_attributes.nc` (NetCDF-4,
+21079 bytes) holds on `x` (4) the `short`s -50, 0, 1 and 2, with no
+`_FillValue`, as each of:
+
+- `m`, with `missing_value` the `NC_STRING`s "1" and "2";
+- `r`, with `valid_range` the `NC_STRING`s "0" and "1";
+- `lo`, with `valid_min` the `NC_STRING`s "1" and "2";
+- `hi`, with `valid_max` the `NC_STRING`s "0" and "1";
+- `s`, with `scale_factor` the one `NC_STRING` "0.5";
+- `sa`, with `scale_factor` the `NC_STRING`s "0.5" and "0.25";
+- `o`, with `add_offset` the `NC_CHAR` text "10";
+- `po`, `ps` and `pl`, with `scale_factor` the `float` 2 and `add_offset`
+  the `NC_CHAR` text "10", the one `NC_STRING` "10", or the `NC_STRING`s
+  "10" and "20";
+- `pt`, with `scale_factor` the one `NC_STRING` "2" and `add_offset` the
+  `float` 10.
+
+netCDF-C refuses to write a `_FillValue` of `NC_STRING`s on a `short`
+("NetCDF: Invalid argument"). So h5py adds one, the strings "1" and "2",
+to a last `short` `f` of -50, 0, 1 and -32767, netCDF's default `short`
+fill, which netCDF4-python wrote.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on masks nothing in `m`, `r`,
+`lo` and `hi`, and warns "<attribute> not used since it cannot be safely
+cast to variable data type" for each. It warns the same for `f` and masks
+its default fill, -32767. It does no unpacking of `sa` ("invalid
+scale_factor or add_offset attribute, no unpacking done..."), and fails
+on a read of `s` and `pt` (`TypeError`, numpy's string multiply) and of
+`o`, `po` and `ps` (`UFuncTypeError`). It does no unpacking of `pl`
+either. Fieldglass uses none of these attributes, and unpacks by neither of
+a pair when one of it is no number: it reads every cell as stored, masks
+`f`'s default fill in the raw and the physical read alike, and lists each
+attribute as one ignored finding, `cf.attribute.value-of-type` for a
+sentinel or bound and `cf.attribute.packing-type` for a scale or offset,
+as `tests/string_array_cf_attributes.rs` asserts. Before #2783 the
+`float` `scale_factor` of `po`, `ps` and `pl` was applied alone, so each
+read as -100, 0, 2 and 4. The conventions give each of
+them a numeric type. It does not read each string as a number, as it reads
+one text that holds numbers alone (#2719), because neither reference reads
+them and the CF and NUG text gives these attributes no string form.
 
 ## A `missing_value` of more than one value (`multi_missing_value_classic.nc`, `multi_missing_value_netcdf4.nc`)
 
