@@ -453,3 +453,68 @@ fn a_bare_nan_beside_an_exact_64_bit_sentinel_masks_only_the_sentinel() {
         store.findings()
     );
 }
+
+/// A bare token in a CF attribute is the number it names, not a JSON value
+/// that is no number (#2783): a `NaN` `scale_factor` is used, beside a
+/// `null` `add_offset` that is no attribute, as xarray multiplies by it, and
+/// an `Infinity` `add_offset` beside a number; a `NaN` `missing_value` is
+/// no value of an integer type, and masks nothing while its neighbor in a
+/// list masks its own value (#2800).
+#[test]
+fn a_bare_token_in_a_cf_attribute_is_a_number() {
+    let zarray = br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "<i2",
+        "compressor": null, "fill_value": null, "filters": null, "order": "C"}"#;
+    let shorts: Vec<u8> = [-50_i16, 0, 1, 2]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    let arrays = [
+        ("sn", r#""scale_factor": NaN, "add_offset": null"#),
+        ("oi", r#""scale_factor": 2, "add_offset": Infinity"#),
+        ("mn", r#""missing_value": NaN"#),
+        ("ml", r#""missing_value": [1, NaN]"#),
+    ];
+    let mut objects = vec![(".zgroup".to_owned(), br#"{"zarr_format": 2}"#.to_vec())];
+    for (name, attrs) in arrays {
+        objects.push((format!("{name}/.zarray"), zarray.to_vec()));
+        objects.push((
+            format!("{name}/.zattrs"),
+            format!(r#"{{"_ARRAY_DIMENSIONS": ["x"], {attrs}}}"#).into_bytes(),
+        ));
+        objects.push((format!("{name}/0"), shorts.clone()));
+    }
+    let store = ZarrStore::open(MemoryObjects::from_iter(objects)).expect("opens");
+    let read = |name: &str| cells(&store.read_region_physical(name, &[0..4]).expect("reads"));
+    assert_eq!(read("sn"), cells(&[Some(f64::NAN); 4]));
+    assert_eq!(read("oi"), cells(&[Some(f64::INFINITY); 4]));
+    assert_eq!(
+        read("mn"),
+        cells(&[Some(-50.0), Some(0.0), Some(1.0), Some(2.0)])
+    );
+    assert_eq!(
+        read("ml"),
+        cells(&[Some(-50.0), Some(0.0), None, Some(2.0)])
+    );
+
+    let mut findings: Vec<(String, String)> = store
+        .findings()
+        .iter()
+        .map(|f| (f.rule().id().to_owned(), f.message().to_owned()))
+        .filter(|(id, _)| id != "zarr.metadata.json")
+        .collect();
+    findings.sort();
+    assert_eq!(
+        findings,
+        [
+            (
+                "cf.attribute.value-of-type".to_owned(),
+                r#"missing_value NaN on the int16 "ml" is no value of its type, so no stored value matches it"#.to_owned()
+            ),
+            (
+                "cf.attribute.value-of-type".to_owned(),
+                r#"missing_value NaN on the int16 "mn" is no value of its type, so no stored value matches it"#.to_owned()
+            ),
+        ]
+    );
+    assert_eq!(non_finite_findings(&store).len(), arrays.len());
+}
