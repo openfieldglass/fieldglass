@@ -188,7 +188,9 @@ export interface RenderOptions {
    *  "polar_stereographic" reads only centerLon as the central meridian (its
    *  pole comes from the hemisphere preset), as do the world targets
    *  ("mollweide", "robinson", "equal_earth"). Either omitted falls back to the
-   *  preset/default for that component. Ignored by the lat/lon-box targets. */
+   *  preset/default for that component. Ignored by the lat/lon-box targets.
+   *  On "orthographic", a centerLat past a pole throws, and a centerLon that
+   *  is not a number throws on every target that reads it (#2810). */
   centerLat?: number;
   centerLon?: number;
   resampling: "nearest" | "bilinear";
@@ -206,8 +208,9 @@ export interface RenderOptions {
    *  lat/lon targets — "equirectangular" and "web_mercator". Pass all four to
    *  render that window, or none for the computed source bounds. On those
    *  two targets a partial box is refused, naming the edges left out
-   *  (#2766), and so is one that encloses no area (the other targets
-   *  ignore all four). lonMin/lonMax may sit
+   *  (#2766), and so is one that encloses no area or has a latitude past a
+   *  pole, naming the edge (#2810); the other targets ignore all four.
+   *  lonMin/lonMax may sit
    *  outside [-180, 180] to describe an antimeridian-crossing window, and a
    *  lonMax below lonMin is read as lonMax + 360 (#2695) — pass back the
    *  echoed values verbatim to reproduce a view. For web_mercator the latitude extent is clamped to the
