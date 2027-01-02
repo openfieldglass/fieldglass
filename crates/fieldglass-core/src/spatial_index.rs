@@ -329,10 +329,9 @@ impl SpatialIndex {
     /// about 0.5° past its top and bottom rows.
     ///
     /// For a grid of one searchable cell, which has no spacing, the chord of
-    /// half the diagonal of a 1° square, about 0.707° (it was infinite before
-    /// 0.7.0, #2614). Zero when nearly all centers, about 95% or more of
-    /// those sampled, share their place with another, so the centers measure
-    /// no spacing: such an index finds a cell only at its exact center, and a
+    /// half the diagonal of a 1° square, about 0.707° (#2614). Zero when nearly all
+    /// centers, about 95% or more of those sampled, share their place with
+    /// another, so the centers measure no spacing: such an index finds a cell only at its exact center, and a
     /// caller placing a field on it should refuse it (#420).
     pub fn max_chord(&self) -> f64 {
         self.max_chord
