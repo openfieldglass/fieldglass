@@ -825,8 +825,10 @@ pub struct RenderOptions {
     ///
     pub projection_preset: Option<String>,
     /// Free-form projection center for the azimuthal targets (degrees).
-    /// `"orthographic"` reads both: `center_lat` is the center latitude
-    /// (clamped to ±90° downstream) and `center_lon` the center longitude.
+    /// `"orthographic"` reads both: `center_lat` is the center latitude and
+    /// `center_lon` the center longitude. A `center_lat` below -90 or above
+    /// 90, or one that is not a number, throws (#2810); it used to be clamped
+    /// to the pole.
     /// `"polar_stereographic"` reads only `center_lon` as the central meridian
     /// (the meridian oriented toward the bottom edge); its pole is the
     /// hemisphere from `projection_preset`. The world targets
@@ -863,7 +865,9 @@ pub struct RenderOptions {
     /// target ignores it, whatever it holds. On those two, when all four are
     /// `Some` the warp renders that window, read as `fieldglass::RenderOptions`
     /// reads it: a `lon_max` below `lon_min` crosses the antimeridian
-    /// (`lon_max + 360`, #2695), and a box that encloses no area is refused.
+    /// (`lon_max + 360`, #2695), and a box that encloses no area is refused,
+    /// as is one with a latitude below -90 or above 90, naming the edge
+    /// (#2810).
     /// With all four `None` it falls back to the computed source-grid bounds
     /// (echoed back in `RenderedGrid` so a UI can pre-fill these inputs). One
     /// to three of them set is refused, naming the edges left out (#2766). `lon_min`/`lon_max` may lie outside

@@ -185,14 +185,25 @@ fn a_date_line_window_is_read_in_both_forms_and_draws_the_same_box() {
 
 /// The view takes exactly the windows the renderer draws: for each pair of
 /// edges, `read_view` reads the view if and only if `render::project` draws
-/// the same four edges as a Bounds box, on the Equirectangular target, inside
-/// ±90. The pairs straddle every rule: equal edges, an east edge just under,
-/// at and just over a turn west of the west one, and boxes wider than a turn.
+/// the same four edges as a Bounds box, on the Equirectangular target. The
+/// pairs straddle every rule: equal edges, an east edge just under, at and
+/// just over a turn west of the west one, boxes wider than a turn, and
+/// latitudes at a pole, just past one and well past one (#2810).
 #[test]
 fn the_view_takes_exactly_the_windows_the_renderer_draws() {
     let s = subject();
     let (mut read, mut refused) = (0, 0);
-    let lats = [(-30.0, 30.0), (30.0, 30.0), (30.0, -30.0)];
+    let lats = [
+        (-30.0, 30.0),
+        (30.0, 30.0),
+        (30.0, -30.0),
+        (-90.0, 90.0),
+        (-90.0001, 30.0),
+        (-30.0, 90.0001),
+        (-95.0, 30.0),
+        (-30.0, 95.0),
+        (95.0, 100.0),
+    ];
     let wests = [-180.0, 0.0, 10.0, 179.0, 250.0];
     let deltas = [
         -720.0, -360.5, -360.0, -359.5, -180.0, -0.5, 0.0, 0.5, 180.0, 359.5, 360.0, 400.0,
@@ -246,4 +257,56 @@ fn a_window_of_no_longitude_is_refused_in_words() {
         );
     }
     assert!(refusal(&fixture("turn_lon_window.fgview.json")).contains("a whole turn or more"));
+}
+
+/// A latitude past a pole is refused by the view and by the renderer in the
+/// same words after the edge's name (#2810).
+#[test]
+fn a_latitude_past_a_pole_is_refused_in_the_renderers_words() {
+    let s = subject();
+    for (edges, key, edge, lat) in [
+        ([-95.0, 30.0, 10.0, 60.0], "latMin", "south", -95.0),
+        ([-30.0, 90.0001, 10.0, 60.0], "latMax", "north", 90.0001),
+    ] {
+        let edges = edges.map(Some);
+        let clause = format!("is {lat}, a latitude past a pole; it runs from -90 to 90");
+        let viewed = refusal(&view_with(edges));
+        assert!(
+            viewed.ends_with(&format!("camera.{key} {clause}")),
+            "{viewed}"
+        );
+        let drawn =
+            fieldglass::render::project(&s.field.source(), &s.cells, &render_options(edges))
+                .expect_err("refused");
+        assert!(
+            drawn
+                .to_string()
+                .ends_with(&format!("the window's {edge} edge {clause}")),
+            "{drawn}"
+        );
+    }
+}
+
+/// The view refuses only what no box target draws. A window Web Mercator
+/// can't draw, a band wholly past its ±85.0511°, is read: the same camera
+/// draws on Equirectangular, which a reader may switch to, and the renderer
+/// refuses it on Web Mercator when it is drawn there.
+#[test]
+fn a_window_only_web_mercator_refuses_is_read() {
+    let s = subject();
+    let edges = [Some(86.0), Some(89.0), Some(10.0), Some(60.0)];
+    let mut doc: Value = serde_json::from_str(&view_with(edges)).unwrap();
+    doc["projection"] = json!({ "target": "web_mercator" });
+    let view = read_view(&doc.to_string()).expect("read");
+    assert_eq!(
+        view.projection.and_then(|p| p.target),
+        Some(Projection::WebMercator)
+    );
+    let mut mercator = render_options(edges);
+    mercator.projection = Projection::WebMercator;
+    let refused = fieldglass::render::project(&s.field.source(), &s.cells, &mercator)
+        .expect_err("outside the Mercator band");
+    assert!(refused.to_string().contains("±85.0511°"), "{refused}");
+    fieldglass::render::project(&s.field.source(), &s.cells, &render_options(edges))
+        .expect("drawn on Equirectangular");
 }

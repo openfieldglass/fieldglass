@@ -317,7 +317,8 @@ pub struct WarpOptions {
     /// below `lon_min` names a box across the antimeridian and is read as
     /// `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
     /// [`Warped::bounds`] echoes (#2695). A box that encloses no area is
-    /// refused as [`Error::InvalidOption`].
+    /// refused as [`Error::InvalidOption`], and so is one with a latitude
+    /// below -90 or above 90, naming the edge (#2810).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Output raster columns. `None` takes the width of the raster

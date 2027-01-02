@@ -1056,14 +1056,12 @@ fn finite(key: &str, v: Option<f64>) -> Result<(), Error> {
     }
 }
 
+/// Refuses a latitude that is not a number or is past a pole, in the words
+/// the renderer refuses the same value in (#2810).
 fn latitude(key: &str, v: Option<f64>) -> Result<(), Error> {
-    finite(key, v)?;
-    match v {
-        Some(x) if !(-90.0..=90.0).contains(&x) => Err(refused(
-            key,
-            format_args!("is {x}, a latitude past a pole; it runs from -90 to 90"),
-        )),
-        _ => Ok(()),
+    match v.and_then(crate::latitude::refused_latitude) {
+        Some(why) => Err(refused(key, why)),
+        None => Ok(()),
     }
 }
 

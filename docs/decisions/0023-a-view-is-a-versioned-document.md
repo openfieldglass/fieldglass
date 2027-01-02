@@ -168,7 +168,12 @@ name their source, and a migration for the version 1 records.
    Bounds box: all four edges or none (#2766), and a `lonMin` above
    `lonMax` is a window across the antimeridian (#2695), so `179` to
    `-179.5` is the window `179` to `180.5`. #2791 made both changes before
-   0.7.0, the first release that writes a view. From 0.7.0 on, version 2
+   0.7.0, the first release that writes a view. `RenderOptions` refuses a
+   Bounds latitude past a pole too, in the words the view uses, from one
+   function both ask (#2810). The check holds only the rules every target
+   that draws the window shares. A target's own limit is not one: a band
+   wholly outside Web Mercator's ±85.0511° is read, since the same camera
+   draws on Equirectangular, and the renderer refuses it on Web Mercator. From 0.7.0 on, version 2
    may loosen these rules, since a reader that takes more refuses no view
    it took before; it can't tighten them. Each key a message identity states must hold the type
    `MessageFingerprint` gives that field for the edition, checked by

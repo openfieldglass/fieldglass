@@ -403,7 +403,9 @@ pub struct RenderOptions {
     /// `"orthographic"` reads both; `"polar_stereographic"` and the three world
     /// targets read only [`center_lon`](Self::center_lon), as their central
     /// meridian. Either field `None` falls back to the preset/default for that
-    /// component.
+    /// component. On `"orthographic"`, a `center_lat` below -90 or above 90,
+    /// or one that is not a number, is refused as [`Error::InvalidOption`]
+    /// (#2810); the other targets ignore it.
     pub center_lat: Option<f64>,
     /// Free-form projection-center longitude — see
     /// [`center_lat`](Self::center_lat).
@@ -442,7 +444,9 @@ pub struct RenderOptions {
     /// (#2766), and so is a box that encloses no area (a south edge not below
     /// the north one, a `lon_max` still not above `lon_min` after that turn,
     /// or an edge that is not finite). Neither is drawn as the grid's own
-    /// window. Every other target ignores the four fields, whatever they hold.
+    /// window. A latitude edge below -90 or above 90 is refused the same way,
+    /// naming the edge (#2810); one at a pole is drawn. Every other target
+    /// ignores the four fields, whatever they hold.
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -844,6 +848,11 @@ fn manual_render_window(o: &RenderOptions) -> Result<Option<LonLatBox>, Error> {
 /// a `lon_max` still not above `lon_min` after the turn, which is one equal
 /// to it or a whole turn or more below it. A zero-width or zero-height box
 /// was dropped the same way.
+///
+/// A finite latitude edge past a pole, below -90 or above 90, is refused as
+/// [`Error::InvalidOption`] too, naming the edge, the south one first, in the
+/// words `ViewSpec::check` gives it (#2810). It was drawn, and a view of it
+/// could then not be saved. A pole itself is an edge the box may have.
 #[cfg(feature = "render")]
 pub(crate) fn asked_window(asked: LonLatBox) -> Result<LonLatBox, Error> {
     let LonLatBox {
@@ -860,6 +869,15 @@ pub(crate) fn asked_window(asked: LonLatBox) -> Result<LonLatBox, Error> {
     } else {
         lon_max
     };
+    if finite {
+        for (edge, lat) in [("south", lat_min), ("north", lat_max)] {
+            if let Some(why) = crate::latitude::refused_latitude(lat) {
+                return Err(Error::invalid_option(format!(
+                    "the window's {edge} edge {why}"
+                )));
+            }
+        }
+    }
     let window = LonLatBox::new(lat_min, lat_max, lon_min, east);
     if !finite || window.lat_max <= window.lat_min || window.lon_max <= window.lon_min {
         return Err(Error::invalid_option(format!(
@@ -1022,7 +1040,8 @@ impl ResolvedOptions {
 /// neither the center is the Atlantic view (0°N 0°E). (#71 shipped presets
 /// only; #113 added the free-form center, of which the presets are now named
 /// shortcuts.) A polar hemisphere preset is refused, not read as the Atlantic
-/// view (#1075).
+/// view (#1075). A center latitude past a pole, or not a number, is refused
+/// rather than drawn as the pole's view (#2810).
 #[cfg(feature = "render")]
 fn orthographic_from_options(
     o: &RenderOptions,
@@ -1040,6 +1059,11 @@ fn orthographic_from_options(
             return Err(preset_not_for(other, Projection::Orthographic));
         }
     };
+    if let Some(why) = o.center_lat.and_then(crate::latitude::refused_latitude) {
+        return Err(Error::invalid_option(format!(
+            "the orthographic center latitude {why}"
+        )));
+    }
     Ok(WarpTarget::Orthographic {
         lat0: o.center_lat.unwrap_or(preset_lat),
         lon0: o.center_lon.unwrap_or(preset_lon),
