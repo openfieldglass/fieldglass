@@ -76414,6 +76414,17 @@
           "title": "A kerchunk reference's fill_value of 0, read as the array's _FillValue, marks a stored 0 missing, where the file it points into may keep it as a value"
         },
         {
+          "id": "zarr.reference.scale-axis",
+          "references": [
+            {
+              "edition": "netCDF-C 4.9.3 documentation",
+              "label": "NetCDF-4 format, HDF5 dimension scales: a netCDF-4 shared dimension is an HDF5 dimension scale, and a coordinate variable is its dimension's scale",
+              "url": "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/file_format_specifications.html"
+            }
+          ],
+          "title": "A NetCDF-4 coordinate variable of more than one dimension is a dimension scale on its own dimension first; a kerchunk reference names its other axes after the variable itself"
+        },
+        {
           "id": "zip.name.separator",
           "references": [
             {

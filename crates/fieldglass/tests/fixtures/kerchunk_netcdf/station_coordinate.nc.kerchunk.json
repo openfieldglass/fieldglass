@@ -1,0 +1,47 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "p/.zattrs": "{}",
+  "p/.zgroup": "{\"zarr_format\":2}",
+  "p/station/.zarray": "{\"shape\":[3,2],\"chunks\":[3,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "p/station/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"p\\/station\",\"p\\/station\"]}",
+  "p/station/0.0": [
+   "{{u}}",
+   1073,
+   24
+  ],
+  "p/t/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "p/t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"p\\/station\"]}",
+  "p/t/0": [
+   "{{u}}",
+   1097,
+   12
+  ],
+  "station/.zarray": "{\"shape\":[3,2],\"chunks\":[3,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "station/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"station\",\"station\"]}",
+  "station/0.0": [
+   "{{u}}",
+   1013,
+   24
+  ],
+  "station_bnds/.zarray": "{\"shape\":[3,2],\"chunks\":[3,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "station_bnds/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"station\",\"nv\"]}",
+  "station_bnds/0.0": [
+   "{{u}}",
+   1037,
+   24
+  ],
+  "t/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"station\"]}",
+  "t/0": [
+   "{{u}}",
+   1061,
+   12
+  ]
+ },
+ "templates": {
+  "u": "station_coordinate.nc"
+ },
+ "version": 1
+}

@@ -219,6 +219,17 @@ suite("Saved view record (#1065)", () => {
     assert.deepStrictEqual(spec.camera, { mode: "auto", latMin: 60, latMax: -10, lonMin: 170, lonMax: 190 });
   });
 
+  test("a Bounds latitude past a pole is left out of the view, which would refuse it (#2810)", () => {
+    const camera = (mode: "manual" | "auto", latMin: string, latMax: string) =>
+      viewSpecOf({ version: 1, camera: { mode, latMin, latMax, lonMin: "10", lonMax: "60" } }, null).camera;
+    for (const mode of ["manual", "auto"] as const) {
+      assert.deepStrictEqual(camera(mode, "-30", "95"), { mode: "auto", latMin: -30, latMax: null, lonMin: 10, lonMax: 60 }, `${mode}: 95`);
+      assert.deepStrictEqual(camera(mode, "-90.0001", "30"), { mode: "auto", latMin: null, latMax: 30, lonMin: 10, lonMax: 60 }, `${mode}: -90.0001`);
+    }
+    assert.deepStrictEqual(camera("manual", "-90", "90"), { mode: "manual", latMin: -90, latMax: 90, lonMin: 10, lonMax: 60 }, "a pole is drawn");
+    assert.deepStrictEqual(camera("auto", "-90", "90"), { mode: "auto", latMin: -90, latMax: 90, lonMin: 10, lonMax: 60 }, "and kept on Auto");
+  });
+
   test("a manual window across the date line is shared as the box drawn (#2695)", () => {
     const spec = viewSpecOf({ version: 1, camera: { mode: "manual", latMin: "-30", latMax: "30", lonMin: "179", lonMax: "-179.5" } }, null);
     assert.deepStrictEqual(spec.camera, { mode: "manual", latMin: -30, latMax: 30, lonMin: 179, lonMax: 180.5 });
