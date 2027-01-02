@@ -1630,6 +1630,34 @@ are the packed bytes and are not compared.
 | `kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json` | 1611 | `30c808a8cdc17deab20789c9c6b4edd1653cd8655571fea59bd887216cc611a6` |
 | `kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` | 3512 | `4dd217ad4cd897bd33f00a4e8be383c857f6b886a1258580e494fc8fc806955a` |
 
+## A kerchunk reference to CF attributes stated as strings (#2783)
+
+`kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` is kerchunk
+0.2.10's `SingleHdf5ToZarr` output for
+`fieldglass-netcdf/tests/fixtures/string_array_cf_attributes.nc` (its
+`NOTICE.md`), which is not copied here. Built with that file by
+`tools/build_netcdf4_string_array_cf_attribute_fixtures.py` with the
+pre-commit venv's kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0 and
+netCDF4-python 1.7.4 (netCDF-C 4.9.3), under a 4 GiB memory cap,
+reproducible byte for byte, with inline threshold 0 and the URL moved to a
+template `u` holding the bare file name.
+`tests/kerchunk_netcdf_string_array_attributes.rs` reads it.
+
+The reference states each list of `NC_STRING`s as a JSON list of strings,
+such as `"missing_value": ["1", "2"]`, and each one string, `NC_STRING` or
+`NC_CHAR`, as a JSON string, such as `"scale_factor": "0.5"`. It leaves out
+`f`, whose `_FillValue` of two strings h5py wrote: kerchunk quashes a
+`TypeError` from its fill encoding and drops the variable. zarr-python
+3.3.0 reads every other array through it as stored, -50, 0, 1 and 2.
+Fieldglass reads them so too, the pairs `po`, `ps`, `pl` and `pt` unpacked by
+neither of the two, and lists each attribute as one ignored
+`cf.attribute.value-of-type` or `cf.attribute.packing-type` finding, as the
+file read does.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` | 3629 | `614c485b28f5faf473378190bab8b06c61e38e470b806204f51d171d732a5ca3` |
+
 ## A NetCDF-4 file of 64-bit sentinels and its kerchunk reference (#2772)
 
 `kerchunk_netcdf/wide_sentinel.nc` is written by netCDF4-python 1.7.4

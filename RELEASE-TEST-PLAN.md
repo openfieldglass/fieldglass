@@ -1952,9 +1952,20 @@ for an upgrade to be checked by hand.
       (with the quotes) and run Open View… on it. The error names
       `selection.identity.parameterCategory`, says it holds the text "1"
       where a whole number is wanted, and nothing opens. Put it back, set
-      `camera` to `{"mode": "manual", "latMin": 60, "latMax": -10}` and
-      open it again: the error names `camera.latMin`. Failure looks like a
-      panel that opens, or an error that names no key or says `expected u8`.
+      `camera` to `{"mode": "manual", "latMin": 60, "latMax": -10,
+      "lonMin": 0, "lonMax": 20}` and open it again: the error names
+      `camera.latMin`. Failure looks like a panel that opens, or an error
+      that names no key or says `expected u8`.
+- [ ] **A hand-edited window needs all four edges, and may cross the date
+      line (#2791).** In the same saved view, set `projection.target` to
+      `"equirectangular"` and `camera` to `{"mode": "manual", "latMin":
+      -30, "latMax": 30, "lonMin": 170, "lonMax": null}`, and open it: the
+      error says `camera.lonMax is missing` and that a manual window needs
+      all four edges, and nothing opens. Set `lonMax` to `-170` and open it
+      again: a panel opens with Bounds on Manual and the map drawn from
+      170°E across the date line to 170°W, the same map as with `lonMax`
+      set to `190`. Failure looks like a panel that opens on the grid's own
+      window for the first, or an error for the second.
 - [ ] **A mistyped Bounds box still saves.** Draw the message, pick
       Manual under Bounds and type a south edge of 60 and a north edge of
       -10. The map shows the grid's own window. Copy View as JSON works,
@@ -4954,6 +4965,17 @@ file page and the map the names place.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2783, CF attributes stated as several strings, and a text scale
+  factor or offset.** No manual check: no sample has any, and the editor
+  does not show findings. The one value change, a pair with one of its two
+  no number now unpacked by neither, is pinned on `po`, `ps`, `pl` and
+  `pt`.
+  `crates/fieldglass-netcdf/tests/string_array_cf_attributes.rs` pins the
+  cells and findings of `string_array_cf_attributes.nc`;
+  `crates/fieldglass/tests/kerchunk_netcdf_string_array_attributes.rs`
+  reads kerchunk's own reference to it, through a store and a `Session`;
+  `crates/fieldglass-zarr/tests/opaque_cf_attributes.rs` pins the other
+  JSON forms.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

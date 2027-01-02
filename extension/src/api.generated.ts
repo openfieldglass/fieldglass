@@ -7051,12 +7051,15 @@ export interface ViewCamera {
    */
   lonMax?: number | null;
   /**
-   * The west edge. Either longitude may lie past ±180 to name a window
-   * across the antimeridian.
+   * The west edge. The window runs east from it, so an east edge below
+   * it names a window across the antimeridian (`179` to `-179.5`), as
+   * does either longitude past ±180 (`179` to `180.5`).
    */
   lonMin?: number | null;
   /**
-   * The grid's own extent, or the four edges below.
+   * The grid's own extent, or the four edges below. A manual window
+   * names all four, or none for the grid's own extent; a reader refuses
+   * one with only some of them.
    */
   mode?: ViewMode;
 }

@@ -429,6 +429,65 @@ suite("A view as a document (#1528)", function () {
     assert.ok(isBareName("t.grib2") && !isBareName("a/t.grib2") && !isBareName("file:///t.grib2"));
   });
 
+  test("a hand-edited manual window is read as the renderer reads it: all four edges or none, across the date line in either form (#2791)", async () => {
+    const p = await provider();
+    const file = path.join(dir, "window.grib2");
+    fs.writeFileSync(file, field(0, 250));
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
+    let view: ViewSpec;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the first render");
+      await settle(panel);
+      view = (await copied(panel)).view;
+    } finally {
+      panel.dispose();
+      editor.close();
+    }
+    const write = (name: string, camera: NonNullable<ViewSpec["camera"]>): vscode.Uri => {
+      const at = path.join(dir, name);
+      const projection = { ...view.projection!, target: "equirectangular" as const };
+      fs.writeFileSync(at, JSON.stringify({ ...view, source: { kind: "file", uri: "./window.grib2" }, projection, camera }));
+      return vscode.Uri.file(at);
+    };
+    const shown: string[] = [];
+    const w = vscode.window as unknown as { showErrorMessage: unknown };
+    const saved = w.showErrorMessage;
+    w.showErrorMessage = (m: string) => {
+      shown.push(m);
+      return Promise.resolve(undefined);
+    };
+    try {
+      // One edge left out: refused in a message naming it, and no panel.
+      const partial = write("partial.fgview.json", { mode: "manual", latMin: -30, latMax: 30, lonMin: 179, lonMax: null });
+      assert.strictEqual(await p.openViewFile(partial), undefined, "no panel opens");
+      assert.strictEqual(shown.length, 1, shown.join("\n"));
+      assert.ok(shown[0].startsWith("Fieldglass: partial.fgview.json could not be opened as a view"), shown[0]);
+      assert.ok(shown[0].includes("camera.lonMax is missing: a manual window needs all four edges"), shown[0]);
+    } finally {
+      w.showErrorMessage = saved;
+    }
+    // Across the date line, written both ways: each opens on the box east
+    // from 179, and draws the same picture.
+    const drawn = [];
+    for (const [name, lonMax] of [["wrapped.fgview.json", -179.5], ["past180.fgview.json", 180.5]] as const) {
+      const opened = await openReal(p, () => p.openViewFile(write(name, { mode: "manual", latMin: -30, latMax: 30, lonMin: 179, lonMax })), "panel");
+      try {
+        const ready = await opened.waitSent(
+          (m: Msg) => isType("gridReady")(m) && m.usedLonMin === 179,
+          0,
+          `${name}: the map drawn on the box`,
+        );
+        assert.deepStrictEqual([ready.usedLatMin, ready.usedLatMax, ready.usedLonMin, ready.usedLonMax], [-30, 30, 179, 180.5], name);
+        await settle(opened);
+        drawn.push(picture(opened));
+      } finally {
+        opened.dispose();
+      }
+    }
+    assert.deepStrictEqual(drawn[0], drawn[1], "the two spellings draw one picture");
+  });
+
   test("a view file the reader refuses is said, and opens nothing", async () => {
     const p = await provider();
     const shown: string[] = [];

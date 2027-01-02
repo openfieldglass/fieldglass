@@ -3320,6 +3320,7 @@ netcdf/rtofs_tripolar_fold.nc#ice_coverage	combine/a_minus_b/render/source/neare
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	meta	family=curvilinear ni=4500 nj=28 reprojectable=true supports=contours,vectors,long_csv,source_view	db805930f0359854
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/equirectangular/nearest	ok w=4500 h=537 opaque=147907	ade556b641fb1985
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/source/nearest	ok w=4500 h=28 opaque=60416	ad7d74e4fbdaf4ff
+netcdf/string_array_cf_attributes.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/text_byte_range_classic.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/text_byte_range_netcdf4.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/text_sentinel_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
