@@ -109,6 +109,35 @@ fn drawn_rows(
     (map.width, map.height, rows.len())
 }
 
+/// [`drawn_rows`], and the distinct grid columns the raster puts on pixels.
+fn drawn_cells(
+    geometry: &GridGeometry,
+    projection: Projection,
+    bounds: Option<[f64; 4]>,
+) -> (u32, u32, usize, usize) {
+    let (ni, nj) = geometry.dims().expect("the grid states its shape");
+    let source = Source {
+        geometry: Ok(geometry),
+        ni,
+        nj,
+        scan: Scan::north_down(),
+        family: "latlon",
+        points_per_row: None,
+    };
+    let cells: Vec<Option<f64>> = (0..ni * nj).map(|k| Some(f64::from(k))).collect();
+    let map = project(&source, &cells, &options(projection, bounds)).expect("projects");
+    let shown: Vec<u32> = map
+        .values
+        .iter()
+        .zip(&map.mask)
+        .filter(|(_, m)| **m == 1)
+        .map(|(v, _)| *v as u32)
+        .collect();
+    let rows: std::collections::BTreeSet<u32> = shown.iter().map(|v| v / ni).collect();
+    let columns: std::collections::BTreeSet<u32> = shown.iter().map(|v| v % ni).collect();
+    (map.width, map.height, rows.len(), columns.len())
+}
+
 /// The global 0.25° grid, north to south, west to east from 0°E.
 fn global() -> GridGeometry {
     latlon(1440, 721, (90.0, -90.0), (0.0, 359.75))
@@ -321,9 +350,9 @@ fn a_high_latitude_grid_keeps_its_columns_on_web_mercator() {
     assert_eq!(drawn(&grid, Projection::WebMercator, None), (400, 1280));
 }
 
-/// A window taller than the grid keeps every column it covers, and spends
-/// pixels on the part the grid does not reach (#2703's review): the rows
-/// the grid's density gives it are its height already.
+/// A window taller than the grid keeps the columns its density gives it,
+/// and spends pixels on the part the grid does not reach (#2703's review):
+/// the rows the grid's density gives it are its height already.
 ///
 /// 100 × 100 of 0.1° cells over 40 to 49.9°N by 0 to 9.9°E, under 0 to
 /// 90°N by 4 to 5°E: 10 columns, and on Equirectangular `10 × 90 /
@@ -341,19 +370,21 @@ fn a_high_latitude_grid_keeps_its_columns_on_web_mercator() {
 /// 909 rows already put all 100 rows on pixels, so that raise is not made
 /// (#2792) and it stays 10 × 909. On Web Mercator the half step at 40°N is
 /// `y(40.05°N) − y(40°N) = 0.00114` over the kept band's 3.1313 of `y`,
-/// 2758 rows, 15 × 2758, which its 1818 rows needed. Both keep every row
-/// and every column.
+/// 2758 rows, 15 × 2758, which its 1818 rows needed. Both keep every row.
+/// The box's 4 to 5°E holds 11 of the grid's columns, 4.0 to 5.0°E: Web
+/// Mercator's 15 pixel columns show all 11, and Equirectangular's 10 show
+/// 10 of them, one column lost to rounding the 10.1 columns in view down.
 #[test]
 fn a_window_taller_than_the_grid_keeps_its_columns() {
     let grid = latlon(100, 100, (49.9, 40.0), (0.0, 9.9));
     let bounds = Some([0.0, 90.0, 4.0, 5.0]);
     assert_eq!(
-        drawn_rows(&grid, Projection::Equirectangular, bounds),
-        (10, 909, 100)
+        drawn_cells(&grid, Projection::Equirectangular, bounds),
+        (10, 909, 100, 10)
     );
     assert_eq!(
-        drawn_rows(&grid, Projection::WebMercator, bounds),
-        (15, 2758, 100)
+        drawn_cells(&grid, Projection::WebMercator, bounds),
+        (15, 2758, 100, 11)
     );
 }
 
