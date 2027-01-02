@@ -318,7 +318,10 @@ pub struct WarpOptions {
     /// `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
     /// [`Warped::bounds`] echoes (#2695). A box that encloses no area is
     /// refused as [`Error::InvalidOption`], and so is one with a latitude
-    /// below -90 or above 90, naming the edge (#2810).
+    /// below -90 or above 90, naming the edge (#2810). On a lat/lon,
+    /// Gaussian or Mercator grid, an edge within 0.0005° of the grid's outer
+    /// row or column, and no more than half a grid step from it, is read as
+    /// on that line, and [`Warped::bounds`] gives the line (#2805).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Output raster columns. `None` takes the width of the raster
@@ -7079,7 +7082,12 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // type so it is stated once rather than at the destructure below.
         // A box across the antimeridian written `179` to `-179.5` is read as
         // the render path reads it (#2695).
-        Some(b) => crate::render::asked_window(LonLatBox::from_array(b))?,
+        // An edge typed a hair past a lat/lon, Gaussian or Mercator grid's
+        // outer line is read as on it, as the render reads it (#2805).
+        Some(b) => crate::render::edges_typed_on_grid(
+            crate::render::asked_window(LonLatBox::from_array(b))?,
+            geometry,
+        ),
         // `lonlat_bbox` reports where the data is, which is the right answer
         // to a different question; `render_window` is the window question, and
         // states once — in `core`, for both hosts — that a periodic grid's

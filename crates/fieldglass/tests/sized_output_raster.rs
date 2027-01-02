@@ -440,8 +440,9 @@ fn a_warp_over_a_window_takes_the_cells_it_covers() {
 
 /// The warp sizes a window by the render path's rule, without the display
 /// floor (#2688): where the render's raster is past the floor the two are
-/// the same raster, and where it is not the render's is the warp's raised to
-/// a 720 long edge, in the same shape.
+/// the same raster, but for a column the render adds to put every column in
+/// a box on a pixel (#2814), and where it is not the render's is the warp's
+/// raised to a 720 long edge, in the same shape.
 #[test]
 fn a_warp_over_a_window_is_the_render_rule_without_its_floor() {
     let global = subject(ECMWF);
@@ -463,15 +464,18 @@ fn a_warp_over_a_window_is_the_render_rule_without_its_floor() {
     let ratio = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
     assert!((ratio((warped.width, warped.height)) - ratio(drawn)).abs() < 0.02);
 
-    // 0 to 90°N by -180 to 0 is 720 columns, at the floor already: the same.
+    // 0 to 90°N by -180 to 0 is 720 columns, at the floor already: the
+    // same, but for the one column the render adds so that the box's 721,
+    // its edges on two of them, are all on a pixel (#2814). The warp keeps
+    // about one value a cell and does not promise every column (#2688).
     let mut half = conus(None);
     half.bounds_lat_min = Some(0.0);
     half.bounds_lat_max = Some(90.0);
     half.bounds_lon_min = Some(-180.0);
     half.bounds_lon_max = Some(0.0);
     let warped = warp_of(ECMWF, &global.field, Some([0.0, 90.0, -180.0, 0.0]));
-    assert_eq!((warped.width, warped.height), render(&half));
     assert_eq!((warped.width, warped.height), (720, 361));
+    assert_eq!(render(&half), (721, 361));
 }
 
 /// A rotated or projected grid's `ni × nj` is not its shape in degrees, so

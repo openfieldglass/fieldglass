@@ -3298,6 +3298,21 @@ file page and the map the names place.
   blank edge row or column, and so do the N8 Gaussian band and Mercator
   grids. The `warp` unit test `a_box_targets_edge_pixels_are_its_window_edges`
   checks the edge pixels are the window's edges exactly.
+- **#2805, a Bounds box typed at a grid's edges draws its edge rows.**
+  No manual check: the moved edge is at most 0.0005°, and what changes is a
+  blank line of pixels at an edge, which the tests count.
+  `crates/fieldglass/tests/bounds_on_grid_lines.rs` pins it through
+  `render::project` on both box targets: the regional grid sweep of
+  `box_edge_pixels.rs`, a Gaussian band and Mercator grids under their own
+  window exact, rounded to three decimals, moved out by 0.000499° and moved
+  a turn east have no blank edge, and
+  `only_an_edge_a_hair_past_the_grid_is_moved` checks the reported window.
+- **#2814, a Bounds box with its edges on grid columns draws every column.**
+  No manual check: the same file pins the global 0.25° grid of
+  `ccsds_flags13_12bit.grib2` under `[-89.9, 89.9, 360, 362.5]` and a
+  synthetic 0.1° grid under `[0, 90, 4, 5]` at all 11 columns, and a sweep
+  of boxes with their edges on interior rows and columns of lat/lon,
+  Gaussian and Mercator grids showing every line in them.
 - **#2706, a lat/lon or Gaussian grid of non-square cells is drawn in its
   true shape.** The owner judges the change from the before and after
   renders in the PR (the `samples/` O32 grid is drawn 9% less wide for its

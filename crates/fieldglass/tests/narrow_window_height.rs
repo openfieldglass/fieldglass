@@ -368,19 +368,21 @@ fn a_high_latitude_grid_keeps_its_columns_on_web_mercator() {
 /// `90 / 0.05 + 1 = 1801` rows on Equirectangular, 20 × 1801, where 909
 /// rows 0.099° apart could step over an edge row. Here they do not: the
 /// 909 rows already put all 100 rows on pixels, so that raise is not made
-/// (#2792) and it stays 10 × 909. On Web Mercator the half step at 40°N is
+/// (#2792). On Web Mercator the half step at 40°N is
 /// `y(40.05°N) − y(40°N) = 0.00114` over the kept band's 3.1313 of `y`,
 /// 2758 rows, 15 × 2758, which its 1818 rows needed. Both keep every row.
 /// The box's 4 to 5°E holds 11 of the grid's columns, 4.0 to 5.0°E: Web
-/// Mercator's 15 pixel columns show all 11, and Equirectangular's 10 show
-/// 10 of them, one column lost to rounding the 10.1 columns in view down.
+/// Mercator's 15 pixel columns show all 11. On Equirectangular the 10.1
+/// columns the grid's density gives the box were rounded down to 10 pixel
+/// columns, which showed 10 of them, so the raster is widened to the 11
+/// the box holds, 11 × 990 in its shape (#2814).
 #[test]
 fn a_window_taller_than_the_grid_keeps_its_columns() {
     let grid = latlon(100, 100, (49.9, 40.0), (0.0, 9.9));
     let bounds = Some([0.0, 90.0, 4.0, 5.0]);
     assert_eq!(
         drawn_cells(&grid, Projection::Equirectangular, bounds),
-        (10, 909, 100, 10)
+        (11, 990, 100, 11)
     );
     assert_eq!(
         drawn_cells(&grid, Projection::WebMercator, bounds),
