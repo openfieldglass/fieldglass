@@ -1302,7 +1302,9 @@ type BuiltWarpTarget = (BuiltTarget, Option<LonLatBox>);
 /// [`list_raster_dims`] over the box, in place of its `ni × nj`, which is a
 /// cell count by one; one short of the floor takes the box's shape at the
 /// floor (#2660). A lookup grid's own window is `core`'s
-/// [`GridGeometry::render_window`] (#2083, #2614).
+/// [`GridGeometry::render_window`] (#2083, #2614). A Bounds edge a hair
+/// past a lat/lon, Gaussian or Mercator grid's edge is read as on it
+/// ([`edges_typed_on_grid`], #2805).
 ///
 /// [`ResolvedOptions::size`] is the caller's own raster when they named one
 /// (#465), and it replaces both of those rules for the two box targets: the
@@ -1346,7 +1348,10 @@ fn build_warp_target(
     let list_of = lists_cells(geometry, ni, nj).then(|| u64::from(ni) * u64::from(nj));
     let window_of_source = || geometry_render_window(geometry);
     let (ni, nj) = sizing_shape(geometry, ni, nj);
-    let bounds_override = resolved.bounds;
+    // A Bounds edge typed a hair past the grid's edge is read as on it (#2805).
+    let bounds_override = resolved
+        .bounds
+        .map(|window| edges_typed_on_grid(window, geometry));
     let lon_periodic = geometry.is_periodic_x();
     // Whether the source's array axes carry no geographic shape, so the box
     // targets must take theirs from the window instead ([`box_raster_dims`]).
@@ -1542,6 +1547,7 @@ fn build_warp_target(
                         pixels,
                     ),
                     lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
+                    strip_columns(geometry, (ni, nj), own, window, pixels),
                 )
             };
             let (width, height) = box_dims(on_the_map, Some(&mercator_dims));
@@ -1603,6 +1609,120 @@ fn build_warp_target(
             Ok((BuiltTarget::EqEarth(EqualEarth::new(w, h, lon0)), None))
         }
     }
+}
+
+/// How far past a grid's outer row or column a Bounds edge may lie and
+/// still be read as on it, in degrees (#2805): half the last of the three
+/// decimals the panel shows a Bounds edge to, so an edge typed as shown is
+/// within it.
+#[cfg(feature = "render")]
+const TYPED_EDGE_SLACK_DEG: f64 = 5e-4;
+
+/// `window`, a caller's Bounds box, with each edge that lies just past the
+/// grid's outer row or column moved onto it (#2805).
+///
+/// The box targets put their edge pixels on the window's edges (#2793), and
+/// the lat/lon, Gaussian and Mercator inverses test a grid's outer rows and
+/// columns exactly. A box typed at the grid's edges as the panel shows them,
+/// to three decimals, can sit a hair outside the grid, or an ulp outside when
+/// its coordinates were float32 or it was carried a turn, and its edge pixel
+/// row or column then drew blank. An edge the grid's own inverse does not
+/// place, at or past the grid's edge by no more than
+/// [`TYPED_EDGE_SLACK_DEG`] and no more than half the step to the next row
+/// or column in, so it is still in the edge line's own cell, is put on the
+/// grid's edge: the edge itself, or where a turn carried it an ulp or so
+/// off, the nearest value inside it that the inverse places. The window the
+/// render reports is the one it drew.
+///
+/// So a box inside the grid, or past it by more than that, keeps the window
+/// it asked for, and so does an edge the grid already places: every edge
+/// inside the grid, and every longitude of a grid that closes on itself,
+/// which has no edge column. An edge moves only onto a line the window
+/// still holds. Only a grid whose rows are circles of latitude and whose
+/// columns are meridians ([`rows_are_latitude_circles`]) has outer lines
+/// along a box's edges.
+#[cfg(feature = "render")]
+fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox {
+    let place = geometry.forward_at();
+    let Some(((ni, nj), (mid_lat, mid_lon))) = geometry
+        .dims()
+        .filter(|_| rows_are_latitude_circles(geometry))
+        .and_then(|(ni, nj)| Some(((ni, nj), place(ni / 2, nj / 2)?)))
+    else {
+        return window;
+    };
+    let own = geometry_render_window(geometry);
+    let inverse = geometry.inverse_at();
+    let on_lat = |lat: f64| inverse(lat, mid_lon).is_some();
+    let on_lon = |lon: f64| inverse(mid_lat, lon).is_some();
+    // The slack at an edge `step` from the next line in.
+    let slack = |step: f64| {
+        Some(step.abs() / 2.0)
+            .filter(|half| *half > 0.0 && half.is_finite())
+            .map(|half| half.min(TYPED_EDGE_SLACK_DEG))
+    };
+    // `line`, or the nearest value to it a few ulps toward the grid's inside
+    // (`up` for a south or west edge) that `placed` takes.
+    let onto = |line: f64, up: bool, placed: &dyn Fn(f64) -> bool| {
+        let mut v = line;
+        for _ in 0..64 {
+            if placed(v) {
+                return Some(v);
+            }
+            v = if up { v.next_up() } else { v.next_down() };
+        }
+        None
+    };
+    let mut out = window;
+    let lat = |j: u32| place(0, j).map(|(lat, _)| lat);
+    if nj >= 2
+        && let (Some(first), Some(second), Some(penult), Some(last)) =
+            (lat(0), lat(1), lat(nj - 2), lat(nj - 1))
+    {
+        // The steps in from the north and the south edge rows.
+        let (north, south) = if first > last {
+            (first - second, penult - last)
+        } else {
+            (last - penult, second - first)
+        };
+        if let Some(slack) = slack(north)
+            && (0.0..=slack).contains(&(out.lat_max - own.lat_max))
+            && own.lat_max > out.lat_min
+            && !on_lat(out.lat_max)
+            && let Some(edge) = onto(own.lat_max, false, &on_lat)
+        {
+            out.lat_max = edge;
+        }
+        if let Some(slack) = slack(south)
+            && (0.0..=slack).contains(&(own.lat_min - out.lat_min))
+            && own.lat_min < out.lat_max
+            && !on_lat(out.lat_min)
+            && let Some(edge) = onto(own.lat_min, true, &on_lat)
+        {
+            out.lat_min = edge;
+        }
+    }
+    if ni >= 2
+        && let Some(slack) = slack((own.lon_max - own.lon_min) / f64::from(ni - 1))
+        && let Some(turns) = grid_turns_to(out, own)
+    {
+        let (west, east) = (own.lon_min + 360.0 * turns, own.lon_max + 360.0 * turns);
+        if (0.0..=slack).contains(&(west - out.lon_min))
+            && west < out.lon_max
+            && !on_lon(out.lon_min)
+            && let Some(edge) = onto(west, true, &on_lon)
+        {
+            out.lon_min = edge;
+        }
+        if (0.0..=slack).contains(&(out.lon_max - east))
+            && east > out.lon_min
+            && !on_lon(out.lon_max)
+            && let Some(edge) = onto(east, false, &on_lon)
+        {
+            out.lon_max = edge;
+        }
+    }
+    out
 }
 
 /// Whether a grid is a list of cells rather than a raster: a lookup grid with
@@ -1918,6 +2038,7 @@ pub(crate) fn equirect_array_dims(
                     own.lon_max - own.lon_min,
                     window.lon_max - window.lon_min,
                 ),
+                strip_columns(geometry, (ni, nj), own, window, pixels),
             ),
             DisplayFloor::Off => dims,
         };
@@ -1947,6 +2068,7 @@ pub(crate) fn equirect_array_dims(
                 own.lon_max - own.lon_min,
                 window.lon_max - window.lon_min,
             ),
+            strip_columns(geometry, (ni, nj), own, window, pixels),
         ),
         DisplayFloor::Off => dims,
     }
@@ -1997,7 +2119,7 @@ fn strip_rows<'a>(
     window: LonLatBox,
     span: &dyn Fn(f64, f64) -> f64,
     pixels: Option<&'a PixelAxes<'a>>,
-) -> Option<RowWish<'a>> {
+) -> Option<LineWish<'a>> {
     if !rows_are_latitude_circles(geometry) || !lon_ranges_meet(window, own) {
         return None;
     }
@@ -2006,7 +2128,7 @@ fn strip_rows<'a>(
     // A row's place along it and a column's down it: every point of a row
     // shares its latitude, and every row here its longitudes.
     let (lat, lon) = place(0, nj / 2)?;
-    let shown = pixels.map(|pixels| -> Box<RowsShown<'a>> {
+    let shown = pixels.map(|pixels| -> Box<LinesShown<'a>> {
         let inverse = geometry.inverse_at();
         Box::new(move |w, h| {
             let (lats, lons) = pixels(w, h);
@@ -2024,7 +2146,144 @@ fn strip_rows<'a>(
             rows
         })
     });
-    Some(RowWish { lines, shown })
+    Some(LineWish { lines, shown })
+}
+
+/// [`column_lines`] for a grid on `geometry`, where its columns are columns
+/// of the map: `None` unless its rows are circles of latitude, so its
+/// columns are meridians evenly spaced in longitude, `window` meets the
+/// grid's own window `own` in longitude, and `pixels` says where the target
+/// puts a raster's pixels (#2814).
+///
+/// So a lat/lon, Gaussian or Mercator grid. A rotated or projected grid's
+/// columns cross meridians, and keep the count [`lines_over`] gives them. A
+/// reduced grid, for which `pixels` is `None`, does too: each of its rows
+/// has its own columns, so a box edge on one row's column is between
+/// another's.
+///
+/// `shown` lists the grid columns in view, their centers in the window, that
+/// a raster puts on pixels, read through the grid's own inverse along its
+/// middle row, as [`strip_rows`] reads rows down its first column.
+#[cfg(feature = "render")]
+fn strip_columns<'a>(
+    geometry: &'a GridGeometry,
+    (ni, nj): (u32, u32),
+    own: LonLatBox,
+    window: LonLatBox,
+    pixels: Option<&'a PixelAxes<'a>>,
+) -> Option<LineWish<'a>> {
+    let pixels = pixels?;
+    if !rows_are_latitude_circles(geometry) || !lon_ranges_meet(window, own) {
+        return None;
+    }
+    let lines = column_lines(ni, own, window, geometry.is_periodic_x())?;
+    let place = geometry.forward_at();
+    let (lat, lon) = place(0, nj / 2)?;
+    let inverse = geometry.inverse_at();
+    let across = i64::from(ni);
+    // Whether column `i`'s center is in the window, on its edges included,
+    // a turn apart or not. A column only partly in it, its center outside,
+    // is not one the window holds: counted, a window narrower than a column
+    // would be raised to the height its shape gives two (#2703).
+    let span = window.lon_max - window.lon_min;
+    let in_view = move |i: i64| {
+        let Some((_, center)) = u32::try_from(i).ok().and_then(|i| place(i, nj / 2)) else {
+            return false;
+        };
+        let east_of_west = (center - window.lon_min).rem_euclid(360.0);
+        span >= 360.0 || east_of_west <= span + 1e-9 || east_of_west >= 360.0 - 1e-9
+    };
+    let shown: Box<LinesShown<'a>> = Box::new(move |w, h| {
+        let (lats, lons) = pixels(w, h);
+        // No pixel row on the grid, no column shown.
+        if !lats.iter().any(|&l| inverse(l, lon).is_some()) {
+            return Vec::new();
+        }
+        // A column past the last of a grid that closes on itself is its
+        // first again.
+        let mut columns: Vec<i64> = lons
+            .into_iter()
+            .filter_map(|l| inverse(lat, l))
+            .map(|g| (g.i.round() as i64).rem_euclid(across))
+            .filter(|&i| in_view(i))
+            .collect();
+        columns.sort_unstable();
+        columns.dedup();
+        columns
+    });
+    Some(LineWish {
+        lines,
+        shown: Some(shown),
+    })
+}
+
+/// The pixel columns a grid of `ni` columns evenly spaced in longitude over
+/// its own window `own` needs over a `window` for each of its columns in the
+/// window to land on one (#2814): `row_lines`' rule, read across.
+///
+/// A window short of a full turn has its first and last pixel columns on
+/// its two edges, `span / (w - 1)` apart, so `w` is the span over the
+/// smallest extent a column in view is drawn over, rounded up, plus one. A
+/// window whose edges are on two columns `k` steps apart is then `k + 1`,
+/// the columns it holds, edges included, where the grid's density over it,
+/// [`lines_over`], is about `k` and left one of them on no pixel.
+///
+/// - A column is drawn over the step to each neighbor, `own`'s span over
+///   the `ni` steps round the circle of a grid that closes on itself, or
+///   the `ni - 1` between the edge columns of any other.
+/// - An edge column of a grid that does not close on itself is drawn over
+///   only the half of its cell inside the grid. Where that edge is inside
+///   the window, even by an ulp, the half step is the smallest extent to
+///   cover, as a row's half cell is in [`row_lines`].
+///
+/// A window of a full turn over a grid that closes on itself steps its
+/// pixel columns `span / w`, so it asks one column more than it needs;
+/// [`keep_grid_lines`] makes no raise that shows no column more, so the
+/// `ni` columns it already has stay.
+///
+/// `None` for a grid of one column, of no span, or where the window holds
+/// none of the grid's columns.
+#[cfg(feature = "render")]
+fn column_lines(ni: u32, own: LonLatBox, window: LonLatBox, periodic: bool) -> Option<f64> {
+    if ni < 2 {
+        return None;
+    }
+    let own_span = own.lon_max - own.lon_min;
+    let steps = if periodic { ni } else { ni - 1 };
+    let step = own_span / f64::from(steps);
+    if !(step > 0.0 && step.is_finite()) {
+        return None;
+    }
+    let mut smallest = step;
+    if !periodic {
+        let turns = 360.0 * grid_turns_to(window, own)?;
+        if own.lon_min + turns > window.lon_min || own.lon_max + turns < window.lon_max {
+            smallest = step / 2.0;
+        }
+    }
+    let span = window.lon_max - window.lon_min;
+    Some((span / smallest - 1e-9).ceil().max(0.0) + 1.0).filter(|l| l.is_finite())
+}
+
+/// The whole turns that move the grid's own window `own` to where it meets
+/// `window`: the first copy whose west edge is at or east of `window`'s and
+/// inside it, or the one before, where that one reaches into the window from
+/// the west. `None` where neither meets it.
+///
+/// A count rather than the moved edges, so a caller adds the turns to
+/// `own`'s edges themselves, and a window in the grid's own turn gets them
+/// exactly: `own.lon_min + (own.lon_max - own.lon_min)` need not be
+/// `own.lon_max`.
+#[cfg(feature = "render")]
+fn grid_turns_to(window: LonLatBox, own: LonLatBox) -> Option<f64> {
+    let turns = ((window.lon_min - own.lon_min) / 360.0).ceil();
+    if own.lon_min + 360.0 * turns <= window.lon_max {
+        Some(turns)
+    } else if own.lon_max + 360.0 * (turns - 1.0) >= window.lon_min {
+        Some(turns - 1.0)
+    } else {
+        None
+    }
 }
 
 /// Whether the longitudes of `a` and `b` meet, a turn apart or not: a box
@@ -2091,10 +2350,13 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
 /// alone dropped from 206 rows shown to 77 at 720 rows in view.
 /// [`strip_rows`] asks it only of a grid whose rows are circles of latitude.
 ///
-/// Columns take [`lines_over`]: a window carried a full turn spaces its
-/// pixel columns `span / w` apart, one a column, and a narrower one is held
-/// to the rows it has in view by [`rows_over`] (#2703), which counting
-/// columns this way would undo.
+/// Columns take [`lines_over`] for whether they are kept at all, and
+/// [`column_lines`], this rule read across, for how many pixels keep every
+/// one in view (#2814). A window carried a full turn spaces its pixel
+/// columns `span / w` apart, one a column, and a narrower one is held to the
+/// rows it has in view by [`rows_over`] (#2703), so [`keep_grid_lines`]
+/// raises to [`column_lines`] only where that puts a column in view on a
+/// pixel.
 #[cfg(feature = "render")]
 fn row_lines(
     geometry: &GridGeometry,
@@ -2164,27 +2426,29 @@ fn row_lines(
     Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0).filter(|l| l.is_finite())
 }
 
-/// The pixel rows [`strip_rows`] asks of a raster, and how many of the
-/// grid's rows a raster of a given height shows, from which
-/// [`keep_grid_lines`] tells whether a raise shows any more of them (#2792).
+/// The pixel rows [`strip_rows`] asks of a raster, or the pixel columns
+/// [`strip_columns`] does, and which of the grid's rows or columns a raster
+/// of a given size shows, from which [`keep_grid_lines`] tells whether a
+/// raise shows any more of them (#2792, #2814).
 #[cfg(feature = "render")]
-struct RowWish<'a> {
-    /// Pixel rows that put each of the grid's rows in view on one
-    /// ([`row_lines`]).
+struct LineWish<'a> {
+    /// Pixel rows (or columns) that put each of the grid's rows (or columns)
+    /// in view on one ([`row_lines`], [`column_lines`]).
     lines: f64,
-    /// The distinct grid rows a raster `w × h` puts on pixels, in order, read through
-    /// the grid's own inverse, as the warp reads them, at the places the
-    /// target puts its pixel rows, and none where no pixel column lands on
-    /// the grid. `None` where that is not the row the sampler takes: a
-    /// reduced grid, which the nearest warp samples at the point nearest
-    /// each pixel, in a row that can change along it.
-    shown: Option<Box<RowsShown<'a>>>,
+    /// The distinct grid rows (or columns) a raster `w × h` puts on pixels,
+    /// in order, read through the grid's own inverse, as the warp reads
+    /// them, at the places the target puts its pixel rows (or columns), and
+    /// none where no pixel column (or row) lands on the grid. `None` where
+    /// that is not the row the sampler takes: a reduced grid, which the
+    /// nearest warp samples at the point nearest each pixel, in a row that
+    /// can change along it.
+    shown: Option<Box<LinesShown<'a>>>,
 }
 
-/// The distinct grid rows, in order, a raster `w × h` puts on pixels
-/// ([`RowWish`]'s `shown`).
+/// The distinct grid rows or columns, in order, a raster `w × h` puts on
+/// pixels ([`LineWish`]'s `shown`).
 #[cfg(feature = "render")]
-type RowsShown<'a> = dyn Fn(u32, u32) -> Vec<i64> + 'a;
+type LinesShown<'a> = dyn Fn(u32, u32) -> Vec<i64> + 'a;
 
 /// Where a box target puts the pixels of a raster `w × h`: the latitudes of
 /// its pixel rows and the longitudes of its pixel columns ([`pixel_axes`]).
@@ -2272,8 +2536,11 @@ fn hold_to_edge_limit(dims: (u32, u32)) -> (u32, u32) {
 /// that put each of the grid's rows in the window on one, `None` for a grid
 /// whose rows are not or where no rows need keeping ([`strip_rows`]), and
 /// `columns` the grid's columns at
-/// its own density over the window ([`lines_over`]). The other edge
-/// follows from `aspect`.
+/// its own density over the window ([`lines_over`]). `every_column` are the
+/// pixel columns that put each of the grid's columns in the window on one,
+/// for a grid whose columns are meridians ([`strip_columns`], #2814): the
+/// density is a column short of those a window with its edges on two
+/// columns holds. The other edge follows from `aspect`.
 ///
 /// One pixel a cell in the window's shape drops rows where cells are wider
 /// than tall, and columns where they are taller than wide. On a large grid
@@ -2304,18 +2571,23 @@ fn hold_to_edge_limit(dims: (u32, u32)) -> (u32, u32) {
 /// a fraction of a degree tall round the world is thousands of times wider
 /// than tall, and 720 × 720 pixels of that shape are one row 700,000
 /// across (#2792). A raise of the rows is made only where it puts a row of
-/// the grid on a pixel that none is on at `dims` ([`RowWish`]'s `shown`):
+/// the grid on a pixel that none is on at `dims` ([`LineWish`]'s `shown`):
 /// a box thinner than a row, whose one row `dims` already shows, or a grid
 /// finer than the pixels a raise can reach, keeps `dims`. A grid 0.001° tall
 /// under a box 0.6° tall round the world was drawn 15,727 × 32 with no cell
 /// on a pixel. A reduced grid, whose rows are not read, is raised as before.
+/// The columns are raised to the density first, as before, and then to
+/// `every_column` only where that puts a column in view on a pixel that
+/// none is on so far, so a raster that already shows every column keeps
+/// its size (#2814).
 /// `None` for `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
 fn keep_grid_lines(
     dims: (u32, u32),
     aspect: Option<f64>,
-    rows: Option<RowWish<'_>>,
+    rows: Option<LineWish<'_>>,
     columns: f64,
+    every_column: Option<LineWish<'_>>,
 ) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
         return dims;
@@ -2339,7 +2611,7 @@ fn keep_grid_lines(
     let limit = f64::from(MAX_DERIVED_RASTER_EDGE);
     let wide = |height: f64| (height * aspect).round().clamp(1.0, limit);
     let mut height = h;
-    if let Some(RowWish { lines: rows, shown }) = rows {
+    if let Some(LineWish { lines: rows, shown }) = rows {
         let fit = (budget / aspect)
             .sqrt()
             .min(limit)
@@ -2372,6 +2644,33 @@ fn keep_grid_lines(
         // gives one column (#2703).
         if want > w {
             height = height.max(want / aspect);
+        }
+        // The grid's density over a window whose edges are on two columns
+        // is a column short of the columns it holds (#2814). Raised to
+        // every column in view only where that puts a column on a pixel
+        // that the raster so far leaves off, so a raster that already
+        // shows every column is kept.
+        if let Some(LineWish {
+            lines: every,
+            shown,
+        }) = every_column
+        {
+            let every = every.min(fit);
+            let (so_far_w, so_far_h) = if height > h {
+                (wide(height), height.round().max(1.0))
+            } else {
+                (w, h)
+            };
+            let shows_more = every > so_far_w
+                && shown.as_ref().is_none_or(|shown| {
+                    let now = shown(so_far_w as u32, so_far_h as u32);
+                    shown(every as u32, (every / aspect).round().max(1.0) as u32)
+                        .iter()
+                        .any(|column| now.binary_search(column).is_err())
+                });
+            if shows_more {
+                height = height.max(every / aspect);
+            }
         }
     }
     if height <= h {
