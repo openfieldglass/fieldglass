@@ -445,7 +445,7 @@ fn a_failed_read_in_a_metadata_question_is_the_sources_error() {
         for i in 0..whole.message_count() {
             for q in 0..3 {
                 let want = metadata_answer(&whole, q, i).expect("a buffer read");
-                for how in Failure::ALL {
+                for &how in Failure::ALL {
                     for k in 0.. {
                         let source = FailsOne::new(bytes.as_slice(), usize::MAX, how);
                         let reader = Grib1Reader::from_source(&source).expect("scan");

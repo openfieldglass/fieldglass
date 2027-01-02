@@ -86,7 +86,7 @@ fn every_failed_read_is_named(path: &str, bytes: &[u8], strict: bool) -> usize {
         "{path}: a clean listing names nothing: {clean:?}"
     );
     let mut named = 0;
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         let mut reached = 0;
         for k in 0.. {
             let source = Arc::new(FailsOne::new(bytes.to_vec(), usize::MAX, how));
@@ -336,7 +336,7 @@ fn a_failed_get_of_a_zarr_coordinate_is_named() {
         .expect("opens")
         .variables();
     let mut named = 0;
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         for k in 0.. {
             let (fail, calls) = (
                 Arc::new(AtomicUsize::new(usize::MAX)),

@@ -317,7 +317,7 @@ fn every_failed_read_of_a_validation_is_the_sources(name: &str, file: &[u8]) {
     let clean = Grib2Reader::validate(&reads).expect("in memory");
     let count = reads.reads().len();
     assert!(count > 0, "{name}");
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         for fail in 0..count {
             let source = FailsOne::new(file.to_vec(), fail, how);
             match Grib2Reader::validate(source) {
