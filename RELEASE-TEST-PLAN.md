@@ -3144,6 +3144,11 @@ page lists a nested group's unnamed axes.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2789, a long `_FillValue` or `missing_value` list read in a search per
+  cell.** No manual check: no sample has such a list, and the cells masked
+  are unchanged. `crates/fieldglass-netcdf/tests/long_sentinel_lists.rs` and
+  `crates/fieldglass-zarr/tests/long_sentinel_lists.rs` read 100,000 values
+  over 100,000 cells within a bound, and check which cells are masked.
 - **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
   `missing_value`.** No manual check: the editor reads values through a
   `Session`, whose CF rule already masked such a cell. The one change it
