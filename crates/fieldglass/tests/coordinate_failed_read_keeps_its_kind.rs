@@ -77,7 +77,7 @@ fn failed_reads(
     let bytes = bytes.to_vec();
     let clean = call(&Session::open(bytes.clone()).expect("opens")).expect("answers");
     let mut failed = 0;
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         for k in 0.. {
             let source = Arc::new(FailsOne::new(bytes.clone(), usize::MAX, how));
             let session = Session::open_source(Arc::clone(&source)).expect("opens");
@@ -500,7 +500,7 @@ fn a_failed_read_of_the_files_own_coordinates_fails_an_attach() {
         .map(|a| format!("{a:?}"))
         .expect("attaches");
     let mut failed = 0;
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         for k in 0.. {
             let source = Arc::new(FailsOne::new(own.clone(), usize::MAX, how));
             let mut session = Session::open_source(Arc::clone(&source)).expect("opens");

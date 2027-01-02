@@ -161,6 +161,13 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
             if !path.is_dir() || !is_store {
                 continue;
             }
+            // zarr-python writes a NaN attribute as Python's bare `NaN`,
+            // which JSON has no way to write, and that is said (#2800):
+            // `tests/non_finite_json.rs` holds these.
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.starts_with("non_finite_") {
+                continue;
+            }
             let store = directory(&path);
             assert_eq!(found(&store), [], "{path:?}");
             checked += 1;

@@ -221,6 +221,80 @@ pub(crate) static FILL_VALUE: Rule = Rule::new(
     &[V2_FILL_VALUE, V3_FILL_VALUE],
 );
 
+/// A metadata document is JSON, which has no NaN or infinity (#2800).
+///
+/// Repaired when a document writes Python's bare `NaN`, `Infinity` or
+/// `-Infinity` where a value goes: each is read as the float it names, as
+/// zarr-python 3.3.0 reads every metadata document with Python's
+/// `json.loads`, which takes them. zarr-python 3.3.0 also writes a
+/// non-finite attribute so, in a v2 `.zattrs` and a v3 `zarr.json` alike,
+/// and so do kerchunk 0.2.10 and ujson, so the document is otherwise read
+/// as written: refusing it would lose every attribute in it. Neither
+/// edition says how an attribute writes a non-finite float, and v3's
+/// `attributes` may hold "an arbitrary JSON literal"; for a `fill_value`
+/// both spell one as the string `"NaN"`, `"Infinity"` or `"-Infinity"`.
+/// One finding per document, naming each token it writes.
+pub(crate) static NON_FINITE_JSON: Rule = Rule::new(
+    "zarr.metadata.json",
+    "A Zarr metadata document is JSON, which has no NaN or Infinity: a float fill_value's is \
+     the string \"NaN\", \"Infinity\" or \"-Infinity\"",
+    &[
+        Reference::new(
+            "RFC 8259, 6 Numbers: numeric values that cannot be represented in the grammar, \
+             such as Infinity and NaN, are not permitted",
+            "RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format",
+            "https://www.rfc-editor.org/rfc/rfc8259.html#section-6",
+        ),
+        Reference::new(
+            "Zarr v2, Arrays, Metadata, Fill value encoding: a float fill_value's NaN and \
+             infinities are the strings \"NaN\", \"Infinity\" and \"-Infinity\"",
+            V2,
+            "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#fill-value-encoding",
+        ),
+        Reference::new(
+            "Zarr v3 core, Metadata: metadata documents use the JSON type system of RFC 8259",
+            V3,
+            "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#metadata",
+        ),
+    ],
+);
+
+/// The [`NON_FINITE_JSON`] finding for the document `key`, of the array
+/// `array` when it is one's, which writes each of `tokens` bare, as many
+/// times as its count.
+pub(crate) fn non_finite_finding(
+    key: &DocKey,
+    array: Option<&str>,
+    tokens: &[(&str, usize)],
+) -> Finding {
+    let shown: Vec<String> = tokens
+        .iter()
+        .map(|(token, n)| match n {
+            1 => (*token).to_string(),
+            n => format!("{token} ({n} times)"),
+        })
+        .collect();
+    let shown = match shown.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => shown.concat(),
+    };
+    let found: Vec<&str> = tokens.iter().map(|(token, _)| *token).collect();
+    finding_in(
+        &NON_FINITE_JSON,
+        ReaderAction::Repaired,
+        key.object(),
+        array,
+        format!(
+            "{doc} writes {shown} bare, as Python's json module writes a number JSON has no \
+             way to write; each is read as the float it names, as zarr-python reads it",
+            doc = key.shown(),
+        ),
+    )
+    .with_found(found.join(", "))
+    .with_expected("a JSON value")
+    .with_used(found.join(", "))
+}
+
 /// The CF conventions' `_FillValue`, the value that marks a stored element
 /// missing.
 const CF_FILL_VALUE: Reference = Reference::new(
@@ -282,7 +356,11 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
 /// (#1305), but its own read and its axis values mask them. A whole
 /// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
 /// not listed, nor is an inline chunk of a reference with no range, as
-/// `MultiZarrToZarr` writes over those. A fill value of another number is
+/// `MultiZarrToZarr` writes over those. An array the reference holds no
+/// chunk of is listed as one it holds inline (#2803): kerchunk writes no
+/// key for a chunk no one wrote, so a dataset never written reads as the
+/// `fill_value` throughout, where the file reads it as its fill, unless
+/// the array's stated shape has no cells. A fill value of another number is
 /// not listed: the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
 /// the reference states as a number that rounds to 0, such as 1e-46: the
 /// walk's [`FILL_VALUE`] finding says it masks every stored zero.
@@ -343,12 +421,21 @@ pub(crate) fn fill_attribute_finding(
 
 /// The [`REFERENCE_FILL_VALUE`] finding for the array `array` of
 /// `type_name` of a kerchunk reference, whose document `key` states a
-/// `fill_value` of 0 that it is read as the `_FillValue` of.
+/// `fill_value` of 0 that it is read as the `_FillValue` of. `unheld` says
+/// the reference holds no chunk of the array (#2803).
 pub(crate) fn reference_fill_finding(
     key: &DocKey,
     array: Option<&str>,
     type_name: &str,
+    unheld: bool,
 ) -> Finding {
+    let chunk = if unheld {
+        ". The reference holds no chunk of this array, so each chunk reads as the \
+         fill_value, and so as missing, where the file reads a chunk nobody wrote as its \
+         fill value, 0 for an HDF5 dataset that sets none"
+    } else {
+        ""
+    };
     finding_in(
         &REFERENCE_FILL_VALUE,
         ReaderAction::ReadAsWritten,
@@ -360,7 +447,8 @@ pub(crate) fn reference_fill_finding(
              still keeps its zeros, but the array's own read and its axis values mask them. \
              The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
              as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
-             missing_value there too, cast to the array's type, which the file masks as well",
+             missing_value there too, cast to the array's type, which the file masks as \
+             well{chunk}",
             doc = key.shown(),
             array = typed_array(type_name, array),
         ),
@@ -583,6 +671,7 @@ pub static RULES: &[&Rule] = &[
     &ATTRIBUTES,
     &NODE_TYPE,
     &FILL_VALUE,
+    &NON_FINITE_JSON,
     &FILL_VALUE_ATTRIBUTE,
     &REFERENCE_FILL_VALUE,
     &DIMENSION_LENGTH,
@@ -869,7 +958,10 @@ pub(crate) fn read_as_group(key: &DocKey, node_type: Option<&Value>) -> Finding 
         format!(
             "{} states {}; read as a group",
             key.shown(),
-            node_type.map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
+            node_type.map_or_else(
+                || "no node_type".to_string(),
+                |t| { format!("node_type {}", crate::json::text(t)) }
+            )
         ),
     )
     .with_expected("array or group")
@@ -886,6 +978,10 @@ pub(crate) fn read_as_group(key: &DocKey, node_type: Option<&Value>) -> Finding 
 /// `false` or `null` as JSON writes them; and a list or an object, which
 /// holds no one value, by its kind.
 pub(crate) fn bare(value: &Value) -> String {
+    // Python's bare token, as the document wrote it (#2800).
+    if let Some((token, _)) = crate::json::non_finite(value) {
+        return token.to_string();
+    }
     match value {
         Value::String(s) => fieldglass_core::bare_text(s),
         Value::Array(_) => "a list".to_string(),
@@ -900,7 +996,7 @@ pub(crate) fn bare(value: &Value) -> String {
 /// writes them; and a list or an object by its kind, as [`bare`] gives it.
 pub(crate) fn as_written(value: &Value) -> String {
     match value {
-        Value::String(s) => quoted(s),
+        Value::String(s) if crate::json::non_finite(value).is_none() => quoted(s),
         other => bare(other),
     }
 }

@@ -199,7 +199,9 @@ impl<S: ByteSource> NetcdfReader<S> {
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
                 let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
-                hdf5::values::read_dataset_values(&file, dataset.address, probe, dataset.name())
+                dataset.named(&file, probe, |name| {
+                    hdf5::values::read_dataset_values(&file, dataset.address, probe, name)
+                })
             }
         }
     }
@@ -245,13 +247,9 @@ impl<S: ByteSource> NetcdfReader<S> {
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
                 let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
-                hdf5::values::read_dataset_region(
-                    &file,
-                    dataset.address,
-                    probe,
-                    dataset.name(),
-                    region,
-                )
+                dataset.named(&file, probe, |name| {
+                    hdf5::values::read_dataset_region(&file, dataset.address, probe, name, region)
+                })
             }
         }
     }
@@ -277,14 +275,24 @@ impl<S: ByteSource> NetcdfReader<S> {
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
                 let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
-                hdf5::values::read_dataset_region_listed(
-                    &file,
-                    dataset.address,
-                    probe,
-                    dataset.name(),
-                    listed,
-                    region,
-                )
+                // Asked for at most once, though a read may be run twice.
+                let mut listed = Some(listed);
+                let mut shape: Option<Vec<u64>> = None;
+                let mut listed = || {
+                    shape
+                        .get_or_insert_with(|| listed.take().map_or_else(Vec::new, |f| f()))
+                        .clone()
+                };
+                dataset.named(&file, probe, |name| {
+                    hdf5::values::read_dataset_region_listed(
+                        &file,
+                        dataset.address,
+                        probe,
+                        name,
+                        &mut listed,
+                        region,
+                    )
+                })
             }
         }
     }
@@ -528,13 +536,9 @@ impl<S: ByteSource> NetcdfReader<S> {
             NetcdfBacking::Hdf5(probe) => {
                 let file = probe.addressed(&self.source);
                 let dataset = Hdf5Dataset::find(&file, probe, var_index)?;
-                let ranges = hdf5::values::dataset_plan(
-                    &file,
-                    dataset.address,
-                    probe,
-                    dataset.name(),
-                    region,
-                )?;
+                let ranges = dataset.named(&file, probe, |name| {
+                    hdf5::values::dataset_plan(&file, dataset.address, probe, name, region)
+                })?;
                 // The read fetches through the superblock-relative view, so
                 // its ranges are moved by the base address to be the file's.
                 ranges
@@ -888,11 +892,49 @@ impl Hdf5Dataset {
         })
     }
 
-    /// The name the listing gives the variable.
-    fn name(&self) -> &str {
+    /// The dataset's HDF5 path, which the listing gives the variable as its
+    /// name unless the path has netCDF-C's `_nc4_non_coord_` ([`Self::named`]).
+    fn path(&self) -> &str {
         self.children
             .dataset_slot(self.var_index)
             .map_or("", |c| c.name.as_str())
+    }
+
+    /// `read`, given the name the listing gives the variable (#2768). A
+    /// read names the variable only in an error, and the name is the
+    /// dataset's path unless its last segment has netCDF-C's
+    /// `_nc4_non_coord_`, when finding it means reading the group's other
+    /// datasets. So the read is given the path, and only an error that
+    /// names it is made again: when the listing gives the variable another
+    /// name, the read is run again under that one. A read that succeeds
+    /// reads nothing more.
+    fn named<T, S: ByteSource + ?Sized>(
+        &self,
+        file: &S,
+        probe: &hdf5::Hdf5Probe,
+        mut read: impl FnMut(&str) -> Result<T, FieldglassError>,
+    ) -> Result<T, FieldglassError> {
+        let path = self.path();
+        let first = read(path);
+        let Err(e) = &first else {
+            return first;
+        };
+        if e.location().and_then(|l| l.variable.as_deref()) != Some(path) {
+            return first;
+        }
+        let Some(child) = self.children.dataset_slot(self.var_index) else {
+            return first;
+        };
+        // A failed read of the other datasets keeps the error as made.
+        let listed = hdf5::dimensions::listed_name(file, probe, child, |path| {
+            self.children
+                .dataset_slots()
+                .find(|other| other.name == path)
+        });
+        match listed {
+            Ok(Some(name)) => read(&name),
+            _ => first,
+        }
     }
 }
 

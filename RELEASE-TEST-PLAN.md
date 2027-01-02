@@ -3149,6 +3149,23 @@ page lists a nested group's unnamed axes.
       `phony_dim_0` to `phony_dim_2` listed without a group, or `a` and
       `g/c` on one axis.
 
+## 64. A NetCDF-4 variable named like one of its dimensions keeps its name (#2768)
+
+`crates/fieldglass-netcdf/tests/hdf5_non_coord_names.rs` compares every
+variable's name, axes and values with netCDF4-python's in two files, and
+`crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads the same
+names through a kerchunk reference. What no test judges is the editor's
+file page and the map the names place.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_non_coord_named_dims.nc`**
+
+- [ ] **The variable is listed as `x`, and places `v`.** Open the file. The
+      file page lists the variables `lat`, `v`, `x` and `g/z`, and no name
+      starting `_nc4_non_coord_`. `v` draws on the map near 10 to 13° N and
+      100 to 104° E, 4 cells wide and 3 high. Failure looks like
+      `_nc4_non_coord_x` in the list, or `v` drawn in its own grid with no
+      map.
+
 ---
 
 ## No manual check
@@ -4977,6 +4994,13 @@ page lists a nested group's unnamed axes.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2803, a kerchunk reference that holds no chunk of an array.** No
+  manual check: the values read are unchanged, and the editor does not
+  show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on the never-written `e` of
+  `plain_hdf5_unwritten_chunk.h5`, through a store and a `Session`, and
+  none on a reference with no byte range, an array of no cells, or a Zarr
+  store that is no reference.
 - **#2783, CF attributes stated as several strings, and a text scale
   factor or offset.** No manual check: no sample has any, and the editor
   does not show findings. The one value change, a pair with one of its two
@@ -4988,6 +5012,16 @@ page lists a nested group's unnamed axes.
   reads kerchunk's own reference to it, through a store and a `Session`;
   `crates/fieldglass-zarr/tests/opaque_cf_attributes.rs` pins the other
   JSON forms.
+- **#2800, Zarr metadata that writes a bare `NaN`, `Infinity` or
+  `-Infinity`.** No manual check: no sample writes one, and the editor does
+  not show findings. `crates/fieldglass/tests/kerchunk_non_finite_attributes.rs`
+  reads kerchunk's own reference to `non_finite_missing.nc` against the
+  file, through a store and a `Session`, and pins the masked cells, the
+  attributes and the `zarr.metadata.json` findings of both readers;
+  `crates/fieldglass-zarr/tests/non_finite_json.rs` reads the four
+  `stores/non_finite_*` stores zarr-python wrote, and
+  `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs` each
+  inline document a reference can hold one in.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`
