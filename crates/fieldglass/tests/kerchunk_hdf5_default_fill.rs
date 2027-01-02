@@ -12,9 +12,9 @@
 //! of `fieldglass-zarr` list the difference.
 //!
 //! The finding is given whichever chunk of the array the reference reads
-//! out of part of the file, and for an array whose chunks it holds inline
-//! beside ranges of the file, and not for a reference to Zarr stores whose
-//! chunks kerchunk inlined (#2785).
+//! out of part of the file, and for an array whose chunks it holds inline,
+//! or that it holds no chunk of, beside ranges of the file, and not for a
+//! reference to Zarr stores whose chunks kerchunk inlined (#2785, #2803).
 //!
 //! `plain_hdf5_fill.h5`, `plain_hdf5_unwritten_chunk.h5`, their references
 //! and `mzz_single_zarr_inline.kerchunk.json` are built by
@@ -278,10 +278,12 @@ fn a_reference_whose_first_chunk_is_unwritten_or_inline_is_said() {
     assert_eq!(direct.read_region_physical("c", &[0..8]).expect("reads"), c);
     c[0] = None;
     assert_eq!(store.read_region_physical("c", &[0..8]).expect("reads"), c);
+    // `e`, never written, is listed too (#2803).
     assert_eq!(
         default_fill_findings(&store),
         [
             (Some("c".to_string()), Some("c/.zarray".to_string())),
+            (Some("e".to_string()), Some("e/.zarray".to_string())),
             (Some("s".to_string()), Some("s/.zarray".to_string())),
         ]
     );
@@ -294,7 +296,11 @@ fn a_reference_whose_first_chunk_is_unwritten_or_inline_is_said() {
         .collect();
     assert_eq!(
         arrays,
-        [Some("c/.zarray".to_string()), Some("s/.zarray".to_string())]
+        [
+            Some("c/.zarray".to_string()),
+            Some("e/.zarray".to_string()),
+            Some("s/.zarray".to_string())
+        ]
     );
 }
 
@@ -324,5 +330,162 @@ fn a_reference_to_zarr_stores_whose_chunks_are_inline_is_not_listed() {
             .findings()
             .iter()
             .all(|f| f.rule() != "zarr.reference.fill-value")
+    );
+}
+
+/// An HDF5 dataset no one wrote has no chunk key in kerchunk 0.2.10's
+/// reference at all: `e` is listed by its `.zarray` and `.zattrs` alone
+/// (#2803). The file reads it as HDF5's fill, eight zeros, as
+/// netCDF4-python 1.7.4 does; the reference reads every cell as missing,
+/// as xarray 2026.7.0 does. The reference reads `s/1` out of a byte range
+/// of the file, so `e` is said, as an all-inline array is.
+#[test]
+fn an_array_a_reference_beside_a_range_holds_no_chunk_of_is_said() {
+    let refs = KerchunkRefs::parse(UNWRITTEN_REFS).expect("the committed reference parses");
+    assert!(refs.inline("e/0").is_none() && refs.range_of("e/0").is_none());
+    let mut objects = KerchunkObjects::new(refs);
+    objects.insert(UNWRITTEN_NAME, UNWRITTEN.to_vec());
+    assert_eq!(
+        fieldglass::ObjectSource::list(&objects, "e/").expect("lists"),
+        ["e/.zarray", "e/.zattrs"],
+        "no chunk key"
+    );
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    let direct = NetcdfArrays::open(NetcdfReader::from_bytes(UNWRITTEN.to_vec()).expect("opens"))
+        .expect("lists");
+    assert_eq!(
+        direct.read_region_physical("e", &[0..8]).expect("reads"),
+        [Some(0.0); 8],
+        "the file reads HDF5's fill as data"
+    );
+    assert_eq!(
+        store.read_region_physical("e", &[0..8]).expect("reads"),
+        [None; 8],
+        "the reference masks it, as xarray does"
+    );
+    assert!(
+        default_fill_findings(&store)
+            .contains(&(Some("e".to_string()), Some("e/.zarray".to_string())))
+    );
+    // Its message says no chunk of it is held; those of `s` and `c`, which
+    // hold one, do not.
+    let message = |array: &str| {
+        store
+            .findings()
+            .into_iter()
+            .find(|f| {
+                f.rule().id() == "zarr.reference.fill-value"
+                    && f.location().variable.as_deref() == Some(array)
+            })
+            .expect("listed")
+            .message()
+            .to_string()
+    };
+    let unheld = "which the file masks as well. The reference holds no chunk of this array, \
+                  so each chunk reads as the fill_value, and so as missing, where the file \
+                  reads a chunk nobody wrote as its fill value, 0 for an HDF5 dataset that \
+                  sets none";
+    assert!(message("e").ends_with(unheld), "{}", message("e"));
+    assert!(message("s").ends_with("which the file masks as well"));
+    assert!(message("c").ends_with("which the file masks as well"));
+    let session = Session::open_store(objects).expect("the reference opens");
+    assert!(session.findings().iter().any(|f| {
+        f.rule() == "zarr.reference.fill-value"
+            && f.object() == Some("e/.zarray")
+            && f.message().ends_with(unheld)
+    }));
+}
+
+/// The `.zarray` of an `f8` array with a `fill_value` of 0, one chunk of 8.
+const EMPTY_ZARRAY: &str = r#"{"shape":[8],"chunks":[8],"dtype":"<f8","fill_value":0.0,"order":"C","filters":null,"compressor":null,"zarr_format":2}"#;
+
+/// A reference holding `e`, with no chunk key, beside `others`.
+fn reference_with_empty(others: &str) -> KerchunkObjects<Vec<u8>> {
+    let zarray = serde_json::to_string(EMPTY_ZARRAY).expect("a string");
+    let document = format!(
+        r#"{{"version":1,"refs":{{".zgroup":"{{\"zarr_format\":2}}","e/.zarray":{zarray}{others}}}}}"#
+    );
+    KerchunkObjects::new(KerchunkRefs::parse(&document).expect("the reference parses"))
+}
+
+/// Without a byte range in the reference nothing says `e` is any part of
+/// a file: a reference to Zarr stores writes no key for a chunk no one
+/// wrote either, and the store reads it as the `fill_value` too (#2803).
+/// So an array the reference holds no chunk of is not listed there: not
+/// in a reference of its metadata alone, one whose other chunks are
+/// inline, or one whose other chunks are whole objects, as `single_zarr`
+/// writes them. Nor in a Zarr store that is no reference.
+#[test]
+fn an_array_with_no_chunk_is_not_listed_without_a_range() {
+    let inline = r#","t/.zarray":"{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|u1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}","t/0":"base64:AQ==""#;
+    let whole = r#","t/.zarray":"{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|u1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}","t/0":["part.zarr/t/0"]"#;
+    for (case, others) in [("metadata only", ""), ("inline", inline), ("whole", whole)] {
+        let objects = reference_with_empty(others);
+        let store = ZarrStore::open(&objects).expect("the reference opens");
+        assert_eq!(
+            store.read_region_physical("e", &[0..8]).expect("reads"),
+            [None; 8],
+            "{case}"
+        );
+        assert_eq!(default_fill_findings(&store), [], "{case}");
+        let session = Session::open_store(objects).expect("the reference opens");
+        assert!(
+            session
+                .findings()
+                .iter()
+                .all(|f| f.rule() != "zarr.reference.fill-value"),
+            "{case}"
+        );
+    }
+    // A Zarr store that is no reference, whose `e` was never written: its
+    // own read is the `fill_value`.
+    let store = fieldglass_core::bytes::MemoryObjects::from_iter([
+        (".zgroup", br#"{"zarr_format":2}"#.to_vec()),
+        ("e/.zarray", EMPTY_ZARRAY.as_bytes().to_vec()),
+    ]);
+    let session = Session::open_store(store).expect("the store opens");
+    assert!(
+        session
+            .findings()
+            .iter()
+            .all(|f| f.rule() != "zarr.reference.fill-value")
+    );
+}
+
+/// Beside a byte range, an array the reference holds no chunk of is said
+/// (#2803), but not one of no cells, such as kerchunk writes for an HDF5
+/// dataset of shape `(0,)`: it reads no value, so none is masked. No chunk
+/// is read to tell.
+#[test]
+fn an_array_of_no_cells_is_not_listed() {
+    let others = r#","r/.zarray":"{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|u1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}","r/0":["f.h5",0,1],"o/.zarray":"{\"shape\":[0],\"chunks\":[8],\"dtype\":\"<f8\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}""#;
+    let objects = reference_with_empty(others);
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    assert_eq!(
+        default_fill_findings(&store),
+        [(Some("e".to_string()), Some("e/.zarray".to_string()))]
+    );
+    let session = Session::open_store(objects).expect("the reference opens");
+    let arrays: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "zarr.reference.fill-value")
+        .map(|f| f.object().map(str::to_string))
+        .collect();
+    assert_eq!(arrays, [Some("e/.zarray".to_string())]);
+}
+
+/// An array's own documents are no chunk of it, however the reference
+/// holds them: `e`'s `.zattrs` is a whole object, and `e` still holds no
+/// chunk, beside a range, so it is listed (#2803).
+#[test]
+fn an_array_whose_documents_are_objects_still_holds_no_chunk() {
+    let others = r#","e/.zattrs":["attrs.json"],"r/.zarray":"{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|u1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}","r/0":["f.h5",0,1]"#;
+    let mut objects = reference_with_empty(others);
+    objects.insert("attrs.json", b"{}".to_vec());
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    assert_eq!(
+        default_fill_findings(&store),
+        [(Some("e".to_string()), Some("e/.zarray".to_string()))]
     );
 }

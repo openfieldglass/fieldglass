@@ -283,6 +283,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_outside_chunk_record.h5"),
     ),
     (
+        "hdf5_non_coord_prefix.h5",
+        include_bytes!("fixtures/hdf5_non_coord_prefix.h5"),
+    ),
+    (
         "hdf5_null_dataspace_scale.h5",
         include_bytes!("fixtures/hdf5_null_dataspace_scale.h5"),
     ),
@@ -548,6 +552,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf4_narrowed_sentinel.nc",
         include_bytes!("fixtures/netcdf4_narrowed_sentinel.nc"),
+    ),
+    (
+        "netcdf4_non_coord_named_dims.nc",
+        include_bytes!("fixtures/netcdf4_non_coord_named_dims.nc"),
     ),
     (
         "netcdf4_nug_byte.nc",

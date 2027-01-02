@@ -92,10 +92,19 @@
 //! reference reads any chunk of it out of a byte range of the file, or
 //! holds its chunks inline and reads some other key out of a byte range,
 //! as kerchunk writes a chunk shorter than its inline threshold (#2785).
+//! So does an array the reference holds no chunk of, beside a byte range:
+//! kerchunk writes no key for a chunk no one wrote, so a dataset never
+//! written, which the file reads as its fill, all zeros, reads as missing
+//! through the reference (#2803). Its finding says the reference holds no
+//! chunk of it. An array whose stated shape has no cells, such as a
+//! dataset of shape `(0,)`, is not listed: the file holds no value of it.
+//! Through a reference it can still read longer, all missing, on a
+//! dimension another array makes longer (#2751).
 //! A reference whose every key is inline is not listed, so neither is an
 //! HDF5 file small enough for kerchunk to inline all of it, nor a
 //! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
-//! inlined. An array whose file
+//! inlined, nor one to an HDF5 file none of whose datasets was written,
+//! which holds no chunk at all. An array whose file
 //! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
 //! writes a NetCDF-4 variable's `_FillValue` the same way, so the
 //! reference cannot tell the two apart. For the same reason a netCDF
@@ -230,6 +239,16 @@
 //!   worth of records, as one chunked by one record does. The reference
 //!   then reads as a Zarr store whose group gives a name another length:
 //!   `g` has a `t` of its own.
+//!
+//! A NetCDF-4 variable named like a dimension of its group that is not
+//! its coordinate variable, such as `x(t, x)`, is no difference (#2768).
+//! netCDF-C stores it as `_nc4_non_coord_x`, as the dimension's scale has
+//! the name, and lists it as `x`; kerchunk 0.2.10 keeps the stored name.
+//! Over a reference such an array is listed without the prefix, as
+//! [`without_non_coord_prefix`](fieldglass_core::array::without_non_coord_prefix)
+//! takes it off, unless the store has another array, or a node that may be
+//! one, at the shorter name. Its chunks are read from under the stored
+//! name.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with

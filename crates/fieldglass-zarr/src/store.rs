@@ -205,7 +205,7 @@ use std::ops::Range;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{
     ArrayDescription, ArraySource, Attribute, AttributeValue, Dimension, ElementType, Group,
-    LeftOut, LeftOutCause, PhonyDimensions, UnreadAttributeNames,
+    LeftOut, LeftOutCause, PhonyDimensions, UnreadAttributeNames, without_non_coord_prefix,
 };
 use fieldglass_core::bytes::ObjectSource;
 use serde_json::{Map, Value};
@@ -1156,14 +1156,14 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `fill_value` of its type that states a `_FillValue` attribute the CF
     /// rule uses as one or more values of the type, none of them that
     /// `fill_value`, naming both (#2692); and over a kerchunk reference a
-    /// `zarr.reference.fill-value` finding for each v2 array, a coordinate
-    /// included, whose `fill_value`, stated as 0 and not as a number that
-    /// rounds to it, is read as its `_FillValue`, and any chunk of which the
-    /// reference reads out of part of another object, or all of whose
-    /// chunks it holds inline while it reads some other key so (#2777,
-    /// #2785). What this crate does not yet
-    /// check, such as a required key of an array's document left out, is not
-    /// listed.
+    /// `zarr.reference.fill-value` finding for each v2 array of at least
+    /// one cell, a coordinate included, whose `fill_value`, stated as 0 and
+    /// not as a number that rounds to it, is read as its `_FillValue`, and
+    /// any chunk of which the reference reads out of part of another
+    /// object, or all of whose chunks it holds inline, or none, while it
+    /// reads some other key so (#2777, #2785, #2803). What this crate does
+    /// not yet check, such as a required key of an array's document left
+    /// out, is not listed.
     ///
     /// After those, one
     /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
@@ -3193,6 +3193,39 @@ fn clash_of(
     None
 }
 
+/// Over a kerchunk reference, the arrays to list under another name than
+/// their path: each whose last segment has netCDF-C's `_nc4_non_coord_`
+/// ([`without_non_coord_prefix`]), by its path, with the name without it,
+/// as netCDF-C and a direct read of the file list it (#2768). kerchunk
+/// 0.2.10 keeps each HDF5 name, and netCDF-C stores a variable named like a
+/// dimension it is not the coordinate variable of under that prefix, as the
+/// dimension's scale has the name.
+///
+/// An array keeps its path when the store has another array, or a node
+/// that may be one, at the shorter name, as the direct read keeps it when
+/// the group has another variable of that name. kerchunk writes no array
+/// for a pure dimension, the scale netCDF-C moved the name away from, so
+/// any array there is a variable. Allocates nothing for a store with no
+/// name that has the prefix.
+fn non_coord_names(nodes: &BTreeMap<String, Node>) -> BTreeMap<String, String> {
+    let mut renamed = BTreeMap::new();
+    for (path, node) in nodes {
+        if !matches!(node, Node::Array { .. }) {
+            continue;
+        }
+        let Some(name) = without_non_coord_prefix(path) else {
+            continue;
+        };
+        if !matches!(
+            nodes.get(&name),
+            Some(Node::Array { .. } | Node::Unreadable { .. })
+        ) {
+            renamed.insert(path.clone(), name);
+        }
+    }
+    renamed
+}
+
 /// Over a kerchunk reference, the axes kerchunk named for want of a
 /// dimension, read as unnamed (#2746).
 ///
@@ -3859,7 +3892,7 @@ fn build(
     walked: Walked,
     root_name: &str,
     unlimited: bool,
-    in_part: &dyn Fn(&str, Option<&str>) -> bool,
+    in_part: &dyn Fn(&str, Option<&str>) -> InPart,
 ) -> (
     Group,
     BTreeMap<String, StoredArray>,
@@ -3944,6 +3977,11 @@ fn build(
     }
     .to_string();
 
+    let renamed = if unlimited {
+        non_coord_names(&nodes)
+    } else {
+        BTreeMap::new()
+    };
     for (path, node) in nodes {
         let (document, attributes, unread, edition) = match node {
             Node::Array { .. } if too_deep(&path) => {
@@ -3957,7 +3995,7 @@ fn build(
                          reader reads",
                         depth(&path)
                     ),
-                    name: path,
+                    name: renamed.get(&path).cloned().unwrap_or(path),
                     cause: LeftOutCause::Unsupported,
                 });
                 continue;
@@ -4006,6 +4044,9 @@ fn build(
         };
         let path = if path.is_empty() {
             root_key.clone()
+        } else if let Some(name) = renamed.get(&path) {
+            // Its chunks stay under the prefix of its stored name.
+            name.clone()
         } else {
             path
         };
@@ -4044,15 +4085,24 @@ fn build(
                     .chunk_key(&vec![0; meta.grid().rank()])
                     .ok()
                     .map(|chunk| format!("{prefix}{chunk}"));
-                // The chunks are asked of before the cap, which counts a
-                // finding past it only when there is one.
-                if in_part(&prefix, first.as_deref())
-                    && notes.found.wants(&crate::rules::REFERENCE_FILL_VALUE)
-                {
+                // An array whose stated shape has no cells is not listed
+                // (#2803): the file holds no value of it to keep. Over a
+                // reference it may still read longer, all missing, on a
+                // dimension another array makes longer (#2751), which is
+                // decided after this. The chunks are asked of before the
+                // cap, which counts a finding past it only when there is
+                // one.
+                let held = if meta.grid().shape().contains(&0) {
+                    InPart::No
+                } else {
+                    in_part(&prefix, first.as_deref())
+                };
+                if held != InPart::No && notes.found.wants(&crate::rules::REFERENCE_FILL_VALUE) {
                     notes.found.push(crate::rules::reference_fill_finding(
                         &key(),
                         crate::rules::array_named(&path, true),
                         meta.dtype().v3_name(),
+                        held == InPart::NoChunk,
                     ));
                 }
             }
@@ -4070,6 +4120,11 @@ fn build(
         });
     }
 
+    // A renamed array is named in the order of its new name, which the
+    // arrays of a group are kept in and found by.
+    if !renamed.is_empty() {
+        described.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     // Over a reference, kerchunk's placeholders are read as unnamed, which
     // takes every array of a group to tell (#2746).
     // Then each name is found in the group that declares it, which may
@@ -4531,6 +4586,18 @@ struct StatedFill<'a> {
     exact: Option<&'a ExactStated>,
 }
 
+/// Whether a reference reads an array out of part of another file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InPart {
+    /// It does not.
+    No,
+    /// It does, and holds at least one chunk of the array.
+    Chunks,
+    /// It does, and holds no chunk of the array, so every chunk reads as
+    /// the `fill_value` (#2803).
+    NoChunk,
+}
+
 /// Whether a reference reads the chunks of an array, under `prefix`, out
 /// of part of another file, whose own read may keep a value its
 /// `fill_value` masks (#2777, #2785). `first` is the key of its first chunk.
@@ -4538,15 +4605,16 @@ struct StatedFill<'a> {
 /// So it does when it reads any chunk of the array out of a byte range,
 /// `[url, offset, length]`, as kerchunk writes a chunk of an HDF5, netCDF,
 /// TIFF or GRIB file. Or when it holds every chunk of the array it holds
-/// inline, and reads some key out of a byte range: kerchunk 0.2.10's
-/// `SingleHdf5ToZarr` writes a chunk shorter than its inline threshold, 500
-/// bytes by default, inline, beside the ranges of the rest of the file. It does not for an array with a chunk
+/// inline, or holds none, and reads some key out of a byte range: kerchunk
+/// 0.2.10's `SingleHdf5ToZarr` writes a chunk shorter than its inline
+/// threshold, 500 bytes by default, inline, beside the ranges of the rest
+/// of the file, and writes no key for a chunk no one wrote, so a dataset
+/// never written has none (#2803). It does not for an array with a chunk
 /// that is a whole object, `[url]`, and no range: `single_zarr` refers so
 /// to each chunk of a Zarr store, whose chunks read as that store's own read
 /// reads them. Nor for a reference with no range at all, such as
 /// `MultiZarrToZarr`'s over `single_zarr` references, which inlines each
-/// chunk shorter than its threshold and keeps the others whole, or for an
-/// array it holds no chunk of.
+/// chunk shorter than its threshold and keeps the others whole.
 ///
 /// Reads no chunk: it asks only where each key is. The first chunk is
 /// asked first, so a file's array, whose first chunk is most often a range,
@@ -4557,33 +4625,44 @@ fn reads_part_of_a_file(
     prefix: &str,
     first: Option<&str>,
     ranged: &std::cell::OnceCell<bool>,
-) -> bool {
+) -> InPart {
     let in_range = |key: &str| {
         objects
             .range_origin(key)
             .is_some_and(|origin| origin.length().is_some())
     };
     if first.is_some_and(in_range) {
-        return true;
+        return InPart::Chunks;
     }
     let Ok(keys) = objects.list(prefix) else {
-        return false;
+        return InPart::No;
     };
-    let (mut inline, mut whole) = (false, false);
+    // An inline chunk has no origin. An array with no chunk key at all is
+    // read as an all-inline one.
+    let (mut held, mut whole) = (false, false);
     for key in keys.iter().filter(|key| is_chunk_of(key, prefix)) {
-        match objects.range_origin(key) {
-            Some(origin) if origin.length().is_some() => return true,
-            Some(_) => whole = true,
-            None => inline = true,
+        held = true;
+        if let Some(origin) = objects.range_origin(key) {
+            if origin.length().is_some() {
+                return InPart::Chunks;
+            }
+            whole = true;
         }
     }
-    inline
-        && !whole
-        && *ranged.get_or_init(|| {
+    let ranged = || {
+        *ranged.get_or_init(|| {
             objects
                 .list("")
                 .is_ok_and(|keys| keys.iter().any(|key| in_range(key)))
         })
+    };
+    if whole || !ranged() {
+        InPart::No
+    } else if held {
+        InPart::Chunks
+    } else {
+        InPart::NoChunk
+    }
 }
 
 /// Whether the store key `key`, listed under an array's `prefix`, is no

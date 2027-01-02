@@ -2159,6 +2159,7 @@ netcdf/hdf5_no_userblock_latest.h5#v	combine/a_minus_b/render/source/nearest	ok 
 netcdf/hdf5_no_userblock_latest.h5#v	meta	family=latlon ni=5 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	bb081ac825abdbf9
 netcdf/hdf5_no_userblock_latest.h5#v	render/equirectangular/nearest	ok w=720 h=576 opaque=414720	eb1e099ec153216e
 netcdf/hdf5_no_userblock_latest.h5#v	render/source/nearest	ok w=5 h=4 opaque=20	e17ca58f4add5218
+netcdf/hdf5_non_coord_prefix.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_null_dataspace_scale.h5	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/hdf5_null_dataspace_scale.h5#v	combine/a_minus_b/render/source/nearest	ok w=5 h=4 opaque=20	6e0d5d3c8445cbc0
 netcdf/hdf5_null_dataspace_scale.h5#v	meta	family=source ni=5 nj=4 reprojectable=false supports=source_view	da885ff66eda6c89
@@ -2882,6 +2883,15 @@ netcdf/netcdf4_narrowed_sentinel.nc#sz	combine/a_minus_b/render/source/nearest	o
 netcdf/netcdf4_narrowed_sentinel.nc#sz	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
 netcdf/netcdf4_narrowed_sentinel.nc#sz	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_narrowed_sentinel.nc#sz	render/source/nearest	ok w=2 h=2 opaque=3	d5d9013af808ba08
+netcdf/netcdf4_non_coord_named_dims.nc	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/netcdf4_non_coord_named_dims.nc#g/z	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	d36f4f966a2f3e60
+netcdf/netcdf4_non_coord_named_dims.nc#g/z	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_non_coord_named_dims.nc#g/z	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_non_coord_named_dims.nc#g/z	render/source/nearest	ok w=2 h=2 opaque=4	3e238055feb08a04
+netcdf/netcdf4_non_coord_named_dims.nc#v	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	f7b576d219a75132
+netcdf/netcdf4_non_coord_named_dims.nc#v	meta	family=curvilinear ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,source_view	b3079d84f1ac0170
+netcdf/netcdf4_non_coord_named_dims.nc#v	render/equirectangular/nearest	ok w=720 h=495 opaque=356400	32f7b28b5fd85652
+netcdf/netcdf4_non_coord_named_dims.nc#v	render/source/nearest	ok w=4 h=3 opaque=12	cd57fa9dd298fd4c
 netcdf/netcdf4_nug_byte.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf4_nug_byte.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	d12a0aa3a29f6962
 netcdf/netcdf4_nug_byte.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	ee023003d8f3bf35
