@@ -39,6 +39,13 @@ dimension scales, translated with an inline threshold of 20 bytes:
   * `c` (8, int16, 0 to 7, contiguous): 16 bytes, so kerchunk writes its
     one chunk inline, beside `s`'s range of 32.
 
+For #2803 the same file holds:
+
+  * `e` (8, float64, one chunk of 8): never written, so kerchunk
+    writes no chunk key for it at all. The file reads it as HDF5's fill,
+    eight zeros. It is as long as `s` and `c`, so kerchunk names its axis
+    `phony_dim_0` too, which xarray reads as one dimension.
+
 And `mzz_single_zarr_inline.kerchunk.json`: two zarr-python v2 stores, each
 with an `int16` `t` (1 x 3 on `time`, `x`) whose `fill_value` is 0 and which
 holds a 0, and a `time` coordinate, read with `kerchunk.zarr.single_zarr`
@@ -115,6 +122,7 @@ def write_unwritten(path: Path) -> None:
         s = f.create_dataset("s", shape=(8,), dtype="<i8", chunks=(4,))
         s[4:] = np.arange(4, dtype="<i8")
         f.create_dataset("c", data=np.arange(8, dtype="<i2"))
+        f.create_dataset("e", shape=(8,), dtype="<f8", chunks=(8,))
 
 
 def write_mzz(path: Path) -> dict:
@@ -229,13 +237,13 @@ def report_unwritten(path: Path, refs: dict) -> None:
     print(f"  s/1 {refs['refs']['s/1']!r}, c/0 inline: {not isinstance(refs['refs']['c/0'], list)}")
     with netCDF4.Dataset(path) as f, warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        for name in ("s", "c"):
+        for name in ("s", "c", "e"):
             print(f"  netCDF4-python {name} {show(f[name][...])}")
     fs = fsspec.filesystem("reference", fo=resolved(refs, path.parent), remote_protocol="file")
     store = zarr.storage.FsspecStore(fs, read_only=True, path="")
     group = zarr.open_group(store, mode="r", zarr_format=2)
     ds = xarray.open_dataset(store, engine="zarr", consolidated=False)
-    for name in ("s", "c"):
+    for name in ("s", "c", "e"):
         array = group[name]
         print(
             f"  zarr-python {name} fill_value {array.fill_value!r}"

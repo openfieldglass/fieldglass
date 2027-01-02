@@ -1316,8 +1316,8 @@ with no file behind it. `tests/kerchunk_hdf5_default_fill.rs` reads them.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5` | 3816 | `2233eaee16c89beccc51d714fc274ef0e081ddbe7bcca8b4d5c3095b2deae3d1` |
-| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5.kerchunk.json` | 788 | `b78f23048dbeb38217b4503e808ce37f14d60aaf41ecfca792ce3fb34534c3bf` |
+| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5` | 6088 | `cb49f9ea8adb2672a4cadcd35b8a10a5f552f69d1e840d3c99188be0d8e8af20` |
+| `kerchunk_netcdf/plain_hdf5_unwritten_chunk.h5.kerchunk.json` | 1035 | `d2512c95cd3cb121b82600cc50aacbd00beca98ac7e45d318039cae63bf36588` |
 | `kerchunk_netcdf/mzz_single_zarr_inline.kerchunk.json` | 1089 | `7ba68c6153dd7c918d625e10a5cea9f0b20339458e68d227eba9d0a302fdcac8` |
 
 The HDF5 file is plain, from h5py, with no dimension scales:
@@ -1327,13 +1327,17 @@ The HDF5 file is plain, from h5py, with no dimension scales:
   `s/1`, a range of 32 bytes, and no `s/0`.
 - `c` (8, int16, 0 to 7, contiguous), 16 bytes, under the threshold, so
   kerchunk writes its one chunk, `c/0`, inline.
+- `e` (8, float64, one chunk of 8), never written (#2803), so the
+  reference holds its `.zarray` and `.zattrs` and no chunk key at all.
 
 ```
-  netCDF4-python, the file    s [0, 0, 0, 0, 0, 1, 2, 3]; c [0 .. 7]
-  xarray, the reference       s [nan, nan, nan, nan, nan, 1, 2, 3]; c [nan, 1 .. 7]
+  netCDF4-python, the file    s [0, 0, 0, 0, 0, 1, 2, 3]; c [0 .. 7]; e [0.0 x 8]
+  zarr-python, the reference  e fill_value 0.0, [0.0 x 8]
+  xarray, the reference       s [nan, nan, nan, nan, nan, 1, 2, 3]; c [nan, 1 .. 7];
+                              e [nan x 8]
   Fieldglass, the file        as netCDF4-python
   Fieldglass, the reference   as xarray, with a zarr.reference.fill-value finding for
-                              c and s
+                              c, e and s
 ```
 
 The `MultiZarrToZarr` reference combines, along `time`, two zarr-python v2
