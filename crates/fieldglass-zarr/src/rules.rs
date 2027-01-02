@@ -567,11 +567,13 @@ pub(crate) fn shown_number(value: f64) -> String {
 }
 
 /// Every rule this crate's findings can cite, each once: its own, and
-/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+/// core's [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE),
+/// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE) and
 /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL), which
 /// another reader may cite too.
 pub static RULES: &[&Rule] = &[
     &fieldglass_core::array::VALUE_OF_TYPE,
+    &fieldglass_core::array::PACKING_TYPE,
     &fieldglass_core::array::UNSIGNED_SENTINEL,
     &ZARR_FORMAT,
     &EDITION_LIMIT,
