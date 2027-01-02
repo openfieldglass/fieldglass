@@ -1731,6 +1731,50 @@ the type.
 | `kerchunk_netcdf/wide_sentinel.nc` | 9371 | `f7b2abe393d7fe106a51f41f43a0a8f9be89745d365c9c0c222df237f7f19afe` |
 | `kerchunk_netcdf/wide_sentinel.nc.kerchunk.json` | 1498 | `d8957946de0dfe3ea56f796639a8bbd8426c1c69830b33a54cdca9a32b84f1ad` |
 
+## A kerchunk reference whose `.zattrs` writes a bare `NaN` (#2800)
+
+`kerchunk_netcdf/non_finite_missing.nc` is a NETCDF4 file written by
+netCDF4-python 1.7.4, and `kerchunk_netcdf/non_finite_missing.nc.kerchunk.json`
+kerchunk 0.2.10's `SingleHdf5ToZarr` output for it, both by
+`tools/build_zarr_non_finite_json_fixtures.py` (kerchunk 0.2.10, zarr 3.3.0,
+h5py 3.16.0, xarray 2026.7.0), reproducible byte for byte, with the same two
+settings as the references above: inline threshold 0, and the URL moved to a
+template `u` holding the bare file name. The file holds two `float` 2 x 2
+variables on `y` and `x`, no `_FillValue`: `v`, storing 1, -999, NaN, 2,
+with `missing_value = [-999, NaN]`, and `w`, storing 1, Infinity,
+-Infinity, 2, with `missing_value = [Infinity, -Infinity]`; and the global
+attributes `title = "NaN"` (text) and `g = NaN` (a `float`).
+`tests/kerchunk_non_finite_attributes.rs` reads it.
+
+kerchunk writes each `.zattrs` with Python's `json`, so a non-finite
+attribute is the bare word, which JSON (RFC 8259, section 6) has no way to
+write:
+
+```
+.zattrs     {"title":"NaN","g":NaN}
+v/.zattrs   {"_ARRAY_DIMENSIONS":["y","x"],"missing_value":[-999.0,NaN]}
+w/.zattrs   {"_ARRAY_DIMENSIONS":["y","x"],"missing_value":[Infinity,-Infinity]}
+```
+
+Read by netCDF4-python from the file, by zarr-python 3.3.0 through the
+reference (raw, as kerchunk's own read gives it), and by Fieldglass both
+ways (`_` is missing):
+
+```
+var  netCDF4-python    zarr-python             Fieldglass, file   Fieldglass, reference
+v    [1, _, _, 2]      [1, -999, nan, 2]       [1, _, _, 2]       [1, _, _, 2]
+w    [1, _, _, 2]      [1, inf, -inf, 2]       [1, _, _, 2]       [1, _, _, 2]
+```
+
+Before #2800 Fieldglass refused each of these `.zattrs` as not JSON, so
+through the reference `v` read -999 as data and the array had no
+attributes.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/non_finite_missing.nc` | 8224 | `f9f5b95d0499a4d9db04ec6d2ea1744e84e84724a402e4a3bab469d3f5a0e36d` |
+| `kerchunk_netcdf/non_finite_missing.nc.kerchunk.json` | 821 | `8fb756792c094ea6e46f470ee6cc1e59dd6b2a6977c8588fd48d713988606327` |
+
 ## A synthetic ICON grid and its grid NetCDF files (#1988)
 
 ADR-0019 D10 commits no MPI-M grid NetCDF until its license is confirmed, so

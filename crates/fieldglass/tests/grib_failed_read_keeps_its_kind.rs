@@ -58,7 +58,7 @@ fn every_failed_read_is_the_sources(path: &str, bytes: &[u8]) -> usize {
     let bytes = bytes.to_vec();
     let clean = listing(&Session::open(bytes.clone()).expect("opens")).expect("lists");
     let mut failed = 0;
-    for how in Failure::ALL {
+    for &how in Failure::ALL {
         for k in 0.. {
             let source = Arc::new(FailsOne::new(bytes.clone(), usize::MAX, how));
             let session = Session::open_source(Arc::clone(&source)).expect("opens");

@@ -216,7 +216,7 @@ use crate::metadata::{
 };
 use crate::rules::{
     ATTRIBUTES, CONSOLIDATED_FORMAT, DEPTH_LIMIT, DocKey, EDITION_LIMIT, Found, KEY_PATH,
-    MAX_NODE_DEPTH, V2_CONSOLIDATED, V3_ROOT, ZARR_FORMAT,
+    MAX_NODE_DEPTH, NON_FINITE_JSON, V2_CONSOLIDATED, V3_ROOT, ZARR_FORMAT,
 };
 use fieldglass_core::ReaderAction;
 
@@ -390,10 +390,17 @@ impl ExactStated {
         let mut entries = Vec::new();
         for name in ["_FillValue", "missing_value"] {
             // As the description reads them: a number, or a list of
-            // numbers only (`attributes_of`).
+            // numbers only (`attributes_of`), a bare NaN or infinity among
+            // them (#2800), which is no integer.
             let items = match attributes.get(name) {
                 Some(number @ Value::Number(_)) => std::slice::from_ref(number),
-                Some(Value::Array(items)) if items.iter().all(Value::is_number) => items,
+                Some(Value::Array(items))
+                    if items
+                        .iter()
+                        .all(|v| v.is_number() || crate::json::non_finite(v).is_some()) =>
+                {
+                    items
+                }
                 _ => &[],
             };
             for (at, item) in items.iter().enumerate() {
@@ -1504,14 +1511,7 @@ fn object(value: Option<&Value>, what: &str) -> (Map<String, Value>, Option<Stri
         None => (Map::new(), None),
         Some(Value::Object(map)) => (map.clone(), None),
         Some(other) => {
-            let kind = match other {
-                Value::Null => "null",
-                Value::Bool(_) => "a boolean",
-                Value::Number(_) => "a number",
-                Value::String(_) => "a string",
-                Value::Array(_) => "a list",
-                Value::Object(_) => unreachable!("matched above"),
-            };
+            let kind = kind_of(other);
             (
                 Map::new(),
                 Some(format!(
@@ -1526,6 +1526,8 @@ fn object(value: Option<&Value>, what: &str) -> (Map<String, Value>, Option<Stri
 /// been an object.
 fn kind_of(value: &Value) -> &'static str {
     match value {
+        // Python's bare NaN or infinity (#2800).
+        Value::String(_) if crate::json::non_finite(value).is_some() => "a number",
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
         Value::Number(_) => "a number",
@@ -1623,6 +1625,15 @@ fn key_in(dir: &str, file: &str) -> String {
 fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Found) -> Node {
     let node_type = document.get("node_type");
     let is_array = node_type.and_then(Value::as_str) == Some("array");
+    // A root's consolidated entries are documents of their own (#2800).
+    non_finite_found(
+        &document,
+        Some("consolidated_metadata"),
+        &key,
+        || name.to_string(),
+        is_array,
+        found,
+    );
     let mut array_like = None;
     if !is_array {
         if let Err(why) = check_edition(&document, 3, V3_ROOT) {
@@ -2377,6 +2388,27 @@ fn v2_dir_node(
     zattrs: Option<&Doc>,
     found: &mut Found,
 ) -> Node {
+    // Each document read that writes Python's bare NaN or infinities: a
+    // `.zgroup` beside a `.zarray` is not read (#2800). The node's name is
+    // made only for a finding.
+    let is_array = zarray.is_some();
+    let read = [
+        (zgroup.as_ref().filter(|_| zarray.is_none()), ".zgroup"),
+        (zarray.as_ref(), ".zarray"),
+        (zattrs, ".zattrs"),
+    ];
+    for (document, file) in read {
+        if let Some(Ok(document)) = document {
+            non_finite_found(
+                document,
+                None,
+                || held.key(prefix, file),
+                || node_name(prefix).into_owned(),
+                is_array,
+                found,
+            );
+        }
+    }
     // A `.zarray` that is not JSON is still an array's, by its name, so the
     // node is left out (#2415), and a `.zgroup` beside it is not read, as
     // beside any `.zarray`. What is wrong in its `.zattrs` is still said.
@@ -2396,6 +2428,28 @@ fn v2_dir_node(
         (None, None) => (None, None),
     };
     v2_read_node(prefix, held, zgroup, zarray, zattrs, found)
+}
+
+/// The `zarr.metadata.json` finding of `document`, which `key` names, when
+/// it writes Python's bare `NaN`, `Infinity` or `-Infinity` below its root,
+/// the root's member `skip` left out, at the node `name` gives when it
+/// `is_array` (#2800). `key` and `name` are called only for a finding, so a
+/// document holding none allocates nothing here.
+fn non_finite_found(
+    document: &Value,
+    skip: Option<&str>,
+    key: impl FnOnce() -> DocKey,
+    name: impl FnOnce() -> String,
+    is_array: bool,
+    found: &mut Found,
+) {
+    let counts = crate::json::non_finite_tokens(document, skip);
+    if counts.iter().any(|&n| n > 0) && found.wants(&NON_FINITE_JSON) {
+        let tokens: Vec<(&str, usize)> = crate::json::tokens_of(counts).collect();
+        let name = name();
+        let array = crate::rules::array_named(&name, is_array);
+        found.push(crate::rules::non_finite_finding(&key(), array, &tokens));
+    }
 }
 
 /// [`v2_dir_node`] of documents that are JSON, but for the `.zattrs`.
@@ -4355,7 +4409,14 @@ fn describe(
         .and_then(Value::as_array)
         .filter(|names| names.len() == rank);
         (0..rank)
-            .map(|axis| names.and_then(|n| n[axis].as_str()).map(str::to_string))
+            .map(|axis| {
+                // Python's bare NaN or infinity names no axis (#2800).
+                let named = names.map(|n| &n[axis]);
+                named
+                    .filter(|n| crate::json::non_finite(n).is_none())
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .collect()
     };
 
@@ -4906,7 +4967,13 @@ fn attributes_of(object: &Map<String, Value>) -> Vec<Attribute> {
     object
         .iter()
         .map(|(name, value)| {
+            // Python's bare NaN and infinities, read as the floats they
+            // name, as zarr-python reads them (#2800).
+            let number = |v: &Value| v.as_f64().or_else(|| Some(crate::json::non_finite(v)?.1));
             let value = match value {
+                marked if crate::json::non_finite(marked).is_some() => {
+                    AttributeValue::Numbers(number(marked).into_iter().collect())
+                }
                 Value::String(text) => AttributeValue::Text(text.clone()),
                 // CF reads `units` and `calendar` as one string each, and a
                 // NetCDF file's one-string list is that string, so a list of
@@ -4914,7 +4981,8 @@ fn attributes_of(object: &Map<String, Value>) -> Vec<Attribute> {
                 // attribute keeps its JSON.
                 Value::Array(items)
                     if CF_STRINGS.contains(&name.as_str())
-                        && matches!(items.as_slice(), [Value::String(_)]) =>
+                        && matches!(items.as_slice(), [one @ Value::String(_)]
+                            if crate::json::non_finite(one).is_none()) =>
                 {
                     AttributeValue::Text(items[0].as_str().unwrap_or_default().to_string())
                 }
@@ -4922,12 +4990,15 @@ fn attributes_of(object: &Map<String, Value>) -> Vec<Attribute> {
                     Some(v) => AttributeValue::Numbers(vec![v]),
                     None => AttributeValue::Opaque(n.to_string()),
                 },
-                Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_number) => {
-                    AttributeValue::Numbers(items.iter().filter_map(Value::as_f64).collect())
+                Value::Array(items)
+                    if !items.is_empty() && items.iter().all(|item| number(item).is_some()) =>
+                {
+                    AttributeValue::Numbers(items.iter().filter_map(number).collect())
                 }
                 // A boolean, a list of strings, a nested object: kept as the
-                // store's own JSON so a host can still show it.
-                other => AttributeValue::Opaque(other.to_string()),
+                // store's own JSON so a host can still show it, a bare NaN
+                // in it as written.
+                other => AttributeValue::Opaque(crate::json::text(other)),
             };
             Attribute {
                 name: name.clone(),

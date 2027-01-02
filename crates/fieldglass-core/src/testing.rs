@@ -436,7 +436,7 @@ pub enum Failure {
 
 impl Failure {
     /// Every failure, to loop over.
-    pub const ALL: [Self; 4] = [Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
+    pub const ALL: &'static [Self] = &[Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
 
     /// The words of the I/O error a [`Failure::Io`] read fails with.
     pub const IO_TEXT: &'static str = "the transport failed";
