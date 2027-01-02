@@ -803,7 +803,8 @@ impl<O: ObjectSource> ZarrStore<O> {
         Ok((stored, std::borrow::Cow::Owned(held)))
     }
 
-    /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+    /// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE)
     /// findings of the arrays' stated attributes, which
     /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
     /// so it reads nothing.
@@ -849,11 +850,12 @@ impl<O: ObjectSource> ZarrStore<O> {
         }
         fieldglass_core::listed(
             &each,
-            |_| {
-                (
+            |(_, _, entry)| match entry {
+                Entry::Text(entry) => (entry.rule(), ReaderAction::Ignored),
+                Entry::Value(_) => (
                     &fieldglass_core::array::VALUE_OF_TYPE,
                     ReaderAction::Ignored,
-                )
+                ),
             },
             |(name, type_name, entry)| match entry {
                 Entry::Text(entry) => entry.finding(name, type_name, None),
@@ -1181,7 +1183,13 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// [`CfUnpacking::stated_as_text`](fieldglass_core::array::CfUnpacking::stated_as_text)
     /// lists them (#2719): a repair when the rule uses a number the text
     /// holds, and ignored otherwise, when the finding says why; a number of
-    /// an ignored text is no entry of the next kind as well. Then
+    /// an ignored text is no entry of the next kind as well. Each of these
+    /// stated as a JSON value that is neither numbers nor one string, such
+    /// as a list of strings, is ignored too (#2783). After them, a
+    /// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE) finding for
+    /// a `scale_factor` and then an `add_offset` stated as anything but
+    /// numbers, when neither of the pair is used and the array is not
+    /// unpacked (#2783). Then
     /// one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry an array's attributes state that
     /// is no value of its data type, as

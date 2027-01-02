@@ -630,7 +630,10 @@ pub fn resolve_wrf_latlon(
 }
 
 /// CF `scale_factor` / `add_offset` of a coordinate (or data) variable, as
-/// `(scale, offset)`, defaulting to the identity `(1, 0)` when absent. Packed
+/// `(scale, offset)`, defaulting to the identity `(1, 0)` when absent, and
+/// the identity too when either is stated as no number, text included,
+/// whatever the other is (#2783): a pair in which one is unusable is not
+/// used. Packed
 /// integer coordinates (real GOES stores `x`/`y` as scaled `int16`) decode to
 /// physical units via `physical = packed · scale + offset`; see
 /// [`apply_scale_offset`]. Read by core's [`CfUnpacking`], so the defaults are
@@ -641,7 +644,8 @@ pub fn cf_scale_offset(attrs: &[Attribute]) -> (f64, f64) {
 }
 
 /// Apply CF `scale_factor` / `add_offset` to raw decoded values. A no-op when
-/// the attributes are absent (`scale = 1`, `offset = 0`). Used for coordinate
+/// the attributes are absent (`scale = 1`, `offset = 0`), or when either is
+/// stated as no number ([`cf_scale_offset`], #2783). Used for coordinate
 /// arrays, which placement masks only by the fill values they state, before
 /// this runs; data planes go through [`unpack_cf_data`].
 pub fn apply_scale_offset(raw: &[f64], attrs: &[Attribute]) -> Vec<f64> {
@@ -656,7 +660,8 @@ pub fn apply_scale_offset(raw: &[f64], attrs: &[Attribute]) -> Vec<f64> {
 /// core's [`CfUnpacking`] — the rule stated once for every reader (#678): mask
 /// the declared sentinels, drop values outside `valid_range` / `valid_min` /
 /// `valid_max` (compared in packed units, inclusive), then map the survivors
-/// through `scale_factor` / `add_offset`.
+/// through `scale_factor` / `add_offset`, neither of which is used when
+/// either is stated as no number ([`cf_scale_offset`], #2783).
 ///
 /// A NetCDF reader's decode has already masked the cells at its
 /// `_FillValue` and at every `missing_value` entry (#2782), and at the
