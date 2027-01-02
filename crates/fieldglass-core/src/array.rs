@@ -3238,12 +3238,38 @@ const NUG_ATTRIBUTE_CONVENTIONS: crate::Reference = crate::Reference::new(
 /// numeric array is no value of its type either: it is read as the numbers
 /// it holds, when it holds as many as the attribute takes and nothing
 /// else, a repair when the rule uses one of them, and ignored otherwise
-/// ([`TextStatedEntry`], #2719).
+/// ([`TextStatedEntry`], #2719). One stated as a value that is neither
+/// numbers nor one text, such as several strings, is ignored (#2783).
 pub static VALUE_OF_TYPE: crate::Rule = crate::Rule::new(
     "cf.attribute.value-of-type",
     "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of \
      its stored type",
     &[CF_MISSING_DATA, NUG_ATTRIBUTE_CONVENTIONS],
+);
+
+/// An array's `scale_factor` and `add_offset` are numbers: the conventions
+/// give each the type of the unpacked data, a `float` or a `double`.
+///
+/// Ignored when one is stated as anything else, text included, such as a
+/// `scale_factor` of `"0.5"` or an `add_offset` of several strings (#2783):
+/// then neither is used and the array is not unpacked. netCDF4-python 1.7.4
+/// does no unpacking by a list of strings ("invalid scale_factor or
+/// add_offset attribute, no unpacking done"), and fails to read the
+/// variable by a single text. A `scale_factor` applied without the
+/// `add_offset` beside it would give values in no unit
+/// ([`TextStatedEntry`]). A Zarr `null` is read as no attribute stated.
+pub static PACKING_TYPE: crate::Rule = crate::Rule::new(
+    "cf.attribute.packing-type",
+    "An array's scale_factor and add_offset are numbers of the type of its unpacked data",
+    &[CF_PACKED_DATA],
+);
+
+const CF_PACKED_DATA: crate::Reference = crate::Reference::new(
+    "CF Conventions, 8.1 Packed Data: scale_factor and add_offset of the type of the unpacked \
+     data, float or double",
+    "CF Conventions 1.11",
+    "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html\
+     #packed-data",
 );
 
 const NUG_SENTINEL_CONVENTIONS: crate::Reference = crate::Reference::new(
@@ -3289,7 +3315,7 @@ pub static UNSIGNED_SENTINEL: crate::Rule = crate::Rule::new(
 );
 
 /// Every rule a CF attribute's finding can cite, from any reader.
-pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE, &UNSIGNED_SENTINEL];
+pub static CF_RULES: &[&crate::Rule] = &[&VALUE_OF_TYPE, &PACKING_TYPE, &UNSIGNED_SENTINEL];
 
 /// One `_FillValue` or `missing_value` entry of a signed integer array read
 /// as unsigned that is stated as the unsigned value rather than in the
@@ -3602,11 +3628,38 @@ const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
     "valid_max",
 ];
 
+/// The CF attributes that unpack an array's values, each one number.
+const CF_PACKING_ATTRIBUTES: [&str; 2] = ["scale_factor", "add_offset"];
+
+/// The text or rendering of a `scale_factor` or `add_offset` stated as no
+/// number, which no rule unpacks by (#2783): text, or a value no reader
+/// interprets, such as several strings or an empty list. `None` for
+/// numbers, and for a JSON `null`, which is read as absent ([`is_null`]).
+fn unusable_packing(value: &AttributeValue) -> Option<&str> {
+    match value {
+        _ if is_null(value) => None,
+        AttributeValue::Text(text) | AttributeValue::Opaque(text) => Some(text),
+        AttributeValue::Numbers(_) => None,
+    }
+}
+
+/// Whether `value` is a Zarr attribute's JSON `null`, which the CF rule
+/// reads as an attribute that is not stated (#2783): zarr-python writes
+/// `null` for an attribute set to `None`, and xarray reads such a
+/// `scale_factor` or `add_offset` as absent. A Zarr reader keeps it as the
+/// opaque rendering `null`, the store's own JSON; a NetCDF reader's opaque
+/// value is a list of quoted strings, so never that.
+fn is_null(value: &AttributeValue) -> bool {
+    matches!(value, AttributeValue::Opaque(rendering) if rendering == "null")
+}
+
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
-/// `valid_range` stated as text on a numeric array, as
-/// [`CfUnpacking::stated_as_text`] lists it (#2719).
+/// `valid_range` stated on a numeric array as text (#2719) or as another
+/// value that is no numbers, such as several strings (#2783), or one
+/// `scale_factor` or `add_offset` stated as anything but numbers (#2783),
+/// as [`CfUnpacking::stated_as_text`] lists it.
 ///
-/// The conventions give each of these the type of its array, or of its
+/// The conventions give each of the five the type of its array, or of its
 /// packed data, so text is no value of it. kerchunk 0.2.10's `NetCDF3ToZarr`
 /// writes each numeric attribute it keeps but `scale_factor` and
 /// `add_offset` as the text numpy prints, so a `short` `valid_range` of 0
@@ -3625,6 +3678,20 @@ const CF_NUMERIC_ATTRIBUTES: [&str; 5] = [
 /// type is then no [`OutOfTypeEntry`] of its own. netCDF4-python 1.7.4
 /// uses no such text ("cannot be safely cast"), and xarray 2026.7.0 masks
 /// nothing by a text `missing_value` and applies no valid range at all.
+///
+/// One of the five stated as a value that is neither numbers nor one text,
+/// such as a netCDF-4 `missing_value` of several `NC_STRING`s or a Zarr
+/// attribute that is a list of strings, is not used, and the entry is
+/// ignored under [`VALUE_OF_TYPE`]. netCDF4-python 1.7.4 does not use one
+/// either, and warns that it "cannot be safely cast".
+///
+/// A `scale_factor` or `add_offset` stated as text or as any other value
+/// that is no numbers is not used, and neither is the other of the pair:
+/// the rule unpacks nothing, and the entry is ignored under
+/// [`PACKING_TYPE`]. netCDF4-python 1.7.4 does no unpacking by a pair that
+/// holds a list of strings ("invalid scale_factor or add_offset attribute,
+/// no unpacking done"), and fails on a read by one of one string. A text
+/// that holds one number, such as `"0.5"`, is not read as it either.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStatedEntry {
@@ -3646,17 +3713,146 @@ enum TextKind {
     /// Not used: the text holds these numbers, and those of the second are
     /// no value of the type, so the rule uses none.
     NoValue(Vec<f64>, Vec<f64>),
+    /// Not used: a sentinel or bound stated as neither numbers nor one text,
+    /// such as several strings (#2783). Its text is the container's
+    /// rendering.
+    NonText(Stated),
+    /// Not used, and the array not unpacked: a `scale_factor` or
+    /// `add_offset` stated as no number (#2783).
+    UnusablePacking(Stated),
+}
+
+/// How a value that is no number was stated, for a message.
+#[derive(Debug, Clone, PartialEq)]
+enum Stated {
+    /// As one text.
+    Text,
+    /// As these strings, decoded from the container's rendering.
+    Strings(Vec<String>),
+    /// As another value, whose rendering is the entry's text: a Zarr
+    /// attribute's JSON.
+    Other,
+}
+
+impl Stated {
+    /// How `value`, which is no numbers, was stated.
+    fn of(value: &AttributeValue) -> Self {
+        match value {
+            AttributeValue::Opaque(rendering) => {
+                listed_strings(rendering).map_or(Self::Other, Self::Strings)
+            }
+            _ => Self::Text,
+        }
+    }
+
+    /// The value in words, as a message puts it after "stated as", with the
+    /// comma that closes a list: the text `"0.5"`, several strings, `"1"`
+    /// and `"2"`, or the JSON value `true`.
+    fn shown(&self, text: &str) -> String {
+        /// The most strings a message names.
+        const NAMED: usize = 8;
+        match self {
+            Self::Text => format!("the text {}", quoted(text)),
+            Self::Other => format!("the JSON value {}", crate::error::bare_rendering(text)),
+            Self::Strings(strings) => {
+                let named: Vec<String> = strings.iter().take(NAMED).map(|s| quoted(s)).collect();
+                let more = strings.len() - named.len();
+                match (&named[..], more) {
+                    ([one], 0) => format!("a list of one string, {one},"),
+                    ([init @ .., last], 0) => {
+                        format!("several strings, {} and {last},", init.join(", "))
+                    }
+                    _ => format!(
+                        "{} strings, {} and {more} more,",
+                        strings.len(),
+                        named.join(", ")
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// The strings an [`AttributeValue::Opaque`] rendering lists, decoded, or
+/// `None` when it is no list of one or more strings. A NetCDF reader writes
+/// several strings as `ncdump` does, `"a", "b"`, and a Zarr reader a list
+/// of them as its JSON, `["a","b"]`. Both escape a string's own `"` and `\`
+/// with a backslash, and a control character as `\n` and the like: `ncdump`
+/// writes any other as three octal digits, and JSON as `\u` and four hex
+/// digits. An escape for a UTF-16 surrogate is not decoded, and such a list
+/// is shown as its JSON.
+fn listed_strings(rendering: &str) -> Option<Vec<String>> {
+    let text = rendering.trim();
+    let inner = match text.strip_prefix('[') {
+        Some(rest) => rest.strip_suffix(']')?,
+        None => text,
+    };
+    let mut chars = inner.chars().peekable();
+    let mut out = Vec::new();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if chars.next()? != '"' {
+            return None;
+        }
+        let mut string = String::new();
+        loop {
+            let c = match chars.next()? {
+                '"' => break,
+                '\\' => match chars.next()? {
+                    'b' => '\u{8}',
+                    'f' => '\u{c}',
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    'v' => '\u{b}',
+                    c @ ('\\' | '\'' | '"' | '/') => c,
+                    'u' => {
+                        let hex: String = (0..4).map(|_| chars.next()).collect::<Option<_>>()?;
+                        char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+                    }
+                    first @ '0'..='7' => {
+                        let mut byte = first.to_digit(8)?;
+                        for _ in 0..2 {
+                            byte = byte * 8 + chars.next()?.to_digit(8)?;
+                        }
+                        char::from_u32(byte)?
+                    }
+                    _ => return None,
+                },
+                c => c,
+            };
+            string.push(c);
+        }
+        out.push(string);
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        match chars.next() {
+            None => return Some(out),
+            Some(',') => {}
+            Some(_) => return None,
+        }
+    }
 }
 
 impl TextStatedEntry {
     /// The attribute's name: `_FillValue`, `missing_value`, `valid_min`,
-    /// `valid_max` or `valid_range`.
+    /// `valid_max`, `valid_range`, `scale_factor` or `add_offset`.
     #[must_use]
     pub fn attribute(&self) -> &'static str {
         self.attribute
     }
 
-    /// The text as stated.
+    /// The rule the entry's finding cites: [`PACKING_TYPE`] for a
+    /// `scale_factor` or `add_offset`, and [`VALUE_OF_TYPE`] otherwise.
+    #[must_use]
+    pub fn rule(&self) -> &'static crate::Rule {
+        match self.kind {
+            TextKind::UnusablePacking(_) => &PACKING_TYPE,
+            _ => &VALUE_OF_TYPE,
+        }
+    }
+
+    /// The text as stated, or for a value that is no text, such as several
+    /// strings, the container's rendering of it (#2783).
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
@@ -3672,12 +3868,17 @@ impl TextStatedEntry {
         }
     }
 
-    /// The [`VALUE_OF_TYPE`] finding, located at `variable`, with the
-    /// attribute as its object, naming the stored type as `type_name`
-    /// (`short`, `int16`). An empty `variable`, such as a Zarr array at a
-    /// store's root, which has no name there, is at no variable. Its
-    /// `found` is the text. A text read as numbers is a repair, whose `used`
-    /// is those numbers; any other is ignored, and its message says why.
+    /// The finding of the entry's [`rule`](Self::rule), located at
+    /// `variable`, with the attribute as its object, naming the stored type
+    /// as `type_name` (`short`, `int16`). An empty `variable`, such as a
+    /// Zarr array at a store's root, which has no name there, is at no
+    /// variable. Its `found` is the text, or the container's rendering of a
+    /// value that is no text with only its control and invisible characters
+    /// escaped, and its `expected` is numbers of the type, or a number for
+    /// a `scale_factor` or `add_offset`. A text read as numbers is a repair,
+    /// whose `used` is those numbers; any other is ignored, and its message
+    /// says why: for a `scale_factor` or `add_offset`, that the array is
+    /// not unpacked.
     /// `in_place` is the value a container masks in place of a sentinel it
     /// does not use, as the container writes it, such as netCDF's default
     /// fill for a `_FillValue` that holds no value of its variable's type,
@@ -3730,19 +3931,40 @@ impl TextStatedEntry {
                 shown(held),
                 shown(unused)
             ),
+            TextKind::NonText(_) | TextKind::UnusablePacking(_) => String::new(),
         };
-        let mut message = format!(
-            "{attribute} is stated as the text {text} on the {type_name}{named}, not as \
-             numbers of its type{what}",
-            text = quoted(&self.text),
-        );
+        let mut message = match &self.kind {
+            TextKind::NonText(stated) => format!(
+                "{attribute} is stated as {} on the {type_name}{named}, not as numbers of its \
+                 type, so it is not used",
+                stated.shown(&self.text)
+            ),
+            TextKind::UnusablePacking(stated) => format!(
+                "{attribute} is stated as {} on the {type_name}{named}, not as a number, so the \
+                 variable is not unpacked",
+                stated.shown(&self.text)
+            ),
+            _ => format!(
+                "{attribute} is stated as the text {text} on the {type_name}{named}, not as \
+                 numbers of its type{what}",
+                text = quoted(&self.text),
+            ),
+        };
         let read = self.read_as().map(shown);
         let in_place = in_place.filter(|_| read.is_none());
         if let Some(fill) = in_place {
             let _ = write!(message, "; its default fill {fill} is masked in its place");
         }
+        let found = match &self.kind {
+            TextKind::NonText(stated) | TextKind::UnusablePacking(stated)
+                if *stated != Stated::Text =>
+            {
+                crate::error::bare_rendering(&self.text)
+            }
+            _ => crate::error::bare_text(&self.text),
+        };
         let finding = crate::Finding::new(
-            &VALUE_OF_TYPE,
+            self.rule(),
             if read.is_some() {
                 crate::ReaderAction::Repaired
             } else {
@@ -3755,8 +3977,12 @@ impl TextStatedEntry {
             },
             message,
         )
-        .with_found(crate::error::bare_text(&self.text))
-        .with_expected(format!("numbers of {type_name}"))
+        .with_found(found)
+        .with_expected(if matches!(self.kind, TextKind::UnusablePacking(_)) {
+            "a number".to_string()
+        } else {
+            format!("numbers of {type_name}")
+        })
         .with_object(format!("attribute {}", quoted(self.attribute)));
         match (read, in_place) {
             (Some(numbers), _) => finding.with_used(numbers),
@@ -3902,13 +4128,29 @@ impl CfUnpacking {
     /// Read the rule out of an array's attributes, with no `_Unsigned`
     /// view: without the element type the stored width is not known.
     /// [`from_typed_attributes`](Self::from_typed_attributes) reads it.
+    ///
+    /// When `scale_factor` or `add_offset` is stated as anything but
+    /// numbers, text included, neither is used, and the rule unpacks
+    /// nothing (#2783): netCDF4-python does no unpacking by a list of
+    /// strings, and fails to read the variable by a single text. A Zarr
+    /// `null` for either is read as absent. A `null` `_FillValue`,
+    /// `missing_value` or bound is absent too.
     pub fn from_attributes(attributes: &[Attribute]) -> Self {
-        let scale = attribute(attributes, "scale_factor")
-            .and_then(AttributeValue::number)
-            .unwrap_or(1.0);
-        let offset = attribute(attributes, "add_offset")
-            .and_then(AttributeValue::number)
-            .unwrap_or(0.0);
+        // A pair with one of the two stated as no number unpacks nothing:
+        // scaled but not offset, a value is in no unit (#2783).
+        let packing = |name| attribute(attributes, name);
+        let unpacks = CF_PACKING_ATTRIBUTES
+            .into_iter()
+            .all(|name| packing(name).and_then(unusable_packing).is_none());
+        let number = |name| packing(name).and_then(AttributeValue::number);
+        let (scale, offset) = if unpacks {
+            (
+                number("scale_factor").unwrap_or(1.0),
+                number("add_offset").unwrap_or(0.0),
+            )
+        } else {
+            (1.0, 0.0)
+        };
 
         // `valid_range` is a pair and wins over the separate bounds, which is
         // what the conventions say and what the reference readers do. Its two
@@ -4310,7 +4552,11 @@ impl CfUnpacking {
     /// `valid_range` stated as text on an array of `element_type`, in that
     /// order, the first of each name, when the type is a number's: an
     /// integer or a float (#2719). A text array's `_FillValue` is text of
-    /// its type, and is not listed. What
+    /// its type, and is not listed. Each of the five stated as a value that
+    /// is neither numbers nor one text, such as several strings, is listed
+    /// in its place, and after them a `scale_factor` and then an
+    /// `add_offset` stated as anything but numbers (#2783); the rule uses
+    /// none of these, so each is ignored. What
     /// [`from_typed_attributes`](Self::from_typed_attributes) does with each
     /// is on [`TextStatedEntry`]: a text holding as many numbers as the
     /// attribute takes, and nothing else, is read as them, and those numbers
@@ -4355,11 +4601,22 @@ impl CfUnpacking {
         if !is_numeric(element_type) {
             return Vec::new();
         }
-        CF_NUMERIC_ATTRIBUTES
+        let mut out: Vec<TextStatedEntry> = CF_NUMERIC_ATTRIBUTES
             .into_iter()
             .filter_map(|name| {
-                let AttributeValue::Text(text) = attribute(attributes, name)? else {
-                    return None;
+                // A `null` is no attribute stated (#2783).
+                let text = match attribute(attributes, name).filter(|v| !is_null(v))? {
+                    AttributeValue::Text(text) => text,
+                    // Several strings, or another value no number is read
+                    // from (#2783).
+                    value @ AttributeValue::Opaque(rendering) => {
+                        return Some(TextStatedEntry {
+                            attribute: name,
+                            text: rendering.clone(),
+                            kind: TextKind::NonText(Stated::of(value)),
+                        });
+                    }
+                    AttributeValue::Numbers(_) => return None,
                 };
                 let kind = match read_text(name, text) {
                     Err(kind) => kind,
@@ -4392,7 +4649,19 @@ impl CfUnpacking {
                     kind,
                 })
             })
-            .collect()
+            .collect();
+        // The rule reads a `scale_factor` or `add_offset` as a number only,
+        // as netCDF4-python does (#2783).
+        out.extend(CF_PACKING_ATTRIBUTES.into_iter().filter_map(|name| {
+            let value = attribute(attributes, name)?;
+            let text = unusable_packing(value)?;
+            Some(TextStatedEntry {
+                attribute: name,
+                text: text.to_string(),
+                kind: TextKind::UnusablePacking(Stated::of(value)),
+            })
+        }));
+        out
     }
 
     /// The unsigned integer type this rule reads stored values as, or `None`
@@ -4431,12 +4700,18 @@ impl CfUnpacking {
         Some([a.min(b), a.max(b)])
     }
 
-    /// `scale_factor`, defaulting to 1.
+    /// `scale_factor`, defaulting to 1 when it is absent or `null`. 1 as well
+    /// when either of `scale_factor` and `add_offset` is stated as no
+    /// number, text included, even when the other is a number: the pair is
+    /// then not used (#2783).
     pub fn scale(&self) -> f64 {
         self.scale
     }
 
-    /// `add_offset`, defaulting to 0.
+    /// `add_offset`, defaulting to 0 when it is absent or `null`. 0 as well
+    /// when either of `scale_factor` and `add_offset` is stated as no
+    /// number, text included, even when the other is a number: the pair is
+    /// then not used (#2783).
     pub fn offset(&self) -> f64 {
         self.offset
     }
