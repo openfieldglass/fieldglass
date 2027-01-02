@@ -228,10 +228,9 @@ use fieldglass_core::ReaderAction;
 /// controls, and one field of it is what a reader materializes. The name stays
 /// because it is public API. `u64` because the products compared against it are.
 ///
-/// A chunk is not held to it (#2813). A compressed chunk is held to the bytes
-/// it decodes to, [`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES),
-/// and an uncompressed one to the bytes the store holds for it; only the
-/// chunk's part of the region is read out as values. A chunk of kerchunk's
+/// A chunk is not held to it (#2813). A chunk is held to the bytes it decodes
+/// to, [`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES), compressed
+/// or not (#2829); only the chunk's part of the region is read out as values. A chunk of kerchunk's
 /// `grib` codec is one GRIB message, decoded whole to values, so it is held
 /// to this too.
 pub const MAX_REGION_ELEMENTS: u64 = fieldglass_core::MAX_FIELD_POINTS as u64;
@@ -1427,6 +1426,26 @@ pub(super) fn place_elements(
     exact: Option<&fieldglass_core::array::ExactSentinels>,
     out: &mut [Option<f64>],
 ) -> Result<(), FieldglassError> {
+    // A block wholly inside the region, as every block of a whole-array read
+    // is, is read out whole, with nothing allocated to find that out.
+    let inside = region.len() == shape.len()
+        && region
+            .iter()
+            .zip(shape.iter().zip(origin))
+            .all(|(r, (&extent, &at))| r.start <= at && at.saturating_add(extent) <= r.end);
+    if inside {
+        // No larger than the region, which `read` has held to the field cap.
+        let values = match exact {
+            Some(sentinels) => dtype.read_masked(&bytes, sentinels)?,
+            None => {
+                let raw = dtype.read_values(&bytes)?;
+                drop(bytes);
+                raw.into_iter().map(Some).collect()
+            }
+        };
+        fieldglass_core::array::copy_block(&values, shape, origin, region, out);
+        return Ok(());
+    }
     // The block's part of the region, in the array's coordinates.
     let part: Vec<Range<u64>> = region
         .iter()
@@ -1438,31 +1457,19 @@ pub(super) fn place_elements(
     }
     let lens: Vec<u64> = part.iter().map(|r| r.end - r.start).collect();
     let corner: Vec<u64> = part.iter().map(|r| r.start).collect();
-    let values = if lens.as_slice() == shape {
-        // The whole block is in the region, so no larger than it.
-        match exact {
-            Some(sentinels) => dtype.read_masked(&bytes, sentinels)?,
-            None => {
-                let raw = dtype.read_values(&bytes)?;
-                drop(bytes);
-                raw.into_iter().map(Some).collect()
-            }
-        }
-    } else {
-        // At most the region's count, which `read` has held to the field cap.
-        let count: u64 = lens.iter().product();
-        let mut picked = vec![0u8; count as usize * dtype.size];
-        fieldglass_core::array::copy_block_elements(
-            &bytes,
-            shape,
-            origin,
-            &part,
-            &mut picked,
-            dtype.size,
-        );
-        drop(bytes);
-        element_values(dtype, &picked, exact)?
-    };
+    // At most the region's count, which `read` has held to the field cap.
+    let count: u64 = lens.iter().product();
+    let mut picked = vec![0u8; count as usize * dtype.size];
+    fieldglass_core::array::copy_block_elements(
+        &bytes,
+        shape,
+        origin,
+        &part,
+        &mut picked,
+        dtype.size,
+    );
+    drop(bytes);
+    let values = element_values(dtype, &picked, exact)?;
     fieldglass_core::array::copy_block(&values, &lens, &corner, region, out);
     Ok(())
 }
@@ -5209,7 +5216,7 @@ fn read<O: ObjectSource>(
         let Some(stored) = objects.get(key)? else {
             continue;
         };
-        let origin: Vec<u64> = index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect();
+        let origin = || -> Vec<u64> { index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect() };
         // The `grib` codec decodes to floats only (`GribCodec::check`), so
         // `exact`, which is a 64-bit integer array's, never meets it.
         if let (Some(grib), Some(chunk_len)) = (grib, grib_len) {
@@ -5222,7 +5229,7 @@ fn read<O: ObjectSource>(
                     key = quoted(key)
                 )));
             }
-            fieldglass_core::array::copy_block(&block, chunk_shape, &origin, region, &mut out);
+            fieldglass_core::array::copy_block(&block, chunk_shape, &origin(), region, &mut out);
         } else if let Some(plan) = &whole_shards {
             sharded::read_whole(
                 (&decoder, sentinels),
@@ -5239,7 +5246,7 @@ fn read<O: ObjectSource>(
                 decoder.dtype(),
                 bytes,
                 chunk_shape,
-                &origin,
+                &origin(),
                 region,
                 sentinels,
                 &mut out,

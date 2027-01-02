@@ -1072,10 +1072,10 @@ impl KerchunkRefs {
     /// array is a normal one.
     ///
     /// A chunk is named whatever it decodes to, since this crate links no
-    /// codecs: one past the 256 MiB a compressed chunk may decode to
+    /// codecs: one past the 256 MiB a chunk may decode to
     /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
     /// named here too, and `fieldglass-zarr`'s store refuses it when it is
-    /// read (#2804).
+    /// read (#2804, #2813).
     pub fn chunk_at(
         &self,
         array: &str,
@@ -1114,6 +1114,12 @@ impl KerchunkRefs {
     /// [`FetchPlanError::Array`] holding
     /// [`ArrayError::RangeRunsBackward`](fieldglass_core::ArrayError::RangeRunsBackward)
     /// (#2748), and one that starts where it ends plans nothing.
+    ///
+    /// Each chunk is planned as [`chunk_at`](Self::chunk_at) plans it, so one
+    /// past the 256 MiB a chunk may decode to
+    /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
+    /// planned too, and `fieldglass-zarr`'s store refuses it when it is read
+    /// (#2804, #2829).
     pub fn chunks_covering(
         &self,
         array: &str,

@@ -1356,31 +1356,25 @@ fn a_hostile_shape_is_refused_rather_than_allocated() {
         "{err}"
     );
 
-    // One cell, but of a chunk its 16 stored bytes cannot be. On a 32-bit
-    // target its length overflows an address first, also a parse error.
-    let err = source
-        .read_region("huge", &[0..1, 0..1])
-        .expect_err("the chunk is the problem");
-    assert!(
-        matches!(err, fieldglass_core::FieldglassError::Parse(_)),
-        "{err}"
-    );
-    // One cell of a compressed chunk no read may decode.
-    let err = source
-        .read_region("packed", &[0..1, 0..1])
-        .expect_err("the chunk is the problem");
-    assert!(
-        matches!(
-            err,
-            fieldglass_core::FieldglassError::Array(
-                fieldglass_core::array::ArrayError::ChunkTooLarge {
-                    bytes: 8_000_000_000_000,
-                    ..
-                }
-            )
-        ),
-        "{err}"
-    );
+    // One cell of a chunk no read may hold, uncompressed (#2829) or not, on
+    // every target.
+    for name in ["huge", "packed"] {
+        let err = source
+            .read_region(name, &[0..1, 0..1])
+            .expect_err("the chunk is the problem");
+        assert!(
+            matches!(
+                err,
+                fieldglass_core::FieldglassError::Array(
+                    fieldglass_core::array::ArrayError::ChunkTooLarge {
+                        bytes: 8_000_000_000_000,
+                        ..
+                    }
+                )
+            ),
+            "{name}: {err}"
+        );
+    }
 
     // And a region past the shape is the array model's refusal, not a panic.
     assert!(source.read_region("huge", &[0..1_000_001, 0..1]).is_err());

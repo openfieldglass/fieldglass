@@ -73,15 +73,17 @@ dataset may legally have a chunk far larger than itself. So #813's bound held
 only while that length was under 256 MiB; past it the codecs fell back to the
 ceiling, and a 55 KB file could still have 256 MiB inflated before being
 called corrupt, while a valid file with a big chunk was called corrupt too.
-Since #970 the chunk reader refuses a filtered chunk past 256 MiB, or past
-the 64 Mi values one field holds (the check a Zarr chunk meets), before it
-reads it, as `ArrayError::ChunkTooLarge` or `FieldTooLarge`: a valid file
-asked for too much, which a host reports as `unsupported`. `reverse` refuses
+Since #970 the chunk reader refuses a chunk past 256 MiB before it reads it,
+as `ArrayError::ChunkTooLarge`: a valid file asked for too much, which a host
+reports as `unsupported`. Since #2813 and #2829 that holds for every stored
+chunk, filtered or not, since each is read and held whole, and a chunk is no
+longer held to the 64 Mi values one field holds, which bounds the region a
+read returns. A Zarr chunk, and the same chunk read through a kerchunk
+reference, meets the same check. `reverse` refuses
 the same length as a backstop, so no codec is ever handed an exact length
 past the ceiling. Only a length nothing records, behind a length-changing
 filter, may pass it, by that filter's growth and never past twice the
-ceiling. A chunk every filter skipped, or one the
-index does not store, is not refused: neither is inflated.
+ceiling. A chunk the index does not store is not refused: it is fill.
 
 zstd needs a **second, separate** ceiling, and this is the part worth carrying
 to the next codec. A zstd frame header declares its own window size, and the

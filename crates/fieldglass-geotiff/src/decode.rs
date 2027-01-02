@@ -1498,9 +1498,13 @@ impl Ifd {
     /// for one that runs past the image; [`ArrayError::RegionTooLarge`] for
     /// one that touches more than
     /// [`MAX_PLANNED_CHUNKS`](fieldglass_core::array::MAX_PLANNED_CHUNKS)
-    /// blocks; and
+    /// blocks;
     /// [`ArrayError::FieldTooLarge`] for more samples than one field may
-    /// hold.
+    /// hold; and, before anything is read, the image's own refusals from
+    /// [`decode_refusal`](Self::decode_refusal), such as
+    /// [`ArrayError::ChunkFieldTooLarge`] for a block of more samples than
+    /// one field may hold and [`ArrayError::ChunkTooLarge`] for one past
+    /// 256 MiB.
     pub fn read_region<S: ByteSource + ?Sized>(
         &self,
         source: &S,

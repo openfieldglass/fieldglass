@@ -103,8 +103,8 @@ pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 /// bounds a single decode at a gigabyte. Real grids top out around 25 M points,
 /// and no viewer asks for a slice past this.
 ///
-/// It bounds what a read returns, not how the file stores it. A compressed
-/// Zarr or HDF5 chunk is decoded whole whatever the region, and is bounded
+/// It bounds what a read returns, not how the file stores it. A Zarr or HDF5
+/// chunk is read whole whatever the region, compressed or not, and is bounded
 /// by the bytes it decodes to, [`MAX_CHUNK_BYTES`], alone: only its part of
 /// the region is read out as values, so a chunk of more points than this
 /// reads a region of it (#2813). A GRIB message held in a Zarr chunk is the
@@ -117,11 +117,11 @@ pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 /// comments claimed to match (#707).
 pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 
-/// The most bytes one compressed **chunk** may decode to: 256 MiB. An HDF5
-/// chunk, a Zarr chunk or the inner chunk of a shard, and a GeoTIFF strip or
-/// tile.
+/// The most bytes one **chunk** may decode to: 256 MiB. An HDF5 chunk, a Zarr
+/// chunk or the inner chunk of a shard, compressed or not, and a GeoTIFF strip
+/// or tile.
 ///
-/// A compressed chunk is decoded whole however little of it a read wants,
+/// A chunk is read and decoded whole however little of it a read wants,
 /// and the size it decodes to follows from chunk dimensions the file states,
 /// which may legally dwarf the array. The compression ratio is unbounded, so a
 /// few kilobytes on disk can ask for an allocation of any size, and on a
@@ -139,7 +139,8 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 ///
 /// The number is the one the HDF5 reader has held a chunk to since #970,
 /// made one for every reader, so a chunk read out of a file and the same
-/// chunk read through a kerchunk reference to it are refused alike (#2804).
+/// chunk read through a kerchunk reference to it are refused alike, whatever
+/// codecs each states (#2804, #2829).
 /// The limit may rise in a later release, never fall.
 ///
 /// This is the only bound on a Zarr or HDF5 chunk. It is not held to
@@ -148,7 +149,7 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 /// that and the plane (#2813). A GeoTIFF block is still held to both.
 pub const MAX_CHUNK_BYTES: u64 = 256 << 20;
 
-/// [`ArrayError::ChunkTooLarge`] when one compressed chunk decodes to more
+/// [`ArrayError::ChunkTooLarge`] when one chunk decodes to more
 /// than [`MAX_CHUNK_BYTES`]; `bytes` is what it decodes to. Under the limit
 /// the count is a `usize` on every target.
 pub fn check_chunk_bytes(bytes: u64) -> Result<usize, ArrayError> {

@@ -1008,8 +1008,8 @@ export type ApiError =
    * variable past the reader's memory budget; a slice or a region of more
    * values than one field may hold; a GRIB message in a Zarr chunk, or a
    * TIFF strip or tile, of more values than one field may hold; a
-   * compressed NetCDF-4 or Zarr chunk that is stored as or decodes to more
-   * than one chunk may; a zstd chunk
+   * NetCDF-4 or Zarr chunk that is stored as or decodes to more than one
+   * chunk may; a zstd chunk
    * whose frame states a larger window than a chunk of its size may keep;
    * a classic NetCDF
    * header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr

@@ -1377,6 +1377,35 @@ chunks back through zarr-python: each decodes to 320 MiB or 1 GiB.
 | --- | --- | --- |
 | `kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` | 1726 | `4fcb30ff12f368398a93cb62b8be0e1fc2a1fde4ad32da11067ab0c736775378` |
 
+## Chunks no filter decompresses, and kerchunk's reference to them (#2829)
+
+`kerchunk_netcdf/chunk_no_decompressor.h5` and kerchunk 0.2.10's
+`SingleHdf5ToZarr` reference to it are built by
+`tools/build_kerchunk_no_decompressor_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, h5py 3.16.0 with libhdf5 2.0.0), under a 4 GiB memory cap,
+reproducible byte for byte, at kerchunk's default inline threshold of 100
+bytes and with the URL moved to a template `u` holding the bare file name.
+
+The file holds four `(1, 4, 4)` datasets with `maxshape=(None, None, None)`,
+each in one chunk: `shuffle_f8` (`float64`, `(32, 1024, 1025)`, 256.2 MiB)
+and `shuffle_i2` (`int16`, `(1200, 512, 512)`, 600 MiB) under the shuffle
+filter alone, `gzip_f8`, the first's chunk under gzip, and `plain_f8`, the
+same chunk under no filter. Each chunk is written short with
+`write_direct_chunk`: 64 zero bytes for the shuffle and plain ones,
+and a zlib stream of 1 KiB of zeros for the gzip one. A real shuffle-only
+chunk that size is as large on disk, and fieldglass refuses each of these for
+the size its dimensions state before it reads the chunk, so the stored bytes
+are never read. libhdf5 would read the short shuffle and plain chunks as
+damaged, and is not asked to. kerchunk writes `filters: [shuffle]` with no
+compressor for the shuffle chunks, neither for the plain one, and
+`filters: [zlib]` for the gzip one, all four inline.
+`tests/kerchunk_no_decompressor_ceiling.rs` reads them.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/chunk_no_decompressor.h5` | 16808 | `8f6ee3c23658790cd7e7f9ca8e9caa66a780990c89f7deae83253fde58f0f599` |
+| `kerchunk_netcdf/chunk_no_decompressor.h5.kerchunk.json` | 2758 | `2a12ac84d0dc9cca2b52021fe6cc0133f6bc879e3392ffa328112013e31653bd` |
+
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
 `kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's

@@ -4980,6 +4980,16 @@ file page and the map the names place.
   compressor, shards and `fixedscaleoffset` codes; and
   `crates/fieldglass-grib2/tests/allocations_ahead_of_data.rs` the PNG
   buffer.
+- **#2829, a chunk no filter compresses is refused past 256 MiB through a
+  kerchunk reference, as out of its file.** No manual check: the refusal
+  comes before anything is read, and
+  `crates/fieldglass/tests/kerchunk_no_decompressor_ceiling.rs` reads
+  `chunk_no_decompressor.h5` and kerchunk's reference to it, a shuffle-only
+  `float64` chunk of 256.2 MiB, a shuffle-only `int16` one of 600 MiB, a
+  gzip twin and an unfiltered one, and pins the same refusal both ways.
+  `crates/fieldglass-zarr/tests/chunk_ceiling.rs` pins it for a chunk with
+  no codec, with `shuffle` or `crc32c` alone, and before a host is asked to
+  fetch one.
 - **#2813, a Zarr or HDF5 chunk of more than 64 Mi values reads a region
   of it.** No manual check: no sample store or file has such a chunk, and
   the chunks that are tested are built in the tests, a few kilobytes that

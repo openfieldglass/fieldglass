@@ -382,7 +382,8 @@ fn a_value_past_an_integer_dtype_is_refused() {
 }
 
 /// A chunk shape whose codes would need more bytes than an address holds is
-/// refused before anything is allocated, also when its elements alone fit.
+/// refused before anything is allocated, also when its elements alone fit:
+/// the chunk is past the ceiling first, compressed or not (#2829).
 #[test]
 fn codes_wider_than_an_address_are_refused() {
     let doc = json!({
@@ -396,13 +397,15 @@ fn codes_wider_than_an_address_are_refused() {
         .expect("the metadata reads")
         .decode(&[0u8; 16])
         .unwrap_err();
-    // On a 64-bit target the elements fit an address and the codes do not, so
-    // the filter refuses them. On a 32-bit one the elements already overflow,
-    // and the chunk is refused before the filter is reached.
-    let from_filter = cfg!(target_pointer_width = "64");
+    // 2^61 bytes of elements, a count that fits a `u64` on every target.
     assert!(
-        matches!(&err, FieldglassError::Parse(m)
-            if m.contains("overflows") && m.contains("fixedscaleoffset") == from_filter),
+        matches!(
+            &err,
+            FieldglassError::Array(fieldglass_core::array::ArrayError::ChunkTooLarge {
+                bytes,
+                ..
+            }) if *bytes == 1u64 << 61
+        ),
         "{err:?}"
     );
 }

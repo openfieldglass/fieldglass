@@ -376,11 +376,13 @@
 //! * The region a read returns holds at most [`MAX_FIELD_POINTS`] values,
 //!   64 Mi, one field. A larger region is refused before anything is
 //!   fetched.
-//! * A compressed chunk is decoded whole, whatever part of it the region
+//! * A chunk is fetched and decoded whole, whatever part of it the region
 //!   wants, and may decode to at most 256 MiB
-//!   ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)). A
-//!   larger one is refused before it is fetched or decompressed. So is each
-//!   compressed inner chunk of a shard, and a shard compressed whole.
+//!   ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)),
+//!   compressed or not. A larger one is refused before it is fetched or
+//!   decompressed (#2829). So is each inner chunk of a shard, and a shard
+//!   with codecs over it, which is fetched whole. A shard with none is read
+//!   by its index, and is not held to it.
 //!
 //! A chunk is not held to the field cap. Only the part of it inside the
 //! region is read out as values, so a read holds the chunk's decoded bytes
@@ -721,17 +723,7 @@ impl ChunkDecoder {
         self.chunk_shape
             .iter()
             .try_fold(self.dtype.size, |acc, &n| acc.checked_mul(n))
-            .ok_or_else(|| {
-                self.chain.overflow(
-                    &self.chunk_shape,
-                    self.dtype.size,
-                    FieldglassError::Parse(format!(
-                        "a chunk of {} {}-byte elements overflows an address",
-                        shape_words(&self.chunk_shape),
-                        self.dtype.size
-                    )),
-                )
-            })
+            .ok_or_else(|| self.chain.overflow(&self.chunk_shape, self.dtype.size))
     }
 
     /// Decode one stored chunk to its raw element bytes, in C order.

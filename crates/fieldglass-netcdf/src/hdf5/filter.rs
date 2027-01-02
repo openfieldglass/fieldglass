@@ -545,9 +545,9 @@ fn filter_growth(f: &Filter, len: u64) -> u64 {
 /// Refuse, before it is read, a chunk whose `chunk_bytes` decoded no reader
 /// here holds at once (#970).
 ///
-/// A filtered chunk is decoded whole however little of it a read wants, and
-/// its dimensions are the file's own numbers, which may legally dwarf the
-/// dataset. More than [`MAX_DECOMPRESSED_CHUNK`] bytes is a valid file asked
+/// A chunk is read and held whole however little of it a read wants, filtered
+/// or not, and its dimensions are the file's own numbers, which may legally
+/// dwarf the dataset. More than [`MAX_DECOMPRESSED_CHUNK`] bytes is a valid file asked
 /// for too much, so it is [`ArrayError::ChunkTooLarge`], which a host reports
 /// as `unsupported` rather than a corrupt file.
 ///
@@ -558,8 +558,11 @@ fn filter_growth(f: &Filter, len: u64) -> u64 {
 /// a region of it at the cost of its 80 MiB. A Zarr chunk is held to the
 /// same bound alone.
 ///
-/// An unfiltered chunk needs neither: it is read at its stored size, which
-/// must be the chunk's own and is checked to be before the read (#997).
+/// An unfiltered chunk is held to it too (#2829): it is read at its stored
+/// size, which must be the chunk's own and is checked to be before the read
+/// (#997), and held whole as a filtered one is. So a chunk read out of a file
+/// and the same chunk read through a kerchunk reference are refused alike,
+/// whatever codecs the reference states for it.
 pub(super) fn check_chunk_size(chunk_bytes: usize) -> Result<(), FieldglassError> {
     if chunk_bytes > MAX_DECOMPRESSED_CHUNK {
         return Err(chunk_too_large(chunk_bytes as u64));
