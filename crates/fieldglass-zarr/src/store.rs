@@ -5123,6 +5123,13 @@ fn read<O: ObjectSource>(
     };
     let sentinels = exact.map(|e| e.sentinels);
 
+    // What the decode would refuse any stored chunk of this array as, past
+    // the ceiling one chunk may decode to, known from the metadata (#2804).
+    // It is given before the chunk is fetched or read: in place of naming it
+    // for a host to fetch, and, for a source that holds it, once the source
+    // says it is there. A chunk the store never wrote is the fill value, as
+    // the HDF5 reader reads a chunk its index does not store.
+    let mut too_large = decoder.check_ceiling().err();
     let keys = keys_of(array, &covering)?;
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     // A chunk the source was never given is not one the store left unwritten,
@@ -5136,8 +5143,13 @@ fn read<O: ObjectSource>(
     if !ranged.is_empty() {
         let owed = sharded::owed_of(objects, array, region, &covering, &keys, &ranged)?;
         // The keys as data, so a host fetches them and reads again (#1171).
-        // One the store does not hold is given as absent (a 404).
+        // One the store does not hold is given as absent (a 404). A chunk
+        // the decode would refuse as too large is refused first, so a host
+        // fetches nothing it cannot read (#2804).
         if !owed.is_empty() {
+            if let Some(refusal) = too_large {
+                return Err(refusal);
+            }
             return Err(FieldglassError::not_fetched(sharded::Owed::keys(&owed)));
         }
     }
@@ -5164,6 +5176,14 @@ fn read<O: ObjectSource>(
     for (index, key) in covering.iter().zip(&keys) {
         // Once a chunk, or a shard (#1527).
         fieldglass_core::cancel::check()?;
+        // Asked of the source's size for the key, which a reference document
+        // states without a read.
+        if too_large.is_some()
+            && objects.object_size(key)?.is_some()
+            && let Some(refusal) = too_large.take()
+        {
+            return Err(refusal);
+        }
         if let Some(plan) = &by_range
             && ranged.contains(key)
         {

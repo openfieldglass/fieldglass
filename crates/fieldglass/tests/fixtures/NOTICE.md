@@ -1351,6 +1351,28 @@ stores built in a temporary folder and not kept, each read with
                               finding, as the stores read the same
 ```
 
+## A kerchunk reference to chunks past the decode ceiling (#2804)
+
+`kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` is kerchunk
+0.2.10's `SingleHdf5ToZarr` reference to `fieldglass-netcdf`'s committed
+`hdf5_chunk_past_ceiling.h5` (#970; its provenance is in that crate's
+`tests/fixtures/NOTICE.md`). It is built by
+`tools/build_kerchunk_chunk_ceiling_fixture.py` in the pre-commit venv
+(kerchunk 0.2.10, h5py 3.16.0, hdf5plugin 7.0.0), under a 4 GiB memory cap,
+reproducible byte for byte, at kerchunk's default inline threshold of 100
+bytes and with the URL moved to a template `u` holding the bare file name.
+kerchunk reads only the file's metadata and chunk index, so no chunk is
+decoded. `deflate_f8_bomb`'s 17-byte chunk is inline; the two zstd chunks
+are byte ranges (4056 + 32782 and 39774 + 10254, where the file's oracle
+places them), and `deflate_f8_unwritten` has no chunk key. kerchunk writes
+each HDF5 filter as a v2 filter with no compressor. Nothing reads the
+chunks back through zarr-python: each decodes to 320 MiB or 1 GiB.
+`tests/kerchunk_chunk_ceiling.rs` reads it.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` | 1726 | `4fcb30ff12f368398a93cb62b8be0e1fc2a1fde4ad32da11067ab0c736775378` |
+
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
 `kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's

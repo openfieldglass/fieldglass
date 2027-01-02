@@ -174,7 +174,9 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// # Errors
     ///
-    /// Those of [`inner_chunk_ranges`](Self::inner_chunk_ranges).
+    /// Those of [`inner_chunk_ranges`](Self::inner_chunk_ranges), and, when
+    /// anything is owed, a chunk a read would refuse as past the 256 MiB one
+    /// chunk may decode to, before it is named (#2804).
     pub fn unfetched_for(
         &self,
         array: &str,
@@ -198,7 +200,9 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// # Errors
     ///
-    /// Those of [`inner_chunk_ranges`](Self::inner_chunk_ranges).
+    /// Those of [`inner_chunk_ranges`](Self::inner_chunk_ranges), and, when
+    /// anything is owed, a chunk a read would refuse as past the 256 MiB one
+    /// chunk may decode to, before it is named (#2804).
     pub fn unfetched_keys_for(
         &self,
         array: &str,
@@ -457,7 +461,17 @@ pub(super) fn owed<O: ObjectSource>(
     let keys = keys_of(array, &covering)?;
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     let unfetched = objects.unfetched(&refs);
-    owed_of(objects, array, region, &covering, &keys, &unfetched)
+    let owed = owed_of(objects, array, region, &covering, &keys, &unfetched)?;
+    // What the read would refuse before naming these, refused here too, so a
+    // host that plans its fetches from this fetches nothing it cannot read
+    // (#2804). Built only when something is owed; an array whose codecs do
+    // not build names its chunks as before, and its read says why.
+    if !owed.is_empty()
+        && let Ok(decoder) = crate::ChunkDecoder::from_metadata(&array.meta)
+    {
+        decoder.check_ceiling()?;
+    }
+    Ok(owed)
 }
 
 /// [`owed`], for a read that has already spelled the covering chunks' keys
