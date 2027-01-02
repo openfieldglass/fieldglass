@@ -2305,12 +2305,17 @@ const NON_COORD_PREPEND: &str = "_nc4_non_coord_";
 /// stores a variable `x(t, x)` as `_nc4_non_coord_x`, so that it does not
 /// take the name of the dimension `x`'s scale, and lists it as `x`.
 ///
-/// `None` unless the last segment starts with the prefix, in that case,
-/// and is longer than it: `g/_nc4_non_coord_x` gives `g/x`, and
-/// `_nc4_non_coord_` alone gives `None`. The NetCDF-4 reader names a
-/// dataset so, and the Zarr store an array of a kerchunk reference, which
-/// keeps the HDF5 name. Each keeps the stored name when its group has
-/// another variable of the shorter one.
+/// `None` unless the last segment starts with the prefix, in lowercase as
+/// netCDF-C writes it, and is longer than it: `g/_nc4_non_coord_x` gives
+/// `g/x`, and `_nc4_non_coord_` alone and `_NC4_NON_COORD_x` give `None`.
+/// The NetCDF-4 reader names a dataset so, keeping the stored name when
+/// its group has another variable of the shorter one. So does the Zarr
+/// store an array of a kerchunk reference, which keeps the HDF5 name,
+/// keeping the stored name when the reference has another array, or a
+/// node that may be one, at the shorter name, or when the array's first
+/// axis is on its group's dimension of that name: kerchunk drops a
+/// dimension scale that holds no data, so the reference may not show the
+/// other variable.
 pub fn without_non_coord_prefix(path: &str) -> Option<String> {
     let (group, leaf) = path.rsplit_once('/').unwrap_or(("", path));
     let name = leaf

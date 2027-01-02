@@ -3199,23 +3199,50 @@ fn clash_of(
 ///
 /// An array keeps its path when the store has another array, or a node
 /// that may be one, at the shorter name, as the direct read keeps it when
-/// the group has another variable of that name. kerchunk writes no array
-/// for a pure dimension, the scale netCDF-C moved the name away from, so
-/// any array there is a variable. Allocates nothing for a store with no
-/// name that has the prefix.
+/// the group has another variable of that name. It also keeps it when its
+/// first axis states the shorter name, the path kerchunk names its own
+/// group's dimension of that name by (#2833). netCDF-C makes a variable
+/// whose first dimension is its group's dimension of its own name that
+/// dimension's coordinate variable, at any rank, and never stores one under
+/// the prefix. So such an array comes from another writer, with a scale of
+/// the shorter name beside it, and kerchunk 0.2.10 drops a dimension scale
+/// with no chunk allocated (`kerchunk/hdf.py`: `if
+/// h5py.h5ds.is_scale(h5obj.id) and not cinfo: return`), a coordinate
+/// variable that was never written among them. The reference cannot say
+/// whether the scale was a variable, so the prefix stays.
+///
+/// Otherwise no array at the shorter name is read as a pure dimension
+/// there, the scale netCDF-C moved the name away from, as kerchunk writes
+/// no array for one. Allocates nothing for a store with no name that has
+/// the prefix.
 fn non_coord_names(nodes: &BTreeMap<String, Node>) -> BTreeMap<String, String> {
     let mut renamed = BTreeMap::new();
     for (path, node) in nodes {
-        if !matches!(node, Node::Array { .. }) {
+        let Node::Array {
+            document,
+            attributes,
+            edition,
+            ..
+        } = node
+        else {
             continue;
-        }
+        };
         let Some(name) = without_non_coord_prefix(path) else {
             continue;
         };
-        if !matches!(
+        let taken = matches!(
             nodes.get(&name),
             Some(Node::Array { .. } | Node::Unreadable { .. })
-        ) {
+        );
+        let rank = document
+            .get("shape")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        let first = rank
+            .and_then(|rank| stated_list(document, attributes, *edition, rank))
+            .and_then(<[Value]>::first)
+            .and_then(stated_name);
+        if !taken && first != Some(name.as_str()) {
             renamed.insert(path.clone(), name);
         }
     }
@@ -4195,7 +4222,16 @@ fn build(
     } else {
         BTreeMap::new()
     };
-    for (path, node) in nodes {
+    // The arrays are described in the order they are listed, a renamed one
+    // by its new name, so the findings met here follow the listing (#2833).
+    // A store with none is in that order already, and is not copied.
+    let mut nodes = nodes;
+    let mut listed: Vec<(String, Node)> = Vec::new();
+    if !renamed.is_empty() {
+        listed = std::mem::take(&mut nodes).into_iter().collect();
+        listed.sort_by(|(a, _), (b, _)| listed_name(&renamed, a).cmp(listed_name(&renamed, b)));
+    }
+    for (path, node) in nodes.into_iter().chain(listed) {
         let (document, attributes, unread, edition) = match node {
             Node::Array { .. } if too_deep(&path) => {
                 // The limit is on a node's own path, an array's as a
@@ -4333,11 +4369,6 @@ fn build(
         });
     }
 
-    // A renamed array is named in the order of its new name, which the
-    // arrays of a group are kept in and found by.
-    if !renamed.is_empty() {
-        described.sort_by(|a, b| a.path.cmp(&b.path));
-    }
     // Over a reference, the later axes of a dimension scale, which kerchunk
     // names after the scale, and kerchunk's placeholders are read as
     // unnamed, which takes every array of a group to tell (#2802, #2746).
@@ -4390,7 +4421,8 @@ fn build(
     }
 
     // Then each array's axes are named, in path order, which is byte order
-    // of the path, so in each group the order of the arrays' own names. A
+    // of the path, a renamed array's stored one, so in each group the order
+    // of the arrays' own names as the store holds them. A
     // dimension is shared by name across its group, so every array on it
     // must give it one length (#2459). A one-dimensional array named after
     // its one dimension, a coordinate, gives it its length; with none, the
@@ -4414,6 +4446,19 @@ fn build(
     let mut deferred: Vec<(String, usize)> = Vec::new();
     // The axes of each array whose dimension an enclosing group declares.
     let mut elsewhere_of = Elsewhere::new();
+    // A renamed array is named in the order of its stored name, the order
+    // netCDF-C reads the datasets in and numbers their anonymous axes in
+    // (#2833), and listed in the order of its new name, below.
+    if !renamed.is_empty() {
+        let stored: BTreeMap<&str, &str> = renamed
+            .iter()
+            .map(|(stored, name)| (name.as_str(), stored.as_str()))
+            .collect();
+        fn stored_name<'a>(stored: &BTreeMap<&'a str, &'a str>, d: &'a Described) -> &'a str {
+            stored.get(d.path.as_str()).copied().unwrap_or(&d.path)
+        }
+        described.sort_by(|a, b| stored_name(&stored, a).cmp(stored_name(&stored, b)));
+    }
     let mut rest = described.into_iter();
     while let Some(d) = rest.next() {
         let Described {
@@ -4502,6 +4547,13 @@ fn build(
         push_dimensions(&mut parts.dimensions, &axes, shape);
         parts.arrays[index].dimensions = axes;
     }
+    // Each group's arrays are kept in, and found by, the order of their
+    // names, a renamed one's new name.
+    if !renamed.is_empty() {
+        for parts in groups.values_mut() {
+            parts.arrays.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+    }
     // An axis left unnamed has its anonymous dimension by now.
     for (path, key, axis, length, guess) in scale_axes {
         use crate::rules::ScaleAxisRead;
@@ -4538,6 +4590,12 @@ fn build(
         || !notes.exact.is_empty())
     .then(|| Box::new(notes));
     (assemble(groups), arrays, problems, notes)
+}
+
+/// The name the array at `path` is listed by: its new name when
+/// [`non_coord_names`] renamed it, its path otherwise.
+fn listed_name<'a>(renamed: &'a BTreeMap<String, String>, path: &'a str) -> &'a str {
+    renamed.get(path).map_or(path, String::as_str)
 }
 
 /// The document that names the axes of the array at `path`, whose chunks
@@ -4615,19 +4673,11 @@ fn describe(
     // convention is an `_ARRAY_DIMENSIONS` attribute. An axis without a name,
     // or every axis, when the list is the wrong length, is left unnamed.
     let stated: Vec<Option<String>> = {
-        let names = match edition {
-            3 => document.get("dimension_names"),
-            _ => attributes.get("_ARRAY_DIMENSIONS"),
-        }
-        .and_then(Value::as_array)
-        .filter(|names| names.len() == rank);
+        let names = stated_list(document, attributes, edition, rank);
         (0..rank)
             .map(|axis| {
-                // Python's bare NaN or infinity names no axis (#2800).
-                let named = names.map(|n| &n[axis]);
-                named
-                    .filter(|n| crate::json::non_finite(n).is_none())
-                    .and_then(Value::as_str)
+                names
+                    .and_then(|n| stated_name(&n[axis]))
                     .map(str::to_string)
             })
             .collect()
@@ -4648,6 +4698,33 @@ fn describe(
         meta,
         presented_fill,
     ))
+}
+
+/// The names an array's metadata states for its axes, when it states one
+/// for each of `rank`: a v3 `dimension_names`, or in v2, which has none,
+/// xarray's `_ARRAY_DIMENSIONS` attribute.
+fn stated_list<'a>(
+    document: &'a Value,
+    attributes: &'a Map<String, Value>,
+    edition: u8,
+    rank: usize,
+) -> Option<&'a [Value]> {
+    match edition {
+        3 => document.get("dimension_names"),
+        _ => attributes.get("_ARRAY_DIMENSIONS"),
+    }
+    .and_then(Value::as_array)
+    .filter(|names| names.len() == rank)
+    .map(Vec::as_slice)
+}
+
+/// The name an entry of [`stated_list`] gives its axis: a string, but not
+/// Python's bare NaN or infinity, which names no axis (#2800).
+fn stated_name(entry: &Value) -> Option<&str> {
+    if crate::json::non_finite(entry).is_some() {
+        return None;
+    }
+    entry.as_str()
 }
 
 /// Why [`describe`] refused an array's document, as a code (#1129).
@@ -7125,6 +7202,94 @@ mod tests {
             .map(|f| f.location().variable.clone().unwrap_or_default())
             .collect();
         assert_eq!(found, ["a", "x"], "{:?}", store.findings());
+    }
+
+    /// The arrays of each group of `store`, path-qualified, in the order
+    /// the store lists them.
+    fn listed(store: &ZarrStore<Reference>) -> Vec<String> {
+        store
+            .group()
+            .arrays_qualified()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Over a reference, an `_nc4_non_coord_` array whose first axis states
+    /// its group's dimension of the shorter name keeps its stored name, at
+    /// any rank: netCDF-C makes such a variable that dimension's coordinate
+    /// variable, under its own name, so the prefix says the reference left
+    /// out a scale of that name, which kerchunk does for one never written
+    /// (#2833). On a later axis, or on an enclosing group's dimension of
+    /// the name, the prefix comes off, as netCDF-C writes those.
+    #[test]
+    fn a_reference_keeps_the_prefix_on_an_array_on_its_own_names_dimension() {
+        let store = short_axis_store(&[
+            (
+                "_nc4_non_coord_x",
+                &[3, 2],
+                &[3, 2],
+                &["x", "y"],
+                "null",
+                &[],
+            ),
+            ("g/_nc4_non_coord_x", &[3], &[3], &["g/x"], "null", &[]),
+            ("h/_nc4_non_coord_x", &[3], &[3], &["x"], "null", &[]),
+            (
+                "_nc4_non_coord_y",
+                &[3, 2],
+                &[3, 2],
+                &["x", "y"],
+                "null",
+                &[],
+            ),
+        ]);
+        assert_eq!(
+            listed(&store),
+            ["_nc4_non_coord_x", "y", "g/_nc4_non_coord_x", "h/x"]
+        );
+        // Each on the axes it states.
+        let axes = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(axes("_nc4_non_coord_x"), ["x", "y"]);
+        assert_eq!(axes("y"), ["x", "y"]);
+        assert_eq!(axes("g/_nc4_non_coord_x"), ["x"]);
+        assert_eq!(axes("h/x"), ["x"]);
+        // An axis whose stated list does not fit the shape is not stated.
+        let store =
+            short_axis_store(&[("_nc4_non_coord_x", &[3, 2], &[3, 2], &["x"], "null", &[])]);
+        assert_eq!(listed(&store), ["x"]);
+    }
+
+    /// A renamed array is named in the order of its stored name, so its
+    /// anonymous axes are numbered where netCDF-C numbers them, and a
+    /// `zarr.reference.scale-axis` finding on an axis left unnamed names
+    /// the number the axis has (#2833). `_nc4_non_coord_z` comes before
+    /// `lat` stored, and after it listed.
+    #[test]
+    fn a_renamed_array_is_numbered_by_its_stored_name() {
+        let store = short_axis_store(&[
+            (
+                "_nc4_non_coord_z",
+                &[5],
+                &[5],
+                &["phony_dim_0"],
+                "null",
+                &[],
+            ),
+            ("lat", &[3, 7], &[3, 7], &["lat", "lat"], "null", &[]),
+        ]);
+        assert_eq!(listed(&store), ["lat", "z"]);
+        let axes = |name: &str| store.array(name).expect("listed").dimensions.clone();
+        assert_eq!(axes("z"), ["phony_dim_0"]);
+        assert_eq!(axes("lat"), ["lat", "phony_dim_1"]);
+        assert_eq!(scale_axis_findings(&store), ["lat 1 phony_dim_1"]);
+        let dims: Vec<_> = store
+            .group()
+            .dimensions
+            .iter()
+            .map(|d| (d.name.as_str(), d.length))
+            .collect();
+        assert_eq!(dims, [("phony_dim_0", 5), ("lat", 3), ("phony_dim_1", 7)]);
     }
 
     /// Each `zarr.reference.scale-axis` finding of `store`: the array, the

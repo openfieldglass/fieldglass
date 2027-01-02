@@ -294,7 +294,26 @@
 //! [`without_non_coord_prefix`](fieldglass_core::array::without_non_coord_prefix)
 //! takes it off, unless the store has another array, or a node that may be
 //! one, at the shorter name. Its chunks are read from under the stored
-//! name.
+//! name. Its anonymous axes are numbered in the order of its stored name,
+//! which is the order netCDF-C reads the datasets in (#2833).
+//!
+//! kerchunk 0.2.10 writes no array for a dimension scale with no chunk
+//! allocated (`kerchunk/hdf.py`: `if h5py.h5ds.is_scale(h5obj.id) and not
+//! cinfo: return`). That leaves out a pure dimension, and also a
+//! coordinate variable that was never written. So an array missing at the
+//! shorter name does not prove the name free. netCDF-C never stores an
+//! array under the prefix when its first axis is on its group's dimension
+//! of the shorter name, since such a variable is that dimension's
+//! coordinate variable. Over a reference such an array keeps the prefix,
+//! so it cannot stand in for the coordinate kerchunk left out (#2833).
+//! Two cases of files netCDF-C does not write are left:
+//!
+//! * `_nc4_non_coord_x` on a pure dimension `x`, which netCDF-C lists as
+//!   the variable `x(x)`: the reference keeps `_nc4_non_coord_x`.
+//! * `_nc4_non_coord_x` on another dimension, beside a coordinate `x` that
+//!   was never written: the direct read lists `_nc4_non_coord_x` and `x`,
+//!   and the reference lists the array as `x`, as it has no trace of the
+//!   other.
 //!
 //! Only a store opened over a kerchunk reference is read so: a store of
 //! its own whose arrays give a dimension two lengths keeps the first, with

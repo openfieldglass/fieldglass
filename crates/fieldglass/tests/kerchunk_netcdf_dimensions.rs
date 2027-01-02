@@ -1247,3 +1247,252 @@ fn a_session_lists_the_variable_by_its_netcdf_name_and_places_by_it() {
         assert_eq!((v.detected_y_dim, v.detected_x_dim), (Some(1), Some(2)));
     }
 }
+
+/// No dimension scales, and `_nc4_non_coord_z` (5), `a` (4) and `m` (6):
+/// netCDF-C numbers the anonymous axes in the order of the HDF5 names
+/// (#2833).
+const NON_COORD_PHONY_ORDER: Case = Case {
+    name: "non_coord_phony_order.h5",
+    file: include_bytes!("fixtures/kerchunk_netcdf/non_coord_phony_order.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/non_coord_phony_order.h5.kerchunk.json"),
+};
+
+/// The coordinate scale `x`, never written, which kerchunk drops,
+/// `_nc4_non_coord_x` on it and `v(y, x)` (#2833).
+const NON_COORD_DROPPED: Case = Case {
+    name: "non_coord_dropped_coordinate.h5",
+    file: include_bytes!("fixtures/kerchunk_netcdf/non_coord_dropped_coordinate.h5"),
+    refs: include_str!("fixtures/kerchunk_netcdf/non_coord_dropped_coordinate.h5.kerchunk.json"),
+};
+
+/// netCDF4-python's variables of a file `oracle.json` beside it: each with
+/// its dimensions and values, in its order.
+type OracleVariable = (String, Vec<String>, Vec<Option<f64>>);
+
+fn oracle_variables(oracle: &str) -> Vec<OracleVariable> {
+    let oracle: serde_json::Value = serde_json::from_str(oracle).expect("the oracle parses");
+    oracle["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .map(|v| {
+            let dims = v["dimensions"].as_array().expect("dimensions");
+            let values = v["values"].as_array().expect("values");
+            (
+                v["name"].as_str().expect("a name").to_string(),
+                dims.iter()
+                    .map(|d| d.as_str().unwrap().to_string())
+                    .collect(),
+                values.iter().map(serde_json::Value::as_f64).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The variables of each [`DEFAULT_FILL`] finding, in the order `source`
+/// gives them.
+fn fill_findings_in_order(source: &dyn ArraySource) -> Vec<String> {
+    source
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == DEFAULT_FILL)
+        .map(|f| f.location().variable.clone().unwrap_or_default())
+        .collect()
+}
+
+/// A variable as [`session_view`] gives it.
+type SessionRow = (String, Vec<(String, u64)>, String);
+
+/// Each variable a `Session` lists, with its dimensions and lengths, and
+/// where `place_slice` puts its last two axes, as the first and last
+/// longitude and latitude, or the error.
+fn session_view(session: &Session) -> Vec<SessionRow> {
+    session
+        .variables()
+        .into_iter()
+        .map(|v| {
+            let dims: Vec<(String, u64)> =
+                v.dims.iter().map(|d| (d.name.clone(), d.length)).collect();
+            let rank = u32::try_from(dims.len()).unwrap();
+            let placed = if rank >= 2 {
+                match session.place_slice(v.index, rank - 2, rank - 1) {
+                    Ok(p) => format!("{:?}", p.geometry()),
+                    Err(e) => format!("error: {e}"),
+                }
+            } else {
+                String::new()
+            };
+            (v.name, dims, placed)
+        })
+        .collect()
+}
+
+/// A renamed array keeps the anonymous dimension netCDF-C numbers it on
+/// (#2833). netCDF-C numbers the anonymous axes in the order it reads the
+/// datasets, the order of their HDF5 names, so `_nc4_non_coord_z` is first.
+/// Over the reference the renamed `z` is listed in the order of its new
+/// name, last, but keeps `phony_dim_0`, as the file and netCDF4-python
+/// give it. Before, the reference put it on `phony_dim_2` and moved `a` and
+/// `m` down one. The reference's fill findings come in the order the
+/// arrays are listed.
+#[test]
+fn a_renamed_array_keeps_the_anonymous_dimension_netcdf_c_numbers_it_on() {
+    let case = &NON_COORD_PHONY_ORDER;
+    let (file, store) = reads_as_the_file(case, &["a", "m", "z"]);
+    let oracle = oracle_variables(include_str!(
+        "fixtures/kerchunk_netcdf/non_coord_phony_order.h5.oracle.json"
+    ));
+    let mut expected: Vec<(String, Vec<String>)> = oracle
+        .iter()
+        .map(|(name, dims, _)| (name.clone(), dims.clone()))
+        .collect();
+    expected.sort();
+    assert_eq!(
+        expected,
+        [
+            ("a".to_string(), vec!["phony_dim_1".to_string()]),
+            ("m".to_string(), vec!["phony_dim_2".to_string()]),
+            ("z".to_string(), vec!["phony_dim_0".to_string()]),
+        ]
+    );
+    assert_eq!(axes(store.group()), expected);
+    assert_eq!(axes(file.group()), expected);
+    for (name, _, values) in &oracle {
+        let region = whole(store.group(), name);
+        assert_eq!(&store.read_region(name, &region).unwrap(), values, "{name}");
+    }
+    // The dimensions in the order netCDF-C numbers them.
+    let listed: Vec<_> = store
+        .group()
+        .dimensions
+        .iter()
+        .map(|d| (d.name.as_str(), d.length))
+        .collect();
+    assert_eq!(
+        listed,
+        [("phony_dim_0", 5), ("phony_dim_1", 4), ("phony_dim_2", 6)]
+    );
+    assert!(in_name_order(store.group()), "{:?}", store.group().arrays);
+    let names: Vec<_> = store
+        .group()
+        .arrays
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["a", "m", "z"]);
+    // The reference's fill findings, one for each array, follow the listing.
+    assert_eq!(fill_findings_in_order(&store), ["a", "m", "z"]);
+    let (rest, _) = split_default_fill(&store);
+    assert_eq!(rest, findings(&file));
+    // A host sees the same arrays over the file and over the reference.
+    let over_file = Session::open(case.file.to_vec()).expect("opens");
+    let over_reference = Session::open_store(objects(case)).expect("the reference opens");
+    assert_eq!(session_view(&over_reference), session_view(&over_file));
+}
+
+/// kerchunk 0.2.10 drops a dimension scale with no allocated chunk
+/// (`kerchunk/hdf.py`: `if h5py.h5ds.is_scale(h5obj.id) and not cinfo:
+/// return`), a coordinate variable among them, so the reference has no
+/// array `x` where the file has the coordinate `x`, never written. The
+/// array `_nc4_non_coord_x` on `x` keeps its name over the reference, as in
+/// the file, where netCDF4-python lists the coordinate `x`, all zeros, and
+/// the direct read keeps `_nc4_non_coord_x` beside it (#2833). netCDF-C
+/// never stores an array whose first axis is on its own group's dimension
+/// of its name under the prefix, as it is that dimension's coordinate
+/// variable, so the reference cannot say `x` is free. Before, the reference
+/// listed it as `x`, and it stood in for the coordinate: `v` was placed on
+/// longitudes 7 to 9.
+#[test]
+fn a_reference_keeps_the_prefix_on_an_array_on_its_own_names_dimension() {
+    let case = &NON_COORD_DROPPED;
+    let file = direct(case);
+    let store = ZarrStore::open(objects(case)).expect("the reference opens");
+    let refs: serde_json::Value = serde_json::from_str(case.refs).unwrap();
+    assert!(
+        refs["refs"].get("x/.zarray").is_none(),
+        "kerchunk dropped x"
+    );
+    let oracle = oracle_variables(include_str!(
+        "fixtures/kerchunk_netcdf/non_coord_dropped_coordinate.h5.oracle.json"
+    ));
+    let x = oracle.iter().find(|(name, ..)| name == "x").unwrap();
+    assert_eq!(x.2, [Some(0.0); 3]);
+    assert_eq!(
+        array_names(file.group()),
+        ["_nc4_non_coord_x", "v", "x", "y"]
+    );
+    assert_eq!(array_names(store.group()), ["_nc4_non_coord_x", "v", "y"]);
+    assert!(in_name_order(store.group()), "{:?}", store.group().arrays);
+    assert_eq!(dimensions(store.group()), dimensions(file.group()));
+    for (array, values) in [
+        ("_nc4_non_coord_x", vec![Some(7.0), Some(8.0), Some(9.0)]),
+        (
+            "v",
+            oracle.iter().find(|(n, ..)| n == "v").unwrap().2.clone(),
+        ),
+        ("y", vec![Some(10.0), Some(20.0)]),
+    ] {
+        let region = whole(file.group(), array);
+        assert_eq!(whole(store.group(), array), region, "{array}");
+        assert_eq!(
+            store.read_region(array, &region).unwrap(),
+            values,
+            "{array}"
+        );
+        assert_eq!(file.read_region(array, &region).unwrap(), values, "{array}");
+        let axes_of = |group: &Group| {
+            group
+                .arrays
+                .iter()
+                .find(|a| a.name == array)
+                .map(|a| a.dimensions.clone())
+        };
+        assert_eq!(axes_of(store.group()), axes_of(file.group()), "{array}");
+    }
+    // The fill findings name the arrays as listed, in the listing's order.
+    assert_eq!(
+        fill_findings_in_order(&store),
+        ["_nc4_non_coord_x", "v", "y"]
+    );
+    assert_eq!(split_default_fill(&store).0, findings(&file));
+    // A host lists `v` over both. Over the file it is placed on the
+    // coordinate `x`; over the reference `x` has no values, and no array
+    // stands in for them.
+    let over_file = Session::open(case.file.to_vec()).expect("opens");
+    let over_reference = Session::open_store(objects(case)).expect("the reference opens");
+    let (file_view, reference_view) = (session_view(&over_file), session_view(&over_reference));
+    // Placed on the file's coordinate, all zeros; over the reference on
+    // nothing, where it was placed on `_nc4_non_coord_x`'s 7 to 9.
+    let geometry = |view: &[SessionRow]| view[0].2.clone();
+    assert_eq!(
+        geometry(&file_view),
+        "LatLon(LatLonParams { ni: 3, nj: 2, lat_first: 10.0, lon_first: 0.0, lat_last: 20.0, \
+         lon_last: 0.0 })"
+    );
+    assert!(
+        geometry(&reference_view).starts_with("Unsupported"),
+        "{reference_view:?}"
+    );
+    let names = |view: &[SessionRow]| {
+        view.iter()
+            .map(|(name, dims, _)| (name.clone(), dims.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&reference_view), names(&file_view));
+    let v = over_reference
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v");
+    let lon = over_reference.axis_values(v.index, 1).expect("x");
+    assert_eq!(lon.coordinates, None, "{lon:?}");
+    let v_file = over_file
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .unwrap();
+    let lon_file = over_file.axis_values(v_file.index, 1).expect("x");
+    assert_eq!(lon_file.coordinates, Some(vec![0.0; 3]));
+    let lat = over_reference.axis_values(v.index, 0).expect("y");
+    assert_eq!(lat.coordinates, Some(vec![10.0, 20.0]));
+}
