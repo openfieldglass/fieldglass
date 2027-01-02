@@ -33,7 +33,7 @@
 //!
 //! # Where a kerchunk reference differs from the file
 //!
-//! Six known differences from reading a netCDF or HDF5 file directly. A classic or
+//! Ten known differences from reading a netCDF or HDF5 file directly. A classic or
 //! NetCDF-4 `byte` with no `_Unsigned` attribute, whose valid range is one of
 //! unsigned bytes (a low end of 0 or more and a high end from 128 to 255),
 //! reads as unsigned when the file is opened with `fieldglass-netcdf`, as the
@@ -141,6 +141,17 @@
 //! range, is missing. The text holds no more than that, so no reader of it
 //! can recover the range the file states. A `valid_min` or `valid_max`
 //! keeps every digit.
+//!
+//! A classic variable with a `scale_factor` or `add_offset` stated as text,
+//! such as an `add_offset` of `"10"`, reads as stored when opened with
+//! `fieldglass-netcdf`: neither of the pair is applied, and each one stated
+//! as text has a `cf.attribute.packing-type` finding. kerchunk 0.2.10's
+//! `NetCDF3ToZarr` converts such a text to a number with Python's `float()`,
+//! so through its reference the variable is unpacked and nothing is
+//! reported. In a coordinate this also moves the field. With a
+//! `scale_factor` of 10 and an `add_offset` of `"0"`, stored latitudes of 1,
+//! 2 and 3 read as 1, 2 and 3 from the file and as 10, 20 and 30 through the
+//! reference.
 //!
 //! A variable on a fixed dimension whose HDF5 dimension scale is shorter
 //! than the variable is not valid netCDF, as a fixed dimension has one
