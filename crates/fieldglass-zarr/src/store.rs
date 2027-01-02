@@ -205,7 +205,7 @@ use std::ops::Range;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{
     ArrayDescription, ArraySource, Attribute, AttributeValue, Dimension, ElementType, Group,
-    LeftOut, LeftOutCause, PhonyDimensions, UnreadAttributeNames,
+    LeftOut, LeftOutCause, PhonyDimensions, UnreadAttributeNames, without_non_coord_prefix,
 };
 use fieldglass_core::bytes::ObjectSource;
 use serde_json::{Map, Value};
@@ -3124,6 +3124,39 @@ fn clash_of(
     None
 }
 
+/// Over a kerchunk reference, the arrays to list under another name than
+/// their path: each whose last segment has netCDF-C's `_nc4_non_coord_`
+/// ([`without_non_coord_prefix`]), by its path, with the name without it,
+/// as netCDF-C and a direct read of the file list it (#2768). kerchunk
+/// 0.2.10 keeps each HDF5 name, and netCDF-C stores a variable named like a
+/// dimension it is not the coordinate variable of under that prefix, as the
+/// dimension's scale has the name.
+///
+/// An array keeps its path when the store has another array, or a node
+/// that may be one, at the shorter name, as the direct read keeps it when
+/// the group has another variable of that name. kerchunk writes no array
+/// for a pure dimension, the scale netCDF-C moved the name away from, so
+/// any array there is a variable. Allocates nothing for a store with no
+/// name that has the prefix.
+fn non_coord_names(nodes: &BTreeMap<String, Node>) -> BTreeMap<String, String> {
+    let mut renamed = BTreeMap::new();
+    for (path, node) in nodes {
+        if !matches!(node, Node::Array { .. }) {
+            continue;
+        }
+        let Some(name) = without_non_coord_prefix(path) else {
+            continue;
+        };
+        if !matches!(
+            nodes.get(&name),
+            Some(Node::Array { .. } | Node::Unreadable { .. })
+        ) {
+            renamed.insert(path.clone(), name);
+        }
+    }
+    renamed
+}
+
 /// Over a kerchunk reference, the axes kerchunk named for want of a
 /// dimension, read as unnamed (#2746).
 ///
@@ -3875,6 +3908,11 @@ fn build(
     }
     .to_string();
 
+    let renamed = if unlimited {
+        non_coord_names(&nodes)
+    } else {
+        BTreeMap::new()
+    };
     for (path, node) in nodes {
         let (document, attributes, unread, edition) = match node {
             Node::Array { .. } if too_deep(&path) => {
@@ -3888,7 +3926,7 @@ fn build(
                          reader reads",
                         depth(&path)
                     ),
-                    name: path,
+                    name: renamed.get(&path).cloned().unwrap_or(path),
                     cause: LeftOutCause::Unsupported,
                 });
                 continue;
@@ -3937,6 +3975,9 @@ fn build(
         };
         let path = if path.is_empty() {
             root_key.clone()
+        } else if let Some(name) = renamed.get(&path) {
+            // Its chunks stay under the prefix of its stored name.
+            name.clone()
         } else {
             path
         };
@@ -4001,6 +4042,11 @@ fn build(
         });
     }
 
+    // A renamed array is named in the order of its new name, which the
+    // arrays of a group are kept in and found by.
+    if !renamed.is_empty() {
+        described.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     // Over a reference, kerchunk's placeholders are read as unnamed, which
     // takes every array of a group to tell (#2746).
     // Then each name is found in the group that declares it, which may
