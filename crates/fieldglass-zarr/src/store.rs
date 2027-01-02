@@ -3967,8 +3967,9 @@ fn presented_shapes(
 /// dimension, if one is among `later`: a one-dimensional array of that
 /// name that names it.
 fn coordinate_length(later: &[Described], home: &str, name: &str) -> Option<u64> {
-    // `later` is in path order, so the path `home/name` is found by halving,
-    // compared without being built.
+    // `later` is in path order unless names were renamed, which happens
+    // only over a reference, where this is never called (#2833). So the
+    // path `home/name` is found by halving, compared without being built.
     let at = later
         .binary_search_by(|d| {
             if home.is_empty() {
@@ -4459,6 +4460,9 @@ fn build(
         }
         described.sort_by(|a, b| stored_name(&stored, a).cmp(stored_name(&stored, b)));
     }
+    // `coordinate_length` halves `later` by path, which the sort above
+    // leaves unsorted; it runs only outside a reference.
+    debug_assert!(renamed.is_empty() || unlimited);
     let mut rest = described.into_iter();
     while let Some(d) = rest.next() {
         let Described {
