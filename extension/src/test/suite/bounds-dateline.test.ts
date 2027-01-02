@@ -197,6 +197,32 @@ suite("A Bounds latitude past a pole is refused, and Copy View takes what was dr
     return loadNative()!.readView(await vscode.env.clipboard.readText());
   }
 
+  test("an orthographic Center latitude of 95 shows the refusal; 90 draws the pole's view", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2810-"));
+    const file = path.join(dir, "global.nc");
+    fs.writeFileSync(file, globalFile());
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: 2 }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the field");
+      const globe = await draw(panel, [{ id: "picker-projection", value: "orthographic" }], "Orthographic");
+      assert.strictEqual(globe.type, "gridReady", `${globe.error ?? ""}`);
+      const past = await draw(panel, [{ id: "picker-center-lat", value: 95 }], "center latitude 95");
+      assert.strictEqual(past.type, "gridError", "not drawn centered on the pole");
+      const words = /the orthographic center latitude is 95, a latitude past a pole; it runs from -90 to 90/;
+      assert.match(String(past.error), words);
+      assert.match((await panel.drive([])).status, words, "the page says so");
+      const pole = await draw(panel, [{ id: "picker-center-lat", value: 90 }], "center latitude 90");
+      assert.strictEqual(pole.type, "gridReady", `${pole.error ?? ""}`);
+      assert.strictEqual(pole.options.centerLat, 90);
+    } finally {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("typing 95 shows the refusal; Copy View copies the window drawn at 90, and Auto after 95", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2810-"));
     const file = path.join(dir, "global.nc");

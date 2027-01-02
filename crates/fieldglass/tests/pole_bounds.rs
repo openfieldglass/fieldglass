@@ -281,3 +281,112 @@ fn a_center_longitude_that_is_not_a_number_is_refused() {
             .unwrap_or_else(|e| panic!("{projection:?} ignores it: {e}"));
     }
 }
+
+/// [`ECMWF`] with one of its corner latitudes coded one microdegree past its
+/// pole, as a GRIB2 writer's rounding can leave it: La1 as 90.000001°
+/// (octets 47 to 50 of section 3, template 3.0) or La2 as -90.000001°
+/// (octets 56 to 59, the sign in the top bit). The bytes are patched here
+/// rather than committed.
+fn corner_past_a_pole(north: bool) -> Vec<u8> {
+    let mut bytes = std::fs::read(ECMWF).unwrap_or_else(|e| panic!("{ECMWF}: {e}"));
+    let mut at = 16;
+    while bytes[at + 4] != 3 {
+        at += u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    assert_eq!(
+        u16::from_be_bytes([bytes[at + 12], bytes[at + 13]]),
+        0,
+        "template 3.0"
+    );
+    let (octets, sign) = if north {
+        (at + 46..at + 50, 0)
+    } else {
+        (at + 55..at + 59, 1 << 31)
+    };
+    assert_eq!(
+        bytes[octets.clone()],
+        (sign | 90_000_000u32).to_be_bytes(),
+        "the corner is the pole"
+    );
+    bytes[octets].copy_from_slice(&(sign | 90_000_001u32).to_be_bytes());
+    bytes
+}
+
+fn digest(values: &[f64], mask: &[u8], dims: (u32, u32), bounds: [f64; 4]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    values
+        .iter()
+        .map(|v| v.to_bits())
+        .collect::<Vec<_>>()
+        .hash(&mut h);
+    (mask, dims, bounds.map(f64::to_bits)).hash(&mut h);
+    h.finish()
+}
+
+/// A grid with a corner latitude coded past a pole draws on Auto, and the
+/// window it echoes stays inside -90 to 90, so sending the echo back as the
+/// Bounds box draws the same picture, as the docs say it does (#2810). The
+/// same holds for the warp's window.
+#[test]
+fn a_grid_coded_past_a_pole_echoes_a_window_that_reads_back() {
+    for north in [true, false] {
+        a_corner_past_a_pole_reads_back(north);
+    }
+}
+
+fn a_corner_past_a_pole_reads_back(north: bool) {
+    let session = Session::open(corner_past_a_pole(north)).expect("opens");
+    let field = session
+        .decode(0, &DecodeOptions::default())
+        .expect("decodes");
+    let cells: Vec<Option<f64>> = (0..field.mask.len())
+        .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
+        .collect();
+    for projection in BOX_TARGETS {
+        let mut auto = RenderOptions::new(projection, Resampling::Nearest);
+        auto.width = Some(24);
+        auto.height = Some(12);
+        let own = fieldglass::render::project(&field.source(), &cells, &auto)
+            .unwrap_or_else(|e| panic!("{projection:?} auto: {e}"));
+        let echo = own.bounds.expect("a lat/lon target echoes its window");
+        assert!(
+            (-90.0..=90.0).contains(&echo[0]) && (-90.0..=90.0).contains(&echo[1]),
+            "{projection:?}: {echo:?}"
+        );
+        let again =
+            fieldglass::render::project(&field.source(), &cells, &options(projection, echo))
+                .unwrap_or_else(|e| panic!("{projection:?} the echo {echo:?}: {e}"));
+        assert_eq!(
+            digest(
+                &again.values,
+                &again.mask,
+                (again.width, again.height),
+                again.bounds.unwrap()
+            ),
+            digest(&own.values, &own.mask, (own.width, own.height), echo),
+            "{projection:?}: the echo draws the same picture"
+        );
+    }
+    let mut auto = WarpOptions::new(Resampling::Nearest);
+    auto.width = Some(24);
+    auto.height = Some(12);
+    let own = session.warp(&field, &auto).expect("warps");
+    assert_eq!(
+        [own.bounds[0], own.bounds[1]],
+        [-90.0, 90.0],
+        "the edge is held to the pole"
+    );
+    let again = session
+        .warp(&field, &warp_options(own.bounds))
+        .unwrap_or_else(|e| panic!("warp the echo {:?}: {e}", own.bounds));
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(
+        (
+            bits(&again.values),
+            &again.mask,
+            again.bounds.map(f64::to_bits)
+        ),
+        (bits(&own.values), &own.mask, own.bounds.map(f64::to_bits))
+    );
+}

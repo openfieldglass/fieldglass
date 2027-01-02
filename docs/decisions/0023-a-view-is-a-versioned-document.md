@@ -173,9 +173,13 @@ name their source, and a migration for the version 1 records.
    function both ask (#2810). The check holds only the rules every target
    that draws the window shares. A target's own limit is not one: a band
    wholly outside Web Mercator's ±85.0511° is read, since the same camera
-   draws on Equirectangular, and the renderer refuses it on Web Mercator. From 0.7.0 on, version 2
+   draws on Equirectangular, and the renderer refuses it on Web Mercator.
+   The view refuses a `projection.centerLat` past a pole on every target,
+   while the renderer reads, and refuses, a center latitude only on
+   Orthographic; the other targets ignore it. From 0.7.0 on, version 2
    may loosen these rules, since a reader that takes more refuses no view
-   it took before; it can't tighten them. Each key a message identity states must hold the type
+   it took before; it can't tighten them. Each key a message identity
+   states must hold the type
    `MessageFingerprint` gives that field for the edition, checked by
    reading it into one, or the view is refused as `invalid_view` naming the
    key, or the key or item within it, that is wrong, in plain words:

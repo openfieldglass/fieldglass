@@ -7086,8 +7086,9 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // window runs the full turn rather than stopping at its last declared
         // column (#571). A lookup grid whose cells with a position enclose no
         // area, a single cell or cells on one latitude, is given a window that
-        // does (#2083, #2614).
-        None => geometry.render_window().ok_or_else(|| {
+        // does (#2083, #2614). Its latitudes are held to -90 to 90, so the
+        // window echoed reads back as a box (#2810).
+        None => crate::render::own_render_window(geometry).ok_or_else(|| {
             Error::unsupported(format!(
                 "a {} grid states no extent to warp onto",
                 geometry.label()

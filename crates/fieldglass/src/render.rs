@@ -2955,9 +2955,30 @@ fn require_declared_radius(
 /// at 0°N 0°E. It is also what the lookup and geostationary setups already did.
 #[cfg(feature = "render")]
 fn geometry_render_window(geometry: &GridGeometry) -> LonLatBox {
-    geometry
-        .render_window()
-        .unwrap_or(LonLatBox::new(-90.0, 90.0, -180.0, 180.0))
+    own_render_window(geometry).unwrap_or(LonLatBox::new(-90.0, 90.0, -180.0, 180.0))
+}
+
+/// [`GridGeometry::render_window`] with its latitudes held to -90 to 90: the
+/// window a grid is framed in when the caller names none, in [`project`] and
+/// in [`Session::warp`](crate::Session::warp).
+///
+/// A GRIB grid's corners are read as stated, so one whose first latitude is
+/// coded a hair past a pole, such as `90.000001`, has a window that reaches
+/// past it. Drawn, that window is echoed, and a host sending the echo back as
+/// its Bounds box, as the docs say it may to reproduce the view, was refused,
+/// since a box past a pole is (#2810). Held here, the echo always reads back.
+/// A window already inside -90 to 90 is unchanged, and the grid's geometry is
+/// left as stated.
+#[cfg(feature = "render")]
+pub(crate) fn own_render_window(geometry: &GridGeometry) -> Option<LonLatBox> {
+    geometry.render_window().map(|w| {
+        LonLatBox::new(
+            w.lat_min.clamp(-90.0, 90.0),
+            w.lat_max.clamp(-90.0, 90.0),
+            w.lon_min,
+            w.lon_max,
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------
