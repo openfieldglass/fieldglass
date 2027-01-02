@@ -3178,6 +3178,15 @@ file page and the map the names place.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2833, a renamed `_nc4_non_coord_` array over a kerchunk reference
+  keeps the file's unnamed axes and the prefix on its own dimension.** No
+  manual check: both cases need a plain HDF5 file that netCDF-C does not
+  write, and the editor shows nothing the names and axes do not. Section
+  64 still covers the rename a NetCDF-4 file needs.
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `non_coord_phony_order.h5` and `non_coord_dropped_coordinate.h5` and
+  their references, and compares the names, axes, values, findings and
+  `Session` placement with the direct read and netCDF4-python.
 - **#2789, a long `_FillValue` or `missing_value` list read in a search per
   cell.** No manual check: no sample has such a list, and the cells masked
   are unchanged. `crates/fieldglass-netcdf/tests/long_sentinel_lists.rs` and

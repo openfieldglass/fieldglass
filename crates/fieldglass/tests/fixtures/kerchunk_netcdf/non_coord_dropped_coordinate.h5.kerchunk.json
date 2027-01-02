@@ -1,0 +1,31 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "_nc4_non_coord_x/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "_nc4_non_coord_x/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "_nc4_non_coord_x/0": [
+   "{{u}}",
+   6152,
+   12
+  ],
+  "v/.zarray": "{\"shape\":[2,3],\"chunks\":[2,3],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"]}",
+  "v/0.0": [
+   "{{u}}",
+   6164,
+   24
+  ],
+  "y/.zarray": "{\"shape\":[2],\"chunks\":[2],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "y/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\"],\"units\":\"degrees_north\"}",
+  "y/0": [
+   "{{u}}",
+   6144,
+   8
+  ]
+ },
+ "templates": {
+  "u": "non_coord_dropped_coordinate.h5"
+ },
+ "version": 1
+}
