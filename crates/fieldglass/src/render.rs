@@ -1330,6 +1330,7 @@ fn build_warp_target(
     ni: u32,
     nj: u32,
     geometry: &GridGeometry,
+    reduced: bool,
     resolved: &ResolvedOptions,
 ) -> Result<BuiltWarpTarget, Error> {
     // Everything below the target kind is read off the source and the request
@@ -1357,7 +1358,9 @@ fn build_warp_target(
     // (#918): the world and azimuthal targets scale with `max(ni, nj)²` and
     // ignore a named size, so a long, narrow grid holding every value it
     // states would otherwise ask a 64-bit host for hundreds of gigabytes.
-    let derived = |dims: (u32, u32)| fit_derived_raster(raise_to_min_raster(dims));
+    // Each edge is then held to what a canvas takes on a side (#2792).
+    let derived =
+        |dims: (u32, u32)| hold_to_edge_limit(fit_derived_raster(raise_to_min_raster(dims)));
 
     // The two box arms ask the same question, so it is answered once here
     // rather than twice below. `aspect` is the window's width : height as
@@ -1419,6 +1422,7 @@ fn build_warp_target(
                     window,
                     bounds_override.is_some(),
                     DisplayFloor::On,
+                    reduced,
                 )
             };
             // A lookup grid's axes carry no shape to reshape: `box_dims` sizes
@@ -1510,15 +1514,33 @@ fn build_warp_target(
                 // their closest spacing in `y` in the window, with core's
                 // formula and ±85.0511° clamp, and its columns at their
                 // density in longitude.
+                // Where the map puts the pixels of a raster `w × h`, for
+                // telling which of the grid's rows they land on (#2792), but
+                // for a reduced grid, whose nearest sample is not the row
+                // under the pixel.
+                let pixels = |w: u32, h: u32| {
+                    let map =
+                        WebMercator::new(w, h, lat_min, lat_max, lon_min, lon_max, lon_periodic)
+                            .prepare();
+                    pixel_axes(&map, w, h)
+                };
+                let pixels: Option<&PixelAxes<'_>> = (!reduced).then_some(&pixels);
                 keep_grid_lines(
                     dims,
                     on_the_map,
-                    strip_rows(geometry, nj, own, window, &|a: f64, b: f64| {
-                        // The span in `y` between two latitudes, as the
-                        // map itself reads it, over 1° of longitude.
-                        let one_degree = WebMercator::new(0, 0, a, b, 0.0, 1.0, false);
-                        span_y(1.0_f64.to_radians(), one_degree.aspect_ratio())
-                    }),
+                    strip_rows(
+                        geometry,
+                        nj,
+                        own,
+                        window,
+                        &|a: f64, b: f64| {
+                            // The span in `y` between two latitudes, as the
+                            // map itself reads it, over 1° of longitude.
+                            let one_degree = WebMercator::new(0, 0, a, b, 0.0, 1.0, false);
+                            span_y(1.0_f64.to_radians(), one_degree.aspect_ratio())
+                        },
+                        pixels,
+                    ),
                     lines_over(ni, own.lon_max - own.lon_min, lon_max - lon_min),
                 )
             };
@@ -1837,7 +1859,26 @@ pub(crate) fn equirect_array_dims(
     window: LonLatBox,
     bounded: bool,
     floor: DisplayFloor,
+    reduced: bool,
 ) -> (u32, u32) {
+    let lon_periodic = geometry.is_periodic_x();
+    // Where the map puts the pixels of a raster `w × h`, for telling which
+    // of the grid's rows they land on (#2792). Not asked of a reduced grid,
+    // whose nearest sample is not the row under the pixel.
+    let pixels = |w: u32, h: u32| {
+        let map = TargetRaster {
+            width: w,
+            height: h,
+            lat_max: window.lat_max,
+            lat_min: window.lat_min,
+            lon_min: window.lon_min,
+            lon_max: window.lon_max,
+            lon_periodic,
+        }
+        .prepare();
+        pixel_axes(&map, w, h)
+    };
+    let pixels: Option<&PixelAxes<'_>> = (!reduced).then_some(&pixels);
     let own = if bounded {
         geometry_render_window(geometry)
     } else {
@@ -1871,7 +1912,7 @@ pub(crate) fn equirect_array_dims(
             DisplayFloor::On => keep_grid_lines(
                 dims,
                 aspect,
-                strip_rows(geometry, nj, own, window, &|a, b| b - a),
+                strip_rows(geometry, nj, own, window, &|a, b| b - a, pixels),
                 lines_over(
                     ni,
                     own.lon_max - own.lon_min,
@@ -1900,7 +1941,7 @@ pub(crate) fn equirect_array_dims(
         DisplayFloor::On => keep_grid_lines(
             dims,
             degree_aspect(window),
-            strip_rows(geometry, nj, own, window, &|a, b| b - a),
+            strip_rows(geometry, nj, own, window, &|a, b| b - a, pixels),
             lines_over(
                 ni,
                 own.lon_max - own.lon_min,
@@ -1926,32 +1967,64 @@ fn lines_over(n: u32, own_span: f64, span: f64) -> f64 {
 
 /// [`row_lines`] for a grid on `geometry`, where its rows are rows of the
 /// map: `None`, no rows to keep, unless its rows are circles of latitude
-/// spaced evenly in it and `window` meets the grid's own window `own` in
-/// longitude as well as latitude (#2706).
+/// and `window` meets the grid's own window `own` in longitude as well as
+/// latitude (#2706).
 ///
-/// That is a lat/lon or Gaussian grid ([`rows_are_latitude_circles`]). A
-/// Mercator grid's rows are circles of latitude too, but spaced evenly in
-/// Mercator `y`, not in latitude, which [`row_lines`] reads them as. A
+/// That is a lat/lon, Gaussian or Mercator grid
+/// ([`rows_are_latitude_circles`]), each read at its own row latitudes, so a
+/// Mercator grid's rows, even in Mercator `y`, and a Gaussian grid's, which
+/// are not quite even, keep their pixels as a lat/lon grid's do (#2778). A
 /// rotated or projected grid's rows cross latitudes, so its `nj` against the
 /// window's latitude counts nothing the map draws: under a world window it
-/// raised the raster of UKV, a Lambert grid and WRF's Mercator domain, and
-/// showed no more of their rows, and one of WRF's windows holds none of it.
-/// They keep the raster they had. A box over the grid's latitudes but
-/// beside it in longitude holds none of its rows either.
+/// raised the raster of UKV, a Lambert grid and WRF's Lambert domain, and
+/// showed no more of their rows. They keep the raster they had. A box over
+/// the grid's latitudes but beside it in longitude holds none of its rows
+/// either.
+///
+/// `pixels` is where the target puts a raster's pixels ([`PixelAxes`]), from
+/// which the answer tells which of the grid's rows a raster puts on pixels
+/// (#2792), read through the grid's own inverse along its first column, as
+/// the nearest warp reads a regular grid. `None`, for a reduced grid, leaves
+/// that unread: the warp samples one through its reduced inverse at the
+/// point nearest each pixel, which can be in the next row, so the grid's
+/// rows do not say which cells land (an octahedral O32 under a thin box put
+/// 172 cells on pixels, and read by its rows, 144).
 #[cfg(feature = "render")]
-fn strip_rows(
-    geometry: &GridGeometry,
+fn strip_rows<'a>(
+    geometry: &'a GridGeometry,
     nj: u32,
     own: LonLatBox,
     window: LonLatBox,
     span: &dyn Fn(f64, f64) -> f64,
-) -> Option<f64> {
-    let evenly_in_latitude =
-        rows_are_latitude_circles(geometry) && !matches!(geometry, GridGeometry::Mercator(_));
-    if !evenly_in_latitude || !lon_ranges_meet(window, own) {
+    pixels: Option<&'a PixelAxes<'a>>,
+) -> Option<RowWish<'a>> {
+    if !rows_are_latitude_circles(geometry) || !lon_ranges_meet(window, own) {
         return None;
     }
-    row_lines(nj, own, window, span)
+    let lines = row_lines(geometry, nj, own, window, span)?;
+    let place = geometry.forward_at();
+    // A row's place along it and a column's down it: every point of a row
+    // shares its latitude, and every row here its longitudes.
+    let (lat, lon) = place(0, nj / 2)?;
+    let shown = pixels.map(|pixels| -> Box<RowsShown<'a>> {
+        let inverse = geometry.inverse_at();
+        Box::new(move |w, h| {
+            let (lats, lons) = pixels(w, h);
+            // No pixel column on the grid, no row shown.
+            if !lons.iter().any(|&l| inverse(lat, l).is_some()) {
+                return Vec::new();
+            }
+            let mut rows: Vec<i64> = lats
+                .into_iter()
+                .filter_map(|l| inverse(l, lon))
+                .map(|g| g.j.round() as i64)
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        })
+    });
+    Some(RowWish { lines, shown })
 }
 
 /// Whether the longitudes of `a` and `b` meet, a turn apart or not: a box
@@ -1969,41 +2042,54 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
     b_start <= a.lon_max || b_start + b_span >= a.lon_min + 360.0
 }
 
-/// The pixel rows a grid of `nj` rows, even in latitude over its own window
-/// `own`, needs over a `window` for each of its rows wholly in the window
-/// to land on one (#2706). `span(a, b)` is the extent on the map between
-/// latitudes `a < b`: the latitude itself on Equirectangular, Mercator `y`
-/// on Web Mercator.
+/// The pixel rows a grid of `nj` rows on `geometry`, each a circle of
+/// latitude, over its own window `own`, needs over a `window` for each of
+/// its rows wholly in the window to land on one (#2706, #2778). `span(a, b)`
+/// is the extent on the map between latitudes `a < b`: the latitude itself
+/// on Equirectangular, Mercator `y` on Web Mercator.
 ///
 /// Both maps place their first and last pixel rows on the window's two
 /// edges, `down / (h - 1)` apart (`span_step` in `fieldglass-core`'s
 /// `warp`), so `h` rows sample the window at `h - 1` steps. A row is on a
 /// pixel wherever those steps are no longer than the extent it is drawn
 /// over, so `h` is the window's span over the smallest such extent in it,
-/// rounded up, plus one:
+/// rounded up, plus one. The rows are read at the latitudes the grid places
+/// them at, so no spacing is assumed: a lat/lon grid's are even in latitude,
+/// a Mercator grid's in Mercator `y`, and a Gaussian grid's nearly even.
 ///
-/// - A row inside the grid is drawn over one step of latitude. On Web
-///   Mercator that step is `Δφ / cos φ` of `y`, closest at the equator, so
-///   the step taken is that of the pair of adjacent rows holding the
-///   window's latitude nearest the equator, the pair that straddles or
-///   touches it where the window spans it.
-/// - A row on the grid's north or south edge is drawn over only the half
-///   step inside the grid. Where that edge is inside the window, the half
-///   step is the smallest extent to cover. Where the window's edge cuts the
-///   half step instead, its first or last pixel row lands on it, and where
-///   the grid's edge is the window's, as over its own window, so does its
-///   edge pixel; neither needs the half step.
+/// - A row inside the grid is drawn over about the step to each neighbor.
+///   The smallest is the least `span` between a pair of adjacent rows with
+///   a row in view, or between them, the pair across the window's edge
+///   counted too: on Web Mercator a lat/lon grid's rows are closest nearest
+///   the equator, and on Equirectangular a Mercator grid's nearest the pole.
+/// - A row on the grid's north or south edge is drawn over only the half of
+///   its cell inside the grid, from its center to the latitude where the
+///   grid's own inverse reaches half a row toward its neighbor. On a
+///   Mercator grid that is half a step of `y`, not of latitude. Where that
+///   edge is inside the window, even by an ulp, the half cell is the
+///   smallest extent to cover: the window's edge pixel row is then off the
+///   grid. Where the window's edge is on or inside the grid's, its edge
+///   pixel row is on the grid, in the edge row's cell or past it.
 ///
-/// Over the grid's own window that is `nj` on Equirectangular, and on Web
-/// Mercator for a strip, more for a grid whose rows spread in `y` toward
-/// the pole. A grid of one row, or of no span, is taken at its `nj`.
+/// The work is a search for the rows in view and a pass over them, so a
+/// small window on a tall grid reads only its own rows.
 ///
-/// `None` where the window holds none of the grid's rows. A grid of any
-/// size asks: a large one is held to the bound in [`keep_grid_lines`] with
-/// the rest, so a grid with more rows never shows fewer of them, where a
-/// rule for strips alone dropped from 206 rows shown to 77 at 720 rows in
-/// view. [`strip_rows`] asks it only of a grid whose rows are circles of
-/// latitude.
+/// Over the grid's own window that is `nj` on Equirectangular for a lat/lon
+/// grid, and on Web Mercator for a strip, more for a grid whose rows spread
+/// in `y` toward the pole. A grid of one row, or of no span, is taken at
+/// its `nj`.
+///
+/// A box thinner than a row asks for two pixel rows, which over a full turn
+/// is a raster tens of thousands of pixels wide; [`keep_grid_lines`] makes
+/// it only where it lands a row that is on no pixel now (#2792).
+///
+/// `None` where the window holds none of the grid's rows, where the
+/// geometry places no latitude for its end rows, or
+/// where the window has no finite span on the map. A grid of any size asks: a
+/// large one is held to the bound in [`keep_grid_lines`] with the rest, so a
+/// grid with more rows never shows fewer of them, where a rule for strips
+/// alone dropped from 206 rows shown to 77 at 720 rows in view.
+/// [`strip_rows`] asks it only of a grid whose rows are circles of latitude.
 ///
 /// Columns take [`lines_over`]: a window carried a full turn spaces its
 /// pixel columns `span / w` apart, one a column, and a narrower one is held
@@ -2011,6 +2097,7 @@ fn lon_ranges_meet(a: LonLatBox, b: LonLatBox) -> bool {
 /// columns this way would undo.
 #[cfg(feature = "render")]
 fn row_lines(
+    geometry: &GridGeometry,
     nj: u32,
     own: LonLatBox,
     window: LonLatBox,
@@ -2030,45 +2117,161 @@ fn row_lines(
     if !rows_in_view {
         return None;
     }
-    let step = own_down / f64::from(nj - 1);
-    // The grid's own rows in the window, taken where no extent reads.
-    let in_view = ((hi - lo) / step + 1e-9).floor() + 1.0;
-    // The row pair holding the window's latitude nearest the equator.
-    let nearest = 0.0_f64.clamp(lo, hi);
-    let k = ((nearest - own.lat_min) / step)
-        .floor()
-        .clamp(0.0, f64::from(nj - 2));
-    let first = own.lat_min + k * step;
-    let mut smallest = span(first, first + step);
-    // An edge row's half step, where the grid's edge is inside the window.
-    let slack = 1e-9 * (window.lat_max - window.lat_min).abs();
-    if own.lat_min > window.lat_min + slack {
-        smallest = smallest.min(
-            Some(span(own.lat_min, own.lat_min + step / 2.0))
-                .filter(|h| *h > 0.0)
-                .unwrap_or(f64::INFINITY),
-        );
+    let place = geometry.forward_at();
+    let (first, last) = (place(0, 0)?.0, place(0, nj - 1)?.0);
+    // Row `k` counted from the south, whichever way the grid is stored.
+    let row = |k: u32| if first > last { nj - 1 - k } else { k };
+    let lat = |k: u32| place(0, row(k)).map(|(lat, _)| lat);
+    // The first `k` in `0..n` for which `below(k)` is false, `below` being
+    // true up to some `k` and false after it, as the latitudes rise with it.
+    let search = |n: u32, below: &dyn Fn(u32) -> bool| {
+        let (mut a, mut b) = (0, n);
+        while a < b {
+            let mid = a + (b - a) / 2;
+            if below(mid) {
+                a = mid + 1;
+            } else {
+                b = mid;
+            }
+        }
+        a
+    };
+    // The pairs `(k, k + 1)` with a row in view or the window between them:
+    // the north one past `lo`, the south one short of `hi`.
+    let pairs = search(nj - 1, &|k| lat(k + 1).is_none_or(|l| l <= lo))..search(nj - 1, &|k| {
+        lat(k).is_some_and(|l| l < hi)
+    });
+    let on_map = |a: f64, b: f64| Some(span(a, b)).filter(|s| *s > 0.0 && s.is_finite());
+    let mut smallest = f64::INFINITY;
+    for k in pairs {
+        if let (Some(a), Some(b)) = (lat(k), lat(k + 1)) {
+            smallest = on_map(a, b).map_or(smallest, |s| smallest.min(s));
+        }
     }
-    if own.lat_max < window.lat_max - slack {
-        smallest = smallest.min(
-            Some(span(own.lat_max - step / 2.0, own.lat_max))
-                .filter(|h| *h > 0.0)
-                .unwrap_or(f64::INFINITY),
-        );
+    // An edge row's half cell, where the grid's edge is inside the window,
+    // even by an ulp: past it the window's edge pixel is off the grid.
+    if own.lat_min > window.lat_min
+        && let Some((edge, toward)) = half_row(geometry, &place, row(0), row(1))
+    {
+        smallest = on_map(edge, toward).map_or(smallest, |s| smallest.min(s));
+    }
+    if own.lat_max < window.lat_max
+        && let Some((edge, toward)) = half_row(geometry, &place, row(nj - 1), row(nj - 2))
+    {
+        smallest = on_map(toward, edge).map_or(smallest, |s| smallest.min(s));
     }
     let down = span(window.lat_min, window.lat_max);
-    Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0)
-        .filter(|l| smallest > 0.0 && l.is_finite())
-        .or(Some(in_view))
+    Some((down / smallest - 1e-9).ceil().max(0.0) + 1.0).filter(|l| l.is_finite())
+}
+
+/// The pixel rows [`strip_rows`] asks of a raster, and how many of the
+/// grid's rows a raster of a given height shows, from which
+/// [`keep_grid_lines`] tells whether a raise shows any more of them (#2792).
+#[cfg(feature = "render")]
+struct RowWish<'a> {
+    /// Pixel rows that put each of the grid's rows in view on one
+    /// ([`row_lines`]).
+    lines: f64,
+    /// The distinct grid rows a raster `w × h` puts on pixels, in order, read through
+    /// the grid's own inverse, as the warp reads them, at the places the
+    /// target puts its pixel rows, and none where no pixel column lands on
+    /// the grid. `None` where that is not the row the sampler takes: a
+    /// reduced grid, which the nearest warp samples at the point nearest
+    /// each pixel, in a row that can change along it.
+    shown: Option<Box<RowsShown<'a>>>,
+}
+
+/// The distinct grid rows, in order, a raster `w × h` puts on pixels
+/// ([`RowWish`]'s `shown`).
+#[cfg(feature = "render")]
+type RowsShown<'a> = dyn Fn(u32, u32) -> Vec<i64> + 'a;
+
+/// Where a box target puts the pixels of a raster `w × h`: the latitudes of
+/// its pixel rows and the longitudes of its pixel columns ([`pixel_axes`]).
+#[cfg(feature = "render")]
+type PixelAxes<'a> = dyn Fn(u32, u32) -> (Vec<f64>, Vec<f64>) + 'a;
+
+/// The latitude of each of a box target's `h` pixel rows and the longitude
+/// of each of its `w` columns, as `map` places them: a box target's rows
+/// keep one latitude across, and its columns one longitude down.
+#[cfg(feature = "render")]
+fn pixel_axes(map: &impl PreparedTarget, w: u32, h: u32) -> (Vec<f64>, Vec<f64>) {
+    let lats = (0..h)
+        .filter_map(|k| map.pixel_to_lonlat(0, k).map(|(lat, _)| lat))
+        .collect();
+    let lons = (0..w)
+        .filter_map(|k| map.pixel_to_lonlat(k, 0).map(|(_, lon)| lon))
+        .collect();
+    (lats, lons)
+}
+
+/// The latitude of edge row `j` of a grid whose rows are circles of
+/// latitude, and the latitude toward its neighbor row `next` where the
+/// grid's own inverse reaches half a row from it: where the nearest sampler
+/// turns from one row to the other, so the edge row is drawn between the
+/// two (#2778). Halfway in latitude on a lat/lon grid, and halfway in
+/// Mercator `y` on a Mercator grid, which lies poleward of it. Found by
+/// halving the interval, so it holds for any spacing the inverse reads.
+/// `None` where either row has no place or the inverse does not answer
+/// between them.
+#[cfg(feature = "render")]
+fn half_row(
+    geometry: &GridGeometry,
+    place: &ForwardAt<'_>,
+    j: u32,
+    next: u32,
+) -> Option<(f64, f64)> {
+    let (edge, lon) = place(0, j)?;
+    let (toward, _) = place(0, next)?;
+    let inverse = geometry.inverse_at();
+    let (mut within, mut past) = (edge, toward);
+    // 64 halvings take the interval to the last bit of an f64.
+    for _ in 0..64 {
+        let mid = within + (past - within) / 2.0;
+        if (inverse(mid, lon)?.j - f64::from(j)).abs() < 0.5 {
+            within = mid;
+        } else {
+            past = mid;
+        }
+    }
+    Some((edge, within + (past - within) / 2.0))
+}
+
+/// The longest edge of a raster [`project`] derives for a map target, in
+/// pixels: the 32,767 a Chromium canvas takes on a side, where the panel
+/// draws it (#2792). [`keep_grid_lines`] raises no edge past it, and every
+/// derived raster is then scaled into it ([`hold_to_edge_limit`]).
+#[cfg(feature = "render")]
+const MAX_DERIVED_RASTER_EDGE: u32 = 32_767;
+
+/// `dims` scaled down, keeping its aspect, until neither edge is longer than
+/// [`MAX_DERIVED_RASTER_EDGE`]; a raster already inside is returned as is
+/// (#2792). Each edge keeps at least one pixel. A list of cells under a box
+/// a ten-thousandth of a degree tall round the world was 283,876 × 1, and a
+/// grid under a box 0.001° wide was drawn one pixel wide and up to 120,000
+/// tall (#2703's height cap counts rows the grid has in view, not pixels a
+/// canvas takes).
+#[cfg(feature = "render")]
+fn hold_to_edge_limit(dims: (u32, u32)) -> (u32, u32) {
+    let (width, height) = dims;
+    let long_edge = width.max(height);
+    if long_edge <= MAX_DERIVED_RASTER_EDGE {
+        return dims;
+    }
+    let scale = f64::from(MAX_DERIVED_RASTER_EDGE) / f64::from(long_edge);
+    let fit =
+        |edge: u32| ((f64::from(edge) * scale).floor() as u32).clamp(1, MAX_DERIVED_RASTER_EDGE);
+    (fit(width), fit(height))
 }
 
 /// `dims`, a raster drawn in its window's shape `aspect` on Equirectangular
 /// or Web Mercator, raised so a grid whose rows are rows of the map keeps a
 /// pixel row for each of its rows in the window, and one with fewer than
 /// [`MIN_REPROJECTED_LONG_EDGE`] columns to draw a raster column for each
-/// (#2706), as far as the bound below allows. `rows` are the pixel rows
+/// (#2706), as far as the bounds below allow. `rows` are the pixel rows
 /// that put each of the grid's rows in the window on one, `None` for a grid
-/// whose rows are not ([`strip_rows`]), and `columns` the grid's columns at
+/// whose rows are not or where no rows need keeping ([`strip_rows`]), and
+/// `columns` the grid's columns at
 /// its own density over the window ([`lines_over`]). The other edge
 /// follows from `aspect`.
 ///
@@ -2097,12 +2300,21 @@ fn row_lines(
 /// make a raster of their lines times the window's shape. A rotated or
 /// projected grid's rows need not run east, so it keeps no rows here, only
 /// columns, which are read against the window's longitude all the same.
+/// Each edge of a raise is also held to [`MAX_DERIVED_RASTER_EDGE`], since a box
+/// a fraction of a degree tall round the world is thousands of times wider
+/// than tall, and 720 × 720 pixels of that shape are one row 700,000
+/// across (#2792). A raise of the rows is made only where it puts a row of
+/// the grid on a pixel that none is on at `dims` ([`RowWish`]'s `shown`):
+/// a box thinner than a row, whose one row `dims` already shows, or a grid
+/// finer than the pixels a raise can reach, keeps `dims`. A grid 0.001° tall
+/// under a box 0.6° tall round the world was drawn 15,727 × 32 with no cell
+/// on a pixel. A reduced grid, whose rows are not read, is raised as before.
 /// `None` for `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
 fn keep_grid_lines(
     dims: (u32, u32),
     aspect: Option<f64>,
-    rows: Option<f64>,
+    rows: Option<RowWish<'_>>,
     columns: f64,
 ) -> (u32, u32) {
     let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
@@ -2119,13 +2331,41 @@ fn keep_grid_lines(
     // The height each wish asks for, held to the tallest raster of this
     // shape inside the budget: `height² × aspect` pixels for the rows, and
     // for the columns the widest, `width² / aspect` pixels.
+    // Each edge is held to `MAX_DERIVED_RASTER_EDGE` too, so a raster of a very
+    // wide window is not made tens of thousands of pixels across (#2792).
+    // The rows may take the pixel row that puts the width just past it, the
+    // width then cut to it: a window 1.8 rows of the limit wide is drawn two
+    // rows tall, a hair off its shape, not one, which can show no row.
+    let limit = f64::from(MAX_DERIVED_RASTER_EDGE);
+    let wide = |height: f64| (height * aspect).round().clamp(1.0, limit);
     let mut height = h;
-    if let Some(rows) = rows {
-        let fit = (budget / aspect).sqrt().floor();
-        height = height.max(lines(rows).min(fit));
+    if let Some(RowWish { lines: rows, shown }) = rows {
+        let fit = (budget / aspect)
+            .sqrt()
+            .min(limit)
+            .floor()
+            .min((limit / aspect).ceil());
+        let raised = lines(rows).min(fit);
+        // Only a raise that puts a row of the grid on a pixel that no pixel
+        // is on now: a box thinner than a row, or a grid finer than the
+        // pixels a raise can reach, is left as it was (#2792).
+        let shows_more = raised > h
+            && shown.as_ref().is_none_or(|shown| {
+                let now = shown(dims.0, dims.1);
+                shown(wide(raised) as u32, raised as u32)
+                    .iter()
+                    .any(|row| now.binary_search(row).is_err())
+            });
+        if shows_more {
+            height = raised;
+        }
     }
     if columns < floor {
-        let fit = (budget * aspect).sqrt().floor();
+        let fit = (budget * aspect)
+            .sqrt()
+            .min(limit)
+            .min(limit * aspect)
+            .floor();
         let want = lines(columns).min(fit);
         // Only a raise: a raster already that wide keeps its height, so a
         // window narrower than a column is not made as tall as its shape
@@ -2137,7 +2377,7 @@ fn keep_grid_lines(
     if height <= h {
         return dims;
     }
-    let (width, height) = ((height * aspect).round().max(1.0), height.round().max(1.0));
+    let (width, height) = (wide(height), height.round().max(1.0));
     if width * height > budget * (1.0 + 1e-9) + width.max(height) || !width.is_finite() {
         return dims;
     }
@@ -2196,7 +2436,7 @@ pub(crate) fn warp_default_dims(
     if !bounded || matches!(geometry, GridGeometry::Lookup(_)) {
         return (ni, nj);
     }
-    let dims = equirect_array_dims(geometry, ni, nj, window, true, DisplayFloor::Off);
+    let dims = equirect_array_dims(geometry, ni, nj, window, true, DisplayFloor::Off, false);
     if dims == (ni, nj) {
         dims
     } else {
@@ -2908,7 +3148,14 @@ fn with_warp_target<R>(
     };
     // Construct the concrete target (shared with the overlay-projection path so
     // both paint into byte-identical geometry), then warp the source into it.
-    let (built, used_bounds) = build_warp_target(target_kind, ni, nj, geometry, resolved)?;
+    let (built, used_bounds) = build_warp_target(
+        target_kind,
+        ni,
+        nj,
+        geometry,
+        source.points_per_row.is_some(),
+        resolved,
+    )?;
     let out = f(&grid, &built);
     Ok((
         out,
@@ -3557,8 +3804,14 @@ impl WarpMemo {
             return Ok(std::sync::Arc::clone(k));
         }
         // Built over the source's own geometry, as `probe_pixel` builds it.
-        let (built, _) =
-            build_warp_target(target, source.ni, source.nj, source.placed()?, resolved)?;
+        let (built, _) = build_warp_target(
+            target,
+            source.ni,
+            source.nj,
+            source.placed()?,
+            source.points_per_row.is_some(),
+            resolved,
+        )?;
         self.targets
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // The grid is held by the key. When the kept plan is on the same grid,
@@ -3824,7 +4077,17 @@ fn with_overlay_map<R>(
                 Some((memo, kept)) if crate::align::same_grid(geometry, kept.as_ref()) => {
                     memo.target_for(kept, source, target_kind, &resolved)?
                 }
-                _ => build_warp_target(target_kind, ni, nj, geometry, &resolved)?.0,
+                _ => {
+                    build_warp_target(
+                        target_kind,
+                        ni,
+                        nj,
+                        geometry,
+                        source.points_per_row.is_some(),
+                        &resolved,
+                    )?
+                    .0
+                }
             };
             let (width, height) = built.dims();
             Ok(built.with_map(|map| {
@@ -5997,7 +6260,14 @@ pub fn probe_pixel(
         TargetKind::Warp(target) => {
             let geometry = source.placed()?;
             require_reprojectable(geometry, source.refused_as(), source.points_per_row)?;
-            let (built, _) = build_warp_target(target, ni, nj, geometry, &resolved)?;
+            let (built, _) = build_warp_target(
+                target,
+                ni,
+                nj,
+                geometry,
+                source.points_per_row.is_some(),
+                &resolved,
+            )?;
             Ok(probe_by_inverse(
                 &built,
                 (geometry, source.points_per_row),
@@ -7262,7 +7532,7 @@ mod resolved_options_tests {
             ("web_mercator", WarpTarget::WebMercator),
         ] {
             let at = |ni, nj, size| {
-                build_warp_target(target, ni, nj, &geometry, &sized_options(name, size))
+                build_warp_target(target, ni, nj, &geometry, false, &sized_options(name, size))
                     .expect("the target builds")
                     .0
                     .dims()
@@ -7314,7 +7584,7 @@ mod resolved_options_tests {
                 let TargetKind::Warp(target) = resolved.target else {
                     panic!("{name} is not a warp target");
                 };
-                build_warp_target(target, 1440, 721, &geometry, &resolved)
+                build_warp_target(target, 1440, 721, &geometry, false, &resolved)
                     .expect("the target builds")
                     .0
                     .dims()
@@ -7350,8 +7620,8 @@ mod resolved_options_tests {
             let TargetKind::Warp(target) = resolved.target else {
                 panic!("{name} is not a warp target");
             };
-            let (built, _) =
-                build_warp_target(target, ni, nj, &geometry, &resolved).expect("the target builds");
+            let (built, _) = build_warp_target(target, ni, nj, &geometry, false, &resolved)
+                .expect("the target builds");
             let (w, h) = built.dims();
             assert!(
                 u64::from(w) * u64::from(h) <= MAX_DERIVED_RASTER_PIXELS,
@@ -7381,8 +7651,8 @@ mod resolved_options_tests {
         let TargetKind::Warp(target) = resolved.target else {
             unreachable!()
         };
-        let (built, _) =
-            build_warp_target(target, 3600, 1801, &geometry, &resolved).expect("the target builds");
+        let (built, _) = build_warp_target(target, 3600, 1801, &geometry, false, &resolved)
+            .expect("the target builds");
         assert_eq!(
             built.dims(),
             world_raster_dims(3600, 1801, Mollweide::ASPECT_RATIO)
@@ -10317,8 +10587,9 @@ mod plus_y_tests {
         assert!(cells_are_square(&shifted(0.5), sliver));
     }
 
-    /// A strip's rows are kept only where they are rows of the map: a lat/lon
-    /// or Gaussian grid, under a box that meets it in longitude (#2706). A
+    /// A strip's rows are kept only where they are rows of the map: a lat/lon,
+    /// Gaussian or Mercator grid, under a box that meets it in longitude
+    /// (#2706, #2778). A
     /// projected grid's `nj` read against latitude counts nothing the map
     /// draws, and a box beside the grid holds none of its rows.
     #[test]
@@ -10327,16 +10598,19 @@ mod plus_y_tests {
         let strip = latlon(720, 2, (0.25, 0.0), (0.25, 359.75));
         let own = geometry_render_window(&strip);
         let over = LonLatBox::new(-0.25, 0.5, 0.0, 360.0);
-        assert_eq!(strip_rows(&strip, 2, own, over, &flat), Some(7.0));
+        assert_eq!(
+            strip_rows(&strip, 2, own, over, &flat, None).map(|w| w.lines),
+            Some(7.0)
+        );
         let gaussian = global_gaussian(128, 32);
         let own_g = geometry_render_window(&gaussian);
-        assert!(strip_rows(&gaussian, 64, own_g, own_g, &flat).is_some());
+        assert!(strip_rows(&gaussian, 64, own_g, own_g, &flat, None).is_some());
         let projected = lambert(6_371_229.0, 3000.0);
         let own_p = geometry_render_window(&projected);
         let world = LonLatBox::new(-90.0, 90.0, -180.0, 180.0);
-        assert_eq!(strip_rows(&projected, 20, own_p, world, &flat), None);
-        // A Mercator grid's rows are circles of latitude even in `y`, not in
-        // latitude, which the count reads them as.
+        assert!(strip_rows(&projected, 20, own_p, world, &flat, None).is_none());
+        // A Mercator grid's rows are circles of latitude, even in `y`, and are
+        // read at their own latitudes (#2778).
         let mercator = GridGeometry::Mercator(fieldglass_core::MercatorParams {
             ni: 100,
             nj: 100,
@@ -10346,13 +10620,13 @@ mod plus_y_tests {
             lon_last: -60.0,
         });
         let own_m = geometry_render_window(&mercator);
-        assert_eq!(strip_rows(&mercator, 100, own_m, world, &flat), None);
+        assert!(strip_rows(&mercator, 100, own_m, world, &flat, None).is_some());
         let regional = latlon(20, 20, (50.0, 40.0), (0.0, 10.0));
         let own_r = geometry_render_window(&regional);
         let beside = LonLatBox::new(40.0, 50.0, 20.0, 30.0);
-        assert_eq!(strip_rows(&regional, 20, own_r, beside, &flat), None);
+        assert!(strip_rows(&regional, 20, own_r, beside, &flat, None).is_none());
         let across = LonLatBox::new(40.0, 50.0, 355.0, 365.0);
-        assert!(strip_rows(&regional, 20, own_r, across, &flat).is_some());
+        assert!(strip_rows(&regional, 20, own_r, across, &flat, None).is_some());
     }
 
     /// Longitudes meet a turn apart, and across the antimeridian as #2695
