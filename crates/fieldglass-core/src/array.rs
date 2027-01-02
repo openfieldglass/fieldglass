@@ -2678,55 +2678,71 @@ struct Fills {
     /// `stated` sorted, when it is longer than [`LINEAR_SENTINELS`].
     /// `None` for a shorter list, which is scanned as stated.
     sorted: Option<SortedSentinels>,
-    /// Whether an entry is `NaN`, so every `NaN` cell is one (#1980).
+    /// Whether an entry is `NaN`, so every `NaN` cell is one (#1980), for a
+    /// list that is `sorted`; a scan compares `NaN` itself.
     nan: bool,
 }
 
 impl Fills {
     fn new(stated: Vec<f64>) -> Self {
-        let sorted =
-            (stated.len() > LINEAR_SENTINELS).then(|| SortedSentinels::of(stated.iter().copied()));
-        Self {
-            nan: stated.iter().any(|value| value.is_nan()),
-            sorted,
+        let mut fills = Self {
             stated,
+            sorted: None,
+            nan: false,
+        };
+        fills.index();
+        fills
+    }
+
+    /// Build the lookup of `stated` again, after a change to it. Nothing to
+    /// do for a short list, which is scanned as it is: a rule is built for
+    /// each read, so the common one pays nothing here.
+    fn index(&mut self) {
+        if self.stated.len() > LINEAR_SENTINELS {
+            self.sorted = Some(SortedSentinels::of(self.stated.iter().copied()));
+            self.nan = self.stated.iter().any(|value| value.is_nan());
+        } else {
+            self.sorted = None;
+            self.nan = false;
         }
     }
 
     /// Whether `packed` is an entry, a `NaN` matching a `NaN` entry.
     #[inline(always)]
     fn contains(&self, packed: f64) -> bool {
-        match &self.sorted {
-            None => self.scanned(packed),
-            Some(sorted) => self.searched(sorted, packed),
+        if self.sorted.is_some() {
+            self.contains_as::<true>(packed)
+        } else {
+            self.contains_as::<false>(packed)
         }
     }
 
-    /// [`contains`](Self::contains) for a short list, compared one by one,
-    /// as the rule compared before it held a lookup: the common rule has a
-    /// fill or two, and pays for no more than that.
+    /// [`contains`](Self::contains), for a list that is `SORTED`, which a
+    /// plane's loop asks once rather than per value. A short list is
+    /// [`scanned`](Self::scanned).
     #[inline(always)]
-    fn scanned(&self, packed: f64) -> bool {
-        Self::scan(&self.stated, packed)
+    fn contains_as<const SORTED: bool>(&self, packed: f64) -> bool {
+        match &self.sorted {
+            Some(sorted) if SORTED => {
+                if packed.is_nan() {
+                    self.nan
+                } else {
+                    sorted.contains(packed)
+                }
+            }
+            _ => self.scanned(packed),
+        }
     }
 
-    /// [`scanned`](Self::scanned) over `stated`, which a plane's loop holds
-    /// apart, so it is read once, not per value.
-    #[inline(always)]
-    fn scan(stated: &[f64], packed: f64) -> bool {
-        stated
+    /// A short list compared one by one, as the rule compared before it held
+    /// a lookup: the common rule has a fill or two, and pays for no more.
+    /// No inline hint, as before, so each target inlines it as it did: the
+    /// wasm build keeps it out of line, and forcing it into the plane's loop
+    /// cost a Zarr read 4% more fuel (#2789).
+    fn scanned(&self, packed: f64) -> bool {
+        self.stated
             .iter()
             .any(|&fill| fill == packed || (fill.is_nan() && packed.is_nan()))
-    }
-
-    /// [`contains`](Self::contains) for a long list, `sorted`.
-    #[inline(always)]
-    fn searched(&self, sorted: &SortedSentinels, packed: f64) -> bool {
-        if packed.is_nan() {
-            self.nan
-        } else {
-            sorted.contains(packed)
-        }
     }
 }
 
@@ -3997,15 +4013,14 @@ impl CfUnpacking {
         // and one stated as the unsigned value of a stored one is that
         // stored value (#2718). The two never meet: one is a `float`'s, the
         // other a signed integer's.
-        let mut fill = std::mem::take(&mut rule.fill).stated;
-        for fill in &mut fill {
+        for fill in &mut rule.fill.stated {
             if let Some(read) =
                 narrowed_sentinel(element_type, *fill).or_else(|| view.stored_sentinel(*fill))
             {
                 *fill = read;
             }
         }
-        rule.fill = Fills::new(fill);
+        rule.fill.index();
         // A bound that is no value of the stored type is not used (#2570),
         // as netCDF4-python does not use it: taken as stated, a `valid_min`
         // of 40000 on a `short` would mask every value.
@@ -4468,14 +4483,18 @@ impl CfUnpacking {
     /// once, not per value.
     #[inline(always)]
     fn signed_value(&self, packed: f64) -> Option<f64> {
-        self.signed_value_by(packed, |v| self.is_fill(v))
+        if self.fill.sorted.is_some() {
+            self.signed_value_by::<true>(packed)
+        } else {
+            self.signed_value_by::<false>(packed)
+        }
     }
 
-    /// [`signed_value`](Self::signed_value) with `is_fill` for the
-    /// sentinels, picked once for a plane ([`apply_by`](Self::apply_by)).
+    /// [`signed_value`](Self::signed_value) for a rule whose sentinels are
+    /// `SORTED` or not, which a plane's loop asks once.
     #[inline(always)]
-    fn signed_value_by(&self, packed: f64, is_fill: impl Fn(f64) -> bool) -> Option<f64> {
-        if is_fill(packed) {
+    fn signed_value_by<const SORTED: bool>(&self, packed: f64) -> Option<f64> {
+        if self.fill.contains_as::<SORTED>(packed) {
             return None;
         }
         if self.low.is_some_and(|low| packed < low) || self.high.is_some_and(|high| packed > high) {
@@ -4489,14 +4508,18 @@ impl CfUnpacking {
     /// exact, and only then the view.
     #[inline(always)]
     fn unsigned_value(&self, packed: f64) -> Option<f64> {
-        self.unsigned_value_by(packed, |v| self.is_fill(v))
+        if self.fill.sorted.is_some() {
+            self.unsigned_value_by::<true>(packed)
+        } else {
+            self.unsigned_value_by::<false>(packed)
+        }
     }
 
-    /// [`unsigned_value`](Self::unsigned_value) with `is_fill` for the
-    /// sentinels, picked once for a plane ([`apply_by`](Self::apply_by)).
+    /// [`unsigned_value`](Self::unsigned_value) for a rule whose sentinels
+    /// are `SORTED` or not, which a plane's loop asks once.
     #[inline(always)]
-    fn unsigned_value_by(&self, packed: f64, is_fill: impl Fn(f64) -> bool) -> Option<f64> {
-        if is_fill(packed) {
+    fn unsigned_value_by<const SORTED: bool>(&self, packed: f64) -> Option<f64> {
+        if self.fill.contains_as::<SORTED>(packed) {
             return None;
         }
         let view = self.unsigned;
@@ -4518,35 +4541,32 @@ impl CfUnpacking {
     /// region read hands its result straight here, so a plane in physical units
     /// costs one allocation rather than two.
     pub fn apply_owned(&self, mut packed: Vec<Option<f64>>) -> Vec<Option<f64>> {
-        match &self.fill.sorted {
-            None => {
-                let stated = &self.fill.stated[..];
-                self.apply_by(&mut packed, |v| Fills::scan(stated, v));
+        if self.fill.sorted.is_some() {
+            self.apply_searched(&mut packed);
+        } else if self.unsigned.is_unsigned() {
+            for cell in &mut packed {
+                *cell = cell.and_then(|v| self.unsigned_value_by::<false>(v));
             }
-            Some(sorted) => self.apply_searched(&mut packed, sorted),
+        } else if !self.is_identity() {
+            for cell in &mut packed {
+                *cell = cell.and_then(|v| self.signed_value_by::<false>(v));
+            }
         }
         packed
     }
 
-    /// [`apply_by`](Self::apply_by) for a rule with a long sentinel list,
-    /// `sorted`. Kept out of line, so the common plane's loop, with a fill
+    /// [`apply_owned`](Self::apply_owned) for a rule with a long sentinel
+    /// list, which is sorted. Kept out of line, so the common plane's loop, with a fill
     /// or two, is compiled as it was before the rule held a lookup.
     #[inline(never)]
-    fn apply_searched(&self, packed: &mut [Option<f64>], sorted: &SortedSentinels) {
-        self.apply_by(packed, |v| self.fill.searched(sorted, v));
-    }
-
-    /// [`apply_owned`](Self::apply_owned) with `is_fill` for the sentinels,
-    /// so a plane's loop picks how they are looked up once, not per value.
-    #[inline(always)]
-    fn apply_by(&self, packed: &mut [Option<f64>], is_fill: impl Fn(f64) -> bool + Copy) {
+    fn apply_searched(&self, packed: &mut [Option<f64>]) {
         if self.unsigned.is_unsigned() {
             for cell in packed {
-                *cell = cell.and_then(|v| self.unsigned_value_by(v, is_fill));
+                *cell = cell.and_then(|v| self.unsigned_value_by::<true>(v));
             }
-        } else if !self.is_identity() {
+        } else {
             for cell in packed {
-                *cell = cell.and_then(|v| self.signed_value_by(v, is_fill));
+                *cell = cell.and_then(|v| self.signed_value_by::<true>(v));
             }
         }
     }
