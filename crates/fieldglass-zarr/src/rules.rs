@@ -282,7 +282,11 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
 /// keep its zeros (#1305, #2796), but its own read masks them. A whole
 /// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
 /// not listed, nor is an inline chunk of a reference with no range, as
-/// `MultiZarrToZarr` writes over those. A fill value of another number is
+/// `MultiZarrToZarr` writes over those. An array the reference holds no
+/// chunk of is listed as one it holds inline (#2803): kerchunk writes no
+/// key for a chunk no one wrote, so a dataset never written reads as the
+/// `fill_value` throughout, where the file reads it as its fill, unless
+/// the array's stated shape has no cells. A fill value of another number is
 /// not listed: the reference cannot tell it from a `_FillValue`. Nor is a `fill_value`
 /// the reference states as a number that rounds to 0, such as 1e-46: the
 /// walk's [`FILL_VALUE`] finding says it masks every stored zero.
@@ -343,12 +347,21 @@ pub(crate) fn fill_attribute_finding(
 
 /// The [`REFERENCE_FILL_VALUE`] finding for the array `array` of
 /// `type_name` of a kerchunk reference, whose document `key` states a
-/// `fill_value` of 0 that it is read as the `_FillValue` of.
+/// `fill_value` of 0 that it is read as the `_FillValue` of. `unheld` says
+/// the reference holds no chunk of the array (#2803).
 pub(crate) fn reference_fill_finding(
     key: &DocKey,
     array: Option<&str>,
     type_name: &str,
+    unheld: bool,
 ) -> Finding {
+    let chunk = if unheld {
+        ". The reference holds no chunk of this array, so each chunk reads as the \
+         fill_value, and so as missing, where the file reads a chunk nobody wrote as its \
+         fill value, 0 for an HDF5 dataset that sets none"
+    } else {
+        ""
+    };
     finding_in(
         &REFERENCE_FILL_VALUE,
         ReaderAction::ReadAsWritten,
@@ -360,7 +373,8 @@ pub(crate) fn reference_fill_finding(
              and its axis values still keep its zeros, but the array's own read masks them. \
              The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
              as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
-             missing_value there too, cast to the array's type, which the file masks as well",
+             missing_value there too, cast to the array's type, which the file masks as \
+             well{chunk}",
             doc = key.shown(),
             array = typed_array(type_name, array),
         ),

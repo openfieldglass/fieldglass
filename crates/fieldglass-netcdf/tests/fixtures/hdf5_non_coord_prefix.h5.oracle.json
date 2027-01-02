@@ -1,0 +1,164 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "groups": [
+    {
+      "path": "/",
+      "dimensions": [
+        {
+          "name": "_nc4_non_coord_s",
+          "length": 2,
+          "unlimited": false
+        },
+        {
+          "name": "x",
+          "length": 3,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "_NC4_NON_COORD_u",
+          "dimensions": [
+            "_nc4_non_coord_s"
+          ],
+          "values": [
+            51.0,
+            52.0
+          ]
+        },
+        {
+          "name": "_nc4_non_coord_",
+          "dimensions": [
+            "_nc4_non_coord_s"
+          ],
+          "values": [
+            41.0,
+            42.0
+          ]
+        },
+        {
+          "name": "q",
+          "dimensions": [
+            "x"
+          ],
+          "values": [
+            81,
+            82,
+            83
+          ]
+        },
+        {
+          "name": "s",
+          "dimensions": [
+            "_nc4_non_coord_s"
+          ],
+          "values": [
+            61.0,
+            62.0
+          ]
+        },
+        {
+          "name": "w",
+          "dimensions": [
+            "_nc4_non_coord_s"
+          ],
+          "values": [
+            21.0,
+            22.0
+          ]
+        },
+        {
+          "name": "x",
+          "dimensions": [
+            "x"
+          ],
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        {
+          "name": "y",
+          "dimensions": [
+            "x"
+          ],
+          "values": [
+            31.0,
+            32.0,
+            33.0
+          ]
+        },
+        {
+          "name": "t",
+          "dimensions": [
+            "_nc4_non_coord_s"
+          ],
+          "values": [
+            71.0,
+            72.0
+          ]
+        }
+      ],
+      "groups": [
+        "w"
+      ]
+    },
+    {
+      "path": "/w",
+      "dimensions": [],
+      "variables": [],
+      "groups": []
+    }
+  ],
+  "libnetcdf_root": {
+    "variables": [
+      {
+        "id": 0,
+        "name": "_NC4_NON_COORD_u"
+      },
+      {
+        "id": 1,
+        "name": "_nc4_non_coord_"
+      },
+      {
+        "id": 2,
+        "name": "q"
+      },
+      {
+        "id": 3,
+        "name": "s"
+      },
+      {
+        "id": 4,
+        "name": "w"
+      },
+      {
+        "id": 5,
+        "name": "x"
+      },
+      {
+        "id": 6,
+        "name": "y"
+      },
+      {
+        "id": 7,
+        "name": "t"
+      },
+      {
+        "id": 8,
+        "name": "x"
+      }
+    ],
+    "nc_inq_varid": {
+      "_NC4_NON_COORD_u": 0,
+      "_nc4_non_coord_": 1,
+      "q": 2,
+      "s": 3,
+      "t": 7,
+      "w": 4,
+      "x": 8,
+      "y": 6
+    }
+  }
+}

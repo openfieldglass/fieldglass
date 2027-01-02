@@ -84,7 +84,9 @@ use super::{Hdf5Probe, root_group_address};
 use crate::classic::NcType;
 // The netCDF-C naming rule for anonymous axes, in core since #704 so the Zarr
 // walker names an unnamed axis the same way.
-use fieldglass_core::array::{ArrayError, LeftOutCause, PhonyDimensions, UnreadAttributeNames};
+use fieldglass_core::array::{
+    ArrayError, LeftOutCause, PhonyDimensions, UnreadAttributeNames, without_non_coord_prefix,
+};
 use fieldglass_core::bytes::{ByteSource, checked_usize};
 use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
 
@@ -129,6 +131,14 @@ pub struct Hdf5Dimension {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hdf5Variable {
     /// The variable's name, path-qualified when it lives in a nested group.
+    /// That is its HDF5 path, but for a dataset whose last segment is
+    /// longer than netCDF-C's prefix `_nc4_non_coord_` and starts with it:
+    /// netCDF-C stores a variable named like a dimension it is not the
+    /// coordinate variable of so, `x(t, x)` as `_nc4_non_coord_x`, and
+    /// lists it without the prefix in any HDF5 file, as this does (#2768).
+    /// The prefix is kept when the group has another dataset of the
+    /// shorter name that is not a pure dimension, or an object of that name
+    /// whose header was not read, so no two variables share a name.
     pub name: String,
     /// The variable's element type, mapped onto the classic vocabulary.
     /// [`NcType::Float16`], an HDF5 half, is the one name outside it.
@@ -919,6 +929,16 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // (`hdf5_dataset_address` walks the same `Children::dataset_slots`), so
     // the enumerate position is the variable's decode index — recorded now because
     // it survives the by-name sort below, where the vector position no longer does.
+    //
+    // Each is listed by the name netCDF-C gives it, which for a variable
+    // named like a dimension it is not the coordinate variable of is not
+    // its HDF5 name (#2768), and so is a dataset left out.
+    let listed = listed_names(source, probe, &children)?;
+    for left_out in &mut unsupported {
+        if let Some(name) = listed.get(&left_out.decode_index) {
+            left_out.name.clone_from(name);
+        }
+    }
     let mut variables = Vec::new();
     let mut not_read = AttributesNotRead::new(global_unread);
     let mut undecodable = Vec::new();
@@ -931,10 +951,11 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         if !d.is_variable() {
             continue;
         }
+        let name = listed.get(&decode_index).unwrap_or(&d.name);
         // Named under each name it is listed by, one hard link or several.
         if let Some((reason, cause)) = read_refused.get(&d.address) {
             undecodable.push(UnsupportedVariable {
-                name: d.name.clone(),
+                name: name.clone(),
                 reason: reason.clone(),
                 cause: cause.clone(),
                 decode_index,
@@ -978,10 +999,10 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             names = UnreadAttributeNames::new(left, part, names.unnamed());
         }
         if let Some(note) = note {
-            not_read.insert(d.name.clone(), note, names);
+            not_read.insert(name.clone(), note, names);
         }
         variables.push(Hdf5Variable {
-            name: d.name.clone(),
+            name: name.clone(),
             nc_type: d.nc_type,
             dimensions: dims,
             attributes: visible_attributes(&d.attributes),
@@ -1390,6 +1411,81 @@ impl DatasetInfo {
         }
         self
     }
+}
+
+/// The name the listing gives the dataset `child`, when it is not its
+/// HDF5 path (#2768): the path without netCDF-C's `_nc4_non_coord_`
+/// ([`without_non_coord_prefix`]), as netCDF-C and h5netcdf read it in any
+/// HDF5 file.
+/// `None` for an object that is no dataset, a name without the prefix, or
+/// one whose shorter name `sibling` finds another dataset of the listing
+/// by, unless that dataset is a pure dimension. A pure dimension is no
+/// variable, and is what netCDF-C moved the variable's name away from.
+/// Any other, one left out included, keeps the path: netCDF-C would list
+/// two variables of one name, a lookup by the name finding the one it read
+/// last, and netCDF4-python, keying them by name, would show only that one.
+///
+/// Reads only the other dataset, described as the listing describes it,
+/// and nothing for a name without the prefix.
+///
+/// # Errors
+///
+/// A failed read of the other dataset that fails a listing too.
+pub(crate) fn listed_name<'c, S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    child: &group::GroupChild,
+    sibling: impl FnOnce(&str) -> Option<&'c group::GroupChild>,
+) -> Result<Option<String>, FieldglassError> {
+    if child.kind != ChildKind::Dataset {
+        return Ok(None);
+    }
+    let Some(name) = without_non_coord_prefix(&child.name) else {
+        return Ok(None);
+    };
+    let Some(other) = sibling(&name).filter(|c| c.kind.takes_dataset_slot()) else {
+        return Ok(Some(name));
+    };
+    if other.kind != ChildKind::Dataset {
+        return Ok(None);
+    }
+    let mut file = ClaimedRanges::default();
+    let mut text = HeapText::new(source, probe);
+    let pure_dimension = match describe(source, probe, other.clone(), (&mut file, &mut text)) {
+        Ok(Ok((info, _, _))) => !info.is_variable(),
+        Ok(Err(_)) | Err(FieldglassError::UnsupportedSection(_)) => false,
+        Err(e) => return Err(e),
+    };
+    Ok(pure_dimension.then_some(name))
+}
+
+/// [`listed_name`] of every dataset of `children` that has one, by its
+/// slot, the index [`Hdf5Variable::decode_index`] is. Empty, and
+/// unallocated, for a file with no name that has the prefix.
+fn listed_names<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    children: &group::Children,
+) -> Result<HashMap<usize, String>, FieldglassError> {
+    let mut listed = HashMap::new();
+    // Every dataset slot by its path, made the first time a name has the
+    // prefix, so a file of many such names looks each one up at once.
+    let mut by_path: Option<HashMap<&str, &group::GroupChild>> = None;
+    for (slot, child) in children.dataset_slots().enumerate() {
+        if child.kind != ChildKind::Dataset || without_non_coord_prefix(&child.name).is_none() {
+            continue;
+        }
+        let by_path = by_path.get_or_insert_with(|| {
+            children
+                .dataset_slots()
+                .map(|c| (c.name.as_str(), c))
+                .collect()
+        });
+        if let Some(name) = listed_name(source, probe, child, |p| by_path.get(p).copied())? {
+            listed.insert(slot, name);
+        }
+    }
+    Ok(listed)
 }
 
 /// The longest extent of any variable on each dimension it is named on, by

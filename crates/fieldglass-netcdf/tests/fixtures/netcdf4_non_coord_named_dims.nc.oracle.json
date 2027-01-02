@@ -1,0 +1,153 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "groups": [
+    {
+      "path": "/",
+      "dimensions": [
+        {
+          "name": "time",
+          "length": 2,
+          "unlimited": false
+        },
+        {
+          "name": "y",
+          "length": 3,
+          "unlimited": false
+        },
+        {
+          "name": "x",
+          "length": 4,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "lat",
+          "dimensions": [
+            "y",
+            "x"
+          ],
+          "values": [
+            10.0,
+            10.25,
+            10.5,
+            10.75,
+            11.0,
+            11.25,
+            11.5,
+            11.75,
+            12.0,
+            12.25,
+            12.5,
+            12.75
+          ]
+        },
+        {
+          "name": "x",
+          "dimensions": [
+            "y",
+            "x"
+          ],
+          "values": [
+            100.0,
+            101.0,
+            102.0,
+            103.0,
+            100.5,
+            101.5,
+            102.5,
+            103.5,
+            101.0,
+            102.0,
+            103.0,
+            104.0
+          ]
+        },
+        {
+          "name": "v",
+          "dimensions": [
+            "time",
+            "y",
+            "x"
+          ],
+          "values": [
+            0.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0,
+            7.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0,
+            12.0,
+            13.0,
+            14.0,
+            15.0,
+            16.0,
+            17.0,
+            18.0,
+            19.0,
+            20.0,
+            21.0,
+            22.0,
+            23.0
+          ]
+        }
+      ],
+      "groups": [
+        "g"
+      ]
+    },
+    {
+      "path": "/g",
+      "dimensions": [
+        {
+          "name": "z",
+          "length": 2,
+          "unlimited": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "z",
+          "dimensions": [
+            "time",
+            "z"
+          ],
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      ],
+      "groups": []
+    }
+  ],
+  "libnetcdf_root": {
+    "variables": [
+      {
+        "id": 0,
+        "name": "lat"
+      },
+      {
+        "id": 1,
+        "name": "x"
+      },
+      {
+        "id": 2,
+        "name": "v"
+      }
+    ],
+    "nc_inq_varid": {
+      "lat": 0,
+      "v": 2,
+      "x": 1
+    }
+  }
+}
