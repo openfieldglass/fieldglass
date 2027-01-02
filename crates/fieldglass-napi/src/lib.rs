@@ -828,7 +828,8 @@ pub struct RenderOptions {
     /// `"orthographic"` reads both: `center_lat` is the center latitude and
     /// `center_lon` the center longitude. A `center_lat` below -90 or above
     /// 90, or one that is not a number, throws (#2810); it used to be clamped
-    /// to the pole.
+    /// to the pole. A `center_lon` that is not a number throws on every
+    /// target that reads it.
     /// `"polar_stereographic"` reads only `center_lon` as the central meridian
     /// (the meridian oriented toward the bottom edge); its pole is the
     /// hemisphere from `projection_preset`. The world targets

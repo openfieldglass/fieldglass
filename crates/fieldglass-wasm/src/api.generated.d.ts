@@ -4613,7 +4613,8 @@ export interface RenderOptions {
    * meridian. Either field `None` falls back to the preset/default for that
    * component. On `"orthographic"`, a `center_lat` below -90 or above 90,
    * or one that is not a number, is refused as `Error::InvalidOption`
-   * (#2810); the other targets ignore it.
+   * (#2810); the other targets ignore it. A `center_lon` that is not a
+   * number is refused the same way on every target that reads it.
    */
   centerLat?: number | null;
   /**

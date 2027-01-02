@@ -405,7 +405,8 @@ pub struct RenderOptions {
     /// meridian. Either field `None` falls back to the preset/default for that
     /// component. On `"orthographic"`, a `center_lat` below -90 or above 90,
     /// or one that is not a number, is refused as [`Error::InvalidOption`]
-    /// (#2810); the other targets ignore it.
+    /// (#2810); the other targets ignore it. A `center_lon` that is not a
+    /// number is refused the same way on every target that reads it.
     pub center_lat: Option<f64>,
     /// Free-form projection-center longitude — see
     /// [`center_lat`](Self::center_lat).
@@ -977,6 +978,24 @@ impl ResolvedOptions {
     /// named and sent as a table, or an output size that is not one.
     pub fn parse(options: &RenderOptions) -> Result<Self, Error> {
         let preset = options.projection_preset;
+        // The targets that read `center_lon` take a number. One that is not
+        // was drawn, as a NaN or infinite meridian, and a view of it could
+        // then not be saved, since a view refuses it in these words (#2810).
+        if matches!(
+            options.projection,
+            Projection::Orthographic
+                | Projection::PolarStereographic
+                | Projection::Mollweide
+                | Projection::Robinson
+                | Projection::EqualEarth
+        ) && let Some(lon) = options.center_lon
+            && !lon.is_finite()
+        {
+            return Err(Error::invalid_option(format!(
+                "the {} center longitude is {lon}, not a number",
+                fieldglass_core::quoted(options.projection.as_str())
+            )));
+        }
         let target = match options.projection {
             Projection::Source => TargetKind::Source,
             Projection::Equirectangular => TargetKind::Warp(WarpTarget::Equirectangular),

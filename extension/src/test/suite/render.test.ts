@@ -542,7 +542,7 @@ suite("Render pipeline", () => {
     assert.strictEqual(merc.rgba.length, merc.width * merc.height * 4);
   });
 
-  test("a latitude past a pole is refused through the addon, naming the edge; one at a pole draws (#2810)", () => {
+  test("a latitude past a pole, or a center longitude that is not a number, is refused through the addon; one at a pole draws (#2810)", () => {
     const native = loadNative();
     assert.ok(native, "native module must load");
     const handle = native.open(fs.readFileSync(fixturePath("cmc_wind_300_2010052400_p012.grib")));
@@ -579,6 +579,18 @@ suite("Render pipeline", () => {
       (e: Error) => e.message.endsWith(`the orthographic center latitude ${clause(95)}`),
     );
     assert.ok(handle.renderGrid(0, { ...ortho, centerLat: 90 }).width > 0, "centered on the pole");
+    // A center longitude that is not a number, on each target that reads one.
+    for (const projection of ["orthographic", "polar_stereographic", "mollweide", "robinson", "equal_earth"] as const) {
+      const base: RenderOptions = { projection, resampling: "nearest", orientation: "north_up" };
+      for (const lon of [NaN, Infinity, -Infinity]) {
+        assert.throws(
+          () => handle.renderGrid(0, { ...base, centerLon: lon }),
+          (e: Error) => e.message.endsWith(`the "${projection}" center longitude is ${lon === Infinity ? "inf" : lon === -Infinity ? "-inf" : "NaN"}, not a number`),
+          `${projection} ${lon}`,
+        );
+      }
+      assert.ok(handle.renderGrid(0, { ...base, centerLon: 190 }).width > 0, `${projection} 190`);
+    }
   });
 
   test("GRIB1 azimuthal targets: orthographic + polar stereographic render with free-form center", () => {

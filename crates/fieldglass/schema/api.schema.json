@@ -5178,7 +5178,7 @@
           ]
         },
         "centerLat": {
-          "description": "Free-form projection center for the azimuthal targets (degrees).\n`\"orthographic\"` reads both; `\"polar_stereographic\"` and the three world\ntargets read only [`center_lon`](Self::center_lon), as their central\nmeridian. Either field `None` falls back to the preset/default for that\ncomponent. On `\"orthographic\"`, a `center_lat` below -90 or above 90,\nor one that is not a number, is refused as [`Error::InvalidOption`]\n(#2810); the other targets ignore it.",
+          "description": "Free-form projection center for the azimuthal targets (degrees).\n`\"orthographic\"` reads both; `\"polar_stereographic\"` and the three world\ntargets read only [`center_lon`](Self::center_lon), as their central\nmeridian. Either field `None` falls back to the preset/default for that\ncomponent. On `\"orthographic\"`, a `center_lat` below -90 or above 90,\nor one that is not a number, is refused as [`Error::InvalidOption`]\n(#2810); the other targets ignore it. A `center_lon` that is not a\nnumber is refused the same way on every target that reads it.",
           "format": "double",
           "type": [
             "number",

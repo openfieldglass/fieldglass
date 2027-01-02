@@ -189,7 +189,8 @@ export interface RenderOptions {
    *  pole comes from the hemisphere preset), as do the world targets
    *  ("mollweide", "robinson", "equal_earth"). Either omitted falls back to the
    *  preset/default for that component. Ignored by the lat/lon-box targets.
-   *  On "orthographic", a centerLat past a pole throws (#2810). */
+   *  On "orthographic", a centerLat past a pole throws, and a centerLon that
+   *  is not a number throws on every target that reads it (#2810). */
   centerLat?: number;
   centerLon?: number;
   resampling: "nearest" | "bilinear";

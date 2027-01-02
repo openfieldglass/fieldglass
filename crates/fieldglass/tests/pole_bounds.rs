@@ -234,3 +234,50 @@ fn an_orthographic_center_past_a_pole_is_refused() {
     polar.center_lat = Some(95.0);
     fieldglass::render::project(&s.field.source(), &s.cells, &polar).expect("polar ignores it");
 }
+
+/// A center longitude that is not a number is refused, in the view's words,
+/// on every target that reads one: the orthographic center, the polar
+/// view's central meridian and the world maps' (#2810). It was drawn. A
+/// finite one is drawn, and a lat/lon-box target, which reads none, ignores
+/// it.
+#[test]
+fn a_center_longitude_that_is_not_a_number_is_refused() {
+    let s = subject();
+    let with = |projection: Projection, lon: f64| {
+        let mut o = RenderOptions::new(projection, Resampling::Nearest);
+        o.center_lon = Some(lon);
+        o.width = Some(24);
+        o.height = Some(12);
+        o
+    };
+    for (projection, name) in [
+        (Projection::Orthographic, "orthographic"),
+        (Projection::PolarStereographic, "polar_stereographic"),
+        (Projection::Mollweide, "mollweide"),
+        (Projection::Robinson, "robinson"),
+        (Projection::EqualEarth, "equal_earth"),
+    ] {
+        for lon in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let message = invalid_option(
+                fieldglass::render::project(&s.field.source(), &s.cells, &with(projection, lon)),
+                &format!("{name} {lon}"),
+            );
+            assert!(
+                message.ends_with(&format!(
+                    "the \"{name}\" center longitude is {lon}, not a number"
+                )),
+                "{name} {lon}: {message}"
+            );
+        }
+        fieldglass::render::project(&s.field.source(), &s.cells, &with(projection, 190.0))
+            .unwrap_or_else(|e| panic!("{name} 190: {e}"));
+    }
+    for projection in [
+        Projection::Source,
+        Projection::Equirectangular,
+        Projection::WebMercator,
+    ] {
+        fieldglass::render::project(&s.field.source(), &s.cells, &with(projection, f64::NAN))
+            .unwrap_or_else(|e| panic!("{projection:?} ignores it: {e}"));
+    }
+}
