@@ -67121,8 +67121,271 @@
       }
     },
     {
-      "id": "view/error/read/inverted_lon_window",
+      "id": "view/read/inverted_lon_window",
       "fixture": "fieldglass/tests/fixtures/views/inverted_lon_window.fgview.json",
+      "op": "readView",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "animation": {
+          "dim": "time",
+          "loop": true,
+          "speed": 2.0
+        },
+        "camera": {
+          "latMax": 60.5,
+          "latMin": -10.0,
+          "lonMax": 170.0,
+          "lonMin": 250.0,
+          "mode": "manual"
+        },
+        "colormap": null,
+        "compare": {
+          "fieldB": {
+            "indices": {
+              "lat": 0,
+              "level": 0,
+              "lon": 0,
+              "time": 3
+            },
+            "kind": "variable",
+            "variable": "t",
+            "x": "lon",
+            "y": "lat"
+          },
+          "op": "mean"
+        },
+        "fieldglass": "0.7.0",
+        "overlays": null,
+        "plots": {
+          "line": true,
+          "lineAxis": "level",
+          "zonal": false
+        },
+        "projection": {
+          "centerLat": null,
+          "centerLon": null,
+          "orientation": "north_up",
+          "preset": null,
+          "resampling": "nearest",
+          "target": "equirectangular"
+        },
+        "range": {
+          "max": null,
+          "min": null,
+          "mode": "auto"
+        },
+        "scaleMode": "linear",
+        "selection": {
+          "indices": {
+            "lat": 0,
+            "level": 1,
+            "lon": 0,
+            "time": 3
+          },
+          "kind": "variable",
+          "variable": "t",
+          "x": "lon",
+          "y": "lat"
+        },
+        "source": {
+          "kind": "store",
+          "uri": "file:///data/era5.zarr"
+        },
+        "version": 2
+      }
+    },
+    {
+      "id": "view/read/dateline_window",
+      "fixture": "fieldglass/tests/fixtures/views/dateline_window.fgview.json",
+      "op": "readView",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "animation": {
+          "dim": "time",
+          "loop": true,
+          "speed": 2.0
+        },
+        "camera": {
+          "latMax": 30.0,
+          "latMin": -30.0,
+          "lonMax": -179.5,
+          "lonMin": 179.0,
+          "mode": "manual"
+        },
+        "colormap": null,
+        "compare": {
+          "fieldB": {
+            "indices": {
+              "lat": 0,
+              "level": 0,
+              "lon": 0,
+              "time": 3
+            },
+            "kind": "variable",
+            "variable": "t",
+            "x": "lon",
+            "y": "lat"
+          },
+          "op": "mean"
+        },
+        "fieldglass": "0.7.0",
+        "overlays": null,
+        "plots": {
+          "line": true,
+          "lineAxis": "level",
+          "zonal": false
+        },
+        "projection": {
+          "centerLat": null,
+          "centerLon": null,
+          "orientation": "north_up",
+          "preset": null,
+          "resampling": "nearest",
+          "target": "equirectangular"
+        },
+        "range": {
+          "max": null,
+          "min": null,
+          "mode": "auto"
+        },
+        "scaleMode": "linear",
+        "selection": {
+          "indices": {
+            "lat": 0,
+            "level": 1,
+            "lon": 0,
+            "time": 3
+          },
+          "kind": "variable",
+          "variable": "t",
+          "x": "lon",
+          "y": "lat"
+        },
+        "source": {
+          "kind": "store",
+          "uri": "file:///data/era5.zarr"
+        },
+        "version": 2
+      }
+    },
+    {
+      "id": "view/error/read/turn_lon_window",
+      "fixture": "fieldglass/tests/fixtures/views/turn_lon_window.fgview.json",
+      "op": "readView",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "error": {
+          "code": "invalid_view",
+          "hasHelp": false,
+          "hasMessage": true,
+          "newerVersion": null,
+          "newerWriter": null,
+          "rangeRefusal": null
+        }
+      }
+    },
+    {
+      "id": "view/error/read/partial_window",
+      "fixture": "fieldglass/tests/fixtures/views/partial_window.fgview.json",
       "op": "readView",
       "args": {
         "index": 0,

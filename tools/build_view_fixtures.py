@@ -34,8 +34,16 @@ Writes `crates/fieldglass/tests/fixtures/views/`:
     equal_window.fgview.json  variable.fgview.json with its manual window's
                            south and north edges equal
     inverted_lon_window.fgview.json  variable.fgview.json with its manual
-                           window's west edge east of its east edge, which
-                           the renderer does not draw across the antimeridian
+                           window's west edge east of its east edge, a
+                           window across the antimeridian (#2791; refused
+                           before it)
+    partial_window.fgview.json  variable.fgview.json with its manual
+                           window's east edge null, which is refused (#2791)
+    dateline_window.fgview.json  variable.fgview.json with its manual window
+                           179 to -179.5, a box across the date line (#2791)
+    turn_lon_window.fgview.json  variable.fgview.json with its manual
+                           window's east edge a whole turn west of its west
+                           edge, which encloses no longitude and is refused
     empty_surface.fgview.json  message.fgview.json with a first surface of {},
                            which would match any level (#2153)
     partial_surface.fgview.json  message.fgview.json with a first surface of
@@ -343,6 +351,13 @@ EQUAL_WINDOW["camera"]["latMax"] = 20.0
 INVERTED_LON_WINDOW = copy.deepcopy(VARIABLE)
 INVERTED_LON_WINDOW["camera"]["lonMin"] = 250.0
 INVERTED_LON_WINDOW["camera"]["lonMax"] = 170.0
+PARTIAL_WINDOW = copy.deepcopy(VARIABLE)
+PARTIAL_WINDOW["camera"]["lonMax"] = None
+DATELINE_WINDOW = copy.deepcopy(VARIABLE)
+DATELINE_WINDOW["camera"].update(latMin=-30.0, latMax=30.0, lonMin=179.0, lonMax=-179.5)
+TURN_LON_WINDOW = copy.deepcopy(VARIABLE)
+TURN_LON_WINDOW["camera"]["lonMin"] = 10.0
+TURN_LON_WINDOW["camera"]["lonMax"] = -350.0
 EMPTY_SURFACE = copy.deepcopy(MESSAGE)
 EMPTY_SURFACE["selection"]["identity"]["firstSurface"] = {}
 PARTIAL_SURFACE = copy.deepcopy(MESSAGE)
@@ -419,6 +434,9 @@ def main() -> None:
         "inverted_lon_window.fgview.json": INVERTED_LON_WINDOW,
         "empty_surface.fgview.json": EMPTY_SURFACE,
         "partial_surface.fgview.json": PARTIAL_SURFACE,
+        "partial_window.fgview.json": PARTIAL_WINDOW,
+        "dateline_window.fgview.json": DATELINE_WINDOW,
+        "turn_lon_window.fgview.json": TURN_LON_WINDOW,
     }
     compact = json.dumps(MESSAGE, separators=(",", ":"), ensure_ascii=False)
     files = {name: pretty(doc).encode("utf-8") for name, doc in docs.items()}

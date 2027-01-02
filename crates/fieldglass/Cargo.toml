@@ -598,6 +598,10 @@ name = "verify_message_real_pairs"
 required-features = ["fetchplan"]
 
 [[test]]
+name = "view_camera_window"
+required-features = ["view", "grib2", "render"]
+
+[[test]]
 name = "view_spec"
 required-features = ["view"]
 

@@ -158,16 +158,19 @@ name their source, and a migration for the version 1 records.
    non-finite numbers, latitudes outside ±90, widths, spacings, intervals and
    speeds that are not above zero, colors that are not `#rrggbb`, a source
    URI that is empty or only white space, a variable's `y` or `x` that is
-   empty, a manual window whose `latMin` is not below its `latMax` or
-   whose `lonMin` is not below its `lonMax`, a manual range whose `min` is
-   not below its `max`, and a compare op that is not a `CombineOp` (#2149
-   added the blank URI, the empty axis and the inverted ends; #2153 the
-   equal ends and the longitudes). The ends are held as the renderer holds
-   them, which draws no window or range of no extent and no window that
-   crosses the antimeridian with `lonMin` above `lonMax`. Version 2 may
-   loosen that rule if the renderer comes to draw such a window, since a
-   reader that takes more refuses no view it took before; it can't tighten
-   it. Each key a message identity states must hold the type
+   empty, a manual window with only some of its four edges, one whose
+   `latMin` is not below its `latMax`, or whose two longitudes are equal or
+   a whole turn or more apart with `lonMax` below `lonMin`, a manual range
+   whose `min` is not below its `max`, and a compare op that is not a
+   `CombineOp` (#2149 added the blank URI, the empty axis and the inverted
+   ends; #2153 the equal ends and the longitudes; #2791 the partial window
+   and the date line). The window is held as `RenderOptions` holds its
+   Bounds box: all four edges or none (#2766), and a `lonMin` above
+   `lonMax` is a window across the antimeridian (#2695), so `179` to
+   `-179.5` is the window `179` to `180.5`. #2791 made both changes before
+   0.7.0, the first release that writes a view. From 0.7.0 on, version 2
+   may loosen these rules, since a reader that takes more refuses no view
+   it took before; it can't tighten them. Each key a message identity states must hold the type
    `MessageFingerprint` gives that field for the edition, checked by
    reading it into one, or the view is refused as `invalid_view` naming the
    key, or the key or item within it, that is wrong, in plain words:
@@ -239,8 +242,12 @@ name their source, and a migration for the version 1 records.
     into a PNG, and since #2149 an identity value of the wrong type, an
     empty map axis, a blank source URI, and an inverted manual window and
     range, and since #2153 a manual range with equal ends, a manual window
-    with equal latitudes, one whose `lonMin` is above its `lonMax`, and an
-    identity whose surface is `{}` or states only its type.
+    with equal latitudes, and an identity whose surface is `{}` or states
+    only its type, and since #2791 a manual window with an edge left out and
+    one whose `lonMax` is a whole turn or more below its `lonMin`. The
+    window whose `lonMin` is above its `lonMax`, refused from #2153, is read
+    since #2791 as a window across the antimeridian, as is one written `179`
+    to `-179.5`.
     The committed documents and PNGs are the append-only
     collection of saved views the design notes asked for: a new version adds
     files and never edits one. A test pins each by SHA-256 and requires every

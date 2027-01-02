@@ -724,14 +724,17 @@ pub struct ViewProjection {
 #[serde(rename_all = "camelCase", default)]
 #[non_exhaustive]
 pub struct ViewCamera {
-    /// The grid's own extent, or the four edges below.
+    /// The grid's own extent, or the four edges below. A manual window
+    /// names all four, or none for the grid's own extent; a reader refuses
+    /// one with only some of them.
     pub mode: ViewMode,
     /// The south edge, in degrees.
     pub lat_min: Option<f64>,
     /// The north edge.
     pub lat_max: Option<f64>,
-    /// The west edge. Either longitude may lie past ±180 to name a window
-    /// across the antimeridian.
+    /// The west edge. The window runs east from it, so an east edge below
+    /// it names a window across the antimeridian (`179` to `-179.5`), as
+    /// does either longitude past ±180 (`179` to `180.5`).
     pub lon_min: Option<f64>,
     /// The east edge.
     pub lon_max: Option<f64>,
@@ -908,9 +911,12 @@ impl ViewSpec {
     /// names its parameter, level and time with each field of the type its
     /// fingerprint gives it, a variable's map on two different named
     /// dimensions, finite numbers, latitudes from -90 to 90, a manual range
-    /// and a manual window whose low ends are below their high ends,
-    /// positive widths, spacings, intervals and speeds, `#rrggbb` colors, and
-    /// a combination `combine_ops()` names.
+    /// whose low end is below its high end, a manual window with all four
+    /// edges or none, its south edge below its north edge, and its east edge
+    /// above its west edge or below it by less than a turn (a window across
+    /// the date line, as `RenderOptions` reads it), positive widths,
+    /// spacings, intervals and speeds, `#rrggbb` colors, and a combination
+    /// `combine_ops()` names.
     ///
     /// # Errors
     ///
@@ -951,8 +957,9 @@ impl ViewSpec {
             finite("camera.lonMin", c.lon_min)?;
             finite("camera.lonMax", c.lon_max)?;
             if c.mode == ViewMode::Manual {
+                all_four_or_none(c)?;
                 in_order("camera.latMin", c.lat_min, "camera.latMax", c.lat_max)?;
-                in_order("camera.lonMin", c.lon_min, "camera.lonMax", c.lon_max)?;
+                eastward("camera.lonMin", c.lon_min, "camera.lonMax", c.lon_max)?;
             }
         }
         if let Some(o) = &self.overlays {
@@ -1077,6 +1084,68 @@ fn in_order(lo_key: &str, lo: Option<f64>, hi_key: &str, hi: Option<f64>) -> Res
         )),
         _ => Ok(()),
     }
+}
+
+/// Refuses a manual window with one to three of its four edges `null`,
+/// naming the ones left out, as `RenderOptions` refuses the same box (#2766,
+/// #2791). No edge at all is the grid's own window there, and is taken here.
+fn all_four_or_none(c: &ViewCamera) -> Result<(), Error> {
+    let edges = [
+        ("camera.latMin", c.lat_min),
+        ("camera.latMax", c.lat_max),
+        ("camera.lonMin", c.lon_min),
+        ("camera.lonMax", c.lon_max),
+    ];
+    let missing: Vec<&str> = edges
+        .iter()
+        .filter(|(_, edge)| edge.is_none())
+        .map(|(key, _)| *key)
+        .collect();
+    let Some((last, rest)) = missing.split_last() else {
+        return Ok(());
+    };
+    if missing.len() == edges.len() {
+        return Ok(());
+    }
+    let named = if rest.is_empty() {
+        format!("{last} is")
+    } else {
+        format!("{} and {last} are", rest.join(", "))
+    };
+    Err(Error::invalid_view(format!(
+        "{named} missing: a manual window needs all four edges, or none for the grid's own window"
+    )))
+}
+
+/// Refuses a west edge `lo` and an east edge `hi` that enclose no longitude,
+/// as `RenderOptions` does (#2695). Longitude runs east from the west edge,
+/// so an east edge below the west one names a window across the date line,
+/// `179` to `-179.5` being `179` to `180.5`, and is taken. Refused are two
+/// equal edges, and an east edge a whole turn or more below the west one,
+/// which is still not east of it after the turn. An edge left `null` is in
+/// order with anything.
+fn eastward(lo_key: &str, lo: Option<f64>, hi_key: &str, hi: Option<f64>) -> Result<(), Error> {
+    let (Some(lo), Some(hi)) = (lo, hi) else {
+        return Ok(());
+    };
+    if lo == hi {
+        return Err(refused(
+            lo_key,
+            format_args!(
+                "is {lo}, the same as {hi_key}: a manual window needs two different longitudes"
+            ),
+        ));
+    }
+    if hi < lo && hi + 360.0 <= lo {
+        return Err(refused(
+            hi_key,
+            format_args!(
+                "is {hi}, a whole turn or more west of {lo_key} ({lo}): a window runs east \
+                 from its west edge, so its east edge must lie less than a turn west of it"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn positive(key: &str, v: Option<f64>) -> Result<(), Error> {
