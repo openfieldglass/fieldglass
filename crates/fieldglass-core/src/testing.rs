@@ -762,8 +762,37 @@ impl ObjectSource for Minimal {
 
 #[cfg(test)]
 mod tests {
+    // `ALL` is a slice, as `CombineOp::ALL` is (#2082): a count in its type
+    // would make a new variant a breaking change.
+    const _: () = {
+        trait Slice {}
+        impl<E> Slice for &'static [E] {}
+        const fn pin<S: Slice + Copy>(_: S) {}
+        pin(Failure::ALL);
+    };
+
     use super::*;
     use crate::bytes::MemoryObjects;
+
+    /// `ALL` is written by hand, and tests loop over it to fail every read
+    /// each way. The variants are listed once here: the `match` stops
+    /// compiling when a variant is missing from the list, and the comparison
+    /// fails when one is missing from `ALL`.
+    #[test]
+    fn all_lists_every_failure() {
+        macro_rules! every_failure {
+            ($($variant:ident),+) => {{
+                let _ = |how: Failure| match how {
+                    $(Failure::$variant => ()),+
+                };
+                [$(Failure::$variant),+]
+            }};
+        }
+        assert_eq!(
+            Failure::ALL,
+            every_failure!(Io, Short, NotFetched, Canceled)
+        );
+    }
 
     /// A source whose every key is a range of one object, as a kerchunk
     /// reference's are.
