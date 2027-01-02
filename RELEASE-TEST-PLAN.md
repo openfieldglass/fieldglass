@@ -3276,6 +3276,19 @@ page lists a nested group's unnamed axes.
   for that keeping as many rows as fit, and `Session::warp` over the
   grid's own window. The
   same strip in the panel is `thin-slice.test.ts` (#1251).
+- **#2778, a thin strip on a Mercator-projection grid keeps every row in
+  view.** No manual check: no committed GRIB Mercator sample is a strip.
+  `crates/fieldglass/tests/non_square_cells.rs` scans Bounds boxes over
+  Mercator-projection strips of 2 and 3 rows at the equator and 60°N,
+  coarse grids to 80°N and a 720 × 321 grid to 70°N on both box targets,
+  with every row wholly inside a box on a pixel, and
+  `rows_shown_never_drop_as_a_mercator_grid_gains_rows`.
+- **#2792, a Bounds box thinner than a grid row is not drawn tens of
+  thousands of pixels wide.** No manual check: the same file pins a global
+  0.25° grid under 0.005°S to 0.005°N round the world at 1440 columns with
+  its row shown on both box targets, a grid finer than a pixel left at its
+  size, raises that show a new row made, and no map edge past 32,767 pixels
+  over a sweep of thin boxes and the committed fixtures that passed it.
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are
@@ -4954,6 +4967,17 @@ page lists a nested group's unnamed axes.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2783, CF attributes stated as several strings, and a text scale
+  factor or offset.** No manual check: no sample has any, and the editor
+  does not show findings. The one value change, a pair with one of its two
+  no number now unpacked by neither, is pinned on `po`, `ps`, `pl` and
+  `pt`.
+  `crates/fieldglass-netcdf/tests/string_array_cf_attributes.rs` pins the
+  cells and findings of `string_array_cf_attributes.nc`;
+  `crates/fieldglass/tests/kerchunk_netcdf_string_array_attributes.rs`
+  reads kerchunk's own reference to it, through a store and a `Session`;
+  `crates/fieldglass-zarr/tests/opaque_cf_attributes.rs` pins the other
+  JSON forms.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

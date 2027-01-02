@@ -7150,8 +7150,8 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
     // window's shape, at its `ni × nj`
     // cells over its own window. With no window every grid keeps its
     // `ni × nj` (`render::warp_default_dims`). A raster other than the field's own
-    // `ni × nj` is held to the budget a raster the engine derives is held to
-    // there.
+    // `ni × nj` is held to the pixel budget a raster the engine derives is
+    // held to there, but not to the edge limit a drawn raster is (#2792).
     // That default reads the field's stated shape, so it must be the shape of
     // the values the field holds (#913). A named raster samples by index and
     // needs no such check. The default also gets the allocation check a named
