@@ -3405,7 +3405,7 @@ netcdf/wrf_mercator.nc#T2	render/equirectangular/bilinear	ok w=741 h=583 opaque=
 netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest	ok w=741 h=583 opaque=432003	bae43c43857469b0
 netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/afro_eurasia	ok w=741 h=494 opaque=0	77700d968a576109
 netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/conus	ok w=741 h=309 opaque=0	66643ecf1e991c5d
-netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/world	ok w=1018 h=509 opaque=8	afc0771c16342b31
+netcdf/wrf_mercator.nc#T2	render/equirectangular/nearest+window/world	ok w=741 h=371 opaque=6	c8234865d617c94c
 netcdf/wrf_mercator.nc#T2	render/mollweide/bilinear	ok w=720 h=360 opaque=6	c862d78f520827fa
 netcdf/wrf_mercator.nc#T2	render/mollweide/nearest	ok w=720 h=360 opaque=6	c2c4b6bd97e0153c
 netcdf/wrf_mercator.nc#T2	render/orthographic/bilinear	ok w=720 h=720 opaque=22	585dd63a201b826c

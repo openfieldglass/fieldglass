@@ -665,12 +665,6 @@ fn assert_rows_in_box_shown(
 
 /// Every row `j` of an `ni × nj` grid whose latitudes `cell(j)` are wholly
 /// inside `lat_min..lat_max` is on a pixel of `map`. Returns the pixels.
-///
-/// One known loss is let pass: an edge row the box's own edge lies on is
-/// drawn only by the box's edge pixel row, which the map can put a hair past
-/// the grid (#2793): on Web Mercator by its `y` round trip, and on
-/// Equirectangular at the last row, where `lat_max + (h - 1) × d_lat` can
-/// come out an ulp short of `lat_min` (0.7875 over 3 steps is -1.1e-16).
 fn assert_cells_in_box_shown(
     map: &Projected,
     (ni, nj): (u32, u32),
@@ -684,17 +678,8 @@ fn assert_cells_in_box_shown(
             shown.insert(*v as u32 / ni);
         }
     }
-    let grid_south = (0..nj).map(|j| cell(j).0).fold(f64::INFINITY, f64::min);
-    let grid_north = (0..nj).map(|j| cell(j).1).fold(f64::NEG_INFINITY, f64::max);
-    let on = |a: f64, b: f64| (a - b).abs() <= 1e-9;
     for j in 0..nj {
         let (south, north) = cell(j);
-        // #2793: the edge pixel row a hair past the grid's edge.
-        let edge_pixel_only = (on(north, grid_north) && on(lat_max, grid_north))
-            || (on(south, grid_south) && on(lat_min, grid_south));
-        if edge_pixel_only {
-            continue;
-        }
         if south >= lat_min - 1e-9 && north <= lat_max + 1e-9 {
             assert!(
                 shown.contains(&j),
@@ -1151,4 +1136,36 @@ fn a_raise_up_to_the_canvas_limit_is_made() {
         map.height,
         shown.len()
     );
+}
+
+/// The boxes the review of #2797 and a later search found, each of which a
+/// near miss of the rule drops a row under, on Mercator-projection strips
+/// (clipped cells, [`mercator_cell`]). An edge row's half cell read at the
+/// latitude midpoint, not where the grid's inverse turns: 2 rows from 79 to
+/// 80°N under 77.51012 to 80.00005°N, and under 79.0025°N to 2e-14 past
+/// 80°N. The pairs narrowed to both rows in view: 2 rows under 79 to
+/// 79.53704°N. The pair across the north edge dropped: 3 rows under 79 to
+/// 79.26536°N. A half step counted only a nanodegree or more past the
+/// grid's edge: 2 rows from 0 to 0.5°N under 0.0125°N to 4e-16 past 0.5°N,
+/// and under 4e-16 south of the equator to 0.2625°N.
+#[test]
+fn the_review_boxes_keep_every_row() {
+    let cases: [(u32, f64, f64, f64, f64); 7] = [
+        (2, 79.0, 80.0, 77.51012, 80.00005),
+        (2, 79.0, 80.0, 79.0025, 80.000_000_000_000_03),
+        (2, 79.0, 80.0, 79.0, 79.53704),
+        (3, 79.0, 80.0, 79.0, 79.53704),
+        (3, 79.0, 80.0, 79.0, 79.26536),
+        (2, 0.0, 0.5, 0.0125, 0.500_000_000_000_000_4),
+        (2, 0.0, 0.5, -0.000_000_000_000_000_4, 0.2625),
+    ];
+    for (nj, south, north, lat_min, lat_max) in cases {
+        let grid = mercator_band(720, nj, south, north);
+        let cell = mercator_cell(nj, south, north);
+        for projection in [Projection::Equirectangular, Projection::WebMercator] {
+            let map = draw_synthetic_on(&grid, projection, Some([lat_min, lat_max, 0.0, 360.0]));
+            let label = format!("{projection:?} Mercator {nj} rows {south}..{north}");
+            assert_cells_in_box_shown(&map, (720, nj), &cell, (lat_min, lat_max), &label);
+        }
+    }
 }
