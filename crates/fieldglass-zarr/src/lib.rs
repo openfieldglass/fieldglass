@@ -304,8 +304,10 @@
 //! shorter name does not prove the name free. netCDF-C never stores an
 //! array under the prefix when its first axis is on its group's dimension
 //! of the shorter name, since such a variable is that dimension's
-//! coordinate variable. Over a reference such an array keeps the prefix,
-//! so it cannot stand in for the coordinate kerchunk left out (#2833).
+//! coordinate variable. kerchunk names that dimension by its path (`x` at
+//! the root, `g/x` in `g`), so over a reference an array whose first axis
+//! states the shorter name keeps the prefix, and cannot stand in for the
+//! coordinate kerchunk left out (#2833).
 //! Two cases of files netCDF-C does not write are left:
 //!
 //! * `_nc4_non_coord_x` on a pure dimension `x`, which netCDF-C lists as

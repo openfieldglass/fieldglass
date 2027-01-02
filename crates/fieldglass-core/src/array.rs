@@ -2313,7 +2313,8 @@ const NON_COORD_PREPEND: &str = "_nc4_non_coord_";
 /// store an array of a kerchunk reference, which keeps the HDF5 name,
 /// keeping the stored name when the reference has another array, or a
 /// node that may be one, at the shorter name, or when the array's first
-/// axis is on its group's dimension of that name: kerchunk drops a
+/// axis states the shorter name, which is how kerchunk names the group's
+/// dimension of that name (`x` at the root, `g/x` in `g`): kerchunk drops a
 /// dimension scale that holds no data, so the reference may not show the
 /// other variable.
 pub fn without_non_coord_prefix(path: &str) -> Option<String> {
