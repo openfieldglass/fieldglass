@@ -2339,18 +2339,27 @@ export interface MapWindow {
 }
 
 /** The window four Bounds edges name, read as Rust's `asked_window` reads
- *  them, or null for edges that enclose no area.
+ *  them, or null for edges it refuses.
  *
  *  Longitude runs east from `lonMin`, so a `lonMax` below it names a box
  *  across the antimeridian and moves a turn east: `179` to `-179.5` is `179`
- *  to `180.5` (#2695). Null when an edge is not finite, the south edge is not
- *  below the north one, or the two longitudes are equal or a turn or more
- *  apart the wrong way, which Rust refuses. */
+ *  to `180.5` (#2695). Null when an edge is not finite, a latitude is past a
+ *  pole (#2810), the south edge is not below the north one, or the two
+ *  longitudes are equal or a turn or more apart the wrong way, which Rust
+ *  refuses. */
 export function boundsWindow(latMin: number, latMax: number, lonMin: number, lonMax: number): MapWindow | null {
   if (![latMin, latMax, lonMin, lonMax].every(Number.isFinite)) return null;
+  if (!isLatitude(latMin) || !isLatitude(latMax)) return null;
   const east = lonMax < lonMin ? lonMax + 360 : lonMax;
   if (!(latMax > latMin && east > lonMin)) return null;
   return { latMin, latMax, lonMin, lonMax: east };
+}
+
+/** Whether `lat` is a latitude a window or a view may hold: a number from
+ *  -90 to 90. Rust refuses any other in a Bounds box, and a view refuses it
+ *  wherever it stands (#2810). */
+export function isLatitude(lat: number): boolean {
+  return Number.isFinite(lat) && lat >= -90 && lat <= 90;
 }
 
 /** Zoom `window` by `factor` about the point `(fx, fy)` of the image, so the

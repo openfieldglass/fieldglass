@@ -179,6 +179,11 @@ suite("Render panel page logic, without Electron (#1809)", () => {
     assert.strictEqual(boundsWindow(0, NaN, 10, 20), null, "an edge that is no number");
     assert.strictEqual(boundsWindow(0, Infinity, 10, 20), null, "an infinite latitude");
     assert.strictEqual(boundsWindow(0, 60, -Infinity, 20), null, "an infinite longitude");
+    // A latitude past a pole, which Rust refuses (#2810); a pole is drawn.
+    assert.strictEqual(boundsWindow(-30, 90.0001, 10, 60), null, "north past a pole");
+    assert.strictEqual(boundsWindow(-95, 30, 10, 60), null, "south past a pole");
+    assert.strictEqual(boundsWindow(95, 100, 10, 60), null, "both past a pole");
+    assert.deepStrictEqual(boundsWindow(-90, 90, 10, 60), { latMin: -90, latMax: 90, lonMin: 10, lonMax: 60 }, "pole to pole");
   });
 
   test("an animation steps, wraps when looped, and stops at the end when not", () => {
