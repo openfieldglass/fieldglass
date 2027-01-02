@@ -3295,10 +3295,16 @@ fn view_cases() -> Vec<Case> {
         read("error/read/inverted_range", "inverted_range.fgview.json"),
         read("error/read/equal_range", "equal_range.fgview.json"),
         read("error/read/equal_window", "equal_window.fgview.json"),
+        // A west edge east of the east one is a window across the date
+        // line, as `RenderOptions` reads it (#2791); a whole turn apart, or
+        // an edge left out, is refused.
         read(
-            "error/read/inverted_lon_window",
+            "read/inverted_lon_window",
             "inverted_lon_window.fgview.json",
         ),
+        read("read/dateline_window", "dateline_window.fgview.json"),
+        read("error/read/turn_lon_window", "turn_lon_window.fgview.json"),
+        read("error/read/partial_window", "partial_window.fgview.json"),
         read("error/read/empty_surface", "empty_surface.fgview.json"),
         read("error/read/partial_surface", "partial_surface.fgview.json"),
         case(

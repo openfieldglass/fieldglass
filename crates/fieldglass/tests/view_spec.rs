@@ -1088,15 +1088,32 @@ fn an_unnamed_axis_a_blank_uri_and_inverted_ends_are_refused() {
         &text("equal_window.fgview.json"),
         "camera.latMin is 20, the same as camera.latMax",
     );
+    // A west edge east of the east one is a window across the date line, as
+    // the renderer reads it (#2695, #2791); a whole turn apart is none.
+    assert!(read_view(&text("inverted_lon_window.fgview.json")).is_ok());
+    assert!(read_view(&text("dateline_window.fgview.json")).is_ok());
     refused_with(
-        &text("inverted_lon_window.fgview.json"),
-        "camera.lonMin is 250, above camera.lonMax (170)",
+        &text("turn_lon_window.fgview.json"),
+        "camera.lonMax is -350, a whole turn or more west of camera.lonMin (10)",
+    );
+    // A manual window with only some of its edges is refused, naming them.
+    refused_with(
+        &text("partial_window.fgview.json"),
+        "camera.lonMax is missing: a manual window needs all four edges",
     );
     let edit = |name: &str, f: &dyn Fn(&mut serde_json::Value)| {
         let mut doc: serde_json::Value = serde_json::from_str(&text(name)).unwrap();
         f(&mut doc);
         doc.to_string()
     };
+    assert!(
+        read_view(&edit(
+            "partial_window.fgview.json",
+            &|d| d["camera"]["mode"] = "auto".into()
+        ))
+        .is_ok(),
+        "an automatic window keeps the edges it holds"
+    );
     refused_with(
         &edit("minimal.fgview.json", &|d| d["selection"]["y"] = "".into()),
         "selection.y is empty",
@@ -1124,28 +1141,25 @@ fn an_unnamed_axis_a_blank_uri_and_inverted_ends_are_refused() {
         "white space",
     );
     // The ends are read only when manual, so an automatic window or range
-    // keeps what it holds; one end left null is in order.
+    // keeps what it holds. A manual range with one end null is in order; a
+    // manual window with one edge null is refused (#2791).
     for (name, group, lo, hi) in [
         ("inverted_window.fgview.json", "camera", "latMin", "latMax"),
-        (
-            "inverted_lon_window.fgview.json",
-            "camera",
-            "lonMin",
-            "lonMax",
-        ),
+        ("turn_lon_window.fgview.json", "camera", "lonMin", "lonMax"),
         ("inverted_range.fgview.json", "range", "min", "max"),
         ("equal_window.fgview.json", "camera", "latMin", "latMax"),
         ("equal_range.fgview.json", "range", "min", "max"),
     ] {
         let auto = edit(name, &|d| d[group]["mode"] = "auto".into());
         assert!(read_view(&auto).is_ok(), "{name} on auto");
-        let open = edit(name, &|d| d[group][hi] = serde_json::Value::Null);
-        assert!(read_view(&open).is_ok(), "{name} with one end null");
-        let low_open = edit(name, &|d| d[group][lo] = serde_json::Value::Null);
-        assert!(
-            read_view(&low_open).is_ok(),
-            "{name} with the other end null"
-        );
+        for end in [hi, lo] {
+            let open = edit(name, &|d| d[group][end] = serde_json::Value::Null);
+            if group == "range" {
+                assert!(read_view(&open).is_ok(), "{name} with {end} null");
+            } else {
+                refused_with(&open, &format!("camera.{end} is missing"));
+            }
+        }
     }
     // A URI with spaces around a name is a name, and read.
     assert!(
@@ -1475,6 +1489,10 @@ fn the_committed_views_never_change() {
             "6f119678fe0b0e0de4797824bccdec2487e1284154b1bfab1e3ce7c33d6fdb32",
         ),
         (
+            "dateline_window.fgview.json",
+            "17278264ec58cdc21eae2adba4431bde3343d4d8972619f96685e37576ed917c",
+        ),
+        (
             "empty_axis.fgview.json",
             "c884caf8cc807d2753779f6e32acdecf4fc000e0f31b55e3ee09dc7722a77b8b",
         ),
@@ -1535,6 +1553,10 @@ fn the_committed_views_never_change() {
             "49c91c617c0f9c4489e8761e04dfc2c9ea19d7f66249efe27011d23b1d92aa1c",
         ),
         (
+            "partial_window.fgview.json",
+            "384f98effe9be2417359002ba7d5b5121506fd4e1a2f82444ea80c3aeb34f801",
+        ),
+        (
             "record_v1.fgview.json",
             "e8498b1b04756254ad6b6ab7ac77e64f8740d3881d959bd5583471c0cfcc69b0",
         ),
@@ -1545,6 +1567,10 @@ fn the_committed_views_never_change() {
         (
             "slice_arrows.fgview.json",
             "0de6263fc4e616287e21cc645e83df6b0be35bbdd095073a26c99c40cc0456bf",
+        ),
+        (
+            "turn_lon_window.fgview.json",
+            "051f9afe9ecbd0e4b074d401cf11a5c066581976ae066eb642bf08e534427837",
         ),
         (
             "two_views.png",
