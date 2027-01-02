@@ -140,7 +140,9 @@ const SZIP_PREFIX_LEN: usize = 4;
 /// Upper bound on filters in one pipeline — guards a corrupt count.
 const MAX_FILTERS: usize = 32;
 
-/// Ceiling on what one chunk may decompress to.
+/// Ceiling on what one chunk may decompress to: core's
+/// [`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES), 256 MiB, which
+/// the Zarr and GeoTIFF readers hold a chunk to as well (#2804).
 ///
 /// A compressed chunk is attacker-controlled: the ratio is unbounded, so a few
 /// kilobytes on disk can ask for an arbitrarily large allocation. Real HDF5
@@ -153,7 +155,8 @@ const MAX_FILTERS: usize = 32;
 /// ceiling bounds a codec only where nothing records the length it is
 /// handed, behind a filter that changes it ([`FilterPipeline::limit_behind`]),
 /// and there grown by what those filters add, up to twice it (#1016).
-const MAX_DECOMPRESSED_CHUNK: usize = 256 << 20;
+// At 256 MiB, a `usize` on every target.
+const MAX_DECOMPRESSED_CHUNK: usize = fieldglass_core::array::MAX_CHUNK_BYTES as usize;
 
 /// Ceiling on the window a zstd frame may ask the decoder to buffer.
 ///

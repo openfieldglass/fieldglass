@@ -4952,6 +4952,17 @@ page lists a nested group's unnamed axes.
   `classic_missing_zero.nc` against the files, through a store and a
   `Session`, and pins the
   `zarr.reference.fill-value` findings.
+- **#2804, a compressed Zarr chunk past 256 MiB is refused, and a GRIB2
+  PNG image of wider pixels than its values.** No manual check: no sample
+  store or file has either, and the refusal is the one an HDF5 chunk past
+  the ceiling already gives in the editor (the
+  `hdf5_chunk_past_ceiling.h5` check above). `crates/fieldglass/tests/kerchunk_chunk_ceiling.rs`
+  reads kerchunk's reference to that file through a store and a `Session`,
+  checks each refusal equals the file's and that the read holds under
+  4 MiB; `crates/fieldglass-zarr/tests/chunk_ceiling.rs` covers each
+  compressor, shards and `fixedscaleoffset` codes; and
+  `crates/fieldglass-grib2/tests/allocations_ahead_of_data.rs` the PNG
+  buffer.
 - **#2785, which kerchunk references get the `zarr.reference.fill-value`
   finding.** No manual check: the values read are unchanged, and the editor
   does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`

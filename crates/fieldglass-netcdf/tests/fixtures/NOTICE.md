@@ -1818,7 +1818,9 @@ repo root; needs `h5py` and `hdf5plugin`), with h5py 3.16.0 over HDF5 2.0.0
 and hdf5plugin 7.0.0; the build is reproducible byte for byte. There is **no
 upstream provenance or licensing constraint**. `tests/hdf5_chunk_ceiling.rs`
 and the umbrella's `a_variable_in_chunks_too_large_to_decode_is_unsupported`
-read it, the latter also under `wasm32-wasip1`.
+read it, the latter also under `wasm32-wasip1`. The umbrella's
+`tests/kerchunk_chunk_ceiling.rs` reads it through kerchunk's reference to
+it, built by `tools/build_kerchunk_chunk_ceiling_fixture.py` (#2804).
 
 ## Non-finite coordinate fixture (`non_finite_coordinates.nc`)
 
