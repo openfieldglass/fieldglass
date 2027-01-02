@@ -1,0 +1,60 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "lat/.zarray": "{\"shape\":[100,100],\"chunks\":[50,50],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":[{\"id\":\"zlib\",\"level\":4}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "lat/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\",\"x\"]}",
+  "lat/0.0": [
+   "{{u}}",
+   14384,
+   235
+  ],
+  "lat/0.1": [
+   "{{u}}",
+   14619,
+   235
+  ],
+  "lat/1.0": [
+   "{{u}}",
+   14854,
+   235
+  ],
+  "lat/1.1": [
+   "{{u}}",
+   15089,
+   235
+  ],
+  "tas/.zarray": "{\"shape\":[3,4,100],\"chunks\":[3,4,100],\"dtype\":\"<i2\",\"fill_value\":0,\"order\":\"C\",\"filters\":[{\"id\":\"zlib\",\"level\":4}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "tas/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"time\",\"y\",\"x\"]}",
+  "tas/0.0.0": [
+   "{{u}}",
+   15324,
+   1881
+  ],
+  "time/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<i8\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "time/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"time\"],\"units\":\"hours since 2000-01-01 00:00:00\"}",
+  "time/0": [
+   "{{u}}",
+   2880,
+   24
+  ],
+  "x/.zarray": "{\"shape\":[100],\"chunks\":[100],\"dtype\":\"<i8\",\"fill_value\":0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "x/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"x\"]}",
+  "x/0": [
+   "{{u}}",
+   2048,
+   800
+  ],
+  "y/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<i8\",\"fill_value\":0,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "y/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\"],\"missing_value\":-999}",
+  "y/0": [
+   "{{u}}",
+   2848,
+   32
+  ]
+ },
+ "templates": {
+  "u": "plain_hdf5_coordinates.h5"
+ },
+ "version": 1
+}
