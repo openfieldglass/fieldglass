@@ -192,7 +192,53 @@
 //! group's anonymous axes are numbered on their own, from the lowest number
 //! the group's named dimensions leave free, by length alone, and none is
 //! put on a named dimension: the reference keeps no dimension ids and no
-//! maximum extents, and does not say which arrays had no scale.
+//! maximum extents, and does not say which arrays had no scale. The one
+//! exception is a later axis of a dimension scale, below.
+//!
+//! A coordinate variable of more than one dimension, such as `lat(lat,
+//! lon)` or `station(station, nv)`, is a dimension scale of that rank in a
+//! NetCDF-4 file, which names its axes in the hidden `_Netcdf4Coordinates`
+//! (#2802). libhdf5 attaches no scale to a scale, and kerchunk 0.2.10 names
+//! every axis of one after the scale's own path, so the reference states
+//! `lat` on `["lat", "lat"]`, and `g/lat` in a group on `["g/lat",
+//! "g/lat"]`, and drops `_Netcdf4Coordinates`. Over a reference, an array
+//! whose every axis states its own path is read as such a scale: its first
+//! axis keeps the name, and each later axis is put on the one dimension of
+//! its group that has its length and that the array's other axes are not
+//! on, an enclosing group's included when an array of the group is on it,
+//! as netCDF-C puts an axis with no scale. With no such dimension, or more
+//! than one, an axis of the first axis's length keeps the array's name, as
+//! stated, and one of another length is named by extent. An array that
+//! names another dimension twice, or a bare name in a group, is read as
+//! stated. An axis put on a dimension by its length, one that keeps the
+//! array's name out of more than one dimension of its length, and one left
+//! unnamed has a `zarr.reference.scale-axis` finding that names the axis
+//! and the dimension it is read on, correct reads included, as the
+//! reference cannot show the choice is right. It can be wrong in these
+//! cases:
+//!
+//! * A dimension that nothing but the scale is on, such as an `nv` that no
+//!   other variable uses. kerchunk writes no array for it, so the axis is
+//!   put on any other dimension of the group of the same length, such as a
+//!   `bnds` of 2, or `level` under `lat(lat, lon)`, and a field on that
+//!   grid can be placed through the wrong one. With none, the axis is named
+//!   by extent, or keeps the scale's name at the scale's first length.
+//! * A coordinate that really names its own dimension twice, such as a
+//!   square `t(t, t)`, beside another dimension of that length: read on
+//!   `(t, x)`. A reference cannot tell it from `lat(lat, lon)`, which is far
+//!   more common, whether kerchunk wrote it from a NetCDF-4 file, from a
+//!   classic file with `NetCDF3ToZarr`, which never names an axis after its
+//!   array for want of one, or from a Zarr store.
+//! * Two dimensions of the group of the axis's length: the reference does
+//!   not say which the file names, and the axis keeps the scale's name or
+//!   is named by extent.
+//! * A scale on an unlimited dimension that holds fewer records than it,
+//!   such as `lat(lat, time)` written for 2 of 5 records: no dimension has
+//!   its length, and the axis is named by extent, `phony_dim_0`.
+//! * A plain HDF5 file's scale of more than one axis, with no
+//!   `_Netcdf4Coordinates`, which netCDF-C refuses to open, names nothing
+//!   for its later axes: `fieldglass-netcdf` reads them as anonymous, and
+//!   the reference puts them on a dimension of their length as above.
 //!
 //! A variable of a group can also be on a dimension of a group enclosing
 //! it (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the

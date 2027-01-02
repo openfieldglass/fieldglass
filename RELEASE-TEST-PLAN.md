@@ -3258,6 +3258,20 @@ file page and the map the names place.
   reads `unlimited_nested_chunked.nc` and `unlimited_sibling_chunked.nc`
   directly and through their references, and holds the two to the same
   dimensions, axes and values.
+- **#2802, a coordinate variable of two dimensions through a reference.**
+  The editor opens no kerchunk reference as a store, as for #2694.
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `scale_2d_coordinates.nc`, `scale_2d_square.nc`, `scale_2d_in_group.nc`
+  and `station_coordinate.nc` directly and through their references, and
+  holds the two to the same dimensions, axes, placement and values, with
+  the same `Session::dimensions` and `Session::variables` for the first
+  three. The one difference is the second axis of `p/station`, unnamed
+  through the reference, as nothing in it names `p`'s `nv`. It also reads
+  `scale_guess_station.nc`, `scale_guess_level.nc` and
+  `scale_square_repeat.nc`, where the reference puts the axis on a
+  dimension the file doesn't, and `scale_cube.nc` and `scale_two_fit.nc`,
+  where it keeps the scale's name out of two dimensions of the length, and
+  holds each to its `zarr.reference.scale-axis` finding.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

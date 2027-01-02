@@ -1,0 +1,38 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "station/.zarray": "{\"shape\":[3,2],\"chunks\":[3,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "station/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"station\",\"station\"]}",
+  "station/0.0": [
+   "{{u}}",
+   1722,
+   24
+  ],
+  "time/.zarray": "{\"shape\":[5],\"chunks\":[5],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "time/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"time\"]}",
+  "time/0": [
+   "{{u}}",
+   1746,
+   20
+  ],
+  "time_bnds/.zarray": "{\"shape\":[5,2],\"chunks\":[5,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "time_bnds/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"time\",\"bnds\"]}",
+  "time_bnds/0.0": [
+   "{{u}}",
+   1766,
+   40
+  ],
+  "v/.zarray": "{\"shape\":[5,3],\"chunks\":[5,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"time\",\"station\"]}",
+  "v/0.0": [
+   "{{u}}",
+   1806,
+   60
+  ]
+ },
+ "templates": {
+  "u": "scale_guess_station.nc"
+ },
+ "version": 1
+}

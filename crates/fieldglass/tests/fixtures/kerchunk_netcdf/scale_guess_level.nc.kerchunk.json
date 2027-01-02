@@ -1,0 +1,24 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "lat/.zarray": "{\"shape\":[3,4],\"chunks\":[3,4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "lat/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"lat\",\"lat\"],\"units\":\"degrees_north\"}",
+  "lat/0.0": [
+   "{{u}}",
+   1407,
+   48
+  ],
+  "level/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "level/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"level\"]}",
+  "level/0": [
+   "{{u}}",
+   1455,
+   16
+  ]
+ },
+ "templates": {
+  "u": "scale_guess_level.nc"
+ },
+ "version": 1
+}

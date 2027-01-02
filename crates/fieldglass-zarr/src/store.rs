@@ -131,6 +131,17 @@
 //! scopes a dimension (#2751). An array of `g` on the root's `t` is on the
 //! root's dimension, which takes its longest axis wherever it is.
 //!
+//! kerchunk names every axis of a dimension scale after the scale's own
+//! path, so a NetCDF-4 coordinate `lat(lat, lon)` states `["lat", "lat"]`
+//! (#2802). Over a reference, an array whose every axis states its own
+//! path keeps the name on its first axis, and each later axis is put on
+//! the one dimension of its group of that length that its other axes are
+//! not on. With none, or more than one, an axis of the first axis's length
+//! keeps the name, and another is named by extent. Each axis has a
+//! `zarr.reference.scale-axis` finding, as a real `t(t, t)` reads the same
+//! in the reference, except one that keeps the name where no dimension
+//! has its length.
+//!
 //! The tree is at most 128 groups deep, a reader limit, as Zarr sets none
 //! (#2473). Each walk of it, here and in a host, goes one call deeper per
 //! level, so one key nested thousands of segments deep would overflow the
@@ -3317,6 +3328,223 @@ fn decimal_digits(n: usize) -> usize {
     n.checked_ilog10().map_or(1, |d| d as usize + 1)
 }
 
+/// Over a kerchunk reference, the axes after the first of each array that
+/// kerchunk named after itself as a dimension scale, read as unnamed
+/// (#2802), by the array's position in `described` and the axis, in that
+/// order. [`name_self_named_axes`] names them once every name is found in
+/// its group.
+///
+/// netCDF-C writes a coordinate variable of more than one dimension, such
+/// as `lat(lat, lon)` or `station(station, nv)`, as an HDF5 dimension scale
+/// of that rank. libhdf5 attaches no scale to a scale, so no axis of it has
+/// one, and kerchunk 0.2.10 names every axis of a scale after the scale's
+/// own HDF5 path less its leading `/` (`kerchunk/hdf.py`,
+/// `_get_array_dims`: `elif h5py.h5ds.is_scale(dset.id):
+/// dims.append(dset.name[1:])`). It drops `_Netcdf4Coordinates`, which
+/// names the rest. So `lat` states `["lat", "lat"]`, and `g/lat` in the
+/// group `g` states `["g/lat", "g/lat"]`. The first axis is the scale's own
+/// dimension; the later ones are not.
+///
+/// An array is read as named so when it has more than one axis and every
+/// axis states its own path, exactly as kerchunk writes it: `g/lat` stating
+/// a bare `["lat", "lat"]` is not. An array that names another dimension
+/// twice, such as `b` stating `["t", "t"]`, is not either, and is read as
+/// stated, a clash when the two lengths differ ([`clash_of`]). Allocates
+/// nothing for a reference with no such array.
+fn unname_self_named_axes(described: &mut [Described]) -> Vec<(usize, usize)> {
+    let mut unnamed = Vec::new();
+    for (index, d) in described.iter_mut().enumerate() {
+        let own = d.path.as_str();
+        if d.stated.iter().all(|n| n.as_deref() == Some(own)) {
+            for (axis, name) in d.stated.iter_mut().enumerate().skip(1) {
+                *name = None;
+                unnamed.push((index, axis));
+            }
+        }
+    }
+    unnamed
+}
+
+/// Names the axes [`unname_self_named_axes`] read as unnamed, `unnamed` in
+/// its order, each as netCDF-C puts an axis with no scale: on the
+/// dimension of its array's group that has its length (#2802). That is a
+/// dimension of the group, which any array of the reference may be on, or
+/// one of an enclosing group that an array of the group is on, which
+/// `elsewhere` then names for the axis. Its length
+/// is that of its longest axis, as over any reference (#2694); an array
+/// whose stated names clash gives none.
+///
+/// The reference cannot say which dimension `_Netcdf4Coordinates` named,
+/// so an axis takes one only when exactly one dimension of the group has
+/// its length, other than those the array's other axes are on. So beside a
+/// `lon` of 4, `lat(lat, lat)` of 3 x 4 is on `(lat, lon)`, and so is one of
+/// 3 x 3 beside a `lon` of 3. Otherwise an axis of the first axis's length
+/// keeps the array's own name, as it was stated and read before, and an
+/// axis of another length is left unnamed, to be named by extent
+/// ([`named`]) as any anonymous axis is. netCDF-C leaves out no dimension,
+/// but kerchunk leaves out a dimension no variable other than the scale is
+/// on, such as `nv` under `station(station, nv)` alone, as it writes no
+/// array for a scale that holds no data.
+///
+/// Returns the axes it put on a dimension by length alone, those that kept
+/// the array's own name where more than one dimension has their length,
+/// and those it left unnamed, each of which has a
+/// `zarr.reference.scale-axis` finding: the reference cannot tell this
+/// scale from an array that really repeats its own name, such as
+/// `t(t, t)`, nor one dimension of the length from another the file meant,
+/// so a choice may be wrong, and where the reference was read as a clash
+/// before, the finding is what says so now. Only an axis that keeps the
+/// array's own name where no dimension has its length has none, as the
+/// reference offers nothing else.
+///
+/// One pass over every axis, and one lookup per axis named here, so the
+/// cost is linear in the axes of the reference. Allocates nothing when
+/// `unnamed` is empty.
+fn name_self_named_axes(
+    described: &mut [Described],
+    unnamed: &[(usize, usize)],
+    elsewhere: &mut Elsewhere,
+) -> Vec<Guessed> {
+    let mut guessed = Vec::new();
+    if unnamed.is_empty() {
+        return guessed;
+    }
+    // The axis each one takes: its name and the group that declares it.
+    let mut taken: Vec<(usize, usize, String, String)> = Vec::new();
+    {
+        let homes: HashSet<&str> = unnamed
+            .iter()
+            .map(|&(index, _)| parent(&described[index].path))
+            .collect();
+        // Each dimension, by its group and name, with its longest axis; and
+        // the dimensions offered to each group in `homes`.
+        let mut longest: HashMap<(&str, &str), u64> = HashMap::new();
+        let mut on: HashSet<(&str, &str, &str)> = HashSet::new();
+        for d in described.iter() {
+            let home = parent(&d.path);
+            let shape = d.meta.grid().shape();
+            if clash_of(&d.stated, shape, &[], home, &[], true).is_some() {
+                continue;
+            }
+            let there = elsewhere.get(&d.path).map_or(&[][..], Vec::as_slice);
+            for (axis, (name, &length)) in d.stated.iter().zip(shape).enumerate() {
+                let Some(name) = name.as_deref() else {
+                    continue;
+                };
+                let group = home_of(there, axis, home);
+                let held = longest.entry((group, name)).or_insert(0);
+                *held = (*held).max(length);
+                // A dimension is its own group's, and an enclosing group's
+                // is offered to each group an array of which is on it.
+                for of in [group, home] {
+                    if homes.contains(of) {
+                        on.insert((of, group, name));
+                    }
+                }
+            }
+        }
+        let mut by_length: HashMap<(&str, u64), Vec<(&str, &str)>> = HashMap::new();
+        for (home, group, name) in on {
+            by_length
+                .entry((home, longest[&(group, name)]))
+                .or_default()
+                .push((group, name));
+        }
+        // The dimensions the array's axes are on, with those this gives
+        // its earlier axes.
+        let mut used: HashSet<(&str, &str)> = HashSet::new();
+        let mut current = None;
+        for &(index, axis) in unnamed {
+            let d = &described[index];
+            let home = parent(&d.path);
+            let shape = d.meta.grid().shape();
+            let there = elsewhere.get(&d.path).map_or(&[][..], Vec::as_slice);
+            if current != Some(index) {
+                current = Some(index);
+                used.clear();
+                for (axis, name) in d.stated.iter().enumerate() {
+                    if let Some(name) = name.as_deref() {
+                        used.insert((home_of(there, axis, home), name));
+                    }
+                }
+            }
+            let mut fit = by_length
+                .get(&(home, shape[axis]))
+                .into_iter()
+                .flatten()
+                .filter(|dim| !used.contains(*dim));
+            let chosen = match (fit.next(), fit.next()) {
+                (Some(&only), None) => {
+                    guessed.push((index, axis, Guess::Chosen(qualified(only))));
+                    Some(only)
+                }
+                // The array's own name, on the first axis, as stated: with
+                // a finding where some dimension has the length, silent
+                // where none does.
+                (several, _) if shape[axis] == shape[0] => {
+                    let own = d.stated[0]
+                        .as_deref()
+                        .map(|name| (home_of(there, 0, home), name));
+                    if let (Some(own), Some(_)) = (own, several) {
+                        guessed.push((index, axis, Guess::Kept(qualified(own))));
+                    }
+                    own
+                }
+                (several, _) => {
+                    let several = several.is_some();
+                    guessed.push((index, axis, Guess::Unnamed { several }));
+                    None
+                }
+            };
+            if let Some((group, name)) = chosen {
+                used.insert((group, name));
+                taken.push((index, axis, name.to_string(), group.to_string()));
+            }
+        }
+    }
+    for (index, axis, name, group) in taken {
+        let d = &mut described[index];
+        if group != parent(&d.path) {
+            elsewhere
+                .entry(d.path.clone())
+                .or_default()
+                .push((axis, group));
+        }
+        d.stated[axis] = Some(name);
+    }
+    guessed
+}
+
+/// An axis [`name_self_named_axes`] named by length alone, kept on the
+/// array's own name, or left unnamed: the array's position in `described`,
+/// the axis, and how it was read.
+type Guessed = (usize, usize, Guess);
+
+/// How [`name_self_named_axes`] read an axis, each dimension named by its
+/// path in the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Guess {
+    /// On the one dimension of its length that fits.
+    Chosen(String),
+    /// On the array's own dimension, as more than one fits.
+    Kept(String),
+    /// Unnamed, as more than one fits (`several`) or none does.
+    Unnamed {
+        /// More than one dimension fits.
+        several: bool,
+    },
+}
+
+/// The dimension `name` of the group `group`, named by its path in the
+/// tree.
+fn qualified((group, name): (&str, &str)) -> String {
+    if group.is_empty() {
+        name.to_string()
+    } else {
+        format!("{group}/{name}")
+    }
+}
+
 /// Over a kerchunk reference, the group that declares the dimension each
 /// stated name is, when it is not the array's own (#2751).
 ///
@@ -4110,14 +4338,32 @@ fn build(
     if !renamed.is_empty() {
         described.sort_by(|a, b| a.path.cmp(&b.path));
     }
-    // Over a reference, kerchunk's placeholders are read as unnamed, which
-    // takes every array of a group to tell (#2746).
+    // Over a reference, the later axes of a dimension scale, which kerchunk
+    // names after the scale, and kerchunk's placeholders are read as
+    // unnamed, which takes every array of a group to tell (#2802, #2746).
     // Then each name is found in the group that declares it, which may
-    // enclose the array's own (#2751).
+    // enclose the array's own (#2751), and a scale's later axes are put on
+    // a dimension of their length (#2802).
     let mut elsewhere_at = Elsewhere::new();
+    // Each axis given a `zarr.reference.scale-axis` finding, with the
+    // document that names it and its length, reported once it is named.
+    let mut scale_axes = Vec::new();
     if unlimited {
+        let self_named = unname_self_named_axes(&mut described);
         unname_kerchunk_placeholders(&mut described);
         elsewhere_at = resolve_reference_dimensions(&mut described);
+        let guessed = name_self_named_axes(&mut described, &self_named, &mut elsewhere_at);
+        if notes.found.wants(&crate::rules::REFERENCE_SCALE_AXIS) {
+            scale_axes = guessed
+                .into_iter()
+                .map(|(index, axis, guess)| {
+                    let d = &described[index];
+                    let key = names_document(&d.prefix, d.edition, d.consolidated, &d.path);
+                    let length = d.meta.grid().shape()[axis];
+                    (d.path.clone(), key, axis, length, guess)
+                })
+                .collect();
+        }
     }
     // No anonymous axis of a group may take a name an array of it states:
     // noted before any is named. A name declared in an enclosing group is
@@ -4256,6 +4502,31 @@ fn build(
         push_dimensions(&mut parts.dimensions, &axes, shape);
         parts.arrays[index].dimensions = axes;
     }
+    // An axis left unnamed has its anonymous dimension by now.
+    for (path, key, axis, length, guess) in scale_axes {
+        use crate::rules::ScaleAxisRead;
+        let home = parent(&path);
+        let anonymous;
+        let read = match &guess {
+            Guess::Chosen(dimension) => ScaleAxisRead::Chosen(dimension),
+            Guess::Kept(dimension) => ScaleAxisRead::Kept(dimension),
+            Guess::Unnamed { several } => {
+                let array = groups[home]
+                    .arrays
+                    .iter()
+                    .find(|a| a.name == leaf(&path))
+                    .expect("described above");
+                anonymous = qualified((home, &array.dimensions[axis]));
+                ScaleAxisRead::Unnamed {
+                    several: *several,
+                    name: &anonymous,
+                }
+            }
+        };
+        notes.found.push(crate::rules::scale_axis_finding(
+            &key, &path, axis, length, &read,
+        ));
+    }
 
     if uneven {
         notes.presented = presented_shapes(&groups, &arrays, &elsewhere_of, &mut notes.found);
@@ -4267,6 +4538,17 @@ fn build(
         || !notes.exact.is_empty())
     .then(|| Box::new(notes));
     (assemble(groups), arrays, problems, notes)
+}
+
+/// The document that names the axes of the array at `path`, whose chunks
+/// sit under `prefix`, as a finding names it: its `.zattrs`, its v3
+/// `zarr.json`, or its entry in the consolidated metadata it was read from.
+fn names_document(prefix: &str, edition: u8, consolidated: bool, path: &str) -> DocKey {
+    match (consolidated, edition) {
+        (_, 3) => shape_document(prefix, edition, consolidated, path),
+        (false, _) => DocKey::Stored(format!("{prefix}.zattrs")),
+        (true, _) => DocKey::Zmetadata(format!("{prefix}.zattrs")),
+    }
 }
 
 /// The document that states the shape of the array at `path`, whose
@@ -6843,6 +7125,246 @@ mod tests {
             .map(|f| f.location().variable.clone().unwrap_or_default())
             .collect();
         assert_eq!(found, ["a", "x"], "{:?}", store.findings());
+    }
+
+    /// Each `zarr.reference.scale-axis` finding of `store`: the array, the
+    /// axis its message names, and the dimension it was read on, `-` for
+    /// none, as `lat 1 lon`.
+    fn scale_axis_findings(store: &ZarrStore<Reference>) -> Vec<String> {
+        store
+            .findings()
+            .into_iter()
+            .filter(|f| f.rule().id() == crate::rules::REFERENCE_SCALE_AXIS.id())
+            .map(|f| {
+                let axis: usize = f
+                    .message()
+                    .strip_prefix("axis ")
+                    .and_then(|rest| rest.split(' ').next())
+                    .and_then(|n| n.parse().ok())
+                    .expect("the message names the axis");
+                let array = f.location().variable.clone().unwrap_or_default();
+                format!("{array} {axis} {}", f.used().unwrap_or("-"))
+            })
+            .collect()
+    }
+
+    /// The dimensions of the tree, path-qualified, and `array`'s axes, with
+    /// what the store says it did not read of it.
+    fn scale_axes(
+        store: &ZarrStore<Reference>,
+        array: &str,
+    ) -> (Vec<(String, u64)>, Vec<String>, Option<String>) {
+        let axes = store.array(array).expect("listed").dimensions.clone();
+        (
+            tree_dimensions(store),
+            axes,
+            store.attributes_not_read(array),
+        )
+    }
+
+    /// kerchunk names every axis of a dimension scale after the scale, so a
+    /// coordinate `lat(lat, lon)` states `["lat", "lat"]` (#2802). Its later
+    /// axes are put on the one other dimension of the group of their
+    /// length, whichever array sorts first, and no note is written. Before,
+    /// `lat` was on two anonymous axes with a note of a clash.
+    #[test]
+    fn a_scale_named_after_itself_is_on_the_groups_dimension_of_its_length() {
+        for other in ["a", "z"] {
+            let store = short_axis_store(&[
+                ("lat", &[3, 4], &[3, 4], &["lat", "lat"], "null", &[]),
+                (other, &[3, 4], &[3, 4], &["lat", "lon"], "null", &[]),
+            ]);
+            assert_eq!(
+                scale_axes(&store, "lat"),
+                (
+                    vec![dim("lat", 3), dim("lon", 4)],
+                    vec!["lat".to_string(), "lon".to_string()],
+                    None
+                ),
+                "{other}"
+            );
+            // The choice is by length alone, and said so.
+            assert_eq!(scale_axis_findings(&store), ["lat 1 lon"]);
+            assert_eq!(store.findings().len(), 1, "{:?}", store.findings());
+        }
+        // A square one: the dimension its first axis is on is not offered
+        // to the second.
+        let store = short_axis_store(&[
+            ("lat", &[3, 3], &[3, 3], &["lat", "lat"], "null", &[]),
+            ("v", &[3, 3], &[3, 3], &["lat", "lon"], "null", &[]),
+        ]);
+        assert_eq!(store.array("lat").unwrap().dimensions, ["lat", "lon"]);
+        // A dimension is as long as its longest axis over a reference
+        // (#2694), so `w`'s `lon` of 2, which can grow, is 4 long.
+        let store = short_axis_store(&[
+            ("lat", &[3, 4], &[3, 4], &["lat", "lat"], "null", &[]),
+            ("v", &[3, 4], &[3, 4], &["lat", "lon"], "null", &[]),
+            ("w", &[2], &[4], &["lon"], "null", &[]),
+        ]);
+        assert_eq!(store.array("lat").unwrap().dimensions, ["lat", "lon"]);
+        // Each later axis takes its own, and none takes one an earlier axis
+        // took: `s`'s third axis has no dimension of 3 left, and is
+        // anonymous.
+        let store = short_axis_store(&[
+            ("s", &[2, 3, 3], &[2, 3, 3], &["s", "s", "s"], "null", &[]),
+            ("x", &[3], &[3], &["x"], "null", &[]),
+        ]);
+        assert_eq!(
+            scale_axes(&store, "s"),
+            (
+                vec![dim("phony_dim_0", 3), dim("s", 2), dim("x", 3)],
+                vec!["s".to_string(), "x".to_string(), "phony_dim_0".to_string()],
+                None
+            )
+        );
+    }
+
+    /// Where the group has no one dimension of a later axis's length, the
+    /// axis keeps the scale's name when it has the first axis's length, as
+    /// stated and read before #2802, and is anonymous otherwise: beside `x`
+    /// and `y`, both 4 long, `lat`'s axis of 4 is anonymous, and at 4 x 4
+    /// it is `lat` again. A dimension only a clashing array names is none
+    /// of the group's: `q`'s names give no length.
+    #[test]
+    fn a_scale_named_after_itself_keeps_its_name_when_no_one_dimension_fits() {
+        let two = |lat: &'static [u64]| {
+            short_axis_store(&[
+                ("a", &[4], &[4], &["x"], "null", &[]),
+                ("b", &[4], &[4], &["y"], "null", &[]),
+                ("lat", lat, lat, &["lat", "lat"], "null", &[]),
+            ])
+        };
+        assert_eq!(
+            two(&[3, 4]).array("lat").unwrap().dimensions,
+            ["lat", "phony_dim_0"]
+        );
+        assert_eq!(two(&[3, 4]).attributes_not_read("lat"), None);
+        // Left unnamed, and said so, with the anonymous dimension; kept
+        // as stated out of two, and said so too.
+        assert_eq!(scale_axis_findings(&two(&[3, 4])), ["lat 1 phony_dim_0"]);
+        let said = |store: &ZarrStore<Reference>| store.findings()[0].message().to_string();
+        assert!(
+            said(&two(&[3, 4])).contains("more than one dimension has that length"),
+            "{}",
+            said(&two(&[3, 4]))
+        );
+        assert_eq!(
+            two(&[4, 4]).array("lat").unwrap().dimensions,
+            ["lat", "lat"]
+        );
+        assert_eq!(scale_axis_findings(&two(&[4, 4])), ["lat 1 lat"]);
+        let store = short_axis_store(&[
+            ("bad", &[4, 2], &[4, 2], &["q", "q"], "null", &[]),
+            ("lat", &[3, 4], &[3, 4], &["lat", "lat"], "null", &[]),
+        ]);
+        assert_eq!(
+            store.array("lat").unwrap().dimensions,
+            ["lat", "phony_dim_0"]
+        );
+        assert!(store.attributes_not_read("bad").is_some());
+        assert_eq!(scale_axis_findings(&store), ["lat 1 phony_dim_0"]);
+        let found = store.findings();
+        let unnamed = found
+            .iter()
+            .find(|f| f.rule().id() == crate::rules::REFERENCE_SCALE_AXIS.id())
+            .expect("listed");
+        assert!(
+            unnamed.message().contains("no dimension has that length"),
+            "{}",
+            unnamed.message()
+        );
+        // A square scale alone keeps both axes on its own dimension, with
+        // nothing to say, as no other dimension has the length.
+        let store = short_axis_store(&[("t", &[3, 3], &[3, 3], &["t", "t"], "null", &[])]);
+        assert_eq!(
+            scale_axes(&store, "t"),
+            (vec![dim("t", 3)], vec!["t".to_string(); 2], None)
+        );
+        assert!(store.findings().is_empty());
+    }
+
+    /// In a group, kerchunk names a scale's axes after its path, `g/lat`,
+    /// and its later axis is put on the dimension of that length an array
+    /// of the group is on, here the root's `lon`. A bare `["lat", "lat"]`
+    /// in `g` is not kerchunk's naming of a scale, and is read as stated:
+    /// at 3 x 4 a clash, with its note, as before #2802. So is an array
+    /// that names another dimension twice.
+    #[test]
+    fn only_an_array_named_after_its_own_path_is_a_scale_named_after_itself() {
+        let store = short_axis_store(&[
+            ("lon", &[4], &[4], &["lon"], "null", &[]),
+            ("g/lat", &[3, 4], &[3, 4], &["g/lat", "g/lat"], "null", &[]),
+            ("g/v", &[3, 4], &[3, 4], &["g/lat", "lon"], "null", &[]),
+        ]);
+        assert_eq!(
+            scale_axes(&store, "g/lat"),
+            (
+                vec![dim("g/lat", 3), dim("lon", 4)],
+                vec!["lat".to_string(), "lon".to_string()],
+                None
+            )
+        );
+        let drawn: Vec<_> = fieldglass_core::cf::renderable_arrays(store.group())
+            .into_iter()
+            .filter(|a| a.name == "g/lat")
+            .map(|a| {
+                a.dims
+                    .into_iter()
+                    .map(|d| (d.name, d.length))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(drawn, [vec![dim("g/lat", 3), dim("lon", 4)]]);
+        // A dimension of the group that only an array of a group inside it
+        // is on, by its path, is the group's all the same.
+        let store = short_axis_store(&[
+            ("g/h/r", &[2], &[2], &["g/y"], "null", &[]),
+            ("g/lat", &[3, 2], &[3, 2], &["g/lat", "g/lat"], "null", &[]),
+        ]);
+        assert_eq!(
+            scale_axes(&store, "g/lat"),
+            (
+                vec![dim("g/lat", 3), dim("g/y", 2)],
+                vec!["lat".to_string(), "y".to_string()],
+                None
+            )
+        );
+        let clause = |name: &str| {
+            format!(
+                "attribute \"_ARRAY_DIMENSIONS\" not read: it names its dimension \"{name}\" for axes of 3 and 4 values, so its axes are unnamed."
+            )
+        };
+        let store = short_axis_store(&[
+            ("lon", &[4], &[4], &["lon"], "null", &[]),
+            ("g/lat", &[3, 4], &[3, 4], &["lat", "lat"], "null", &[]),
+            ("g/v", &[3, 4], &[3, 4], &["lat", "lon"], "null", &[]),
+            ("b", &[3, 4], &[3, 4], &["t", "t"], "null", &[]),
+        ]);
+        let (_, axes, note) = scale_axes(&store, "g/lat");
+        assert_eq!(axes, ["phony_dim_0", "phony_dim_1"]);
+        assert_eq!(note, Some(clause("lat")));
+        let (_, axes, note) = scale_axes(&store, "b");
+        assert_eq!(axes, ["phony_dim_0", "phony_dim_1"]);
+        assert_eq!(note, Some(clause("t")));
+    }
+
+    /// Read as a directory, a store is no kerchunk reference, and an array
+    /// that names itself for two axes of two lengths is a clash (#2459).
+    #[test]
+    fn a_directory_store_reads_an_array_named_after_itself_as_stated() {
+        let store = ZarrStore::open(short_axis_objects(
+            &[
+                ("lat", &[3, 4], &[3, 4], &["lat", "lat"], "null", &[]),
+                ("v", &[3, 4], &[3, 4], &["lat", "lon"], "null", &[]),
+            ],
+            false,
+        ))
+        .expect("opens");
+        assert_eq!(
+            store.array("lat").unwrap().dimensions,
+            ["phony_dim_0", "phony_dim_1"]
+        );
+        assert!(store.attributes_not_read("lat").is_some());
     }
 
     /// A v2 slash repair is a finding of what was read as what, and a key
