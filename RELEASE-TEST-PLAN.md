@@ -1952,9 +1952,20 @@ for an upgrade to be checked by hand.
       (with the quotes) and run Open View… on it. The error names
       `selection.identity.parameterCategory`, says it holds the text "1"
       where a whole number is wanted, and nothing opens. Put it back, set
-      `camera` to `{"mode": "manual", "latMin": 60, "latMax": -10}` and
-      open it again: the error names `camera.latMin`. Failure looks like a
-      panel that opens, or an error that names no key or says `expected u8`.
+      `camera` to `{"mode": "manual", "latMin": 60, "latMax": -10,
+      "lonMin": 0, "lonMax": 20}` and open it again: the error names
+      `camera.latMin`. Failure looks like a panel that opens, or an error
+      that names no key or says `expected u8`.
+- [ ] **A hand-edited window needs all four edges, and may cross the date
+      line (#2791).** In the same saved view, set `projection.target` to
+      `"equirectangular"` and `camera` to `{"mode": "manual", "latMin":
+      -30, "latMax": 30, "lonMin": 170, "lonMax": null}`, and open it: the
+      error says `camera.lonMax is missing` and that a manual window needs
+      all four edges, and nothing opens. Set `lonMax` to `-170` and open it
+      again: a panel opens with Bounds on Manual and the map drawn from
+      170°E across the date line to 170°W, the same map as with `lonMax`
+      set to `190`. Failure looks like a panel that opens on the grid's own
+      window for the first, or an error for the second.
 - [ ] **A mistyped Bounds box still saves.** Draw the message, pick
       Manual under Bounds and type a south edge of 60 and a north edge of
       -10. The map shows the grid's own window. Copy View as JSON works,
