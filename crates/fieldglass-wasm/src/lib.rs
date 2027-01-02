@@ -1267,7 +1267,9 @@ impl Handle {
     /// keep the old size over a window, send `width: ni` and `height: nj`. A lookup grid keeps its `ni × nj`, except one with a
     /// single row or column, a list of cells such as an ICON field placed by
     /// its CLAT and CLON: that one is about one pixel a cell in the window's
-    /// proportions, 941 × 576 for ICON-D2 over its own extent (#2083). A grid
+    /// proportions, 941 × 576 for ICON-D2 over its own extent (#2083). A
+    /// size other than the source `ni × nj` is held to 32,767 on a side, what
+    /// a canvas takes, scaled down evenly (#2828). A grid
     /// nothing places throws `unsupported`, with
     /// `bounds` or without, as the render path refuses it (#843). A key it
     /// does not take, `bilinear` among them, throws `invalid_option`, as does

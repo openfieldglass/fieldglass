@@ -348,6 +348,36 @@ fn a_placed_list_of_cells_warps_with_no_size_at_its_cell_count_in_its_extent() {
     assert_eq!((width, height, cells), (37, 23, 37 * 23));
 }
 
+/// A warp of a placed ICON field that names no size is held to 32,767 on a
+/// side under a thin box, what a browser canvas takes (#2828), as the map
+/// the render path draws of it is (#2792). As many pixels as cells in a
+/// box's shape gave ICON-D2 360,679 × 2 under 50 to 50.0001°N by 4°W to
+/// 20°E, 441,740 × 1 under 50 to 50.001°N round the world, and 2 × 275,473
+/// under 44 to 58°N by 10 to 10.0001°E. Each is scaled by the limit over
+/// its long edge, floored, and its short edge keeps one pixel. The pixels still
+/// sample the field: every box crosses the domain.
+#[test]
+fn a_placed_list_of_cells_warps_with_no_size_within_a_canvas_edge() {
+    let session = attached();
+    let field = session
+        .decode(0, &DecodeOptions::default())
+        .expect("decodes");
+    for (bounds, held) in [
+        ([50.0, 50.0001, -4.0, 20.0], (32_767, 1)),
+        // `441_740 · (32_767 / 441_740)` floors to 32,766, as on the map.
+        ([50.0, 50.001, 0.0, 360.0], (32_766, 1)),
+        ([44.0, 58.0, 10.0, 10.0001], (1, 32_767)),
+    ] {
+        let mut options = fieldglass::WarpOptions::new(fieldglass::Resampling::Nearest);
+        options.bounds = Some(bounds);
+        let warped = session.warp(&field, &options).expect("warps");
+        let (width, height, cells) = with_data(&warped);
+        assert_eq!((width, height), held, "{bounds:?}");
+        assert_eq!(warped.values.len(), (width * height) as usize);
+        assert!(cells > 0, "{bounds:?}: no pixel has data");
+    }
+}
+
 /// A curvilinear grid with rows of its own keeps its `ni × nj` default: the
 /// rule is for a list of cells, and only for one.
 #[cfg(feature = "netcdf")]

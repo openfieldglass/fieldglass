@@ -3325,6 +3325,9 @@ file page and the map the names place.
   its row shown on both box targets, a grid finer than a pixel left at its
   size, raises that show a new row made, and no map edge past 32,767 pixels
   over a sweep of thin boxes and the committed fixtures that passed it.
+  `Session::warp` with no size is held the same way (#2828), over those
+  fixtures in the same file and for ICON-D2 under three thin boxes in
+  `crates/fieldglass/tests/unstructured_attach.rs`.
 - **#2703, a window narrower than one column is held to the rows the grid
   has in it.** It takes a typed Bounds box far narrower than a grid column;
   the wheel zoom keeps the box's shape and never reaches one. The sizes are
