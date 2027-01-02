@@ -238,6 +238,9 @@ pub mod findings;
 // read-only session has no shape for (#726). Gated with the decoder it uses.
 #[cfg(feature = "grib1")]
 pub mod grib1;
+// The latitude rule the renderer and the view share (#2810).
+#[cfg(any(feature = "render", feature = "view"))]
+mod latitude;
 // The NetCDF surface a host needs beyond `Session`, so no host names a format
 // crate in its manifest (#662). Gated with the decoder it re-exports.
 #[cfg(feature = "netcdf")]

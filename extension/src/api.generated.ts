@@ -5242,10 +5242,12 @@ export interface RenderOptions {
    * (#2766), and so is a box that encloses no area (a south edge not below
    * the north one, a `lon_max` still not above `lon_min` after that turn,
    * or an edge that is not finite). Neither is drawn as the grid's own
-   * window. Every other target ignores the four fields, whatever they hold.
-   * On a lat/lon, Gaussian or Mercator grid, an edge within 0.0005° of
-   * the grid's outer row or column, and no more than half a grid step
-   * from it, is drawn on that line (#2805).
+   * window. A latitude edge below -90 or above 90 is refused the same way,
+   * naming the edge (#2810); one at a pole is drawn. Every other target
+   * ignores the four fields, whatever they hold. On a lat/lon, Gaussian
+   * or Mercator grid, an edge within 0.0005° of the grid's outer row or
+   * column, and no more than half a grid step from it, is drawn on that
+   * line (#2805).
    */
   boundsLatMin?: number | null;
   /**
@@ -5263,7 +5265,10 @@ export interface RenderOptions {
    * `"orthographic"` reads both; `"polar_stereographic"` and the three world
    * targets read only `center_lon`, as their central
    * meridian. Either field `None` falls back to the preset/default for that
-   * component.
+   * component. On `"orthographic"`, a `center_lat` below -90 or above 90,
+   * or one that is not a number, is refused as `Error::InvalidOption`
+   * (#2810); the other targets ignore it. A `center_lon` that is not a
+   * number is refused the same way on every target that reads it.
    */
   centerLat?: number | null;
   /**
@@ -7426,10 +7431,11 @@ export interface WarpOptions {
    * below `lon_min` names a box across the antimeridian and is read as
    * `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
    * `Warped::bounds` echoes (#2695). A box that encloses no area is
-   * refused as `Error::InvalidOption`. On a lat/lon, Gaussian or
-   * Mercator grid, an edge within 0.0005° of the grid's outer row or
-   * column, and no more than half a grid step from it, is read as on that
-   * line, and `Warped::bounds` gives the line (#2805).
+   * refused as `Error::InvalidOption`, and so is one with a latitude
+   * below -90 or above 90, naming the edge (#2810). On a lat/lon,
+   * Gaussian or Mercator grid, an edge within 0.0005° of the grid's outer
+   * row or column, and no more than half a grid step from it, is read as
+   * on that line, and `Warped::bounds` gives the line (#2805).
    */
   bounds?: [number, number, number, number] | null;
   /**

@@ -542,6 +542,57 @@ suite("Render pipeline", () => {
     assert.strictEqual(merc.rgba.length, merc.width * merc.height * 4);
   });
 
+  test("a latitude past a pole, or a center longitude that is not a number, is refused through the addon; one at a pole draws (#2810)", () => {
+    const native = loadNative();
+    assert.ok(native, "native module must load");
+    const handle = native.open(fs.readFileSync(fixturePath("cmc_wind_300_2010052400_p012.grib")));
+    const clause = (lat: number) => `is ${lat}, a latitude past a pole; it runs from -90 to 90`;
+    const box = (latMin: number, latMax: number): Partial<RenderOptions> => ({
+      boundsLatMin: latMin, boundsLatMax: latMax, boundsLonMin: -140, boundsLonMax: -60,
+    });
+    for (const projection of ["equirectangular", "web_mercator"] as const) {
+      const base: RenderOptions = { projection, resampling: "nearest", orientation: "north_up" };
+      const past: Array<[number, number, string, number]> = [
+        [-90.0001, 60, "south", -90.0001],
+        [30, 90.0001, "north", 90.0001],
+        [30, 95, "north", 95],
+        [-95, 60, "south", -95],
+      ];
+      for (const [latMin, latMax, edge, lat] of past) {
+        assert.throws(
+          () => handle.renderGrid(0, { ...base, ...box(latMin, latMax) }),
+          (e: Error) => e.message.endsWith(`the window's ${edge} edge ${clause(lat)}`),
+          `${projection} ${latMin}..${latMax}`,
+        );
+      }
+      for (const [latMin, latMax] of [[-90, 60], [30, 90], [-90, 90]]) {
+        const drawn = handle.renderGrid(0, { ...base, ...box(latMin, latMax) });
+        assert.strictEqual(drawn.usedLonMin, -140, `${projection} ${latMin}..${latMax}`);
+        if (projection === "equirectangular") {
+          assert.deepStrictEqual([drawn.usedLatMin, drawn.usedLatMax], [latMin, latMax]);
+        }
+      }
+    }
+    const ortho: RenderOptions = { projection: "orthographic", resampling: "nearest", orientation: "north_up", centerLon: -100 };
+    assert.throws(
+      () => handle.renderGrid(0, { ...ortho, centerLat: 95 }),
+      (e: Error) => e.message.endsWith(`the orthographic center latitude ${clause(95)}`),
+    );
+    assert.ok(handle.renderGrid(0, { ...ortho, centerLat: 90 }).width > 0, "centered on the pole");
+    // A center longitude that is not a number, on each target that reads one.
+    for (const projection of ["orthographic", "polar_stereographic", "mollweide", "robinson", "equal_earth"] as const) {
+      const base: RenderOptions = { projection, resampling: "nearest", orientation: "north_up" };
+      for (const lon of [NaN, Infinity, -Infinity]) {
+        assert.throws(
+          () => handle.renderGrid(0, { ...base, centerLon: lon }),
+          (e: Error) => e.message.endsWith(`the "${projection}" center longitude is ${lon === Infinity ? "inf" : lon === -Infinity ? "-inf" : "NaN"}, not a number`),
+          `${projection} ${lon}`,
+        );
+      }
+      assert.ok(handle.renderGrid(0, { ...base, centerLon: 190 }).width > 0, `${projection} 190`);
+    }
+  });
+
   test("GRIB1 azimuthal targets: orthographic + polar stereographic render with free-form center", () => {
     const native = loadNative();
     assert.ok(native, "native module must load");

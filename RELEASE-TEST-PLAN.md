@@ -3067,6 +3067,12 @@ panning from it is where a wrong reading shows.
       to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
       panel says the window encloses no area, and does not draw the globe.
       Failure looks like the whole globe drawn with no message.
+- [ ] **A latitude past a pole is refused with a message (#2810).** With
+      longitude 10 to 60, type latitude -30 to 95. The panel says the
+      window's north edge is 95, a latitude past a pole, and draws nothing
+      new. Type 90: the box is drawn up to the pole, and Copy View as JSON
+      copies it. Failure looks like a map drawn for 95, or Copy View saying
+      the view was refused.
 - [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
       press Save View…, close the panel and the editor, and open the
       `.fgview.json` with Open View…. The same strip is drawn, with Bounds on

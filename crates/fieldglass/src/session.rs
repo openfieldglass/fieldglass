@@ -317,10 +317,11 @@ pub struct WarpOptions {
     /// below `lon_min` names a box across the antimeridian and is read as
     /// `lon_max + 360`: `179` to `-179.5` is `179` to `180.5`, which
     /// [`Warped::bounds`] echoes (#2695). A box that encloses no area is
-    /// refused as [`Error::InvalidOption`]. On a lat/lon, Gaussian or
-    /// Mercator grid, an edge within 0.0005° of the grid's outer row or
-    /// column, and no more than half a grid step from it, is read as on that
-    /// line, and [`Warped::bounds`] gives the line (#2805).
+    /// refused as [`Error::InvalidOption`], and so is one with a latitude
+    /// below -90 or above 90, naming the edge (#2810). On a lat/lon,
+    /// Gaussian or Mercator grid, an edge within 0.0005° of the grid's outer
+    /// row or column, and no more than half a grid step from it, is read as
+    /// on that line, and [`Warped::bounds`] gives the line (#2805).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Output raster columns. `None` takes the width of the raster
@@ -7093,8 +7094,9 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         // window runs the full turn rather than stopping at its last declared
         // column (#571). A lookup grid whose cells with a position enclose no
         // area, a single cell or cells on one latitude, is given a window that
-        // does (#2083, #2614).
-        None => geometry.render_window().ok_or_else(|| {
+        // does (#2083, #2614). Its latitudes are held to -90 to 90, so the
+        // window echoed reads back as a box (#2810).
+        None => crate::render::own_render_window(geometry).ok_or_else(|| {
             Error::unsupported(format!(
                 "a {} grid states no extent to warp onto",
                 geometry.label()
