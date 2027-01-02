@@ -278,8 +278,8 @@ pub(crate) static FILL_VALUE_ATTRIBUTE: Rule = Rule::new(
 /// as the array's `_FillValue`, when the reference reads a chunk of the
 /// array, whichever it is, out of part of another object, `[url, offset,
 /// length]`, or holds the array's chunks inline and reads some other key
-/// so (#2785). A coordinate is listed too: placement keeps its zeros
-/// (#1305), but its own read and its axis values mask them. A whole
+/// so (#2785). A coordinate is listed too: placement and its axis values
+/// keep its zeros (#1305, #2796), but its own read masks them. A whole
 /// object, `[url]`, as `single_zarr` refers to a Zarr store's chunks, is
 /// not listed, nor is an inline chunk of a reference with no range, as
 /// `MultiZarrToZarr` writes over those. A fill value of another number is
@@ -357,7 +357,7 @@ pub(crate) fn reference_fill_finding(
         format!(
             "the fill_value 0 in {doc} of {array} is read as the array's _FillValue, as \
              xarray reads it, so a stored 0 reads as missing. In a coordinate, placement \
-             still keeps its zeros, but the array's own read and its axis values mask them. \
+             and its axis values still keep its zeros, but the array's own read masks them. \
              The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no fill value, \
              as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
              missing_value there too, cast to the array's type, which the file masks as well",

@@ -122,7 +122,7 @@ fn a_stored_zero_of_a_plain_hdf5_dataset_is_missing_through_its_reference_and_sa
         message,
         "the fill_value 0 in \"g/b/.zarray\" of the int32 \"g/b\" is read as the array's \
          _FillValue, as xarray reads it, so a stored 0 reads as missing. In a coordinate, \
-         placement still keeps its zeros, but the array's own read and its axis values mask \
+         placement and its axis values still keep its zeros, but the array's own read masks \
          them. The file this reference points into may keep those zeros as values: kerchunk writes 0 there for an HDF5 dataset that sets no \
          fill value, as 0 is HDF5's default. It writes a netCDF variable's _FillValue or \
          missing_value there too, cast to the array's type, which the file masks as well"

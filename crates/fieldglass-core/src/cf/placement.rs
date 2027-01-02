@@ -973,6 +973,81 @@ fn plane_of(
     plane(source, entry)
 }
 
+/// Every value of a coordinate array, whole and in physical units, masked
+/// by the fill values it states and by no fill the container only presents
+/// (#2796), as placement masks a coordinate (#1305).
+///
+/// This is [`ArraySource::read_region_physical`] over the whole array, and
+/// is that read, unchanged, for any array none of whose attributes the
+/// container presents ([`ArraySource::presents_attribute`]). For one whose
+/// `_FillValue` the container presents, as a Zarr store presents a v2
+/// `fill_value` the array's attributes do not state, the values at it are
+/// kept: zarr-python writes a `fill_value` for every array, and kerchunk
+/// writes a plain HDF5 dataset's default fill of 0 there, so on a
+/// coordinate it says nothing about which values are missing. CF §2.5.1
+/// allows no missing data in a coordinate variable at all. The rest of the
+/// CF rule is applied as the physical read applies it: the `_FillValue` and
+/// `missing_value` the array states, its valid range, its `_Unsigned`, and
+/// its `scale_factor` and `add_offset`. A chunk the store never wrote reads
+/// as its `fill_value`, as the Zarr spec says and placement reads it.
+///
+/// `shape` is the length of each of the array's axes, in its declared
+/// order: the region read is all of it. Used by a host's axis labels and
+/// the coordinates a variable is held at, so they agree with where
+/// placement puts the slice.
+///
+/// # Errors
+///
+/// What [`ArraySource::read_region_physical`] returns for the region, and
+/// [`FieldglassError::NoSuchArray`] for an array the source does not hold.
+pub fn coordinate_physical(
+    source: &dyn ArraySource,
+    array: &str,
+    shape: &[u64],
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let region: Vec<Range<u64>> = shape.iter().map(|&n| 0..n).collect();
+    let Some(description) = source.array(array) else {
+        return source.read_region_physical(array, &region);
+    };
+    // A region of another rank than the array's is refused by the read.
+    if shape.len() != description.dimensions.len()
+        || !description
+            .attributes
+            .iter()
+            .any(|a| source.presents_attribute(array, &a.name))
+    {
+        return source.read_region_physical(array, &region);
+    }
+    let group = array.rsplit_once('/').map_or("", |(group, _)| group);
+    let entry = Entry {
+        name: array.to_string(),
+        group: group.to_string(),
+        array: description,
+        dims: description
+            .dimensions
+            .iter()
+            .zip(shape)
+            .map(|(name, &length)| crate::array::Dimension {
+                name: name.clone(),
+                length,
+            })
+            .collect(),
+    };
+    // `masked` has compared each stated sentinel of an `int64` or `uint64`
+    // array as the integers stored (#2772), as `pair_degrees` reads one;
+    // the rule would compare them again in `f64`.
+    let rule = stated_rule(source, &entry);
+    let rule = if matches!(
+        description.element_type,
+        ElementType::Int(64) | ElementType::Uint(64)
+    ) {
+        rule.without_sentinels()
+    } else {
+        rule
+    };
+    Ok(rule.apply_owned(masked(source, &entry)?))
+}
+
 /// Every stored value of an array, raw.
 ///
 /// The whole array rather than a plane cut with the *data* array's axis

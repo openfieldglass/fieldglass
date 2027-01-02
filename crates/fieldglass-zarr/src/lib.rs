@@ -84,8 +84,8 @@
 //! the value is data, as netCDF4-python 1.7.4 reads it. kerchunk 0.2.10
 //! writes the fill as the array's `fill_value` and states no `_FillValue`,
 //! so for a dataset h5py wrote with no fill of its own a stored 0 is
-//! missing. In a coordinate, placement keeps its zeros (#1305), but the
-//! array's own read and its axis values mask them.
+//! missing. In a coordinate, placement and its axis values keep its zeros
+//! (#1305, #2796), but the array's own read masks them.
 //! The reference is read as it states, as xarray 2026.7.0 reads it, and
 //! each array, a coordinate included, whose `fill_value` of 0 is read as its
 //! `_FillValue` has a `zarr.reference.fill-value` finding when the

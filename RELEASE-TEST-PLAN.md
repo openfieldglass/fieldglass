@@ -3144,6 +3144,14 @@ page lists a nested group's unnamed axes.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2796, a coordinate value at a fill the Zarr store only presents.** No
+  manual check: no sample is a kerchunk reference to a plain HDF5 file or a
+  Zarr store whose coordinate holds its `fill_value`, and the values every
+  sample shows are unchanged. `crates/fieldglass/tests/coordinate_presented_fill.rs`
+  reads `plain_hdf5_coordinates.h5` and kerchunk's reference to it and
+  checks the axis values agree, and checks a Zarr time axis from 0, the
+  time a variable is held at, and that a stated `_FillValue`,
+  `missing_value`, valid range and 64-bit sentinel still mask.
 - **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
   `missing_value`.** No manual check: the editor reads values through a
   `Session`, whose CF rule already masked such a cell. The one change it

@@ -770,8 +770,8 @@ fn a_reference_fill_of_zero_is_said_once() {
     );
     assert_eq!(rules("1", &[("0", ranged())], &[]), none);
 
-    // A coordinate is listed too: placement keeps its zeros (#1305), but
-    // its own read masks them. `a` is one when named after its own
+    // A coordinate is listed too: placement and its axis values keep its
+    // zeros (#1305, #2796), but its own read masks them. `a` is one when named after its own
     // dimension.
     let on = |dims: &str| {
         (
@@ -784,8 +784,8 @@ fn a_reference_fill_of_zero_is_said_once() {
 }
 
 /// A coordinate has a `zarr.reference.fill-value` finding as any array
-/// does (#2785): placement keeps its zeros (#1305), but its own read masks
-/// them, and so do its axis values. The root's `x` and `g/y` are
+/// does (#2785): placement and its axis values keep its zeros (#1305,
+/// #2796), but its own read masks them. The root's `x` and `g/y` are
 /// coordinates, and `g/x` is on the root's `x` (#2751).
 #[test]
 fn a_reference_fill_of_zero_on_a_coordinate_is_listed() {
