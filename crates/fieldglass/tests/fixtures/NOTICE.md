@@ -1443,6 +1443,95 @@ dimension kerchunk leaves, and it is in another group than `r`.
 | `kerchunk_netcdf/unlimited_sibling_chunked.nc` | 19676 | `31b7debdadb7ab31712839d6a61b265b48abea5c3d8672d259bbec484ba42ef3` |
 | `kerchunk_netcdf/unlimited_sibling_chunked.nc.kerchunk.json` | 1304 | `4c39b9caccfb10bd0c16cba97e343b230d472b341d8459a676249d2aff5828a8` |
 
+## A coordinate variable of two dimensions through a kerchunk reference (#2802)
+
+`kerchunk_netcdf/scale_2d_coordinates.nc`, `scale_2d_square.nc`,
+`scale_2d_in_group.nc` and `station_coordinate.nc`, with kerchunk 0.2.10's
+`SingleHdf5ToZarr` reference to each, are built by
+`tools/build_kerchunk_scale_axes_fixtures.py` in the pre-commit venv
+(kerchunk 0.2.10, zarr 3.3.0, h5py 3.16.0, netCDF4-python 1.7.4 with
+netCDF-C 4.9.3 and libhdf5 1.14.6, xarray 2026.7.0), reproducible byte for
+byte, with the settings of the sections above: inline threshold 0, and the
+URL moved to a template `u` holding the bare file name.
+`tests/kerchunk_netcdf_dimensions.rs` reads them.
+
+Each is NetCDF-4 from netCDF4-python:
+
+- `scale_2d_coordinates.nc`, the layout of #2802: `lat` (3) and `lon` (4);
+  `lat (lat, lon)` (degrees_north, 40 to 51), `lon (lat, lon)`
+  (degrees_east, 100 to 111) and `v (lat, lon)` (1 to 12) with
+  `coordinates = "lat lon"`;
+- `scale_2d_square.nc`: the same at 3 x 3, the longitude named `longitude`;
+- `scale_2d_in_group.nc`: the root's coordinate `lon (lon)` (4, 100 to
+  103), and in `g` its own `lat` (3), `lat (lat, lon)` (40 to 51) and
+  `v (lat, lon)` (1 to 12);
+- `station_coordinate.nc`: `station` (3) and `nv` (2); `station (station,
+  nv)` (1 to 6), `station_bnds (station, nv)` (11 to 16), `t (station)`
+  (21 to 23); and in `p`, on `p`'s own `station` (3) and `nv` (2),
+  `station (station, nv)` (31 to 36) and `t (station)` (41 to 43), so no
+  variable but the scale is on `p`'s `nv`.
+
+netCDF-C writes a coordinate variable of two dimensions as an HDF5
+dimension scale of rank 2, and names its axes in `_Netcdf4Coordinates` by
+dimension id. It stores `lon (lat, lon)`, which is not `lon`'s coordinate
+variable, as `_nc4_non_coord_lon`, and writes `lon` and `nv` as scales that
+hold no data. libhdf5 attaches no scale to a scale, so kerchunk names every
+axis of one after the scale itself (`kerchunk/hdf.py`, `_get_array_dims`:
+`elif h5py.h5ds.is_scale(dset.id): dims.append(dset.name[1:])`), drops
+`_Netcdf4Coordinates` (`_HIDDEN_ATTRS`), and leaves out a scale that holds
+no data. Read under a 4 GiB memory cap:
+
+```
+scale_2d_coordinates.nc
+  netCDF4-python, the file         lat = 3, lon = 4; lat, lon, v on (lat, lon)
+  HDF5 datasets                    _nc4_non_coord_lon, lat, lon, v
+  kerchunk _ARRAY_DIMENSIONS       lat [lat, lat]; _nc4_non_coord_lon [lat, lon]; v [lat, lon]
+  xarray, the reference            refuses: conflicting sizes for dimension 'lat'
+  Fieldglass, the reference        lat on (lat, lon), as the file; before #2802 on
+                                   phony_dim_0, phony_dim_1 with a note of a clash
+scale_2d_square.nc
+  netCDF4-python, the file         lat = 3, lon = 3; lat, longitude, v on (lat, lon)
+  kerchunk _ARRAY_DIMENSIONS       lat [lat, lat]; longitude [lat, lon]; v [lat, lon]
+  xarray, the reference            lat on (lat, lat)
+  Fieldglass, the reference        lat on (lat, lon), as the file; before #2802 on
+                                   (lat, lat)
+scale_2d_in_group.nc
+  netCDF4-python, the file         / lon = 4; /g lat = 3; g/lat, g/v on (/g/lat, /lon)
+  kerchunk _ARRAY_DIMENSIONS       lon [lon]; g/lat [g/lat, g/lat]; g/v [g/lat, lon]
+  xarray, the reference            / lon = 4; /g lists none of its arrays
+  Fieldglass, the reference        g/lat on (g/lat, lon), as the file; before #2802
+                                   on g/phony_dim_0, g/phony_dim_1 with a note
+station_coordinate.nc
+  netCDF4-python, the file         station = 3, nv = 2; station, station_bnds on
+                                   (station, nv); /p the same, p/station on (station, nv)
+  HDF5 datasets                    nv, p/nv, p/station, p/t, station, station_bnds, t
+  kerchunk _ARRAY_DIMENSIONS       station [station, station]; station_bnds [station, nv]
+                                   p/station [p/station, p/station]; p/t [p/station]
+  xarray, the reference            refuses: conflicting sizes for dimension 'station'
+  Fieldglass, the reference        station on (station, nv), as the file; p/station on
+                                   (p/station, p/phony_dim_0), as nothing in the
+                                   reference names p's nv; before #2802 both on
+                                   anonymous axes with a note
+```
+
+Over a reference Fieldglass reads an array whose every axis states its own
+path as such a scale, keeps its first axis, and puts each later axis on
+the one dimension of its group of that length that the array's other axes
+are not on, as netCDF-C puts an axis with no scale. xarray is not followed:
+it refuses two of these references and reads the square one on
+`(lat, lat)`.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/scale_2d_coordinates.nc` | 9247 | `c9b7908bbfd03729cd1f9482a992f34df23a26b3d75887a24ddc20191befe60e` |
+| `kerchunk_netcdf/scale_2d_coordinates.nc.kerchunk.json` | 1171 | `c6e43286e82f052bf5b8cd4a1482f42b1a4f3e3de7a0e8fa9ec3b666d91f0c39` |
+| `kerchunk_netcdf/scale_2d_square.nc` | 9247 | `2118a36c818065f12919a9da1ae8b1b9d4b55ca4a7b7d43e73d4937c6ffabf9f` |
+| `kerchunk_netcdf/scale_2d_square.nc.kerchunk.json` | 1145 | `b6045b35086a01300547afdc7d9debe818fe9a8c95836973dd62fd1e2e7ce0c9` |
+| `kerchunk_netcdf/scale_2d_in_group.nc` | 9502 | `82cc3f75d53f413771b58fb24174eff51108c391fb664654244b3766ca69db49` |
+| `kerchunk_netcdf/scale_2d_in_group.nc.kerchunk.json` | 1189 | `87ab08487faaac56eaa7f979e4ca376100c2687c354f9f9e9627d611f67a5e03` |
+| `kerchunk_netcdf/station_coordinate.nc` | 9869 | `3bad3b9708aff9e4798b11cf8d211e4289c8704a1fd17190c1a73bccc0e20938` |
+| `kerchunk_netcdf/station_coordinate.nc.kerchunk.json` | 1774 | `80c4ecb6270b61b3fe397360f16b4d59285d648282076176fc40dd653f65b947` |
+
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 
 `kerchunk_netcdf/netcdf4_narrowed_sentinel.nc.kerchunk.json` is kerchunk

@@ -257,6 +257,9 @@ fn a_session_over_either_reference_lists_the_files_dimensions() {
         &WHOLE_CHUNK,
         &LONG_PROOF,
         &NESTED,
+        &SCALE_2D,
+        &SCALE_2D_SQUARE,
+        &SCALE_2D_IN_GROUP,
     ] {
         let file = Session::open(case.file.to_vec()).expect("opens");
         let reference = Session::open_store(objects(case)).expect("the reference opens");
@@ -626,4 +629,237 @@ fn a_reference_shares_an_unlimited_dimension_one_variable_can_grow_on() {
         expected.sort();
         assert_eq!(findings(&store), expected, "{name}");
     }
+}
+
+const SCALE_2D: Case = Case {
+    name: "scale_2d_coordinates.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_2d_coordinates.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_2d_coordinates.nc.kerchunk.json"),
+};
+
+const SCALE_2D_SQUARE: Case = Case {
+    name: "scale_2d_square.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_2d_square.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_2d_square.nc.kerchunk.json"),
+};
+
+const SCALE_2D_IN_GROUP: Case = Case {
+    name: "scale_2d_in_group.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_2d_in_group.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_2d_in_group.nc.kerchunk.json"),
+};
+
+const STATION: Case = Case {
+    name: "station_coordinate.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/station_coordinate.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/station_coordinate.nc.kerchunk.json"),
+};
+
+/// Each drawable array with the positions of its latitude and longitude
+/// axes, as a host places it.
+fn placement(group: &Group) -> Vec<(String, Option<usize>, Option<usize>)> {
+    let mut placed: Vec<_> = fieldglass_core::cf::renderable_arrays(group)
+        .into_iter()
+        .map(|a| (a.name, a.detected_y_dim, a.detected_x_dim))
+        .collect();
+    placed.sort();
+    placed
+}
+
+/// Each axis of `array`, path-qualified, on the dimension of the nearest
+/// group that declares its name, with its length. A NetCDF-4 read names a
+/// subgroup's dimension by its path (`g/lat`) and a Zarr store by its name
+/// (`lat`); either is found so.
+fn resolved_axes(group: &Group, array: &str) -> Vec<(String, u64)> {
+    let description = group
+        .array_qualified(array)
+        .unwrap_or_else(|| panic!("{array} is listed"));
+    let dims = group.dimensions_qualified();
+    description
+        .dimensions
+        .iter()
+        .map(|name| {
+            let mut home = array.rsplit_once('/').map_or("", |(home, _)| home);
+            loop {
+                let path = if home.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{home}/{name}")
+                };
+                if let Some((path, d)) = dims.iter().find(|(p, _)| *p == path) {
+                    break (path.clone(), d.length);
+                }
+                assert!(!home.is_empty(), "{name} is a dimension of {array}");
+                home = home.rsplit_once('/').map_or("", |(home, _)| home);
+            }
+        })
+        .collect()
+}
+
+/// `array`'s whole extent, path-qualified.
+fn whole_qualified(group: &Group, array: &str) -> Vec<Range<u64>> {
+    resolved_axes(group, array)
+        .into_iter()
+        .map(|(_, length)| 0..length)
+        .collect()
+}
+
+/// Every array of the tree, path-qualified, with its axes as
+/// [`resolved_axes`] names them.
+fn axes_qualified(group: &Group) -> Vec<(String, Vec<String>)> {
+    let mut axes: Vec<_> = group
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| {
+            let axes = resolved_axes(group, &name)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            (name, axes)
+        })
+        .collect();
+    axes.sort();
+    axes
+}
+
+/// The reference reads a file with a coordinate variable of two dimensions
+/// as the file reads: the same dimensions, axes, drawn arrays and their
+/// placement, values and findings, and no array's names left unread.
+fn reads_a_scale_as_the_file(case: &Case) -> (NetcdfArrays, ZarrStore<KerchunkObjects<Vec<u8>>>) {
+    let name = case.name;
+    let file = direct(case);
+    let store = ZarrStore::open(objects(case)).expect("the reference opens");
+    assert_eq!(
+        dimensions_qualified(store.group()),
+        dimensions_qualified(file.group()),
+        "{name}"
+    );
+    assert_eq!(
+        axes_qualified(store.group()),
+        axes_qualified(file.group()),
+        "{name}"
+    );
+    assert_eq!(
+        drawable_axes(store.group()),
+        drawable_axes(file.group()),
+        "{name}"
+    );
+    assert_eq!(placement(store.group()), placement(file.group()), "{name}");
+    for (array, _) in axes_qualified(file.group()) {
+        let region = whole_qualified(file.group(), &array);
+        assert_eq!(
+            store.read_region_physical(&array, &region).expect("reads"),
+            file.read_region_physical(&array, &region).expect("reads"),
+            "{name} {array}"
+        );
+        assert_eq!(store.attributes_not_read(&array), None, "{name} {array}");
+    }
+    let (rest, _) = split_default_fill(&store);
+    assert_eq!(rest, findings(&file), "{name}");
+    (file, store)
+}
+
+/// netCDF-C writes `lat(lat, lon)` as a dimension scale of two axes, and
+/// kerchunk names both after the scale, `["lat", "lat"]` (#2802). Over the
+/// reference the second axis is on the group's one other dimension of its
+/// length, `lon`, as `_Netcdf4Coordinates` names it in the file, where it
+/// was on anonymous axes with a note. netCDF-C stores the longitude
+/// `lon(lat, lon)` as `_nc4_non_coord_lon`.
+#[test]
+fn a_reference_puts_a_two_dimensional_scale_on_the_files_dimensions() {
+    let (file, store) = reads_a_scale_as_the_file(&SCALE_2D);
+    let dim = |name: &str, length: u64| (name.to_string(), length);
+    assert_eq!(
+        dimensions_qualified(file.group()),
+        [dim("lat", 3), dim("lon", 4)]
+    );
+    assert_eq!(
+        store.array("lat").expect("listed").dimensions,
+        ["lat", "lon"]
+    );
+}
+
+/// At 3 x 3 the scale's second axis has the length of its first, and is on
+/// `lon`, the one dimension of that length its first axis is not on. `v`
+/// is placed through `lat` and `longitude`.
+#[test]
+fn a_reference_puts_a_square_scale_on_the_files_dimensions() {
+    let (file, store) = reads_a_scale_as_the_file(&SCALE_2D_SQUARE);
+    assert_eq!(
+        store.array("lat").expect("listed").dimensions,
+        ["lat", "lon"]
+    );
+    assert!(
+        placement(file.group()).contains(&("v".to_string(), Some(0), Some(1))),
+        "{:?}",
+        placement(file.group())
+    );
+}
+
+/// A scale in a group, `g/lat(lat, lon)` on the root's `lon`: kerchunk
+/// names it `["g/lat", "g/lat"]`, and its second axis is on the root's
+/// `lon`, which `g/v` is on too.
+#[test]
+fn a_reference_puts_a_scale_in_a_group_on_an_enclosing_dimension() {
+    let (_, store) = reads_a_scale_as_the_file(&SCALE_2D_IN_GROUP);
+    let dim = |name: &str, length: u64| (name.to_string(), length);
+    assert_eq!(
+        dimensions_qualified(store.group()),
+        [dim("g/lat", 3), dim("lon", 4)]
+    );
+    let axes = |list: &[(&str, u64)]| list.iter().map(|&(n, l)| dim(n, l)).collect::<Vec<_>>();
+    assert!(
+        drawable_axes(store.group())
+            .contains(&("g/lat".to_string(), axes(&[("g/lat", 3), ("lon", 4)]))),
+        "{:?}",
+        drawable_axes(store.group())
+    );
+}
+
+/// A CF station coordinate `station(station, nv)`, with `station_bnds` on
+/// `nv` too, reads as the file does. In the group `p` no variable but the
+/// scale is on `nv`, and kerchunk writes nothing for a dimension with no
+/// coordinate variable, so the reference has no trace of `nv`: the axis is
+/// anonymous there, of its own length, where the file names it `nv`. The
+/// scale's first axis keeps `station`, where before both were anonymous.
+#[test]
+fn a_reference_reads_a_station_coordinate_as_the_file() {
+    let file = direct(&STATION);
+    let store = ZarrStore::open(objects(&STATION)).expect("the reference opens");
+    let axes = |source: &Group, array: &str| {
+        axes_qualified(source)
+            .into_iter()
+            .find(|(name, _)| name == array)
+            .map(|(_, axes)| axes)
+    };
+    for array in ["station", "station_bnds", "t"] {
+        assert_eq!(
+            axes(store.group(), array),
+            axes(file.group(), array),
+            "{array}"
+        );
+    }
+    assert_eq!(
+        axes(store.group(), "station"),
+        Some(vec!["station".to_string(), "nv".to_string()])
+    );
+    assert_eq!(
+        axes(file.group(), "p/station"),
+        Some(vec!["p/station".to_string(), "p/nv".to_string()])
+    );
+    assert_eq!(
+        axes(store.group(), "p/station"),
+        Some(vec!["p/station".to_string(), "p/phony_dim_0".to_string()])
+    );
+    for (array, _) in axes_qualified(file.group()) {
+        assert_eq!(store.attributes_not_read(&array), None, "{array}");
+        let region = whole_qualified(file.group(), &array);
+        assert_eq!(
+            store.read_region_physical(&array, &region).expect("reads"),
+            file.read_region_physical(&array, &region).expect("reads"),
+            "{array}"
+        );
+    }
+    let (rest, _) = split_default_fill(&store);
+    assert_eq!(rest, findings(&file));
 }

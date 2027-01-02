@@ -185,6 +185,31 @@
 //! put on a named dimension: the reference keeps no dimension ids and no
 //! maximum extents, and does not say which arrays had no scale.
 //!
+//! A coordinate variable of more than one dimension, such as `lat(lat,
+//! lon)` or `station(station, nv)`, is a dimension scale of that rank in a
+//! NetCDF-4 file, which names its axes in the hidden `_Netcdf4Coordinates`
+//! (#2802). libhdf5 attaches no scale to a scale, and kerchunk 0.2.10 names
+//! every axis of one after the scale's own path, so the reference states
+//! `lat` on `["lat", "lat"]`, and `g/lat` in a group on `["g/lat",
+//! "g/lat"]`, and drops `_Netcdf4Coordinates`. Over a reference, an array
+//! whose every axis states its own path is read as such a scale: its first
+//! axis keeps the name, and each later axis is put on the one dimension of
+//! its group that has its length and that the array's other axes are not
+//! on, an enclosing group's included when an array of the group is on it,
+//! as netCDF-C puts an axis with no scale. With no such dimension, or more
+//! than one, an axis of the first axis's length keeps the array's name, as
+//! stated, and one of another length is named by extent. An array that
+//! names another dimension twice, or a bare name in a group, is read as
+//! stated. Three cases differ from the file. kerchunk leaves out a
+//! dimension that nothing but the scale is on, such as an `nv` that no
+//! other variable uses, so that axis is named by extent, or keeps the
+//! scale's name at the scale's first length. Where the group has two
+//! dimensions of the axis's length, the reference does not say which the
+//! file names. And a plain HDF5 file's scale of more than one axis, with no
+//! `_Netcdf4Coordinates`, which netCDF-C refuses to open, names nothing
+//! for its later axes: `fieldglass-netcdf` reads them as anonymous, and the
+//! reference puts them on a dimension of their length as above.
+//!
 //! A variable of a group can also be on a dimension of a group enclosing
 //! it (#2751). kerchunk 0.2.10 names an axis with a dimension scale after the
 //! scale's HDF5 path less its leading `/`: `t` for the root's, and `g/y`
