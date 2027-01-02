@@ -1147,14 +1147,14 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `fill_value` of its type that states a `_FillValue` attribute the CF
     /// rule uses as one or more values of the type, none of them that
     /// `fill_value`, naming both (#2692); and over a kerchunk reference a
-    /// `zarr.reference.fill-value` finding for each v2 array, a coordinate
-    /// included, whose `fill_value`, stated as 0 and not as a number that
-    /// rounds to it, is read as its `_FillValue`, and any chunk of which the
-    /// reference reads out of part of another object, or all of whose
-    /// chunks it holds inline while it reads some other key so (#2777,
-    /// #2785). What this crate does not yet
-    /// check, such as a required key of an array's document left out, is not
-    /// listed.
+    /// `zarr.reference.fill-value` finding for each v2 array of at least
+    /// one cell, a coordinate included, whose `fill_value`, stated as 0 and
+    /// not as a number that rounds to it, is read as its `_FillValue`, and
+    /// any chunk of which the reference reads out of part of another
+    /// object, or all of whose chunks it holds inline, or none, while it
+    /// reads some other key so (#2777, #2785, #2803). What this crate does
+    /// not yet check, such as a required key of an array's document left
+    /// out, is not listed.
     ///
     /// After those, one
     /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
@@ -3967,9 +3967,12 @@ fn build(
                     .chunk_key(&vec![0; meta.grid().rank()])
                     .ok()
                     .map(|chunk| format!("{prefix}{chunk}"));
-                // The chunks are asked of before the cap, which counts a
+                // An array of no cells reads no value, so none is masked
+                // (#2803). The
+                // chunks are asked of before the cap, which counts a
                 // finding past it only when there is one.
-                if in_part(&prefix, first.as_deref())
+                if !meta.grid().shape().contains(&0)
+                    && in_part(&prefix, first.as_deref())
                     && notes.found.wants(&crate::rules::REFERENCE_FILL_VALUE)
                 {
                     notes.found.push(crate::rules::reference_fill_finding(
@@ -4461,15 +4464,16 @@ struct StatedFill<'a> {
 /// So it does when it reads any chunk of the array out of a byte range,
 /// `[url, offset, length]`, as kerchunk writes a chunk of an HDF5, netCDF,
 /// TIFF or GRIB file. Or when it holds every chunk of the array it holds
-/// inline, and reads some key out of a byte range: kerchunk 0.2.10's
-/// `SingleHdf5ToZarr` writes a chunk shorter than its inline threshold, 500
-/// bytes by default, inline, beside the ranges of the rest of the file. It does not for an array with a chunk
+/// inline, or holds none, and reads some key out of a byte range: kerchunk
+/// 0.2.10's `SingleHdf5ToZarr` writes a chunk shorter than its inline
+/// threshold, 500 bytes by default, inline, beside the ranges of the rest
+/// of the file, and writes no key for a chunk no one wrote, so a dataset
+/// never written has none (#2803). It does not for an array with a chunk
 /// that is a whole object, `[url]`, and no range: `single_zarr` refers so
 /// to each chunk of a Zarr store, whose chunks read as that store's own read
 /// reads them. Nor for a reference with no range at all, such as
 /// `MultiZarrToZarr`'s over `single_zarr` references, which inlines each
-/// chunk shorter than its threshold and keeps the others whole, or for an
-/// array it holds no chunk of.
+/// chunk shorter than its threshold and keeps the others whole.
 ///
 /// Reads no chunk: it asks only where each key is. The first chunk is
 /// asked first, so a file's array, whose first chunk is most often a range,
@@ -4492,16 +4496,18 @@ fn reads_part_of_a_file(
     let Ok(keys) = objects.list(prefix) else {
         return false;
     };
-    let (mut inline, mut whole) = (false, false);
+    // An inline chunk has no origin. An array with no chunk key at all is
+    // read as an all-inline one.
+    let mut whole = false;
     for key in keys.iter().filter(|key| is_chunk_of(key, prefix)) {
-        match objects.range_origin(key) {
-            Some(origin) if origin.length().is_some() => return true,
-            Some(_) => whole = true,
-            None => inline = true,
+        if let Some(origin) = objects.range_origin(key) {
+            if origin.length().is_some() {
+                return true;
+            }
+            whole = true;
         }
     }
-    inline
-        && !whole
+    !whole
         && *ranged.get_or_init(|| {
             objects
                 .list("")

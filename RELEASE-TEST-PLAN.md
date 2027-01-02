@@ -4948,6 +4948,13 @@ page lists a nested group's unnamed axes.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2803, a kerchunk reference that holds no chunk of an array.** No
+  manual check: the values read are unchanged, and the editor does not
+  show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on the never-written `e` of
+  `plain_hdf5_unwritten_chunk.h5`, through a store and a `Session`, and
+  none on a reference with no byte range, an array of no cells, or a Zarr
+  store that is no reference.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

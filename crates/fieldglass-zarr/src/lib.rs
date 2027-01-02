@@ -92,10 +92,16 @@
 //! reference reads any chunk of it out of a byte range of the file, or
 //! holds its chunks inline and reads some other key out of a byte range,
 //! as kerchunk writes a chunk shorter than its inline threshold (#2785).
+//! So does an array the reference holds no chunk of, beside a byte range:
+//! kerchunk writes no key for a chunk no one wrote, so a dataset never
+//! written, which the file reads as its fill, all zeros, reads as missing
+//! through the reference (#2803). An array of no cells, such as a dataset
+//! of shape `(0,)`, reads no value and is not listed.
 //! A reference whose every key is inline is not listed, so neither is an
 //! HDF5 file small enough for kerchunk to inline all of it, nor a
 //! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
-//! inlined. An array whose file
+//! inlined, nor one to an HDF5 file none of whose datasets was written,
+//! which holds no chunk at all. An array whose file
 //! sets another fill, such as h5py's `fillvalue=-1`, has none: kerchunk
 //! writes a NetCDF-4 variable's `_FillValue` the same way, so the
 //! reference cannot tell the two apart. For the same reason a netCDF
