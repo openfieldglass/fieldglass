@@ -444,6 +444,7 @@ pub use dtype::{DType, Endian, ScalarKind};
 pub use fixedscaleoffset::FixedScaleOffset;
 #[cfg(feature = "codecs")]
 pub use grib::{GribCodec, GribDecode, GribDecoded, GribOutput, GribRequest};
+pub use json::{non_finite_count, read_json, standard_json};
 pub use metadata::{ArrayMetadata, CodecSource, ElementOrder};
 pub use rules::RULES;
 // Re-exported for the reason `FieldglassError` is: a consumer reading an

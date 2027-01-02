@@ -62,7 +62,23 @@ impl Documents {
     /// as that one member beside its number, and nothing else of it is
     /// (#2499): a walk places a repaired path's finding at the array, and
     /// ignores a node below an array, so it needs to know which are.
+    ///
+    /// A `root` that writes Python's bare `NaN`, `Infinity` or `-Infinity`
+    /// is read as a walk reads it (#2800): its text as rewritten is kept in
+    /// [`written`](Self::written), and each document is held in that.
     pub(crate) fn read(zarr_format: u8, root: &[u8]) -> Option<(Self, Vec<Finding>)> {
+        Self::read_text(zarr_format, root).or_else(|| {
+            let text = String::from_utf8(fieldglass_zarr::standard_json(root)?).ok()?;
+            let (mut documents, found) = Self::read_text(zarr_format, text.as_bytes())?;
+            if documents.written.is_none() {
+                documents.written = Some(text);
+            }
+            Some((documents, found))
+        })
+    }
+
+    /// [`read`](Self::read) of a `root` serde_json reads as it is.
+    fn read_text(zarr_format: u8, root: &[u8]) -> Option<(Self, Vec<Finding>)> {
         let path = path_of(zarr_format);
         let mut de = serde_json::Deserializer::from_slice(root);
         let mut numbered = 0;

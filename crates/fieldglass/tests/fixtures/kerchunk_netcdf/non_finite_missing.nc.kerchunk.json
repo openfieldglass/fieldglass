@@ -1,0 +1,24 @@
+{
+ "refs": {
+  ".zattrs": "{\"title\":\"NaN\",\"g\":NaN}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "v/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"],\"missing_value\":[-999.0,NaN]}",
+  "v/0.0": [
+   "{{u}}",
+   8192,
+   16
+  ],
+  "w/.zarray": "{\"shape\":[2,2],\"chunks\":[2,2],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "w/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"],\"missing_value\":[Infinity,-Infinity]}",
+  "w/0.0": [
+   "{{u}}",
+   8208,
+   16
+  ]
+ },
+ "templates": {
+  "u": "non_finite_missing.nc"
+ },
+ "version": 1
+}
