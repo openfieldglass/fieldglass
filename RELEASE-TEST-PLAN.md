@@ -3186,6 +3186,11 @@ file page and the map the names place.
   checks the axis values agree, and checks a Zarr time axis from 0, the
   time a variable is held at, and that a stated `_FillValue`,
   `missing_value`, valid range and 64-bit sentinel still mask.
+- **#2789, a long `_FillValue` or `missing_value` list read in a search per
+  cell.** No manual check: no sample has such a list, and the cells masked
+  are unchanged. `crates/fieldglass-netcdf/tests/long_sentinel_lists.rs` and
+  `crates/fieldglass-zarr/tests/long_sentinel_lists.rs` read 100,000 values
+  over 100,000 cells within a bound, and check which cells are masked.
 - **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
   `missing_value`.** No manual check: the editor reads values through a
   `Session`, whose CF rule already masked such a cell. The one change it

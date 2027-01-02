@@ -664,6 +664,8 @@ pub(crate) struct Masked {
     /// Whether a sentinel is `NaN`, on a floating-point variable, so every
     /// `NaN` cell is masked.
     nan: bool,
+    /// A 64-bit integer's sentinels, ascending and each once, so a long
+    /// list is searched rather than scanned (#2789).
     bits: Vec<u64>,
 }
 
@@ -794,15 +796,18 @@ impl Masked {
             NcType::Int64 => i64::try_from(whole).ok().map(|v| v as u64),
             _ => u64::try_from(whole).ok(),
         };
+        let mut bits: Vec<u64> = fill_value
+            .into_iter()
+            .chain(rest)
+            .filter_map(|(_, whole)| bits(whole?))
+            .collect();
+        bits.sort_unstable();
+        bits.dedup();
         Self {
             values: [f64::NAN; 2],
             rest: Vec::new(),
             nan: false,
-            bits: fill_value
-                .into_iter()
-                .chain(rest)
-                .filter_map(|(_, whole)| bits(whole?))
-                .collect(),
+            bits,
         }
     }
 
@@ -846,10 +851,14 @@ impl Masked {
     }
 
     /// Whether a 64-bit integer element, as its two's-complement `bits`, is
-    /// masked.
+    /// masked. A search, so a crafted attribute of a million entries costs
+    /// a search per element, not a million compares (#2789). A scan of the
+    /// usual one or two is a little faster, but a branch between the two
+    /// slowed the decode loop of every other type, which this is inlined
+    /// into.
     #[inline(always)]
     pub(crate) fn contains_bits(&self, bits: u64) -> bool {
-        self.bits.contains(&bits)
+        self.bits.binary_search(&bits).is_ok()
     }
 
     /// Whether the default fill of `nc_type`, the variable's own type, is
@@ -4453,6 +4462,76 @@ mod tests {
         let masked = mask_of(NcType::UInt64, &[]);
         assert!(masked.contains_bits(u64::MAX - 1));
         assert!(!masked.contains_bits(u64::MAX));
+    }
+
+    /// A 64-bit list of any length masks what a scan of its entries masks:
+    /// sorted, each once, and searched (#2789), with the extremes of both
+    /// types and repeats.
+    #[test]
+    fn a_long_64_bit_list_masks_what_a_scan_masks() {
+        let mut state = 2789u64;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        const HAZARDS: [i128; 8] = [
+            i64::MIN as i128,
+            i64::MIN as i128 + 1,
+            i64::MAX as i128,
+            i64::MAX as i128 - 1,
+            u64::MAX as i128,
+            u64::MAX as i128 - 1,
+            0,
+            -1,
+        ];
+        for trial in 0..400 {
+            let nc_type = if trial % 2 == 0 {
+                NcType::Int64
+            } else {
+                NcType::UInt64
+            };
+            let len = (next() % 30) as usize;
+            let entries: Vec<i128> = (0..len)
+                .map(|_| match next() % 3 {
+                    0 => HAZARDS[(next() % 8) as usize],
+                    1 => i128::from(next() % 7),
+                    _ => i128::from(next() as i64),
+                })
+                .collect();
+            let values: Vec<f64> = entries.iter().map(|&w| w as f64).collect();
+            let display: Vec<String> = entries.iter().map(i128::to_string).collect();
+            let display = display.join(",");
+            let masked = mask_of(nc_type, &[("missing_value", nc_type, &values, &display)]);
+            assert!(masked.bits.is_sorted() && masked.bits.windows(2).all(|w| w[0] != w[1]));
+            // What of_variable keeps, before it was sorted: the default fill
+            // and each entry that is a value of the type, as its bits.
+            let default = match nc_type {
+                NcType::Int64 => -9_223_372_036_854_775_806_i128,
+                _ => 18_446_744_073_709_551_614,
+            };
+            let as_bits = |w: i128| match nc_type {
+                NcType::Int64 => i64::try_from(w).ok().map(|v| v as u64),
+                _ => u64::try_from(w).ok(),
+            };
+            let kept: Vec<u64> = std::iter::once(default)
+                .chain(entries.iter().copied())
+                .filter_map(as_bits)
+                .collect();
+            let mut probes: Vec<u64> = kept.clone();
+            probes.extend(kept.iter().map(|b| b.wrapping_add(1)));
+            probes.extend((0..32).map(|_| next()));
+            probes.extend(HAZARDS.iter().map(|&w| w as u64));
+            for bits in probes {
+                assert_eq!(
+                    masked.contains_bits(bits),
+                    kept.contains(&bits),
+                    "{nc_type:?} {entries:?} at {bits:#x}"
+                );
+            }
+        }
     }
 
     /// An `_Unsigned` signed integer masks its stored type's default fill,
