@@ -4989,6 +4989,13 @@ file page and the map the names place.
   `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` pins it on a
   coordinate too, and `crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`
   each chunk form and none on `clash_v2.kerchunk.json`.
+- **#2803, a kerchunk reference that holds no chunk of an array.** No
+  manual check: the values read are unchanged, and the editor does not
+  show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
+  pins the finding on the never-written `e` of
+  `plain_hdf5_unwritten_chunk.h5`, through a store and a `Session`, and
+  none on a reference with no byte range, an array of no cells, or a Zarr
+  store that is no reference.
 - **#2783, CF attributes stated as several strings, and a text scale
   factor or offset.** No manual check: no sample has any, and the editor
   does not show findings. The one value change, a pair with one of its two
