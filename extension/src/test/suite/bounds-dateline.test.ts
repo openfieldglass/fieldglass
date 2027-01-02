@@ -10,7 +10,10 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as vscode from "vscode";
 
+import { loadNative } from "../../native";
+import type { ViewSpec } from "../../api.generated";
 import { answerToRender, classicNetcdf, marked, isType, type Msg, openEditor, openReal, provider, type RealPanel } from "./real-panel";
 
 const MANUAL = { selector: 'input[name="bounds-mode"][value="manual"]', checked: true };
@@ -166,6 +169,76 @@ suite("A partial Bounds entry never reaches Rust as a partial box (#2766)", func
         return n > 0 && n < 4;
       });
       assert.deepStrictEqual(partial.map((m: Msg) => [m.type, edgesIn(m)]), [], "no message carried a partial box");
+    } finally {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// A Bounds latitude past a pole (#2810). Rust drew it, and Copy View then
+// failed, since a view refuses a latitude past a pole. Rust now refuses it
+// naming the edge, and the page shows that as it shows a box with no area.
+// Copy View never fails on a window that was drawn.
+suite("A Bounds latitude past a pole is refused, and Copy View takes what was drawn (#2810)", function () {
+  this.timeout(120_000);
+
+  const AUTO = { selector: 'input[name="bounds-mode"][value="auto"]', checked: true };
+  const NORTH_95 = /the window's north edge is 95, a latitude past a pole; it runs from -90 to 90/;
+
+  /** Copy View as JSON, and the view it put on the clipboard. */
+  async function copiedView(panel: RealPanel): Promise<ViewSpec> {
+    await vscode.env.clipboard.writeText("");
+    const from = panel.sent.length;
+    await panel.drive([{ id: "copy-view", click: true }]);
+    const done = await panel.waitSent(isType("viewDone"), from, "the view copied");
+    assert.deepStrictEqual(done.outcome, { status: "copied" }, "Copy View succeeded");
+    return loadNative()!.readView(await vscode.env.clipboard.readText());
+  }
+
+  test("typing 95 shows the refusal; Copy View copies the window drawn at 90, and Auto after 95", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2810-"));
+    const file = path.join(dir, "global.nc");
+    fs.writeFileSync(file, globalFile());
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: 2 }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "the field");
+      const own = await draw(panel, [EQUIRECT], "Equirectangular");
+      assert.strictEqual(own.type, "gridReady", `${own.error ?? ""}`);
+
+      const refused = await draw(panel, [MANUAL, ...edges(-30, 95, 10, 60)], "north edge 95", [-30, 95, 10, 60]);
+      assert.strictEqual(refused.type, "gridError", `drawn over ${JSON.stringify(box(refused))}`);
+      assert.match(String(refused.error), NORTH_95);
+      assert.match((await panel.drive([])).status, NORTH_95, "the page says so");
+      // Nothing was drawn for 95, so Copy View says so and sends nothing.
+      const from = panel.received.length;
+      const pressed = await panel.drive([{ id: "copy-view", click: true }]);
+      assert.match(pressed.exportStatus, /^View not copied: the last render failed/);
+      assert.deepStrictEqual(panel.received.slice(from).filter(isType("copyView")), [], "no view sent");
+
+      const atPole = await draw(panel, [{ id: "bounds-lat-max", value: 90 }], "north edge 90", [-30, 90, 10, 60]);
+      assert.strictEqual(atPole.type, "gridReady", `${atPole.error ?? ""}`);
+      assert.deepStrictEqual(box(atPole), [-30, 90, 10, 60]);
+      const drawnView = await copiedView(panel);
+      assert.deepStrictEqual(
+        [drawnView.camera?.mode, drawnView.camera?.latMin, drawnView.camera?.latMax, drawnView.camera?.lonMin, drawnView.camera?.lonMax],
+        ["manual", -30, 90, 10, 60],
+        "the view of the window drawn",
+      );
+
+      // 95 again, then Auto: the grid's own window is drawn, and its view
+      // copies. The 95 still in the field is left out of it.
+      const again = await draw(panel, [{ id: "bounds-lat-max", value: 95 }], "north edge 95 again", [-30, 95, 10, 60]);
+      assert.strictEqual(again.type, "gridError");
+      const auto = await draw(panel, [AUTO], "Auto");
+      assert.strictEqual(auto.type, "gridReady", `${auto.error ?? ""}`);
+      assert.deepStrictEqual(box(auto), box(own), "the grid's own window");
+      const autoView = await copiedView(panel);
+      assert.strictEqual(autoView.camera?.mode, "auto");
+      assert.strictEqual(autoView.camera?.latMax ?? null, null, "the latitude past a pole is left out");
     } finally {
       panel.dispose();
       editor.close();

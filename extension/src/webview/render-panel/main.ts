@@ -2211,8 +2211,9 @@ function currentOptions(render?: boolean): PageOptions {
   // (equirectangular + Web Mercator), which both render a lat/lon
   // window. Send all four edges or none. A box across the date line
   // goes as the window it names (#2695); four edges that enclose no
-  // area go as typed, so Rust refuses them with a message rather than
-  // the grid's own window being drawn.
+  // area, or hold a latitude past a pole (#2810), go as typed, so Rust
+  // refuses them with a message rather than the grid's own window being
+  // drawn.
   const typed = warpsLatLon(shape) ? typedMapWindow() ?? noAreaBounds() : null;
   if (typed) {
     options.boundsLatMin = typed.latMin;
@@ -2335,7 +2336,7 @@ function readBound(id: string) {
 // The window the Bounds fields ask for, as a render request carries
 // it: on Manual, all four edges forming a box, one across the date
 // line read as `boundsWindow` reads it (#2695). Null on Auto, or for
-// edges that enclose no area.
+// edges Rust refuses: no area, or a latitude past a pole (#2810).
 function typedMapWindow() {
   const edges = manualBoundsEdges();
   return edges ? boundsWindow(...edges) : null;
@@ -2356,7 +2357,8 @@ function manualBoundsEdges(): [number, number, number, number] | null {
 
 // Manual edges, all four filled, that enclose no area: sent as typed
 // for Rust to refuse with a message, which the page shows, where they
-// used to draw the grid's own window with no word (#2695).
+// used to draw the grid's own window with no word (#2695). A latitude
+// past a pole goes the same way, and is refused naming its edge (#2810).
 function noAreaBounds(): MapWindow | null {
   const edges = manualBoundsEdges();
   if (!edges) return null;

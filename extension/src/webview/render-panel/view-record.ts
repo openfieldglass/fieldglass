@@ -35,7 +35,7 @@ import type {
   ViewSelection as SpecSelection,
   ViewSpec,
 } from "../../api.generated";
-import { boundsWindow, isWorldProjection, type MapDefaults, type MapWindow } from "./shared";
+import { boundsWindow, isLatitude, isWorldProjection, type MapDefaults, type MapWindow } from "./shared";
 
 /** The record version this build writes and reads. */
 export const VIEW_RECORD_VERSION = 1;
@@ -672,6 +672,16 @@ function namesOf(selection: Extract<ViewSelection, { kind: "variable" }>, variab
   return v ? dimensionKeys(v) : Object.keys(selection.indices);
 }
 
+/** A Bounds latitude field's text as a view holds it: its number, or `null`
+ *  when empty, not one, or past a pole. A view refuses a latitude past a
+ *  pole even on Auto, so one typed in the fields, which drew nothing, is
+ *  left out rather than make the view of what was drawn one no reader takes
+ *  (#2810). */
+function latitudeOf(text: string | undefined): number | null {
+  const lat = numberOf(text);
+  return lat !== null && isLatitude(lat) ? lat : null;
+}
+
 /** The window the Bounds fields of `camera` name, as `typedMapWindow` in
  *  main.ts reads them with `boundsWindow`: all four edges enclosing an area,
  *  a box across the date line (`179` to `-179.5`) as the window east from
@@ -701,7 +711,8 @@ function drawnWindow(camera: NonNullable<ViewRecord["camera"]>): MapWindow | nul
  *  - A manual window whose Bounds fields form no box the renderer draws
  *    ({@link drawnWindow}) is `auto`, as the page draws no window for it,
  *    so the view is one a reader takes (#2153). One across the date line
- *    is written with its east edge past 180 (#2695).
+ *    is written with its east edge past 180 (#2695). A latitude past a pole
+ *    is `null` (#2810).
  *  - Field B and the arrows' U and V are named by index and identity; on
  *    a slice panel, Field B is the same variable at its held indices, and
  *    U and V are their variables at the map's, by dimension name.
@@ -743,8 +754,8 @@ export function viewSpecOf(record: ViewRecord, fieldglass: string | null, variab
     const drawn = camera.mode === "manual" ? drawnWindow(camera) : null;
     spec.camera = {
       mode: drawn ? "manual" : "auto",
-      latMin: numberOf(camera.latMin),
-      latMax: numberOf(camera.latMax),
+      latMin: latitudeOf(camera.latMin),
+      latMax: latitudeOf(camera.latMax),
       lonMin: numberOf(camera.lonMin),
       lonMax: drawn ? drawn.lonMax : numberOf(camera.lonMax),
     };
