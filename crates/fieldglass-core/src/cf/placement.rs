@@ -973,13 +973,14 @@ fn plane_of(
     plane(source, entry)
 }
 
-/// Every value of a coordinate array, whole and in physical units, masked
+/// The values of a coordinate array from its start, in physical units, masked
 /// by the fill values it states and by no fill the container only presents
 /// (#2796), as placement masks a coordinate (#1305).
 ///
-/// This is [`ArraySource::read_region_physical`] over the whole array, and
-/// is that read, unchanged, for any array none of whose attributes the
-/// container presents ([`ArraySource::presents_attribute`]). For one whose
+/// For an array none of whose attributes the container presents
+/// ([`ArraySource::presents_attribute`]), this is
+/// [`ArraySource::read_region_physical`] of the region `shape` names,
+/// unchanged. For one whose
 /// `_FillValue` the container presents, as a Zarr store presents a v2
 /// `fill_value` the array's attributes do not state, the values at it are
 /// kept: zarr-python writes a `fill_value` for every array, and kerchunk
@@ -991,10 +992,11 @@ fn plane_of(
 /// its `scale_factor` and `add_offset`. A chunk the store never wrote reads
 /// as its `fill_value`, as the Zarr spec says and placement reads it.
 ///
-/// `shape` is the length of each of the array's axes, in its declared
-/// order: the region read is all of it. Used by a host's axis labels and
-/// the coordinates a variable is held at, so they agree with where
-/// placement puts the slice.
+/// `shape` is how far along each of the array's axes, in its declared
+/// order, the read runs from the start: the whole array when it is each
+/// axis's length, and the first value of a 1-D array when it is `[1]`.
+/// Used by a host's axis labels and the coordinates a variable is held
+/// at, so they agree with where placement puts the slice.
 ///
 /// # Errors
 ///

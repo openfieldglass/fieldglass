@@ -318,3 +318,82 @@ fn a_64_bit_sentinel_the_coordinate_states_masks_only_its_own_value() {
     assert_eq!(gaps.mask, [1, 1, 0]);
     assert_eq!(gaps.values[..2], [0.0, (i64::MAX - 1) as f64]);
 }
+
+#[test]
+fn a_time_chunk_the_store_never_wrote_is_its_fill_and_said_so() {
+    // `time` is 4 long in chunks of 2, `fill_value` 0, and only its first
+    // chunk is written: the axis reads 6, 12 and then its fill, 0, as the
+    // Zarr spec and placement read an unwritten chunk, and the variable's
+    // note names the chunk, so the 0 is never silent (#1305, #2796).
+    let i64s = |v: &[i64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let array = |shape: &str, chunks: &str, dtype: &str, fill: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":{shape},"chunks":{chunks},"dtype":"{dtype}","compressor":null,"fill_value":{fill},"order":"C","filters":null}}"#
+        )
+        .into_bytes()
+    };
+    let session = Session::open_store(MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("time/.zarray".to_string(), array("[4]", "[2]", "<i8", "0")),
+        (
+            "time/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["time"],"units":"hours since 2000-01-01"}"#.to_vec(),
+        ),
+        ("time/0".to_string(), i64s(&[6, 12])),
+        (
+            "tas/.zarray".to_string(),
+            array("[4,1,1]", "[4,1,1]", "<f8", "null"),
+        ),
+        (
+            "tas/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["time","y","x"]}"#.to_vec(),
+        ),
+        ("tas/0.0.0".to_string(), f64s(&[1.0; 4])),
+    ]))
+    .expect("opens");
+    let tas = variable(&session, "tas");
+    let axis = session.axis_values(tas, 0).expect("time");
+    assert_eq!(axis.coordinates, Some(vec![6.0, 12.0, 0.0, 0.0]));
+    assert_eq!(
+        session.variables()[tas as usize]
+            .coordinates_not_written
+            .as_deref(),
+        Some("the store holds no \"time/1\", so those values of \"time\" are its fill value, 0")
+    );
+}
+
+#[test]
+fn an_axis_named_twice_is_said_once() {
+    // `f` is on `x, x`, and `x`'s second chunk was never written.
+    let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let array = |shape: &str, chunks: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":{shape},"chunks":{chunks},"dtype":"<f8","compressor":null,"fill_value":0,"order":"C","filters":null}}"#
+        )
+        .into_bytes()
+    };
+    let session = Session::open_store(MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("x/.zarray".to_string(), array("[4]", "[2]")),
+        (
+            "x/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["x"]}"#.to_vec(),
+        ),
+        ("x/0".to_string(), f64s(&[1.0, 2.0])),
+        ("f/.zarray".to_string(), array("[4,4]", "[4,4]")),
+        (
+            "f/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["x","x"]}"#.to_vec(),
+        ),
+        ("f/0.0".to_string(), f64s(&[1.0; 16])),
+    ]))
+    .expect("opens");
+    let f = variable(&session, "f");
+    assert_eq!(
+        session.variables()[f as usize]
+            .coordinates_not_written
+            .as_deref(),
+        Some("the store holds no \"x/1\", so those values of \"x\" are its fill value, 0")
+    );
+}

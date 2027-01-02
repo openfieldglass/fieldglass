@@ -956,7 +956,10 @@ impl Arrays {
     /// [`VariableInfo::coordinates_not_written`](crate::VariableInfo::coordinates_not_written)
     /// for the slice of `var` on `(y, x)` (#1305): for each axis's 1-D
     /// coordinate, the chunks of it the store holds no object for, among
-    /// those its source was given, and the fill value they read as.
+    /// those its source was given, and the fill value they read as. `y` and
+    /// `x` first, then every other axis in declared order, each once: the
+    /// axis values and the coordinates a variable is held at read a
+    /// coordinate's unwritten chunk as its fill too (#2796).
     ///
     /// `asked` holds each coordinate's answer by axis name, so a listing asks
     /// the store about a coordinate once however many variables share it.
@@ -975,10 +978,17 @@ impl Arrays {
             return None;
         }
         let mut notes = Vec::new();
-        for d in [y, x] {
+        let mut seen: Vec<&str> = Vec::new();
+        let rest = (0..var.dims.len()).filter(|&d| d != y && d != x);
+        for d in [y, x].into_iter().chain(rest) {
             let Some(axis) = var.dims.get(d) else {
                 continue;
             };
+            // An axis named twice, as `lat(x, x)`, has one clause.
+            if seen.contains(&axis.name.as_str()) {
+                continue;
+            }
+            seen.push(&axis.name);
             let (note, unread) = asked
                 .entry(axis.name.clone())
                 .or_insert_with(|| self.coordinate_not_written(var, d));

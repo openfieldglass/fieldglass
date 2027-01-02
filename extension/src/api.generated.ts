@@ -6652,7 +6652,10 @@ export interface VariableInfo {
    * refused instead.
    *
    * The coordinates are the 1-D arrays of the two axes the variable
-   * opens on (`default_y_dim` and `default_x_dim`).
+   * opens on (`default_y_dim` and `default_x_dim`),
+   * then of each of its other axes, in order, once each: an axis's
+   * values and the time or level a variable is held at read such a
+   * chunk as its fill too, a time of 0 for a fill of 0 (#2796).
    * A chunk is named only when the host gave the store its answer: a
    * whole store on disk, or a browser host's map with the chunk as
    * `null` (a 404). One not yet fetched is not known to be unwritten
