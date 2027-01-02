@@ -356,7 +356,9 @@ struct ExactStated {
     fill_value: Option<i128>,
     /// Each `_FillValue` or `missing_value` entry that is such an integer,
     /// by its attribute's name and its position in it, the presented
-    /// `_FillValue` of a v2 array among them.
+    /// `_FillValue` of a v2 array among them. Sorted by name and position,
+    /// each once, so [`Self::entry`] is a search: it is asked of every entry
+    /// of an attribute that may hold a million (#2789).
     entries: Vec<(&'static str, usize, i128)>,
 }
 
@@ -402,6 +404,9 @@ impl ExactStated {
         if presented_fill && let Some(whole) = fill_value {
             entries.push(("_FillValue", 0, whole));
         }
+        // The presented `_FillValue` stands for an attribute the array does
+        // not state, so no two entries share a place.
+        entries.sort_unstable_by_key(|&(name, at, _)| (name, at));
         (fill_value.is_some() || !entries.is_empty()).then_some(Self {
             fill_value,
             entries,
@@ -412,9 +417,9 @@ impl ExactStated {
     /// no `f64` is.
     fn entry(&self, name: &str, at: usize) -> Option<i128> {
         self.entries
-            .iter()
-            .find(|&&(n, i, _)| n == name && i == at)
-            .map(|&(_, _, whole)| whole)
+            .binary_search_by(|&(n, i, _)| (n, i).cmp(&(name, at)))
+            .ok()
+            .map(|found| self.entries[found].2)
     }
 }
 
@@ -4605,11 +4610,30 @@ fn stated_fill_findings(
             .filter(|entry| entry.attribute() == "_FillValue" && entry.read_as().is_none())
             .map(|entry| entry.stated())
             .collect();
+    // Sorted, so a `_FillValue` of a million entries is not compared with a
+    // million unused ones each (#2789); `same` matches `NaN` with `NaN`.
+    // `-0.0` is held as `0.0`, which `same` takes it for and `total_cmp`
+    // does not.
+    let unused_nan = unused.iter().any(|u| u.is_nan());
+    let mut unused: Vec<f64> = unused
+        .into_iter()
+        .filter(|u| !u.is_nan())
+        .map(|u| u + 0.0)
+        .collect();
+    unused.sort_unstable_by(f64::total_cmp);
+    let is_unused = |value: f64| {
+        if value.is_nan() {
+            return unused_nan;
+        }
+        unused
+            .binary_search_by(|u| u.total_cmp(&(value + 0.0)))
+            .is_ok()
+    };
     let used: Vec<f64> = rule
         .fill_values()
         .iter()
         .copied()
-        .filter(|&value| !unused.iter().any(|&u| same(u, value)))
+        .filter(|&value| !is_unused(value))
         .collect();
     let used = &used[..];
     let same = |value: f64| same(value, fill);
