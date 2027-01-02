@@ -204,7 +204,7 @@ jobs:
           workspaces: crates/fieldglass-aec/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -257,7 +257,7 @@ jobs:
           workspaces: crates/fieldglass-aec/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -306,7 +306,7 @@ jobs:
           workspaces: crates/fieldglass-grib1/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -356,7 +356,7 @@ jobs:
           workspaces: crates/fieldglass-grib2/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -406,7 +406,7 @@ jobs:
           workspaces: crates/fieldglass-netcdf/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -456,7 +456,7 @@ jobs:
           workspaces: crates/fieldglass-zarr/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -507,7 +507,7 @@ jobs:
           workspaces: crates/fieldglass-geotiff/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -559,7 +559,7 @@ jobs:
           workspaces: crates/fieldglass-fetchplan/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -611,7 +611,7 @@ jobs:
           workspaces: crates/fieldglass-bufr/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
@@ -663,7 +663,7 @@ jobs:
           workspaces: crates/fieldglass-bufr/fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-fuzz
 
