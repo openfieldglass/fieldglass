@@ -3178,6 +3178,14 @@ file page and the map the names place.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2796, a coordinate value at a fill the Zarr store only presents.** No
+  manual check: no sample is a kerchunk reference to a plain HDF5 file or a
+  Zarr store whose coordinate holds its `fill_value`, and the values every
+  sample shows are unchanged. `crates/fieldglass/tests/coordinate_presented_fill.rs`
+  reads `plain_hdf5_coordinates.h5` and kerchunk's reference to it and
+  checks the axis values agree, and checks a Zarr time axis from 0, the
+  time a variable is held at, and that a stated `_FillValue`,
+  `missing_value`, valid range and 64-bit sentinel still mask.
 - **#2789, a long `_FillValue` or `missing_value` list read in a search per
   cell.** No manual check: no sample has such a list, and the cells masked
   are unchanged. `crates/fieldglass-netcdf/tests/long_sentinel_lists.rs` and

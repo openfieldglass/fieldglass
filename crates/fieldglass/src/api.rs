@@ -487,7 +487,7 @@ api_type! {
         /// (#1855): a 1-D axis, either array of a 2-D pair, WRF's `XLAT` or
         /// `XLONG`, or a geostationary scan angle.
         pub not_placed: Option<String>,
-        /// Which chunks of the coordinates the variable opens on the store
+        /// Which chunks of the coordinates of the variable's axes the store
         /// never wrote, and the fill value they read as, or `None` (#1305).
         ///
         /// A Zarr chunk the store holds no object for is the array's
@@ -504,7 +504,10 @@ api_type! {
         /// refused instead.
         ///
         /// The coordinates are the 1-D arrays of the two axes the variable
-        /// opens on ([`Self::default_y_dim`] and [`Self::default_x_dim`]).
+        /// opens on ([`Self::default_y_dim`] and [`Self::default_x_dim`]),
+        /// then of each of its other axes, in order, once each: an axis's
+        /// values and the time or level a variable is held at read such a
+        /// chunk as its fill too, a time of 0 for a fill of 0 (#2796).
         /// A chunk is named only when the host gave the store its answer: a
         /// whole store on disk, or a browser host's map with the chunk as
         /// `null` (a 404). One not yet fetched is not known to be unwritten

@@ -1316,7 +1316,8 @@ fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
 
 /// A Zarr v2 store with a `time(time)` of `values` and a `t(time, y, x)` over
 /// it, `time` carrying the JSON attributes given beside its dimension, and a
-/// `fill_value` of `-1`, which marks a value missing.
+/// `_FillValue` of `-1`, which marks a value missing. It states it: a v2
+/// `fill_value` alone masks no coordinate (#2796).
 fn zarr_axis(values: &[f64], attributes: &str) -> Session {
     let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
     let array = |shape: &str, fill: &str| {
@@ -1331,7 +1332,7 @@ fn zarr_axis(values: &[f64], attributes: &str) -> Session {
         ("time/.zarray".to_string(), array(&format!("[{n}]"), "-1")),
         (
             "time/.zattrs".to_string(),
-            format!(r#"{{"_ARRAY_DIMENSIONS":["time"]{attributes}}}"#).into_bytes(),
+            format!(r#"{{"_ARRAY_DIMENSIONS":["time"],"_FillValue":-1{attributes}}}"#).into_bytes(),
         ),
         ("time/0".to_string(), f64s(values)),
         (

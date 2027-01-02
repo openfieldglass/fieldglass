@@ -2092,7 +2092,9 @@ impl HeldCoordinates {
 
 /// The one value of a 0-D array, or of a 1-D array of length 1 spanning the
 /// axis it is named after, in physical units; `None` for any other array, or
-/// a value that is missing, not finite or does not decode.
+/// a value that is missing, not finite or does not decode. Missing as
+/// [`axis_coordinates`] reads it: a fill the container only presents masks
+/// nothing (#2796).
 ///
 /// # Errors
 ///
@@ -2104,16 +2106,20 @@ fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Err
     let Some(array) = source.array(name) else {
         return Ok(None);
     };
-    let region: Vec<std::ops::Range<u64>> = match array.dimensions.as_slice() {
-        [] => Vec::new(),
-        [dim] if dim == name => std::iter::once(0..1).collect(),
+    let shape: &[u64] = match array.dimensions.as_slice() {
+        [] => &[],
+        [dim] if dim == name => &[1],
         _ => return Ok(None),
     };
     // Physical as the container reads it, which compares a 64-bit
     // integer's sentinels as integers (#2772); the rule alone compares them
-    // in `f64`. A region no one rule covers is refused, and answered as
-    // none.
-    let Some(values) = passed_over(source.read_region_physical(name, &region))? else {
+    // in `f64`. A fill the container only presents masks nothing, as in
+    // placement (#2796). A region no one rule covers is refused, and
+    // answered as none.
+    let Some(values) = passed_over(fieldglass_core::cf::coordinate_physical(
+        source, name, shape,
+    ))?
+    else {
         return Ok(None);
     };
     Ok(match values.as_slice() {
@@ -2756,6 +2762,12 @@ fn no_such_array(source: &dyn ArraySource, array: &str) -> Error {
 /// [`complete`] keeps it only with a value at every position, and
 /// [`with_gaps`] with some (#2535).
 ///
+/// Read as placement reads a coordinate
+/// ([`fieldglass_core::cf::coordinate_physical`]): a value at a fill value
+/// the array states, its `_FillValue` or `missing_value`, is a hole, and
+/// one at a fill the container only presents, a Zarr v2 `fill_value`, is a
+/// value (#2796), so a host labels the axis where placement put the slice.
+///
 /// A value that is present but not finite (`NaN`, `±inf`) is a hole too (#574).
 /// It has no position to plot at either, and it would not reach the two hosts
 /// alike: the Node addon's `serde_json` writes it as `null` where the browser
@@ -2780,12 +2792,12 @@ fn axis_coordinates(
     if array.dimensions.len() != 1 || array.dimensions[0] != dimension {
         return Ok(None);
     }
-    // A one-axis region, the whole axis. Spelled through `from_ref` because
-    // `&[0..length]` reads to clippy as a mistyped `[0; length]`.
-    let whole = 0..length;
-    // As `single_value` reads it (#2772).
-    let Some(values) =
-        passed_over(source.read_region_physical(dimension, std::slice::from_ref(&whole)))?
+    // The whole axis, as `single_value` reads it (#2772, #2796).
+    let Some(values) = passed_over(fieldglass_core::cf::coordinate_physical(
+        source,
+        dimension,
+        &[length],
+    ))?
     else {
         return Ok(None);
     };

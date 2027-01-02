@@ -51,9 +51,9 @@ pub use geometry::{
     vertical_axis,
 };
 pub use placement::{
-    CfMapping, Placer, SOURCE_ONLY, SlicePlacement, classify_grid_mapping, coordinate_plane,
-    curvilinear_lookup, curvilinear_lookup_with_absent, slice_axes_refusal, slice_placement,
-    slice_placement_with_absent,
+    CfMapping, Placer, SOURCE_ONLY, SlicePlacement, classify_grid_mapping, coordinate_physical,
+    coordinate_plane, curvilinear_lookup, curvilinear_lookup_with_absent, slice_axes_refusal,
+    slice_placement, slice_placement_with_absent,
 };
 pub use resolvers::{
     GeostationaryGrid, WRF_EARTH_RADIUS_M, WrfLambertGrid, WrfLatLonGrid, WrfMapProj,

@@ -1355,6 +1355,47 @@ stores built in a temporary folder and not kept, each read with
                               finding, as the stores read the same
 ```
 
+### A coordinate's presented fill (#2796)
+
+The same script builds `kerchunk_netcdf/plain_hdf5_coordinates.h5` and
+`SingleHdf5ToZarr`'s reference to it, with inline threshold 0.
+`tests/coordinate_presented_fill.rs` reads them.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/plain_hdf5_coordinates.h5` | 17205 | `5821eb444edac4cf41da006f42254442a8265347f88f4470131e9d9221f54cf1` |
+| `kerchunk_netcdf/plain_hdf5_coordinates.h5.kerchunk.json` | 1890 | `3b9eec961d0c8946bd2ada1b6306e3f9578cc9ee16d905796ee4abff5b87b0d7` |
+
+The file is plain HDF5 from h5py. Its 1-D datasets are HDF5 dimension
+scales with no fill value set:
+
+- `x` (100, int64, 0 to 99), both axes of `lat` (100 x 100, float32,
+  deflated).
+- `y` (4, int64, 0, 1, -999, 3), with an `int64` `missing_value` of -999.
+- `time` (3, int64, 0, 6, 12), `units` "hours since 2000-01-01 00:00:00",
+  the first axis of `tas` (3 x 4 x 100, int16, on `time, y, x`, deflated).
+
+kerchunk gives `x` and `y` a `fill_value` of 0, HDF5's default, and keeps
+`y`'s `missing_value` as an attribute. It gives `time` a `fill_value` of
+null, as it does any dataset whose `units` count time since a date
+(`_is_netcdf_datetime` in `kerchunk/hdf.py`). Read under the memory cap:
+
+```
+  netCDF4-python, the file    x [0, 1, 2, ...]; y [0, 1, _, 3]; time [0, 6, 12]
+  xarray, the file            x [0, 1, 2, ...]; y [0, 1, nan, 3]; time as dates
+                              from 2000-01-01T00
+  zarr-python, the reference  every stored value as written
+  xarray, the reference       x [nan, 1, 2, ...]; y [nan, 1, nan, 3]; time as the file
+  Fieldglass, the file        axis values as netCDF4-python
+  Fieldglass, the reference   axis values as the file; x's own read [_, 1, 2, ...],
+                              with a zarr.reference.fill-value finding for lat, tas,
+                              x and y
+```
+
+CF §2.5.1 allows no missing data in a coordinate variable, and placement
+masks a coordinate only by a fill value it states (#1305). So the axis
+values follow the file and placement, not xarray's read of the reference.
+
 ## A kerchunk reference to chunks past the decode ceiling (#2804)
 
 `kerchunk_netcdf/hdf5_chunk_past_ceiling.h5.kerchunk.json` is kerchunk

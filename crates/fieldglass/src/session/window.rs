@@ -956,7 +956,10 @@ impl Arrays {
     /// [`VariableInfo::coordinates_not_written`](crate::VariableInfo::coordinates_not_written)
     /// for the slice of `var` on `(y, x)` (#1305): for each axis's 1-D
     /// coordinate, the chunks of it the store holds no object for, among
-    /// those its source was given, and the fill value they read as.
+    /// those its source was given, and the fill value they read as. `y` and
+    /// `x` first, then every other axis in declared order, each once: the
+    /// axis values and the coordinates a variable is held at read a
+    /// coordinate's unwritten chunk as its fill too (#2796).
     ///
     /// `asked` holds each coordinate's answer by axis name, so a listing asks
     /// the store about a coordinate once however many variables share it.
@@ -975,13 +978,37 @@ impl Arrays {
             return None;
         }
         let mut notes = Vec::new();
-        for d in [y, x] {
+        let order = || {
+            [y, x]
+                .into_iter()
+                .chain((0..var.dims.len()).filter(move |&d| d != y && d != x))
+        };
+        for (at, d) in order().enumerate() {
             let Some(axis) = var.dims.get(d) else {
                 continue;
             };
-            let (note, unread) = asked
-                .entry(axis.name.clone())
-                .or_insert_with(|| self.coordinate_not_written(var, d));
+            // An axis named twice, as `lat(x, x)`, has one clause: asked of
+            // the axes before it in this order, without allocating (#743).
+            if order()
+                .take(at)
+                .any(|e| var.dims.get(e).is_some_and(|a| a.name == axis.name))
+            {
+                continue;
+            }
+            // An axis with no array of its name has no coordinate to ask
+            // about, and is not kept: most variables' time has none (#743).
+            // The name is cloned only for a coordinate asked of the store
+            // for the first time in the listing.
+            if self.source.array(&axis.name).is_none() {
+                continue;
+            }
+            if !asked.contains_key(&axis.name) {
+                let answer = self.coordinate_not_written(var, d);
+                asked.insert(axis.name.clone(), answer);
+            }
+            let Some((note, unread)) = asked.get(&axis.name) else {
+                continue;
+            };
             notes.extend(note.clone());
             if let Some(why) = unread {
                 not_read.add(Some(&axis.name), why);
