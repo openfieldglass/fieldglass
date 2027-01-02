@@ -4955,6 +4955,17 @@ page lists a nested group's unnamed axes.
   `plain_hdf5_unwritten_chunk.h5`, through a store and a `Session`, and
   none on a reference with no byte range, an array of no cells, or a Zarr
   store that is no reference.
+- **#2783, CF attributes stated as several strings, and a text scale
+  factor or offset.** No manual check: no sample has any, and the editor
+  does not show findings. The one value change, a pair with one of its two
+  no number now unpacked by neither, is pinned on `po`, `ps`, `pl` and
+  `pt`.
+  `crates/fieldglass-netcdf/tests/string_array_cf_attributes.rs` pins the
+  cells and findings of `string_array_cf_attributes.nc`;
+  `crates/fieldglass/tests/kerchunk_netcdf_string_array_attributes.rs`
+  reads kerchunk's own reference to it, through a store and a `Session`;
+  `crates/fieldglass-zarr/tests/opaque_cf_attributes.rs` pins the other
+  JSON forms.
 - **#2719, a CF fill value or valid range stated as text, and kerchunk's
   dropped `_FillValue`.** No manual check: no sample has either, and the
   editor does not show findings. `crates/fieldglass/tests/kerchunk_netcdf_text_attribute.rs`

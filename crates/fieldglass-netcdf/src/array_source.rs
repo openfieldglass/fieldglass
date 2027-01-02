@@ -268,7 +268,12 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// variable states as text, as
     /// [`CfUnpacking::stated_as_text_nug`](fieldglass_core::array::CfUnpacking::stated_as_text_nug)
     /// lists them (#2719): a repair when the rule uses a number the text
-    /// holds, and ignored otherwise, when the finding says why. An ignored
+    /// holds, and ignored otherwise, when the finding says why. Each of
+    /// these stated as several `NC_STRING`s is ignored too (#2783). After
+    /// them, a [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE)
+    /// finding for a `scale_factor` and then an `add_offset` stated as text
+    /// or as several `NC_STRING`s, when neither of the pair is used and the
+    /// variable is not unpacked (#2783). An ignored
     /// `_FillValue`, of a type that has a default fill, names that default
     /// fill, which the decode masks in its place. Then one for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry that is no value of the variable's
@@ -314,12 +319,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         let out_of_type = crate::rules::OutOfType::each(vars);
         findings.extend(fieldglass_core::listed(
             &out_of_type,
-            |_| {
-                (
-                    &fieldglass_core::array::VALUE_OF_TYPE,
-                    fieldglass_core::ReaderAction::Ignored,
-                )
-            },
+            |entry| (entry.rule(), fieldglass_core::ReaderAction::Ignored),
             crate::rules::OutOfType::finding,
         ));
         if complete {

@@ -138,15 +138,17 @@ impl UnorderedGroup {
 }
 
 /// Every rule this crate's findings can cite, each once: its own, and
-/// core's [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
-/// and [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE), which
-/// another reader may cite too.
+/// core's [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL),
+/// [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE) and
+/// [`PACKING_TYPE`](fieldglass_core::array::PACKING_TYPE), which another
+/// reader may cite too.
 pub static RULES: &[&Rule] = &[
     &FLOAT_BITS,
     &FLOAT_BYTE_ORDER,
     &LINK_CREATION_ORDER,
     &fieldglass_core::array::UNSIGNED_SENTINEL,
     &fieldglass_core::array::VALUE_OF_TYPE,
+    &fieldglass_core::array::PACKING_TYPE,
 ];
 
 /// One [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL)
@@ -191,7 +193,9 @@ impl<'a> UnsignedSentinel<'a> {
 
 /// One `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
 /// `valid_range` entry of a variable that is no value of its stored type,
-/// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570). An entry the
+/// as [`fieldglass_core::array::VALUE_OF_TYPE`] says (#2570), or a
+/// `scale_factor` or `add_offset` that is no number, as
+/// [`fieldglass_core::array::PACKING_TYPE`] says (#2783). An entry the
 /// [`UNSIGNED_SENTINEL`](fieldglass_core::array::UNSIGNED_SENTINEL) repair
 /// reads as a stored value is not one.
 pub(crate) struct OutOfType<'a> {
@@ -208,8 +212,10 @@ pub(crate) struct OutOfType<'a> {
     in_place: Option<String>,
 }
 
-/// What an [`OutOfType`] is about: an attribute stated as text (#2719), or
-/// an entry that is no value of the type.
+/// What an [`OutOfType`] is about: a sentinel or bound stated as text
+/// (#2719) or as several strings (#2783), a `scale_factor` or `add_offset`
+/// stated as text or as several strings (#2783), or an entry that is no
+/// value of the type.
 enum Entry {
     Text(TextStatedEntry),
     Value(OutOfTypeEntry),
@@ -265,6 +271,14 @@ impl<'a> OutOfType<'a> {
             }
         }
         out
+    }
+
+    /// The rule the finding cites.
+    pub(crate) fn rule(&self) -> &'static Rule {
+        match &self.entry {
+            Entry::Text(entry) => entry.rule(),
+            Entry::Value(_) => &fieldglass_core::array::VALUE_OF_TYPE,
+        }
     }
 
     /// The finding, located at the variable, with the attribute as its
