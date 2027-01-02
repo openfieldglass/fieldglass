@@ -693,6 +693,18 @@ impl ChunkDecoder {
     /// refused before it is decompressed, as
     /// [`ArrayError::ChunkTooLarge`],
     /// the refusal the HDF5 reader gives it (#2804).
+    ///
+    /// # Errors
+    ///
+    /// Among others: [`FieldglassError::WrongLayout`] for an array whose
+    /// chunks are shards,
+    /// which [`Self::decode_shard`] reads.
+    /// [`ArrayError::ChunkTooLarge`] for a chain with a decompressor (`blosc`,
+    /// `zlib`, `gzip`, `zstd`, `lz4`) whose chunk decodes to more than
+    /// 256 MiB, or whose codes behind a `fixedscaleoffset` filter do, before
+    /// anything is decompressed. [`FieldglassError::Parse`] for stored bytes
+    /// the chain does not decode, or decodes to another length than the
+    /// chunk's.
     pub fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, FieldglassError> {
         self.chain.decode(
             stored,
