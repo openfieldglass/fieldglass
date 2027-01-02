@@ -746,7 +746,7 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
                     }
                 }
             }
-            for (lat_min, lat_max) in boxes {
+            for (lat_min, lat_max) in boxes.into_iter().map(on_earth) {
                 let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
                 let map = draw_synthetic_on(&grid, projection, bounds);
                 let px =
@@ -766,7 +766,7 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
         for reach in (4..=40).step_by(4) {
             boxes.push((north - f64::from(reach), north));
         }
-        for (lat_min, lat_max) in boxes {
+        for (lat_min, lat_max) in boxes.into_iter().map(on_earth) {
             let bounds = Some([lat_min, lat_max, 0.0, 360.0]);
             let map = draw_synthetic_on(&grid, projection, bounds);
             let px = assert_cells_in_box_shown(&map, (ni, 40), &cell, (lat_min, lat_max), &label);
@@ -774,6 +774,12 @@ fn scan_mercator_and_gaussian_grids() -> u64 {
         }
     }
     largest
+}
+
+/// A scanned box with an edge that would pass a pole stopped at it, since a
+/// box past one is refused (#2810). The grids near 80°N reach past 90.
+fn on_earth((lat_min, lat_max): (f64, f64)) -> (f64, f64) {
+    (lat_min.max(-90.0), lat_max.min(90.0))
 }
 
 /// Boxes past each edge of a grid from `south` to `north` whose rows are

@@ -1,0 +1,33 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "g/.zattrs": "{}",
+  "g/.zgroup": "{\"zarr_format\":2}",
+  "g/lat/.zarray": "{\"shape\":[3,4],\"chunks\":[3,4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "g/lat/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"g\\/lat\",\"g\\/lat\"],\"units\":\"degrees_north\"}",
+  "g/lat/0.0": [
+   "{{u}}",
+   726,
+   48
+  ],
+  "g/v/.zarray": "{\"shape\":[3,4],\"chunks\":[3,4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "g/v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"g\\/lat\",\"lon\"],\"coordinates\":\"lat lon\"}",
+  "g/v/0.0": [
+   "{{u}}",
+   774,
+   48
+  ],
+  "lon/.zarray": "{\"shape\":[4],\"chunks\":[4],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "lon/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"lon\"],\"units\":\"degrees_east\"}",
+  "lon/0": [
+   "{{u}}",
+   710,
+   16
+  ]
+ },
+ "templates": {
+  "u": "scale_2d_in_group.nc"
+ },
+ "version": 1
+}

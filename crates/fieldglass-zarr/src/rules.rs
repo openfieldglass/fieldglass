@@ -529,6 +529,116 @@ pub(crate) fn short_axis_finding(
     .with_used(given.to_string())
 }
 
+/// A NetCDF-4 coordinate variable of more than one dimension, such as
+/// `lat(lat, lon)`, is an HDF5 dimension scale whose first axis is its own
+/// dimension; netCDF-C names the others in the hidden
+/// `_Netcdf4Coordinates` attribute.
+///
+/// Repaired over a kerchunk reference (#2802). kerchunk 0.2.10 names every
+/// axis of a scale after the scale itself and drops
+/// `_Netcdf4Coordinates`, so the reference states `["lat", "lat"]`. An
+/// axis after the first is read on the one dimension of its group of its
+/// length, chosen by length alone, or as unnamed when none fits; the
+/// finding names the axis and what it was read on, as the choice can be
+/// wrong: another dimension of that length, or a real repeat such as
+/// `t(t, t)`, reads the same in the reference. An axis of the first
+/// axis's length where more than one dimension has its length keeps the
+/// array's own name, with the finding too. The finding is given on a
+/// correct read as well, as the reference cannot show the choice is right;
+/// only an axis no dimension has the length of, kept as stated, has none.
+pub(crate) static REFERENCE_SCALE_AXIS: Rule = Rule::new(
+    "zarr.reference.scale-axis",
+    "A NetCDF-4 coordinate variable of more than one dimension is a dimension scale on its own \
+     dimension first; a kerchunk reference names its other axes after the variable itself",
+    &[Reference::new(
+        "NetCDF-4 format, HDF5 dimension scales: a netCDF-4 shared dimension is an HDF5 \
+         dimension scale, and a coordinate variable is its dimension's scale",
+        "netCDF-C 4.9.3 documentation",
+        "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/file_format_specifications.html",
+    )],
+);
+
+/// How an axis that a kerchunk reference names after its array itself was
+/// read ([`scale_axis_finding`]). Each dimension is named by its path in
+/// the tree, `g/y` for the group `g`'s `y`.
+pub(crate) enum ScaleAxisRead<'a> {
+    /// On the one dimension of its length, not on another axis of the
+    /// array, that the array's group has or that an array of the group is
+    /// on in a group enclosing it.
+    Chosen(&'a str),
+    /// On the array's own dimension, as stated, where more than one such
+    /// dimension has its length.
+    Kept(&'a str),
+    /// Unnamed, on the anonymous dimension given here, where no such
+    /// dimension has its length, or more than one does.
+    Unnamed {
+        /// More than one has it.
+        several: bool,
+        /// The anonymous dimension.
+        name: &'a str,
+    },
+}
+
+/// The [`REFERENCE_SCALE_AXIS`] finding for the array `array`, whose
+/// document `key` names its axis `axis`, of `length` values, after the
+/// array itself, read as `read` says. Its `used` is the dimension the axis
+/// is read on.
+pub(crate) fn scale_axis_finding(
+    key: &DocKey,
+    array: &str,
+    axis: usize,
+    length: u64,
+    read: &ScaleAxisRead<'_>,
+) -> Finding {
+    const AMONG: &str = "among the dimensions of the array's group and those of enclosing \
+                         groups that its arrays are on";
+    let (said, used) = match read {
+        ScaleAxisRead::Chosen(dimension) => (
+            format!(
+                "it is read on {}, the one dimension of that length {AMONG} that no other axis \
+                 of the array is on, chosen by length alone",
+                quoted(dimension)
+            ),
+            *dimension,
+        ),
+        ScaleAxisRead::Kept(dimension) => (
+            format!(
+                "more than one dimension of that length is {AMONG}, so it keeps the array's own \
+                 name, {}, as stated",
+                quoted(dimension)
+            ),
+            *dimension,
+        ),
+        ScaleAxisRead::Unnamed { several, name } => (
+            format!(
+                "{} {AMONG}, so it is read unnamed, as {}",
+                if *several {
+                    "more than one dimension has that length"
+                } else {
+                    "no dimension has that length"
+                },
+                quoted(name)
+            ),
+            *name,
+        ),
+    };
+    finding_in(
+        &REFERENCE_SCALE_AXIS,
+        ReaderAction::Repaired,
+        key.object(),
+        Some(array),
+        format!(
+            "axis {axis} of {name}, of {length}, is named after the array itself in {doc}, as \
+             kerchunk names every axis of a dimension scale; {said}",
+            name = quoted(array),
+            length = fieldglass_core::error::counted(length, "value"),
+            doc = key.shown(),
+        ),
+    )
+    .with_found(array)
+    .with_used(used)
+}
+
 /// The [`FILL_VALUE`] finding for the array `array` (`None` at the store's
 /// root), whose document `key` states the `fill_value` that `problem`
 /// describes. A [`FillProblem::Zeroed`](crate::metadata::FillProblem)
@@ -675,6 +785,7 @@ pub static RULES: &[&Rule] = &[
     &FILL_VALUE_ATTRIBUTE,
     &REFERENCE_FILL_VALUE,
     &DIMENSION_LENGTH,
+    &REFERENCE_SCALE_AXIS,
     #[cfg(feature = "zip")]
     &crate::zip::NAME_SEPARATOR,
 ];

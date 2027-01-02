@@ -3067,6 +3067,12 @@ panning from it is where a wrong reading shows.
       to 10, then, with longitude 0 to 60, latitude 10 to 10. Each time the
       panel says the window encloses no area, and does not draw the globe.
       Failure looks like the whole globe drawn with no message.
+- [ ] **A latitude past a pole is refused with a message (#2810).** With
+      longitude 10 to 60, type latitude -30 to 95. The panel says the
+      window's north edge is 95, a latitude past a pole, and draws nothing
+      new. Type 90: the box is drawn up to the pole, and Copy View as JSON
+      copies it. Failure looks like a map drawn for 95, or Copy View saying
+      the view was refused.
 - [ ] **A saved view keeps the box.** With the box 179 to -179.5 drawn,
       press Save View…, close the panel and the editor, and open the
       `.fgview.json` with Open View…. The same strip is drawn, with Bounds on
@@ -3260,6 +3266,20 @@ file page and the map the names place.
   reads `unlimited_nested_chunked.nc` and `unlimited_sibling_chunked.nc`
   directly and through their references, and holds the two to the same
   dimensions, axes and values.
+- **#2802, a coordinate variable of two dimensions through a reference.**
+  The editor opens no kerchunk reference as a store, as for #2694.
+  `crates/fieldglass/tests/kerchunk_netcdf_dimensions.rs` reads
+  `scale_2d_coordinates.nc`, `scale_2d_square.nc`, `scale_2d_in_group.nc`
+  and `station_coordinate.nc` directly and through their references, and
+  holds the two to the same dimensions, axes, placement and values, with
+  the same `Session::dimensions` and `Session::variables` for the first
+  three. The one difference is the second axis of `p/station`, unnamed
+  through the reference, as nothing in it names `p`'s `nv`. It also reads
+  `scale_guess_station.nc`, `scale_guess_level.nc` and
+  `scale_square_repeat.nc`, where the reference puts the axis on a
+  dimension the file doesn't, and `scale_cube.nc` and `scale_two_fit.nc`,
+  where it keeps the scale's name out of two dimensions of the length, and
+  holds each to its `zarr.reference.scale-axis` finding.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

@@ -1,0 +1,24 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "t/.zarray": "{\"shape\":[3,3,3],\"chunks\":[3,3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"t\",\"t\"]}",
+  "t/0.0.0": [
+   "{{u}}",
+   1377,
+   108
+  ],
+  "v/.zarray": "{\"shape\":[3,3,3],\"chunks\":[3,3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"y\",\"x\"]}",
+  "v/0.0.0": [
+   "{{u}}",
+   1485,
+   108
+  ]
+ },
+ "templates": {
+  "u": "scale_cube.nc"
+ },
+ "version": 1
+}

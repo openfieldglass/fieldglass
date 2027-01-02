@@ -1,0 +1,31 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "lat/.zarray": "{\"shape\":[3,3],\"chunks\":[3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "lat/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"lat\",\"lat\"],\"units\":\"degrees_north\"}",
+  "lat/0.0": [
+   "{{u}}",
+   1405,
+   36
+  ],
+  "v/.zarray": "{\"shape\":[3,3],\"chunks\":[3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"lat\",\"lon\"],\"coordinates\":\"lat\"}",
+  "v/0.0": [
+   "{{u}}",
+   1441,
+   36
+  ],
+  "w/.zarray": "{\"shape\":[3],\"chunks\":[3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "w/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"z\"]}",
+  "w/0": [
+   "{{u}}",
+   1477,
+   12
+  ]
+ },
+ "templates": {
+  "u": "scale_two_fit.nc"
+ },
+ "version": 1
+}
