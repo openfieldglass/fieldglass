@@ -2108,13 +2108,14 @@ fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Err
         [dim] if dim == name => std::iter::once(0..1).collect(),
         _ => return Ok(None),
     };
-    let Some(raw) = passed_over(source.read_region(name, &region))? else {
+    // Physical as the container reads it, which compares a 64-bit
+    // integer's sentinels as integers (#2772); the rule alone compares them
+    // in `f64`. A region no one rule covers is refused, and answered as
+    // none.
+    let Some(values) = passed_over(source.read_region_physical(name, &region))? else {
         return Ok(None);
     };
-    let Some(unpacking) = source.unpacking(name, &region) else {
-        return Ok(None);
-    };
-    Ok(match unpacking.apply_owned(raw).as_slice() {
+    Ok(match values.as_slice() {
         [Some(value)] if value.is_finite() => Some(*value),
         _ => None,
     })
@@ -2781,16 +2782,14 @@ fn axis_coordinates(
     // A one-axis region, the whole axis. Spelled through `from_ref` because
     // `&[0..length]` reads to clippy as a mistyped `[0; length]`.
     let whole = 0..length;
-    let Some(raw) = passed_over(source.read_region(dimension, std::slice::from_ref(&whole)))?
+    // As `single_value` reads it (#2772).
+    let Some(values) =
+        passed_over(source.read_region_physical(dimension, std::slice::from_ref(&whole)))?
     else {
         return Ok(None);
     };
-    let Some(unpacking) = source.unpacking(dimension, std::slice::from_ref(&whole)) else {
-        return Ok(None);
-    };
     Ok(Some(
-        unpacking
-            .apply_owned(raw)
+        values
             .into_iter()
             .map(|v| v.filter(|x| x.is_finite()))
             .collect(),

@@ -177,8 +177,11 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         // And one whose byte bounds of 255 are no byte, each a finding, which
         // `crates/fieldglass/tests/reads_as.rs` holds (#2632).
         // And one whose `fill_value` and `_FillValue` differ, which is no
-        // fault of the specification but is said (#2692).
+        // fault of the specification but is said (#2692). And the 64-bit
+        // sentinels, among them a text one, one past the type and such a
+        // difference (#2772).
         if name.starts_with("repairs_")
+            || name.starts_with("wide_sentinel_")
             || name == "left_out_consolidated_v3"
             || name == "reads_as_v2"
             || name == "fill_value_attribute_v2"

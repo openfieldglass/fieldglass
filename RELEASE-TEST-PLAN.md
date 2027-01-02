@@ -3144,6 +3144,16 @@ page lists a nested group's unnamed axes.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
+  `missing_value`.** No manual check: the editor reads values through a
+  `Session`, whose CF rule already masked such a cell. The one change it
+  shows is the wording of a refusal: a latitude or longitude axis whose fill
+  is NaN and that holds a NaN is refused as holding a fill value rather than
+  NaN, and it was refused either way.
+  `crates/fieldglass-netcdf/tests/nan_sentinel.rs` reads
+  `nan_sentinel_classic.nc` and `nan_sentinel_netcdf4.nc` raw and physical,
+  and checks both mask the same cells;
+  `crates/fieldglass/tests/non_finite_coordinates.rs` checks the refusal.
 - **#2766, a Bounds box with only some of its edges is refused.** No manual
   check: the panel never sends one. It sends all four edges or none, so an
   emptied field draws the grid's own window, as before.
@@ -4948,6 +4958,15 @@ page lists a nested group's unnamed axes.
   `Session`; `crates/fieldglass-zarr/tests/text_cf_attributes.rs` and
   `crates/fieldglass-netcdf/tests/text_cf_attributes.rs` pin the values and
   findings of text that holds numbers and text that does not.
+- **#2772, a 64-bit integer fill or missing value beside a value one
+  `f64` away.** No manual check: no sample has one, and the editor does
+  not show findings. `crates/fieldglass-zarr/tests/wide_sentinels.rs` pins
+  the cells and findings of the v2 and v3 stores
+  `wide_sentinel_v2.zarr.zip` and `wide_sentinel_v3.zarr.zip`,
+  `crates/fieldglass/tests/kerchunk_wide_sentinel.rs` reads kerchunk's
+  reference to `wide_sentinel.nc` against the file, an axis and a
+  placement, and `crates/fieldglass-geotiff/tests/wide_nodata.rs` an
+  `Int64` and a `UInt64` band.
 - **#2663, a Zarr `float32` fill value that rounds to zero, and a string
   fill value in a finding.** No manual check: no sample has either, and the
   change is a finding the extension does not match on. The values and

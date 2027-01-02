@@ -486,6 +486,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/multi_missing_value_netcdf4.nc"),
     ),
     (
+        "nan_sentinel_classic.nc",
+        include_bytes!("fixtures/nan_sentinel_classic.nc"),
+    ),
+    (
+        "nan_sentinel_netcdf4.nc",
+        include_bytes!("fixtures/nan_sentinel_netcdf4.nc"),
+    ),
+    (
         "netcdf4_bzip2_chunks.nc",
         include_bytes!("fixtures/netcdf4_bzip2_chunks.nc"),
     ),
