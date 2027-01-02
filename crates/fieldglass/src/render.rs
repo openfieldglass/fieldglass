@@ -2941,7 +2941,8 @@ fn require_declared_radius(
 /// 360° multiple. A lookup grid's window encloses an area even where its
 /// cells do not (#2083, #2614), so the window a draw reports
 /// ([`Projected::bounds`], [`Warped::bounds`](crate::Warped::bounds)) is the
-/// one `render_window` gives a host that asks.
+/// one `render_window` gives a host that asks, held to -90 to 90
+/// ([`own_render_window`], #2810).
 ///
 /// A grid with no extent falls back to the whole globe. Before #572 the four
 /// planar families reached this through `PlanarGridProjector::lonlat_bbox`,
