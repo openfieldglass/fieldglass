@@ -223,6 +223,24 @@ fn png_ihdr_past_what_its_idat_inflates_to_is_refused_before_its_buffer() {
     assert_refused(largest, result, "inflate to at most");
 }
 
+/// PNG (5.41): an IHDR stating 2048 × 2048 RGBA pixels of 16-bit channels,
+/// eight bytes a pixel, behind a §7 long enough to inflate to them. The
+/// fixture's values take at most four bytes each, so the 32 MiB buffer is
+/// twice what they fill or more, and was zeroed before the decode found so
+/// (#2804). At the 64 Mi-point field cap it was 512 MiB from a §7 of 520 KB.
+#[test]
+fn png_pixels_wider_than_the_values_are_refused_before_their_buffer() {
+    let mut png = png_stating(2048, 2048);
+    png[24..26].copy_from_slice(&[16, 6]); // IHDR bit depth 16, RGBA
+    let crc = crc32(&png[12..29]);
+    png[29..33].copy_from_slice(&crc.to_be_bytes());
+    // Past IEND, unread, but counted as §7 bytes an inflate could fill from.
+    png.resize(png.len() + (40 << 10), 0);
+    let (largest, result) = decode(restate(PNG, 2048, 2048, |_| {}, &png));
+    let err = assert_refused(largest, result, "decoded bytes, more than the");
+    cites_data_values(&err);
+}
+
 /// Run-length (5.200): one code, a run of one point, for a 64 Mi-point grid.
 /// The whole field, 1 GiB of values, was reserved before the runs were
 /// counted.

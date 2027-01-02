@@ -69,8 +69,8 @@
 //!
 //! An array's shape comes from the file, so a few bytes can describe an array
 //! far too large to hold. [`MAX_PLANNED_CHUNKS`], [`MAX_FIELD_POINTS`],
-//! [`MAX_VARIABLE_BYTES`] and [`MAX_VARIABLE_ELEMENTS`] cap what a reader will
-//! plan or allocate, and [`ArrayError`] says which limit a request broke, with
+//! [`MAX_CHUNK_BYTES`], [`MAX_VARIABLE_BYTES`] and [`MAX_VARIABLE_ELEMENTS`]
+//! cap what a reader will plan or allocate, and [`ArrayError`] says which limit a request broke, with
 //! the numbers.
 
 use crate::error::counted;
@@ -109,6 +109,46 @@ pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 /// crates used to state this number, two of them disagreeing while their doc
 /// comments claimed to match (#707).
 pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
+
+/// The most bytes one compressed **chunk** may decode to: 256 MiB. An HDF5
+/// chunk, a Zarr chunk or the inner chunk of a shard, and a GeoTIFF strip or
+/// tile.
+///
+/// A compressed chunk is decoded whole however little of it a read wants,
+/// and the size it decodes to follows from chunk dimensions the file states,
+/// which may legally dwarf the array. The compression ratio is unbounded, so a
+/// few kilobytes on disk can ask for an allocation of any size, and on a
+/// 32-bit target (the browser host's `wasm32`) that is a real allocation, not
+/// a lazily mapped one. So a chunk past this is refused before it is read,
+/// as [`ArrayError::ChunkTooLarge`] ([`check_chunk_bytes`]).
+///
+/// Most chunks are far smaller: libhdf5's chunk cache defaults to 1 MiB, and
+/// GDAL writes COG tiles of 512 x 512. Cloud Zarr stores are not: their
+/// producers aim at about 100 MB a chunk, so ARCO-ERA5's decode to 146.5 MiB,
+/// MUR SST's to 122.9 MiB and CMIP6 CESM2 `tas`'s to 126.6 MiB, all under the
+/// limit. Some are past it, such as the NOAA National Water Model
+/// retrospective forcing, whose `[672, 350, 350]` `float32` chunks decode to
+/// 314 MiB, and those are refused.
+///
+/// The number is the one the HDF5 reader has held a chunk to since #970,
+/// made one for every reader, so a chunk read out of a file and the same
+/// chunk read through a kerchunk reference to it are refused alike (#2804).
+/// The limit may rise in a later release, never fall.
+pub const MAX_CHUNK_BYTES: u64 = 256 << 20;
+
+/// [`ArrayError::ChunkTooLarge`] when one compressed chunk decodes to more
+/// than [`MAX_CHUNK_BYTES`]; `bytes` is what it decodes to. Under the limit
+/// the count is a `usize` on every target.
+pub fn check_chunk_bytes(bytes: u64) -> Result<usize, ArrayError> {
+    if bytes > MAX_CHUNK_BYTES {
+        return Err(ArrayError::ChunkTooLarge {
+            bytes,
+            limit: MAX_CHUNK_BYTES,
+        });
+    }
+    // At most `MAX_CHUNK_BYTES`, a `usize`.
+    Ok(bytes as usize)
+}
 
 /// The most memory one **whole-variable** read may hold at once: a NetCDF
 /// classic variable or an HDF5 dataset, every record and every dimension of
@@ -411,7 +451,7 @@ pub enum ArrayError {
     },
 
     /// A compressed chunk that would decode to more bytes than a reader holds
-    /// for one chunk, refused before it is read.
+    /// for one chunk ([`MAX_CHUNK_BYTES`]), refused before it is read.
     ///
     /// A chunk is decoded whole however little of it a read wants, so no read
     /// of a variable stored this way can be served. A chunk may legally be
@@ -4868,6 +4908,24 @@ mod tests {
                 "{message}"
             );
             assert!(!message.contains("itself is fine"), "{message}");
+        }
+    }
+
+    /// A chunk decodes to at most 256 MiB, and one byte past it is refused
+    /// with both sizes (#2804).
+    #[test]
+    fn a_chunk_past_the_ceiling_is_refused_and_one_at_it_is_not() {
+        assert_eq!(MAX_CHUNK_BYTES, 268_435_456);
+        assert_eq!(check_chunk_bytes(MAX_CHUNK_BYTES), Ok(268_435_456));
+        assert_eq!(check_chunk_bytes(0), Ok(0));
+        for bytes in [MAX_CHUNK_BYTES + 1, u64::MAX] {
+            assert_eq!(
+                check_chunk_bytes(bytes),
+                Err(ArrayError::ChunkTooLarge {
+                    bytes,
+                    limit: MAX_CHUNK_BYTES,
+                })
+            );
         }
     }
 
