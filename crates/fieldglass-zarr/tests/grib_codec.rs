@@ -524,3 +524,33 @@ fn from_scan_order_refuses_what_it_cannot_order() {
         );
     }
 }
+
+/// A `grib` chunk is one GRIB message, decoded whole to values, so it is
+/// held to the field cap; the refusal names the chunk's count, not the
+/// region's, which here is one value, and the decoder is never asked
+/// (#2813).
+#[test]
+fn a_grib_chunk_past_the_field_cap_names_the_chunk() {
+    let objects = MemoryObjects::from_iter([
+        (".zgroup".to_string(), br#"{"zarr_format": 2}"#.to_vec()),
+        (
+            "t/.zarray".to_string(),
+            format!(
+                r#"{{"zarr_format": 2, "shape": [8200, 8192], "chunks": [8200, 8192],
+                    "dtype": "<f8", "fill_value": null, "order": "C", "compressor": null,
+                    "filters": [{T2M}]}}"#
+            )
+            .into_bytes(),
+        ),
+        ("t/0.0".to_string(), b"GRIB message".to_vec()),
+    ]);
+    let store = ZarrStore::open(objects)
+        .expect("opens")
+        .with_grib_decoder(six());
+    let err = store.read_region("t", &[0..1, 0..1]).expect_err("refused");
+    assert_eq!(
+        err.to_string(),
+        "a chunk of 67174400 values is decoded whole, more than the 67108864 one field \
+         may hold. The file may be fine, or it may be damaged."
+    );
+}

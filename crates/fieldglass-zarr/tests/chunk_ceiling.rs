@@ -123,28 +123,43 @@ fn every_v3_compressor_refuses_a_chunk_past_the_ceiling() {
     }
 }
 
-/// A chunk no codec decompresses is read at its stored size, as the HDF5
-/// reader reads an unfiltered chunk: the ceiling does not apply, and a short
-/// one is refused for its length.
+/// A chunk no codec decompresses is fetched and held whole as well, so it is
+/// held to the ceiling too (#2829), as the HDF5 reader holds an unfiltered or
+/// shuffle-only chunk: no codec, a `shuffle` filter alone, and a `crc32c`,
+/// which adds 4 bytes and decompresses nothing. One at the ceiling is not
+/// refused for its size, only for its short length.
 #[test]
-fn an_uncompressed_chunk_past_the_ceiling_is_not_held_to_it() {
-    let bare = v2(PAST, "<f8", "null", "null");
-    let refused = bare.decode(&GARBAGE).expect_err("too short");
+fn a_chunk_no_codec_decompresses_is_held_to_the_ceiling() {
+    let shuffle = r#"[{"id": "shuffle", "elementsize": 8}]"#;
+    let crc = r#"[{"name": "bytes", "configuration": {"endian": "little"}}, {"name": "crc32c"}]"#;
+    let past = [
+        v2(PAST, "<f8", "null", "null"),
+        v2(PAST, "<f8", "null", shuffle),
+        v3(&format!("[{PAST}]"), crc),
+    ];
+    for decoder in past {
+        assert_eq!(
+            array_error(decoder.decode(&GARBAGE)),
+            Some(too_large(PAST * 8))
+        );
+    }
+    // A shard with a `crc32c` over it is fetched whole too, and held to the
+    // ceiling by the elements it holds, however small its inner chunks.
+    // 32769 inner chunks of 1024, 8 KiB past the ceiling.
+    let shard = 32769 * 1024;
+    let wrapped = v3(
+        &format!("[{shard}]"),
+        &format!(r#"[{}, {{"name": "crc32c"}}]"#, sharding("[1024]")),
+    );
+    assert_eq!(
+        array_error(wrapped.decode_shard(&GARBAGE)),
+        Some(too_large(shard * 8)),
+        "a shard under crc32c"
+    );
+    let at = v2(PAST - 1, "<f8", "null", "null");
+    let refused = at.decode(&GARBAGE).expect_err("too short");
     assert!(
         matches!(refused, FieldglassError::Parse(ref m) if m.contains("chunk decoded to 64 bytes")),
-        "{refused}"
-    );
-    // A `crc32c` adds 4 bytes and decompresses nothing.
-    let checked = v3(
-        &format!("[{PAST}]"),
-        r#"[{"name": "bytes", "configuration": {"endian": "little"}}, {"name": "crc32c"}]"#,
-    );
-    let refused = checked.decode(&GARBAGE).expect_err("checksum");
-    assert!(
-        !matches!(
-            refused,
-            FieldglassError::Array(ArrayError::ChunkTooLarge { .. })
-        ),
         "{refused}"
     );
 }
@@ -303,7 +318,8 @@ fn unfetched_store(shape: &str, codecs: &str) -> ZarrStore<PrefetchedObjects> {
 
 /// A read, and a host's plan of what to fetch for it, refuse a chunk past
 /// the ceiling before naming it for a host to fetch: the host downloads
-/// nothing it cannot read. A chunk no codec compresses is still named.
+/// nothing it cannot read. A chunk no codec compresses is refused too
+/// (#2829): it is fetched whole all the same.
 #[test]
 fn a_chunk_past_the_ceiling_is_refused_before_it_is_fetched() {
     let zstd = r#"{"name": "zstd", "configuration": {"level": 1, "checksum": false}}"#;
@@ -344,15 +360,19 @@ fn a_chunk_past_the_ceiling_is_refused_before_it_is_fetched() {
     }
 
     let bare = unfetched_store(&format!("[{PAST}]"), &format!("[{BYTES}]"));
-    assert!(
-        matches!(
-            bare.read_region("a", &[0..1]).unwrap_err().kind(),
-            FieldglassError::NotFetched { .. }
-        ),
-        "an uncompressed chunk is named for the host to fetch"
+    assert_eq!(
+        array_error(bare.read_region("a", &[0..1])),
+        Some(too_large(PAST * 8)),
+        "an uncompressed chunk"
     );
     assert_eq!(
-        bare.unfetched_keys_for("a", &[0..1]).expect("planned"),
+        array_error(bare.unfetched_keys_for("a", &[0..1])),
+        Some(too_large(PAST * 8)),
+        "an uncompressed chunk: the plan"
+    );
+    let at = unfetched_store(&format!("[{}]", PAST - 1), &format!("[{BYTES}]"));
+    assert_eq!(
+        at.unfetched_keys_for("a", &[0..1]).expect("planned"),
         ["a/c/0"]
     );
 }
@@ -388,4 +408,36 @@ fn an_absent_chunk_past_the_ceiling_reads_as_the_fill_value() {
             .expect("planned")
             .is_empty()
     );
+}
+
+/// A compressed chunk whose length in bytes overflows a `usize` is past the
+/// ceiling, not a parse error: on a 32-bit target that is any chunk past
+/// 4 GiB, which the field cap used to refuse first (#2813). A chunk, an
+/// inner chunk of a shard, a shard compressed whole, and an uncompressed
+/// chunk, which is held whole too (#2829). Each extent fits a 32-bit
+/// `usize`, and their product in bytes, 2^68, fits none.
+#[test]
+fn a_chunk_whose_length_overflows_is_past_the_ceiling() {
+    let most = u64::from(u32::MAX);
+    let shape = format!("[{most}, {most}, 2]");
+    let past = too_large(u64::MAX);
+    let zstd = r#"{"name": "zstd", "configuration": {"level": 1, "checksum": false}}"#;
+    let packed = v3(&shape, &format!("[{BYTES}, {zstd}]"));
+    assert_eq!(array_error(packed.decode(&GARBAGE)), Some(past.clone()));
+    let decoder = v3(&shape, &format!("[{}]", sharding(&shape)));
+    assert_eq!(
+        array_error(decoder.decode_shard(&one_chunk_shard(&GARBAGE))),
+        Some(past.clone())
+    );
+    let gzip = r#"{"name": "gzip", "configuration": {"level": 1}}"#;
+    let wrapped = v3(
+        &format!("[{most}, {most}, 2]"),
+        &format!("[{}, {gzip}]", sharding(&format!("[{most}, {most}, 1]"))),
+    );
+    assert_eq!(
+        array_error(wrapped.decode_shard(&GARBAGE)),
+        Some(past.clone())
+    );
+    let bare = v3(&shape, &format!("[{BYTES}]"));
+    assert_eq!(array_error(bare.decode(&GARBAGE)), Some(past));
 }

@@ -384,6 +384,23 @@ impl CodecChain {
         &self.steps
     }
 
+    /// The refusal for a chunk of `shape`, of elements `element_size` bytes
+    /// wide, whose length in bytes overflows a `usize`, as a 32-bit target's
+    /// does past 4 GiB: past the ceiling one chunk may decode to, whatever
+    /// the chain, as the HDF5 reader refuses the same chunk on every target
+    /// (#970, #2813, #2829). A chunk is held whole, so one that long is too
+    /// large to hold, not damaged.
+    pub(crate) fn overflow(&self, shape: &[usize], element_size: usize) -> FieldglassError {
+        let bytes = shape
+            .iter()
+            .fold(element_size as u64, |acc, &n| acc.saturating_mul(n as u64));
+        fieldglass_core::array::ArrayError::ChunkTooLarge {
+            bytes,
+            limit: MAX_CHUNK_BYTES,
+        }
+        .into()
+    }
+
     /// Whether [`steps`](Self::steps) holds a [`Codec::FixedScaleOffset`].
     ///
     /// When it does, the decode turns the filter's stored codes back into the
@@ -558,8 +575,9 @@ impl CodecChain {
     /// `expected` itself unless a codec ahead of it in the chain grows the
     /// bytes, and the result must be exactly `expected` at the end.
     ///
-    /// Those lengths are the metadata's, so a compressed chunk past 256 MiB
-    /// ([`MAX_CHUNK_BYTES`]) is refused before any step runs, as
+    /// Those lengths are the metadata's, so a chunk past 256 MiB
+    /// ([`MAX_CHUNK_BYTES`]), compressed or not, is refused before any step
+    /// runs, as
     /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge)
     /// ([`Self::check_ceiling`], #2804).
     pub(crate) fn decode(
@@ -611,26 +629,20 @@ impl CodecChain {
     /// the refusal the HDF5 reader gives the same chunk read out of its file.
     ///
     /// `expected` is the chunk's decoded length, as [`Self::decode`] takes
-    /// it. A chain with a decompressor anywhere in it (`blosc`, `zlib`,
-    /// `gzip`, `zstd`, `lz4`) is refused when `expected` is past the limit,
-    /// as the HDF5 reader refuses a chunk past it when any filter runs. A
+    /// it. A chunk is fetched and held whole whatever its chain, so one past
+    /// the limit is refused, with no codec or with a decompressor anywhere in
+    /// it (`blosc`, `zlib`, `gzip`, `zstd`, `lz4`), as the HDF5 reader
+    /// refuses a chunk past it, filtered or not (#2813, #2829). A
     /// `fixedscaleoffset` filter also cuts the chain into runs, each decoded
     /// to its own length ([`Self::undo_with_values`]): the filter's codes for
     /// the run after each, as many as the chunk holds at its `astype` width,
     /// which may be wider than the chunk's. A run with a decompressor in it
-    /// is refused past the limit too, with the length it would decode to. A
-    /// chain with no decompressor is not held to the limit: its output is at
-    /// most eight times the bytes it is handed, which the store already
-    /// holds, as the HDF5 reader reads an unfiltered chunk at its stored
-    /// size.
+    /// is refused past the limit too, with the length it would decode to.
     pub(crate) fn check_ceiling(
         &self,
         expected: usize,
         element_size: usize,
     ) -> Result<(), FieldglassError> {
-        if !self.steps.iter().any(Codec::decompresses) {
-            return Ok(());
-        }
         check_chunk_bytes(expected as u64)?;
         let count = expected.checked_div(element_size).unwrap_or(0) as u64;
         let mut run = expected as u64;
@@ -823,10 +835,12 @@ pub(crate) fn unwrap_shard(
 /// Refuse a shard whose codecs `after` the sharding codec decompress it
 /// whole (#2804), as [`unwrap_shard`] would be asked to, before it is read.
 ///
-/// When one of them decompresses, the shard is held to the ceiling a chunk
-/// is: `shard_bytes`, the elements it holds, past [`MAX_CHUNK_BYTES`] is
+/// A shard with codecs over it is fetched and held whole, so it is held to
+/// the ceiling a chunk is, whether they decompress or not (#2829):
+/// `shard_bytes`, the elements it holds, past [`MAX_CHUNK_BYTES`] is
 /// refused as
 /// [`ArrayError::ChunkTooLarge`](fieldglass_core::array::ArrayError::ChunkTooLarge).
+/// When one of them decompresses,
 /// `bound`, the most those codecs may then be asked to produce (the inner
 /// chunks at their own codecs' worst, and the index), is held to twice the
 /// ceiling, the most the HDF5 reader
@@ -841,10 +855,10 @@ pub(crate) fn check_unwrap(
     shard_bytes: usize,
     bound: usize,
 ) -> Result<(), FieldglassError> {
+    check_chunk_bytes(shard_bytes as u64)?;
     if !after.iter().any(Codec::decompresses) {
         return Ok(());
     }
-    check_chunk_bytes(shard_bytes as u64)?;
     let most = MAX_CHUNK_BYTES.saturating_mul(2);
     if bound as u64 > most {
         return Err(FieldglassError::UnsupportedSection(format!(

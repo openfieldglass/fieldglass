@@ -425,6 +425,39 @@
 //!
 //! The codecs sit behind the default `codecs` feature, so a program that only
 //! needs to read an array's metadata can leave the decompressors out.
+//!
+//! # How much one read holds
+//!
+//! Two limits, each on a different thing (#2813):
+//!
+//! * The region a read returns holds at most [`MAX_FIELD_POINTS`] values,
+//!   64 Mi, one field. A larger region is refused before anything is
+//!   fetched.
+//! * A chunk is fetched and decoded whole, whatever part of it the region
+//!   wants, and may decode to at most 256 MiB
+//!   ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)),
+//!   compressed or not. A larger one is refused before it is fetched or
+//!   decompressed (#2829). So is each inner chunk of a shard, and a shard
+//!   with codecs over it, which is fetched whole. A shard with none is read
+//!   by its index, and is not held to it. A kerchunk reference to an HDF5
+//!   contiguous dataset or a NetCDF-3 variable is one chunk with no codec,
+//!   so one past 256 MiB is refused here though its file reads a region of
+//!   it, until a later release reads a region of such a chunk by range
+//!   (#2837).
+//!
+//! A chunk is not held to the field cap. Only the part of it inside the
+//! region is read out as values, so a read holds the chunk's decoded bytes
+//! and the region, and a chunk of more than 64 Mi elements reads a region of
+//! it when it decodes to no more than 256 MiB: a `uint8` chunk of 80 Mi
+//! elements, or an `int16` one. A shard is read an inner chunk at a time,
+//! only the inner chunks the region touches, whether it is given whole or by
+//! range. A chunk of kerchunk's `grib` codec is one GRIB message, decoded
+//! whole to values, and is held to the field cap as well.
+//!
+//! Some public stores have chunks past 256 MiB, and are refused in this
+//! release. The NOAA National Water Model retrospective forcing stores chunk
+//! their `float32` variables as `[672, 350, 350]`, 314 MiB decoded, so no
+//! region of them reads.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
@@ -751,13 +784,7 @@ impl ChunkDecoder {
         self.chunk_shape
             .iter()
             .try_fold(self.dtype.size, |acc, &n| acc.checked_mul(n))
-            .ok_or_else(|| {
-                FieldglassError::Parse(format!(
-                    "a chunk of {} {}-byte elements overflows an address",
-                    shape_words(&self.chunk_shape),
-                    self.dtype.size
-                ))
-            })
+            .ok_or_else(|| self.chain.overflow(&self.chunk_shape, self.dtype.size))
     }
 
     /// Decode one stored chunk to its raw element bytes, in C order.
@@ -929,8 +956,11 @@ impl ChunkDecoder {
                 std::borrow::Cow::Borrowed(&self.chunk_shape),
                 order.as_deref(),
             );
+            // The shard's own length first, so one past an address is too
+            // large, as `chunk_bytes` says, before its bound overflows.
+            let shard_bytes = self.chunk_bytes()?;
             let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
-            crate::codec::check_unwrap(after, self.chunk_bytes()?, bound)?;
+            crate::codec::check_unwrap(after, shard_bytes, bound)?;
         }
         sharding.check_ceiling(self.dtype.size)
     }
@@ -957,7 +987,7 @@ impl ChunkDecoder {
     /// another (#1343). An inner chunk's shape is then the sharding codec's
     /// `chunk_shape` put back in the array's axis order.
     pub fn decode_shard(&self, stored: &[u8]) -> Result<Shard, FieldglassError> {
-        let (_, sharding, after) = self.chain.split_at_sharding().ok_or_else(not_shards)?;
+        let (_, sharding, _) = self.chain.split_at_sharding().ok_or_else(not_shards)?;
         let order = self.chain.shard_order(self.chunk_shape.len())?;
         // The sharding codec was handed the shard in this order, and its
         // inner grid divides that shape. Borrowed, so nothing is allocated,
@@ -966,31 +996,52 @@ impl ChunkDecoder {
             std::borrow::Cow::Borrowed(&self.chunk_shape),
             order.as_deref(),
         );
-        // Nothing after the sharding codec, as nearly always: the stored
-        // object is the shard, and is read in place.
-        let unwrapped;
-        let stored = if after.is_empty() {
-            stored
-        } else {
-            let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
-            unwrapped = crate::codec::unwrap_shard(after, stored, self.chunk_bytes()?, bound)?;
-            &unwrapped
-        };
-        let shard = sharding.decode(stored, &outer, self.dtype.size)?;
+        let stored = self.unwrap_shard(stored)?;
+        let shard = sharding.decode(&stored, &outer, self.dtype.size)?;
         match order {
             None => Ok(shard),
             Some(order) => shard.untransposed(&order, sharding.chunk_shape(), self.dtype.size),
         }
     }
 
-    /// Decode one inner chunk of a shard, read by range, to its raw element
-    /// bytes in C order of the array's own axes (#1123, #1343).
+    /// One stored shard as the sharding codec wrote it: the bytes→bytes
+    /// codecs after it, such as a `gzip` over the whole shard, undone (#1303),
+    /// each held to what the sharding codec can have written. With nothing
+    /// after it, as nearly always, the stored object is the shard, read in
+    /// place.
+    pub(crate) fn unwrap_shard<'a>(
+        &self,
+        stored: &'a [u8],
+    ) -> Result<std::borrow::Cow<'a, [u8]>, FieldglassError> {
+        let (_, sharding, after) = self.chain.split_at_sharding().ok_or_else(not_shards)?;
+        if after.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(stored));
+        }
+        let order = self.chain.shard_order(self.chunk_shape.len())?;
+        let outer = StoredShape::permuted(
+            std::borrow::Cow::Borrowed(&self.chunk_shape),
+            order.as_deref(),
+        );
+        let shard_bytes = self.chunk_bytes()?;
+        let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
+        Ok(std::borrow::Cow::Owned(crate::codec::unwrap_shard(
+            after,
+            stored,
+            shard_bytes,
+            bound,
+        )?))
+    }
+
+    /// Decode one inner chunk of a shard to its raw element bytes in C order
+    /// of the array's own axes (#1123, #1343): read by range, or out of a
+    /// shard given whole once [`Self::unwrap_shard`] has undone the codecs
+    /// over it.
     pub(crate) fn decode_inner(
         &self,
         stored: &[u8],
         order: Option<&[usize]>,
     ) -> Result<Vec<u8>, FieldglassError> {
-        let sharding = self.sharding()?;
+        let (_, sharding, _) = self.chain.split_at_sharding().ok_or_else(not_shards)?;
         let raw = sharding.decode_inner(stored, self.dtype.size)?;
         let Some(order) = order else {
             return Ok(raw);
@@ -1006,23 +1057,6 @@ impl ChunkDecoder {
             })? = extent;
         }
         crate::codec::untranspose(&raw, &shape, order, self.dtype.size)
-    }
-
-    /// The sharding codec of an array whose shards can be read by range: one
-    /// with nothing after it ([`CodecChain::sharding`]).
-    fn sharding(&self) -> Result<&Sharding, FieldglassError> {
-        self.chain.sharding().ok_or_else(|| {
-            if self.is_sharded() {
-                FieldglassError::WrongLayout(
-                    "this array's shards are wrapped in codecs that run over the whole \
-                     shard, so an inner chunk cannot be read on its own; decode each shard \
-                     whole with `decode_shard`"
-                        .to_string(),
-                )
-            } else {
-                not_shards()
-            }
-        })
     }
 }
 

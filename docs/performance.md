@@ -327,18 +327,18 @@ lost to the next regression.
 | `zarr-v2-blosc-S/codec` | 16,380 | — | — | — | — | 5 | 196,560 | 1,436,085 | 2,310,982 | — | — |
 | `zarr-v3-sharded-D/open` | 0 | — | 3,413 | 3,413 | 5 | 545 | 33,950 | 524,930 | 846,129 | — | — |
 | `zarr-v3-sharded-D/variables` | 0 | — | 613 | 3,413 | 2 | 200 | 17,541 | 259,765 | 372,223 | — | — |
-| `zarr-v3-sharded-D/slice` | 16,380 | 4 | 139,799 | 142,599 | 3 | 362 | 1,967,163 | 20,048,553 | 31,624,317 | — | — |
-| `zarr-v3-sharded-D/scrub` | 16,380 | 4 | 278,830 | 281,630 | 10 | 2,035 | 1,967,536 | 159,059,888 | 244,113,616 | — | — |
+| `zarr-v3-sharded-D/slice` | 16,380 | 4 | 139,799 | 142,599 | 3 | 269 | 657,970 | 6,041,996 | 9,458,934 | — | — |
+| `zarr-v3-sharded-D/scrub` | 16,380 | 4 | 278,830 | 281,630 | 10 | 1,293 | 689,991 | 46,453,958 | 70,429,935 | — | — |
 | `zarr-v3-sharded-D/place` | 0 | — | 613 | 3,413 | 2 | 160 | 17,524 | 258,000 | 368,495 | — | — |
 | `zarr-v3-sharded-L/open` | 0 | — | 4,019 | 4,019 | 5 | 547 | 39,318 | 621,623 | 978,732 | — | — |
 | `zarr-v3-sharded-L/variables` | 0 | — | 1,215 | 4,019 | 2 | 202 | 23,330 | 355,281 | 499,963 | — | — |
-| `zarr-v3-sharded-L/slice` | 65,160 | 4 | 526,253 | 529,057 | 3 | 458 | 7,820,763 | 81,985,692 | 129,736,083 | — | — |
-| `zarr-v3-sharded-L/scrub` | 65,160 | 4 | 1,058,791 | 1,061,595 | 10 | 2,809 | 7,821,136 | 679,023,060 | 1,047,824,825 | — | — |
+| `zarr-v3-sharded-L/slice` | 65,160 | 4 | 526,253 | 529,057 | 3 | 294 | 2,608,147 | 24,381,073 | 38,092,892 | — | — |
+| `zarr-v3-sharded-L/scrub` | 65,160 | 4 | 1,058,791 | 1,061,595 | 10 | 1,488 | 2,608,520 | 194,813,871 | 294,181,472 | — | — |
 | `zarr-v3-sharded-L/place` | 0 | — | 1,215 | 4,019 | 2 | 162 | 24,033 | 368,585 | 513,269 | — | — |
 | `zarr-v3-sharded-S/open` | 0 | — | 3,412 | 3,412 | 5 | 545 | 33,950 | 523,752 | 843,979 | — | — |
 | `zarr-v3-sharded-S/variables` | 0 | — | 613 | 3,412 | 2 | 200 | 17,541 | 259,096 | 371,187 | — | — |
-| `zarr-v3-sharded-S/slice` | 16,380 | 4 | 139,799 | 142,598 | 3 | 362 | 1,967,163 | 20,048,364 | 31,623,586 | — | — |
-| `zarr-v3-sharded-S/scrub` | 16,380 | 4 | 278,830 | 281,629 | 10 | 2,035 | 1,967,536 | 159,038,655 | 244,094,062 | — | — |
+| `zarr-v3-sharded-S/slice` | 16,380 | 4 | 139,799 | 142,598 | 3 | 269 | 657,970 | 6,039,149 | 9,452,543 | — | — |
+| `zarr-v3-sharded-S/scrub` | 16,380 | 4 | 278,830 | 281,629 | 10 | 1,293 | 689,991 | 46,455,349 | 70,429,222 | — | — |
 | `zarr-v3-sharded-S/place` | 0 | — | 613 | 3,412 | 2 | 160 | 17,524 | 257,910 | 368,356 | — | — |
 | `zarr-v3-zstd-D/open` | 0 | — | 2,799 | 2,799 | 5 | 485 | 30,249 | 491,558 | 794,327 | — | — |
 | `zarr-v3-zstd-D/variables` | 0 | — | 613 | 2,799 | 2 | 200 | 17,541 | 258,906 | 371,268 | — | — |
@@ -454,8 +454,8 @@ that the count does not change.
 | `zarr-v2-blosc/codec` | 5 | 6 | grows +1 |
 | `zarr-v3-sharded/open` | 545 | 547 | grows +2 |
 | `zarr-v3-sharded/variables` | 200 | 202 | grows +2 |
-| `zarr-v3-sharded/slice` | 362 | 458 | grows +96 |
-| `zarr-v3-sharded/scrub` | 2,035 | 2,809 | grows +774 |
+| `zarr-v3-sharded/slice` | 269 | 294 | grows +25 |
+| `zarr-v3-sharded/scrub` | 1,293 | 1,488 | grows +195 |
 | `zarr-v3-sharded/place` | 160 | 162 | grows +2 |
 | `zarr-v3-zstd/open` | 485 | 487 | grows +2 |
 | `zarr-v3-zstd/variables` | 200 | 202 | grows +2 |
@@ -496,8 +496,8 @@ could hold per cell for that operation.
 | `netcdf4-zlib-span/scrub` | 61.0 B | 1,373 B | 21 B | 2.9× | output value (4) + mask (1) + one decompressed chunk of four f32 planes (16) |
 | `zarr-v2-blosc/slice` | 40.0 B | 1,035 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
 | `zarr-v2-blosc/scrub` | 40.0 B | 1,408 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
-| `zarr-v3-sharded/slice` | 120.0 B | 1,563 B | 9 B | 13.3× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
-| `zarr-v3-sharded/scrub` | 120.0 B | 1,936 B | 9 B | 13.3× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
+| `zarr-v3-sharded/slice` | 40.0 B | 3,114 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
+| `zarr-v3-sharded/scrub` | 39.3 B | 45,762 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
 | `zarr-v3-zstd/slice` | 40.0 B | 1,043 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
 | `zarr-v3-zstd/scrub` | 40.0 B | 1,416 B | 9 B | 4.4× | output value (4) + mask (1) + one decompressed f32 chunk element (4) |
 | `zarr-v3-zstd/warp` | 13.0 B | 8 B | 5 B | 2.6× | f32 output (4) + mask (1) per output pixel |
@@ -568,8 +568,8 @@ Instructions at `L` over `S`. Proportional work is a ratio of about 4
 | `zarr-v2-blosc/slice` | 3,979,878 | 15,435,961 | 3.88 |
 | `zarr-v2-blosc/scrub` | 31,140,974 | 122,160,230 | 3.92 |
 | `zarr-v2-blosc/codec` | 1,436,085 | 5,722,249 | 3.98 |
-| `zarr-v3-sharded/slice` | 20,048,364 | 81,985,692 | 4.09 |
-| `zarr-v3-sharded/scrub` | 159,038,655 | 679,023,060 | 4.27 |
+| `zarr-v3-sharded/slice` | 6,039,149 | 24,381,073 | 4.04 |
+| `zarr-v3-sharded/scrub` | 46,455,349 | 194,813,871 | 4.19 |
 | `zarr-v3-zstd/slice` | 6,267,430 | 23,700,930 | 3.78 |
 | `zarr-v3-zstd/scrub` | 48,555,242 | 190,834,672 | 3.93 |
 | `zarr-v3-zstd/codec` | 3,980,503 | 15,812,752 | 3.97 |
@@ -755,12 +755,12 @@ moves a count does not also rewrite a README that ships to npm.
 | `zarr-v2-blosc-S/slice` | 12,741,709 | 3,979,878 | 3.20 |
 | `zarr-v2-blosc-S/scrub` | 99,932,900 | 31,140,974 | 3.21 |
 | `zarr-v2-blosc-S/codec` | 4,847,589 | 1,436,085 | 3.38 |
-| `zarr-v3-sharded-D/slice` | 46,179,606 | 20,048,553 | 2.30 |
-| `zarr-v3-sharded-D/scrub` | 363,859,910 | 159,059,888 | 2.29 |
-| `zarr-v3-sharded-L/slice` | 184,901,121 | 81,985,692 | 2.26 |
-| `zarr-v3-sharded-L/scrub` | 1,493,170,345 | 679,023,060 | 2.20 |
-| `zarr-v3-sharded-S/slice` | 46,185,991 | 20,048,364 | 2.30 |
-| `zarr-v3-sharded-S/scrub` | 363,861,156 | 159,038,655 | 2.29 |
+| `zarr-v3-sharded-D/slice` | 14,201,462 | 6,041,996 | 2.35 |
+| `zarr-v3-sharded-D/scrub` | 107,146,197 | 46,453,958 | 2.31 |
+| `zarr-v3-sharded-L/slice` | 55,079,474 | 24,381,073 | 2.26 |
+| `zarr-v3-sharded-L/scrub` | 434,357,663 | 194,813,871 | 2.23 |
+| `zarr-v3-sharded-S/slice` | 14,204,016 | 6,039,149 | 2.35 |
+| `zarr-v3-sharded-S/scrub` | 107,144,476 | 46,455,349 | 2.31 |
 | `zarr-v3-zstd-D/slice` | 20,356,329 | 6,267,245 | 3.25 |
 | `zarr-v3-zstd-D/scrub` | 157,830,802 | 48,555,642 | 3.25 |
 | `zarr-v3-zstd-D/codec` | 13,481,891 | 3,980,503 | 3.39 |

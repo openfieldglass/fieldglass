@@ -1,0 +1,98 @@
+{
+  "source": "h5py 3.16.0 (libhdf5 2.0.0), hdf5plugin 7.0.0, chunks written with write_direct_chunk",
+  "note": "one chunk of 80 Mi values, past the 64 Mi field cap and inside the 256 MiB chunk ceiling; a region of it reads (#2813)",
+  "datasets": {
+    "i2_past_field_cap": {
+      "dtype": "int16",
+      "shape": [
+        1280,
+        256,
+        256
+      ],
+      "chunks": [
+        1280,
+        256,
+        256
+      ],
+      "chunk_bytes": 167772160,
+      "planes": {
+        "0": 257,
+        "1": 514,
+        "1001": 514,
+        "1279": 20560
+      },
+      "corner": [
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        514,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771,
+        771
+      ]
+    },
+    "u1_past_field_cap": {
+      "dtype": "uint8",
+      "shape": [
+        1280,
+        256,
+        256
+      ],
+      "chunks": [
+        1280,
+        256,
+        256
+      ],
+      "chunk_bytes": 83886080,
+      "planes": {
+        "0": 1,
+        "1": 1,
+        "1001": 101,
+        "1279": 40
+      },
+      "corner": [
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        101,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102,
+        102
+      ]
+    }
+  }
+}

@@ -115,6 +115,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_chunk_past_ceiling.h5"),
     ),
     (
+        "hdf5_chunk_past_field_cap.h5",
+        include_bytes!("fixtures/hdf5_chunk_past_field_cap.h5"),
+    ),
+    (
         "hdf5_codec_bombs.h5",
         include_bytes!("fixtures/hdf5_codec_bombs.h5"),
     ),

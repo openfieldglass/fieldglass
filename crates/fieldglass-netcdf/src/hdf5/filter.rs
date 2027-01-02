@@ -542,26 +542,32 @@ fn filter_growth(f: &Filter, len: u64) -> u64 {
     }
 }
 
-/// Refuse, before it is read, a chunk of `chunk_dims` whose `chunk_bytes`
-/// decoded no reader here holds at once (#970).
+/// Refuse, before it is read, a chunk whose `chunk_bytes` decoded no reader
+/// here holds at once (#970).
 ///
-/// A filtered chunk is decoded whole however little of it a read wants, and
-/// its dimensions are the file's own numbers, which may legally dwarf the
-/// dataset. Two bounds, each a valid file asked for too much, so a host
-/// reports `unsupported` rather than a corrupt file: more values than one
-/// field holds is [`ArrayError::FieldTooLarge`], the check a Zarr chunk meets
-/// too, and more than [`MAX_DECOMPRESSED_CHUNK`] bytes is
-/// [`ArrayError::ChunkTooLarge`]. Which one binds depends on the element
-/// width: they agree for four-byte elements, the element cap is the tighter
-/// below that and the byte cap above.
+/// A chunk is read and held whole however little of it a read wants, filtered
+/// or not, and its dimensions are the file's own numbers, which may legally
+/// dwarf the dataset. More than [`MAX_DECOMPRESSED_CHUNK`] bytes is a valid file asked
+/// for too much, so it is [`ArrayError::ChunkTooLarge`], which a host reports
+/// as `unsupported` rather than a corrupt file.
 ///
-/// An unfiltered chunk needs neither: it is read at its stored size, which
-/// must be the chunk's own and is checked to be before the read (#997).
-pub(super) fn check_chunk_size(
-    chunk_dims: &[u64],
-    chunk_bytes: usize,
-) -> Result<(), FieldglassError> {
-    fieldglass_core::array::field_element_count(chunk_dims)?;
+/// The chunk is not held to the most values one field holds
+/// ([`MAX_FIELD_POINTS`](fieldglass_core::MAX_FIELD_POINTS)), which bounds
+/// the region a read returns (#2813): only the chunk's part of the region is
+/// copied out of its decoded bytes, so a chunk of 80 Mi one-byte values reads
+/// a region of it at the cost of its 80 MiB. A Zarr chunk is held to the
+/// same bound alone.
+///
+/// An unfiltered chunk is held to it too (#2829): it is read at its stored
+/// size, which must be the chunk's own and is checked to be before the read
+/// (#997), and held whole as a filtered one is. So a chunk of a chunked
+/// dataset read out of a file and the same chunk read through a kerchunk
+/// reference are refused alike, whatever codecs the reference states for it.
+/// A contiguous dataset is not chunked, is read by range, and is not held to
+/// this; through a reference it is one Zarr chunk, and one past the ceiling
+/// is refused there until a later release reads a region of such a chunk by
+/// range (#2837).
+pub(super) fn check_chunk_size(chunk_bytes: usize) -> Result<(), FieldglassError> {
     if chunk_bytes > MAX_DECOMPRESSED_CHUNK {
         return Err(chunk_too_large(chunk_bytes as u64));
     }
@@ -2096,34 +2102,18 @@ mod tests {
         }
     }
 
-    /// The up-front check's two bounds are each inclusive: a chunk of exactly
-    /// `MAX_FIELD_POINTS` values, or exactly the ceiling in bytes, passes, and
-    /// one more of either is refused, each with its own error (#970).
+    /// The up-front check's bound is inclusive: exactly the ceiling in bytes
+    /// passes, and one more is refused (#970). A chunk of more values than
+    /// one field holds is not refused for that (#2813).
     #[test]
-    fn the_chunk_size_check_is_exact_on_both_bounds() {
-        let most = fieldglass_core::MAX_FIELD_POINTS as u64;
-        assert!(check_chunk_size(&[most], MAX_DECOMPRESSED_CHUNK).is_ok());
-        assert!(check_chunk_size(&[1 << 13, 1 << 13], 1 << 28).is_ok());
+    fn the_chunk_size_check_is_exact_on_its_bound() {
+        assert!(check_chunk_size(MAX_DECOMPRESSED_CHUNK).is_ok());
+        // 80 Mi one-byte values, past the field cap.
+        assert!(check_chunk_size(80 << 20).is_ok());
         assert!(matches!(
-            check_chunk_size(&[most + 1], 0),
-            Err(FieldglassError::Array(ArrayError::FieldTooLarge { elements, .. }))
-                if elements == most + 1
-        ));
-        // Saturating, so a product past `u64` is refused rather than wrapped.
-        assert!(matches!(
-            check_chunk_size(&[u64::MAX, 2], 0),
-            Err(FieldglassError::Array(ArrayError::FieldTooLarge { .. }))
-        ));
-        assert!(matches!(
-            check_chunk_size(&[1], MAX_DECOMPRESSED_CHUNK + 1),
+            check_chunk_size(MAX_DECOMPRESSED_CHUNK + 1),
             Err(FieldglassError::Array(ArrayError::ChunkTooLarge { bytes, .. }))
                 if bytes == MAX_DECOMPRESSED_CHUNK as u64 + 1
-        ));
-        // Eight-byte elements meet the byte bound first: 40 Mi values is
-        // inside the field cap and 320 MiB.
-        assert!(matches!(
-            check_chunk_size(&[5120, 8192], 5120 * 8192 * 8),
-            Err(FieldglassError::Array(ArrayError::ChunkTooLarge { .. }))
         ));
     }
 

@@ -85,11 +85,13 @@ pub enum Error {
     /// It is also a read too large to make at once, at a size the file
     /// states. A damaged file can state such a size too, so this code does not
     /// say the file is valid (#2508). The sizes include a whole NetCDF
-    /// variable past the reader's memory budget; a slice, a region or a Zarr
-    /// chunk of more values than one field may hold; a compressed NetCDF-4
-    /// chunk that holds more values than one field may, or is stored as or
-    /// decodes to more than one chunk may; a zstd chunk whose frame states a
-    /// larger window than a chunk of its size may keep; a classic NetCDF
+    /// variable past the reader's memory budget; a slice or a region of more
+    /// values than one field may hold; a GRIB message in a Zarr chunk, or a
+    /// TIFF strip or tile, of more values than one field may hold; a
+    /// NetCDF-4 or Zarr chunk that is stored as or decodes to more than one
+    /// chunk may; a zstd chunk
+    /// whose frame states a larger window than a chunk of its size may keep;
+    /// a classic NetCDF
     /// header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr
     /// shard index past a size this reader holds; and a GRIB grid of more
     /// points than this reader decodes in one field (#2556).
@@ -1115,6 +1117,7 @@ impl From<FieldglassError> for Error {
             refused @ FieldglassError::Array(
                 fieldglass_core::array::ArrayError::VariableTooLarge { .. }
                 | fieldglass_core::array::ArrayError::FieldTooLarge { .. }
+                | fieldglass_core::array::ArrayError::ChunkFieldTooLarge { .. }
                 | fieldglass_core::array::ArrayError::ChunkTooLarge { .. }
                 | fieldglass_core::array::ArrayError::StoredChunkTooLarge { .. }
                 | fieldglass_core::array::ArrayError::ListingTooLarge { .. }

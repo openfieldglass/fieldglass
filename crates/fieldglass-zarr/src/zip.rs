@@ -49,9 +49,9 @@
 //!   which covers the whole entry, is not checked.
 //! * **A deflated entry inflates to at most 512 MiB.** That is a whole field
 //!   of [`MAX_FIELD_POINTS`](fieldglass_core::MAX_FIELD_POINTS) eight-byte
-//!   values, more than any chunk a region read decodes. A larger one is
-//!   refused before anything is allocated, and a smaller one is never given
-//!   more room than its compressed bytes can fill.
+//!   values, and twice the most a compressed chunk may decode to. A larger
+//!   one is refused before anything is allocated, and a smaller one is never
+//!   given more room than its compressed bytes can fill.
 //!
 //! The archive must end with its end of central directory record and comment.
 //! Bytes before the first entry, which a self-extracting archive has, are not

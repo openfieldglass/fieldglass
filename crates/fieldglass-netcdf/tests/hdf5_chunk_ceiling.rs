@@ -5,9 +5,9 @@
 //! the file's own numbers. So a 55 KB file can declare chunks that decode to a
 //! gigabyte, and a valid file can hold one. Before #970 the reader inflated
 //! such a chunk up to a 256 MiB ceiling and then reported the file as corrupt.
-//! Now a chunk of more values than one field holds, or of more than 256 MiB,
-//! is refused as too large, which a host reports as `unsupported`, before any
-//! byte of it is read. A chunk the index does not store is never refused: it
+//! Now a chunk of more than 256 MiB is refused as too large, which a host
+//! reports as `unsupported`, before any byte of it is read. A chunk of more
+//! values than one field holds is not refused for that alone (#2813). A chunk the index does not store is never refused: it
 //! reads as the fill value, as it always did.
 //!
 //! The fixture comes from `tools/build_hdf5_chunk_ceiling_fixture.py`;
@@ -130,20 +130,21 @@ fn a_valid_chunk_past_256_mib_is_refused_unread() {
     }
 }
 
-/// A valid zstd chunk of 256 Mi `float32` values is past the field cap, the
-/// check a Zarr chunk meets too, and is refused unread.
+/// A valid zstd chunk of 256 Mi `float32` values, past the field cap, is
+/// refused unread for its gigabyte, past the ceiling, as a Zarr chunk is:
+/// the field cap bounds a region, not a chunk (#2813).
 #[test]
-fn a_valid_chunk_past_the_field_cap_is_refused_unread() {
+fn a_valid_chunk_past_the_field_cap_is_refused_unread_for_its_size() {
     let name = "zstd_f4_past_field_cap";
     for region in [None, Some(&CELL[..])] {
         let (result, source) = read(name, region);
-        let err = result.expect_err("a chunk past the field cap");
+        let err = result.expect_err("a chunk of a gigabyte");
         assert!(
             matches!(
                 err,
-                FieldglassError::Array(ArrayError::FieldTooLarge {
-                    elements: 268_435_456,
-                    limit: 67_108_864,
+                FieldglassError::Array(ArrayError::ChunkTooLarge {
+                    bytes: 1_073_741_824,
+                    limit: CHUNK_LIMIT,
                 })
             ),
             "{region:?}: {err:?}"

@@ -795,9 +795,10 @@ fn a_block_larger_than_the_limits_is_refused_before_it_is_read() {
     // Past the 64 Mi samples one field holds, which is checked first, so
     // samples of four bytes or fewer never reach the byte limit:
     // 65,536 x 1,025 bytes, and 8,192 x 8,193 floats (268,468,224 bytes).
-    for bytes in [
-        one_big_strip(65_536, 1_025, 8, 1),
-        one_big_strip(8_192, 8_193, 32, 3),
+    // The refusal names the block's count, not a region's (#2813).
+    for (bytes, samples) in [
+        (one_big_strip(65_536, 1_025, 8, 1), 67_174_400u64),
+        (one_big_strip(8_192, 8_193, 32, 3), 67_117_056),
     ] {
         let err = Tiff::read(&Huge(&bytes)).unwrap().ifds()[0]
             .decode_refusal()
@@ -805,9 +806,17 @@ fn a_block_larger_than_the_limits_is_refused_before_it_is_read() {
         assert!(
             matches!(
                 err.kind(),
-                FieldglassError::Array(ArrayError::FieldTooLarge { .. })
+                FieldglassError::Array(ArrayError::ChunkFieldTooLarge { elements, .. })
+                    if *elements == samples
             ),
             "{err:?}"
+        );
+        assert!(
+            err.kind().to_string().starts_with(&format!(
+                "a chunk of {samples} values is decoded whole, more than the 67108864 \
+                 one field may hold."
+            )),
+            "{err}"
         );
     }
     // A 1 x 1 image in one 16,384 x 16,384 tile: the tile, not the image,
@@ -828,7 +837,7 @@ fn a_block_larger_than_the_limits_is_refused_before_it_is_read() {
     assert!(
         matches!(
             err.kind(),
-            FieldglassError::Array(ArrayError::FieldTooLarge { .. })
+            FieldglassError::Array(ArrayError::ChunkFieldTooLarge { .. })
         ),
         "{err:?}"
     );

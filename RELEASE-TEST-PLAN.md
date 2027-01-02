@@ -5005,6 +5005,34 @@ file page and the map the names place.
   compressor, shards and `fixedscaleoffset` codes; and
   `crates/fieldglass-grib2/tests/allocations_ahead_of_data.rs` the PNG
   buffer.
+- **#2837, a later release reading a region of a chunk with no codec by
+  range.** No manual check: the CHANGELOG cites it as the change that would
+  lift a refusal this release makes, and nothing of it is built here.
+  `crates/fieldglass/tests/kerchunk_contiguous_past_ceiling.rs` pins today's
+  behavior: an HDF5 contiguous dataset and a NetCDF-3 variable past 256 MiB
+  read from the file and are refused through a kerchunk reference.
+- **#2829, a chunk no filter compresses is refused past 256 MiB through a
+  kerchunk reference, as out of its file.** No manual check: the refusal
+  comes before anything is read, and
+  `crates/fieldglass/tests/kerchunk_no_decompressor_ceiling.rs` reads
+  `chunk_no_decompressor.h5` and kerchunk's reference to it, a shuffle-only
+  `float64` chunk of 256.2 MiB, a shuffle-only `int16` one of 600 MiB, a
+  gzip twin and an unfiltered one, and pins the same refusal both ways.
+  `crates/fieldglass-zarr/tests/chunk_ceiling.rs` pins it for a chunk with
+  no codec, with `shuffle` or `crc32c` alone, and before a host is asked to
+  fetch one.
+- **#2813, a Zarr or HDF5 chunk of more than 64 Mi values reads a region
+  of it.** No manual check: no sample store or file has such a chunk, and
+  the chunks that are tested are built in the tests, a few kilobytes that
+  decode to 80 or 160 MiB. `crates/fieldglass-zarr/tests/chunk_past_field_cap.rs`
+  reads planes of a `uint8` and an `int16` chunk and of a shard given whole
+  and by range, with each read's peak held under a bound, and pins the
+  refusal of a region past the field cap and of a small read of a chunk past
+  both limits; `crates/fieldglass-netcdf/tests/hdf5_chunk_past_field_cap.rs`
+  reads `hdf5_chunk_past_field_cap.h5` against libhdf5's values;
+  `crates/fieldglass/tests/zarr_chunk_past_field_cap.rs` draws time steps
+  through a `Session`; `grib_codec.rs` and the GeoTIFF `decode.rs` pin the
+  refusal of a chunk decoded whole past the field cap.
 - **#2785, which kerchunk references get the `zarr.reference.fill-value`
   finding.** No manual check: the values read are unchanged, and the editor
   does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
