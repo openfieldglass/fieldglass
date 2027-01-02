@@ -1,0 +1,68 @@
+{
+  "version": 2,
+  "fieldglass": "0.7.0",
+  "source": {
+    "kind": "store",
+    "uri": "file:///data/era5.zarr"
+  },
+  "selection": {
+    "kind": "variable",
+    "variable": "t",
+    "y": "lat",
+    "x": "lon",
+    "indices": {
+      "lat": 0,
+      "level": 1,
+      "lon": 0,
+      "time": 3
+    }
+  },
+  "colormap": null,
+  "scaleMode": "linear",
+  "range": {
+    "mode": "auto",
+    "min": null,
+    "max": null
+  },
+  "projection": {
+    "target": "equirectangular",
+    "preset": null,
+    "centerLat": null,
+    "centerLon": null,
+    "resampling": "nearest",
+    "orientation": "north_up"
+  },
+  "camera": {
+    "mode": "manual",
+    "latMin": -10.0,
+    "latMax": 60.5,
+    "lonMin": 170.0,
+    "lonMax": null
+  },
+  "overlays": null,
+  "compare": {
+    "op": "mean",
+    "fieldB": {
+      "kind": "variable",
+      "variable": "t",
+      "y": "lat",
+      "x": "lon",
+      "indices": {
+        "lat": 0,
+        "level": 0,
+        "lon": 0,
+        "time": 3
+      }
+    }
+  },
+  "animation": {
+    "dim": "time",
+    "speed": 2.0,
+    "loop": true
+  },
+  "plots": {
+    "zonal": false,
+    "line": true,
+    "lineAxis": "level"
+  }
+}

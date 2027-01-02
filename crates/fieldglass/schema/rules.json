@@ -1,6 +1,17 @@
 {
   "rules": [
     {
+      "id": "cf.attribute.packing-type",
+      "references": [
+        {
+          "edition": "CF Conventions 1.11",
+          "label": "CF Conventions, 8.1 Packed Data: scale_factor and add_offset of the type of the unpacked data, float or double",
+          "url": "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#packed-data"
+        }
+      ],
+      "title": "An array's scale_factor and add_offset are numbers of the type of its unpacked data"
+    },
+    {
       "id": "cf.attribute.value-of-type",
       "references": [
         {
