@@ -1,0 +1,24 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "t/.zarray": "{\"shape\":[3,3],\"chunks\":[3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "t/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"t\"]}",
+  "t/0.0": [
+   "{{u}}",
+   1007,
+   36
+  ],
+  "v/.zarray": "{\"shape\":[3,3],\"chunks\":[3,3],\"dtype\":\"<f4\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "v/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"t\",\"x\"]}",
+  "v/0.0": [
+   "{{u}}",
+   1043,
+   36
+  ]
+ },
+ "templates": {
+  "u": "scale_square_repeat.nc"
+ },
+ "version": 1
+}
