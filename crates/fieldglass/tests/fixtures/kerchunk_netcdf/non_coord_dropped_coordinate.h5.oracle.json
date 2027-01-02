@@ -1,0 +1,51 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "dimensions": [
+    {
+      "name": "x",
+      "length": 3
+    },
+    {
+      "name": "y",
+      "length": 2
+    }
+  ],
+  "variables": [
+    {
+      "name": "x",
+      "dimensions": [
+        "x"
+      ],
+      "values": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "v",
+      "dimensions": [
+        "y",
+        "x"
+      ],
+      "values": [
+        0.0,
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0
+      ]
+    },
+    {
+      "name": "y",
+      "dimensions": [
+        "y"
+      ],
+      "values": [
+        10.0,
+        20.0
+      ]
+    }
+  ]
+}

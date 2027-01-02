@@ -1817,6 +1817,49 @@ are the packed bytes and are not compared.
 | `kerchunk_netcdf/netcdf4_non_coord_named_dims.nc.kerchunk.json` | 1611 | `30c808a8cdc17deab20789c9c6b4edd1653cd8655571fea59bd887216cc611a6` |
 | `kerchunk_netcdf/hdf5_non_coord_prefix.h5.kerchunk.json` | 3512 | `4dd217ad4cd897bd33f00a4e8be383c857f6b886a1258580e494fc8fc806955a` |
 
+## A renamed `_nc4_non_coord_` array over a kerchunk reference (#2833)
+
+`kerchunk_netcdf/non_coord_phony_order.h5` and
+`kerchunk_netcdf/non_coord_dropped_coordinate.h5` are plain HDF5 files from
+h5py 3.16.0 (libhdf5 2.0.0, `libver=("earliest", "v108")`). Beside each
+are its kerchunk 0.2.10 `SingleHdf5ToZarr` reference, with inline threshold
+0 and the URL moved to a template `u` holding the bare file name, and its
+`.oracle.json`, netCDF4-python 1.7.4's listing (netCDF-C 4.9.3, libhdf5
+1.14.6): each variable with its dimensions and values. All three are
+written by `tools/build_kerchunk_non_coord_rename_fixtures.py` in the
+pre-commit venv under a 4 GiB memory cap, reproducible byte for byte.
+
+- `non_coord_phony_order.h5` has no dimension scales, and the datasets
+  `_nc4_non_coord_z` (1 to 5), `a` (11 to 14) and `m` (21 to 26).
+  netCDF4-python lists `z` on `phony_dim_0`, `a` on `phony_dim_1` and `m`
+  on `phony_dim_2`, numbered in the order of the HDF5 names. kerchunk
+  names each axis `phony_dim_0`.
+- `non_coord_dropped_coordinate.h5` has the dimension scale `x` (3, `NAME`
+  `x`, `units` `degrees_east`), never written, the scale `y` (10, 20,
+  `degrees_north`), `_nc4_non_coord_x` (7, 8, 9) on `x`, and `v(y, x)` (0
+  to 5). netCDF4-python lists `x (x)` as 0, 0, 0, the fill of a dataset
+  never written, `y (y)` and `v (y, x)`. It shows only one of the two
+  variables named `x`, as the `hdf5_non_coord_prefix.h5` entry in
+  `fieldglass-netcdf/tests/fixtures/NOTICE.md` describes. kerchunk drops a
+  dimension scale with no chunk allocated (`kerchunk/hdf.py`: `if
+  h5py.h5ds.is_scale(h5obj.id) and not cinfo: return`), so the reference
+  has `_nc4_non_coord_x` on `["x"]`, `v` and `y`, and no `x`.
+
+`tests/kerchunk_netcdf_dimensions.rs` reads each reference beside its file.
+Over the first, the renamed `z` keeps `phony_dim_0`. Over the second,
+`_nc4_non_coord_x` keeps its name, as the direct read does, and `v` has no
+longitude values where the file has the coordinate's zeros, because the
+reference holds none.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `kerchunk_netcdf/non_coord_phony_order.h5` | 2108 | `2f9e5d3ef7317bf450bb3ba02e99de8a85ac94f5041a50245980812d895ae264` |
+| `kerchunk_netcdf/non_coord_phony_order.h5.kerchunk.json` | 1056 | `74f85c0b56c61fd62ead29bfd2004d176bf5cb658dfe40e3ecacaa88b8a9481d` |
+| `kerchunk_netcdf/non_coord_phony_order.h5.oracle.json` | 821 | `bc63d986d7c658cda81875ed34f354b8d8ead708228e51fee355b7a8ce61bae8` |
+| `kerchunk_netcdf/non_coord_dropped_coordinate.h5` | 9120 | `51ab938ad6388469da668238364ac2ec7b14b8114c402287d783c2ff99f195bb` |
+| `kerchunk_netcdf/non_coord_dropped_coordinate.h5.kerchunk.json` | 1072 | `a9ea4815674b0675b67b3854aec6118aa03190a106f56f60e3b954c33cb601f1` |
+| `kerchunk_netcdf/non_coord_dropped_coordinate.h5.oracle.json` | 664 | `f8a4c53125218e666a720e0a23ce17bf915f412b7dc6cfcd354bb8e94607f7f9` |
+
 ## A kerchunk reference to CF attributes stated as strings (#2783)
 
 `kerchunk_netcdf/string_array_cf_attributes.nc.kerchunk.json` is kerchunk
