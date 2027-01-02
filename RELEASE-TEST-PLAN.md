@@ -3246,8 +3246,9 @@ page lists a nested group's unnamed axes.
   through the reference, as nothing in it names `p`'s `nv`. It also reads
   `scale_guess_station.nc`, `scale_guess_level.nc` and
   `scale_square_repeat.nc`, where the reference puts the axis on a
-  dimension the file doesn't, and holds each to its
-  `zarr.reference.scale-axis` finding.
+  dimension the file doesn't, and `scale_cube.nc` and `scale_two_fit.nc`,
+  where it keeps the scale's name out of two dimensions of the length, and
+  holds each to its `zarr.reference.scale-axis` finding.
 - **#2688, `Session::warp` sizes its raster to the window.** The editor
   never calls it: the Node addon has no warp, and the extension draws
   through `render`. The npm package's `Handle.warp` is replayed by the

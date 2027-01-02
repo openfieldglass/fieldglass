@@ -1557,8 +1557,9 @@ it refuses two of these references and reads the square one on
 ### Where the reference cannot tell which dimension is meant (#2802)
 
 The same builder writes `kerchunk_netcdf/scale_guess_station.nc`,
-`scale_guess_level.nc` and `scale_square_repeat.nc` and their references,
-with the same versions and settings, reproducible byte for byte:
+`scale_guess_level.nc`, `scale_square_repeat.nc`, `scale_cube.nc` and
+`scale_two_fit.nc` and their references, with the same versions and
+settings, reproducible byte for byte:
 
 - `scale_guess_station.nc`: `station` (3), `nv` (2), `time` (5) and `bnds`
   (2); `station (station, nv)` (1 to 6), `time (time)` (0 to 4),
@@ -1566,7 +1567,12 @@ with the same versions and settings, reproducible byte for byte:
 - `scale_guess_level.nc`: `lat` (3), `lon` (4) and `level` (4); `lat (lat,
   lon)` (degrees_north, 40 to 51) and `level (level)` (0 to 3);
 - `scale_square_repeat.nc`: `t` (3) and `x` (3); `t (t, t)` (100 to 108)
-  and `v (t, x)` (1 to 9).
+  and `v (t, x)` (1 to 9);
+- `scale_cube.nc`: `t`, `y` and `x` (3 each); `t (t, y, x)` (0 to 26) and
+  `v (t, y, x)` (1 to 27);
+- `scale_two_fit.nc`: `lat`, `lon` and `z` (3 each); `lat (lat, lon)`
+  (degrees_north, 40 to 48), `v (lat, lon)` (1 to 9) with `coordinates =
+  "lat"`, and `w (z)` (0 to 2).
 
 Read under a 4 GiB memory cap:
 
@@ -1587,11 +1593,25 @@ scale_square_repeat.nc
   kerchunk _ARRAY_DIMENSIONS       t [t, t]; v [t, x]
   xarray, the reference            t on (t, t)
   Fieldglass, the reference        t on (t, x), with the finding; before #2802 (t, t)
+scale_cube.nc
+  netCDF4-python, the file         t (t, y, x); v (t, y, x)
+  kerchunk _ARRAY_DIMENSIONS       t [t, t, t]; v [t, y, x]
+  xarray, the reference            t on (t, t, t)
+  Fieldglass, the reference        t on (t, t, t), as stated, with a finding for
+                                   each later axis, as y and x both fit
+scale_two_fit.nc
+  netCDF4-python, the file         lat (lat, lon); v (lat, lon); w (z)
+  kerchunk _ARRAY_DIMENSIONS       lat [lat, lat]; v [lat, lon]; w [z]
+  xarray, the reference            lat on (lat, lat)
+  Fieldglass, the reference        lat on (lat, lat), as stated, with the finding,
+                                   as lon and z both fit
 ```
 
 kerchunk writes no array for a dimension that only the scale is on, and
 writes `t (t, t)` as it writes `lat (lat, lon)`, so the reference cannot
-tell these from the files above. Each value reads as in the file.
+tell these from the files above. Where two dimensions have an axis's
+length, the reference does not say which the file names. Each value reads
+as in the file.
 
 | File | Bytes | SHA-256 |
 |---|---|---|
@@ -1601,6 +1621,10 @@ tell these from the files above. Each value reads as in the file.
 | `kerchunk_netcdf/scale_guess_level.nc.kerchunk.json` | 765 | `18393352bde38718a971d7aec8df71bf53769c273fcd0f9195d8a4051c765c21` |
 | `kerchunk_netcdf/scale_square_repeat.nc` | 9199 | `28b5bc68677ac043ceb630d7ae634e54e34ff443cdfaa3a3745c6a5cb6e8f9de` |
 | `kerchunk_netcdf/scale_square_repeat.nc.kerchunk.json` | 725 | `263964807f731186c8b84f87d42b0782d29699964028a00bd19eb36d75010f2b` |
+| `kerchunk_netcdf/scale_cube.nc` | 9569 | `61f8c5344f1d287ab957c1eaf20be71d341f3d9b5eb7edfc443a06d9e29b911c` |
+| `kerchunk_netcdf/scale_cube.nc.kerchunk.json` | 742 | `cdf4de203ebb5ce436286575d538a74ce98ce9c3221aa10b2817436ab736608a` |
+| `kerchunk_netcdf/scale_two_fit.nc` | 9597 | `3401b463f4ba64b53a50ac14730b79b7897755bc6d9081f8f0d88b59741bc9a7` |
+| `kerchunk_netcdf/scale_two_fit.nc.kerchunk.json` | 1066 | `32f8b5807aad95ec280e6b600e4ee37aebd0d44ece570bdb1e9d04c6b36b28f1` |
 
 ## A kerchunk reference to a `double` sentinel on a `float` (#2700)
 

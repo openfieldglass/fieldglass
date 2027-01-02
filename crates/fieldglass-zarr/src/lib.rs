@@ -201,10 +201,12 @@
 //! than one, an axis of the first axis's length keeps the array's name, as
 //! stated, and one of another length is named by extent. An array that
 //! names another dimension twice, or a bare name in a group, is read as
-//! stated. An axis put on a dimension by its length, and one left unnamed,
-//! has a `zarr.reference.scale-axis` finding that names the axis and the
-//! dimension, as the reference cannot show the choice is right. It can be
-//! wrong in these cases:
+//! stated. An axis put on a dimension by its length, one that keeps the
+//! array's name out of more than one dimension of its length, and one left
+//! unnamed has a `zarr.reference.scale-axis` finding that names the axis
+//! and the dimension it is read on, correct reads included, as the
+//! reference cannot show the choice is right. It can be wrong in these
+//! cases:
 //!
 //! * A dimension that nothing but the scale is on, such as an `nv` that no
 //!   other variable uses. kerchunk writes no array for it, so the axis is

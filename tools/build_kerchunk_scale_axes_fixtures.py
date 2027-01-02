@@ -31,7 +31,7 @@ writes a dimension with no coordinate variable. This writes, in
     and `nv` (2), `station (station, nv)` (31 to 36) and `t (station)` (41
     to 43), so nothing but the scale is on `p`'s `nv`;
 
-and three where the reference cannot tell which dimension the file means,
+and five where the reference cannot tell which dimension the file means,
 for the `zarr.reference.scale-axis` finding:
 
   * `scale_guess_station.nc`: `station` (3), `nv` (2), `time` (5) and
@@ -43,7 +43,14 @@ for the `zarr.reference.scale-axis` finding:
     nothing but the scale is on `lon`, and `level` has its length;
   * `scale_square_repeat.nc`: `t` (3) and `x` (3); `t (t, t)` (100 to 108),
     a coordinate that really names its own dimension twice, and `v (t, x)`
-    (1 to 9).
+    (1 to 9);
+  * `scale_cube.nc`: `t`, `y` and `x` (3 each); `t (t, y, x)` (0 to 26)
+    and `v (t, y, x)` (1 to 27), so two dimensions have the length of each
+    later axis of the scale;
+  * `scale_two_fit.nc`: `lat`, `lon` and `z` (3 each); `lat (lat, lon)`
+    (degrees_north, 40 to 48), `v (lat, lon)` (1 to 9) with `coordinates =
+    "lat"`, and `w (z)` (0 to 2), so `lon` and `z` both have the length of
+    the scale's second axis.
 
 Each reference is written beside its file as `<file>.kerchunk.json`, with
 inline threshold 0 and the URL moved to a template `u` holding the bare file
@@ -167,6 +174,25 @@ def write_square_repeat(f) -> None:
     f.createVariable("v", "f4", ("t", "x"))[:] = grid((3, 3), 1)
 
 
+def write_cube(f) -> None:
+    for name in ["t", "y", "x"]:
+        f.createDimension(name, 3)
+    f.createVariable("t", "f4", ("t", "y", "x"))[:] = grid((3, 3, 3), 0)
+    f.createVariable("v", "f4", ("t", "y", "x"))[:] = grid((3, 3, 3), 1)
+
+
+def write_two_fit(f) -> None:
+    for name in ["lat", "lon", "z"]:
+        f.createDimension(name, 3)
+    lat = f.createVariable("lat", "f4", ("lat", "lon"))
+    lat.units = "degrees_north"
+    lat[:] = grid((3, 3), 40)
+    v = f.createVariable("v", "f4", ("lat", "lon"))
+    v.coordinates = "lat"
+    v[:] = grid((3, 3), 1)
+    f.createVariable("w", "f4", ("z",))[:] = grid((3,), 0)
+
+
 def translate(path: Path) -> tuple[dict, dict]:
     """The reference as committed, with the URL a template, and as
     kerchunk wrote it, for xarray to read."""
@@ -252,6 +278,8 @@ def main() -> int:
         ("scale_guess_station.nc", write_guess_station),
         ("scale_guess_level.nc", write_guess_level),
         ("scale_square_repeat.nc", write_square_repeat),
+        ("scale_cube.nc", write_cube),
+        ("scale_two_fit.nc", write_two_fit),
     ]
     for name, write in builds:
         path = OUT / name

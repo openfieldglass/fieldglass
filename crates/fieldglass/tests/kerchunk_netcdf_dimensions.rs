@@ -907,7 +907,7 @@ fn a_reference_reads_a_station_coordinate_as_the_file() {
     assert_eq!(
         scale_axis(&store),
         [
-            ("p/station".to_string(), None),
+            ("p/station".to_string(), Some("p/phony_dim_0".to_string())),
             ("station".to_string(), Some("nv".to_string()))
         ]
     );
@@ -986,6 +986,77 @@ fn a_scale_axis_chosen_by_length_alone_is_reported() {
             "{name}: {}",
             finding.message()
         );
+        assert_eq!(other_findings(&store), findings(&file), "{name}");
+        for (array, _) in axes_qualified(file.group()) {
+            let region = whole_qualified(file.group(), &array);
+            assert_eq!(
+                store.read_region_physical(&array, &region).expect("reads"),
+                file.read_region_physical(&array, &region).expect("reads"),
+                "{name} {array}"
+            );
+        }
+    }
+}
+
+const CUBE: Case = Case {
+    name: "scale_cube.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_cube.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_cube.nc.kerchunk.json"),
+};
+
+const TWO_FIT: Case = Case {
+    name: "scale_two_fit.nc",
+    file: include_bytes!("fixtures/kerchunk_netcdf/scale_two_fit.nc"),
+    refs: include_str!("fixtures/kerchunk_netcdf/scale_two_fit.nc.kerchunk.json"),
+};
+
+/// Where more than one dimension has a later axis's length, the reference
+/// cannot say which the file means, and the axis keeps the scale's own
+/// name, as stated, with a [`SCALE_AXIS`] finding whose `used` is that
+/// name (#2802):
+///
+/// * `t(t, y, x)`, all 3 long: read on `(t, t, t)`, the file on `(t, y, x)`;
+/// * `lat(lat, lon)` of 3 x 3 beside `z` of 3: read on `(lat, lat)`, the
+///   file on `(lat, lon)`.
+///
+/// Each value reads as in the file, and the file lists no such finding.
+#[test]
+fn a_scale_axis_kept_out_of_several_dimensions_is_reported() {
+    for (case, array, file_axes, later) in [
+        (&CUBE, "t", &["t", "y", "x"][..], 2),
+        (&TWO_FIT, "lat", &["lat", "lon"][..], 1),
+    ] {
+        let name = case.name;
+        let file = direct(case);
+        let store = ZarrStore::open(objects(case)).expect("the reference opens");
+        assert_eq!(axes_of(&file, array), file_axes, "{name}");
+        assert_eq!(axes_of(&store, array), vec![array; later + 1], "{name}");
+        assert_eq!(
+            scale_axis(&store),
+            vec![(array.to_string(), Some(array.to_string())); later],
+            "{name}"
+        );
+        assert!(scale_axis(&file).is_empty(), "{name}");
+        for finding in store
+            .findings()
+            .into_iter()
+            .filter(|f| f.rule().id() == SCALE_AXIS)
+        {
+            assert_eq!(finding.found(), Some(array), "{name}");
+            assert_eq!(
+                finding.object(),
+                Some(format!("{array}/.zattrs").as_str()),
+                "{name}"
+            );
+            assert!(
+                finding
+                    .message()
+                    .contains("more than one dimension of that length")
+                    && finding.message().contains("keeps the array's own name"),
+                "{name}: {}",
+                finding.message()
+            );
+        }
         assert_eq!(other_findings(&store), findings(&file), "{name}");
         for (array, _) in axes_qualified(file.group()) {
             let region = whole_qualified(file.group(), &array);
