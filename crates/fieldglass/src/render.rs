@@ -2634,11 +2634,12 @@ fn hold_to_edge_limit(dims: (u32, u32)) -> (u32, u32) {
 /// under a box 0.6° tall round the world was drawn 15,727 × 32 with no cell
 /// on a pixel. A reduced grid, whose rows are not read, is raised as before.
 /// The columns are raised to the density first, as before, where fewer
-/// than the floor are in view. Then, at any count, they are raised toward
-/// `every_column` only where that puts a column in view on a pixel that
-/// none is on so far, so a raster that already shows every column keeps
-/// its size, and only to the narrowest width found by halving that shows
-/// every column the full count does (#2814).
+/// than the floor are in view. Then they are raised toward `every_column`
+/// only where that puts a column in view on a pixel that none is on so far,
+/// so a raster that already shows every column keeps its size, and only to
+/// the narrowest width found by halving that shows every column the full
+/// count does (#2814). Past the floor that is done only where every column
+/// in view fits the budget.
 /// `None` for `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
 fn keep_grid_lines(
@@ -2739,14 +2740,19 @@ fn keep_grid_lines(
         };
         // Every column where that fits: held to `fit`, the widest raster of
         // the window's shape inside the budget, or past it by the pixel or
-        // so the budget's own slack allows where that shows them all. A
-        // grid with more columns than fit is held to `fit`, as the density
-        // raise is, not widened a pixel that shows one more of them.
+        // so the budget's own slack allows where that shows them all. Where
+        // they do not all fit, a window of fewer columns than the floor is
+        // raised to as many as fit, as the density raise is; one of more is
+        // left as it is, since a raster of the floor's size already shows
+        // a share of the grid, not each column of it.
         let most = every.floor().min(limit);
-        let widest = if most > fit && most <= fit + 8.0 && tall(most).is_some() {
+        let all_fit = most <= fit || (most <= fit + 8.0 && tall(most).is_some());
+        let widest = if all_fit {
             most
+        } else if columns < floor {
+            fit
         } else {
-            fit.min(most)
+            so_far_w
         }
         .max(so_far_w);
         let raise = if widest <= so_far_w {
