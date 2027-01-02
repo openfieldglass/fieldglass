@@ -3187,6 +3187,11 @@ file page and the map the names place.
   `non_coord_phony_order.h5` and `non_coord_dropped_coordinate.h5` and
   their references, and compares the names, axes, values, findings and
   `Session` placement with the direct read and netCDF4-python.
+- **#2789, a long `_FillValue` or `missing_value` list read in a search per
+  cell.** No manual check: no sample has such a list, and the cells masked
+  are unchanged. `crates/fieldglass-netcdf/tests/long_sentinel_lists.rs` and
+  `crates/fieldglass-zarr/tests/long_sentinel_lists.rs` read 100,000 values
+  over 100,000 cells within a bound, and check which cells are masked.
 - **#2788, a NaN cell masked in the raw read under a NaN `_FillValue` or
   `missing_value`.** No manual check: the editor reads values through a
   `Session`, whose CF rule already masked such a cell. The one change it
