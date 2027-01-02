@@ -3491,7 +3491,7 @@ mod tests {
             &id(200, 0, 1),
         )];
         let probe = Hdf5Probe::new(0, 8, 8);
-        for how in Failure::ALL {
+        for &how in Failure::ALL {
             let mut failed = 0;
             for k in 0.. {
                 let source = FailsOne::new(file.as_slice(), k, how);
