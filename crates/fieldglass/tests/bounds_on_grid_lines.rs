@@ -18,7 +18,9 @@
 use std::collections::BTreeSet;
 
 use fieldglass::render::{Projected, RenderOptions, project};
-use fieldglass::{DecodeOptions, GridGeometry, Projection, Resampling, Scan, Session, Source};
+use fieldglass::{
+    DecodeOptions, GridGeometry, Projection, Resampling, Scan, Session, Source, WarpOptions,
+};
 use fieldglass_core::{GaussianParams, LatLonParams, MercatorParams, gaussian_latitudes};
 
 const BOX_TARGETS: [Projection; 2] = [Projection::Equirectangular, Projection::WebMercator];
@@ -558,5 +560,245 @@ fn a_raster_that_shows_every_column_keeps_its_size() {
             dims,
             "{projection:?} under {bounds:?}"
         );
+    }
+}
+
+/// Draw `geometry` over `bounds`, or the error `project` gives.
+fn try_draw(
+    geometry: &GridGeometry,
+    projection: Projection,
+    bounds: [f64; 4],
+) -> Result<Projected, String> {
+    let (ni, nj) = geometry.dims().expect("the grid states its shape");
+    let source = Source {
+        geometry: Ok(geometry),
+        ni,
+        nj,
+        scan: Scan::north_down(),
+        family: "latlon",
+        points_per_row: None,
+    };
+    let cells: Vec<Option<f64>> = (0..ni * nj).map(|k| Some(f64::from(k))).collect();
+    project(&source, &cells, &options(projection, bounds)).map_err(|e| e.to_string())
+}
+
+/// A box a few ulps wide on an edge carried a turn is not moved into a box
+/// of no width, and every window a render reports draws again as itself.
+#[test]
+fn a_moved_edge_stays_past_the_opposite_one() {
+    // The review's case: the east edge's turned copy is an ulp or so off the
+    // column, so the nearest value the inverse places is at or past the west
+    // edge a box this narrow asks for.
+    let last = 63.699_999_999_999_996 + 14.0;
+    let grid = GridGeometry::LatLon(LatLonParams {
+        ni: 21,
+        nj: 5,
+        lat_first: 10.0,
+        lon_first: 63.699_999_999_999_996,
+        lat_last: 6.0,
+        lon_last: last,
+    });
+    let e = last + 360.0;
+    for projection in BOX_TARGETS {
+        let map = try_draw(&grid, projection, [6.0, 10.0, e.next_down(), e + 3e-4])
+            .unwrap_or_else(|error| panic!("{projection:?}: {error}"));
+        let [_, _, west, east] = map.bounds.expect("reports its window");
+        assert!(east > west, "{projection:?} reports {:?}", map.bounds);
+    }
+
+    // A sweep of such boxes, both edges, a turn either way.
+    let mut seed: u64 = 12_345;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut cases = 0;
+    let mut bad = Vec::new();
+    for _ in 0..400 {
+        let d = [0.1, 0.25, 0.3, 0.125, 0.0625, 0.7][(next() * 6.0) as usize];
+        let west = ((next() * 300.0 - 150.0) / d).round() * d + (next() * 0.001);
+        let east = west + d * 20.0;
+        let grid = GridGeometry::LatLon(LatLonParams {
+            ni: 21,
+            nj: 5,
+            lat_first: 10.0,
+            lon_first: west,
+            lat_last: 6.0,
+            lon_last: east,
+        });
+        for turn in [360.0, 720.0, -360.0] {
+            let (e, w) = (east + turn, west + turn);
+            let (mut x, mut y) = (e, w);
+            for _ in 0..4 {
+                x = x.next_down();
+                y = y.next_up();
+                for bounds in [[6.0, 10.0, x, e + 3e-4], [6.0, 10.0, w - 3e-4, y]] {
+                    for projection in BOX_TARGETS {
+                        cases += 1;
+                        let echo = try_draw(&grid, projection, bounds).and_then(|map| {
+                            let reported = map.bounds.expect("reports its window");
+                            let again = try_draw(&grid, projection, reported)?;
+                            Ok((map, reported, again))
+                        });
+                        match echo {
+                            Ok((map, reported, again))
+                                if reported[3] > reported[2]
+                                    && again.bounds == map.bounds
+                                    && again.values == map.values
+                                    && again.mask == map.mask => {}
+                            Ok((_, reported, again)) => bad.push(format!(
+                                "{projection:?} {bounds:?} reports {reported:?}, \
+                                 drawn again {:?}",
+                                again.bounds
+                            )),
+                            Err(error) => bad.push(format!("{projection:?} {bounds:?}: {error}")),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} of {cases} boxes:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}
+
+/// A box with its edges on columns draws every column at any count, past
+/// the 720 the density raise stops at (#2814).
+#[test]
+fn a_box_with_many_columns_draws_them_all() {
+    // 0.1° from 100°W to 100°E, a box 4°N to 6°N from 50°W.
+    let regional = lat_lon(2001, 41, 0.1, 2.0, -100.0);
+    let (ni, _) = regional.dims().expect("a shape");
+    let mut lost = Vec::new();
+    for (projection, counts) in [
+        (Projection::WebMercator, 720..=800),
+        (Projection::Equirectangular, 720..=720),
+    ] {
+        for k in counts {
+            let (west, east) = (-50.0, -50.0 + 0.1 * f64::from(k));
+            let bounds = [4.0, 6.0, west, typed(east * 10.0) / 10.0];
+            let map = draw(&regional, projection, bounds);
+            let (columns, _) = lines_shown(&map, ni);
+            if columns.len() != k as usize + 1 {
+                lost.push(format!(
+                    "{projection:?} k = {k} at {} × {}: {} of {}",
+                    map.width,
+                    map.height,
+                    columns.len(),
+                    k + 1
+                ));
+            }
+        }
+    }
+    // A global 0.25° grid under its own columns, 0° to 359.75°.
+    let global = GridGeometry::LatLon(LatLonParams {
+        ni: 1440,
+        nj: 721,
+        lat_first: 90.0,
+        lon_first: 0.0,
+        lat_last: -90.0,
+        lon_last: 359.75,
+    });
+    for projection in BOX_TARGETS {
+        let map = draw(&global, projection, [-90.0, 90.0, 0.0, 359.75]);
+        let (columns, _) = lines_shown(&map, 1440);
+        if columns.len() != 1440 {
+            lost.push(format!(
+                "global on {projection:?} at {} × {}: {} of 1440",
+                map.width,
+                map.height,
+                columns.len()
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+/// The raise is only as wide as it takes to show every column in view: a
+/// box 0.3° wide over a 2.5° grid holds two columns, so two pixel columns
+/// show both, where the count for the worst phase asked for three and the
+/// raster came out 3 × 1802.
+#[test]
+fn the_column_raise_is_as_narrow_as_shows_every_column() {
+    let bytes = std::fs::read("../fieldglass-grib2/tests/fixtures/ccsds_flags13_12bit.grib2")
+        .expect("the fixture is committed");
+    let session = Session::open(bytes).expect("opens");
+    let field = session
+        .decode(0, &DecodeOptions::default())
+        .expect("decodes");
+    let grid = field.source().geometry.expect("placed").clone();
+    let (ni, _) = grid.dims().expect("a shape");
+    let map = draw(
+        &grid,
+        Projection::Equirectangular,
+        [-90.0, 90.0, 360.0, 360.3],
+    );
+    let (columns, _) = lines_shown(&map, ni);
+    assert_eq!(columns.len(), 2, "{columns:?}");
+    assert_eq!((map.width, map.height), (2, 1202));
+}
+
+/// `Session::warp` reads a box a hair past the grid the way the render does
+/// (#2805): each fixture under its own window moved out 0.000499° is warped
+/// as under its own window, reports that window, and warps again as itself.
+#[test]
+fn a_warp_typed_a_hair_past_the_grid_is_drawn_on_its_edges() {
+    for name in [
+        "ccsds_regular_latlon.grib2",
+        "j_consecutive_latlon.grib2",
+        "multi_field_bitmap_254.grib2",
+    ] {
+        let bytes = std::fs::read(format!("../fieldglass-grib2/tests/fixtures/{name}"))
+            .expect("the fixture is committed");
+        let session = Session::open(bytes).expect("opens");
+        let field = session
+            .decode(0, &DecodeOptions::default())
+            .expect("decodes");
+        let [s, n, w, e] = own(field.source().geometry.expect("placed"));
+        let d = 0.000_499;
+        let warp = |bounds: [f64; 4]| {
+            let mut o = WarpOptions::new(Resampling::Nearest);
+            o.bounds = Some(bounds);
+            session
+                .warp(&field, &o)
+                .unwrap_or_else(|error| panic!("{name} {bounds:?}: {error}"))
+        };
+        let exact = warp([s, n, w, e]);
+        let past = warp([(s - d).max(-90.0), (n + d).min(90.0), w - d, e + d]);
+        let again = warp(past.bounds);
+        let blank = |m: &fieldglass::Warped| {
+            let (wd, ht) = (m.width as usize, m.height as usize);
+            let on = |x: usize, y: usize| m.mask[y * wd + x] == 1;
+            [
+                (0..wd).any(|x| on(x, 0)),
+                (0..wd).any(|x| on(x, ht - 1)),
+                (0..ht).any(|y| on(0, y)),
+                (0..ht).any(|y| on(wd - 1, y)),
+            ]
+        };
+        assert_eq!(
+            blank(&past),
+            [true; 4],
+            "{name}: edges with a value, past {:?} against own {:?}",
+            past.bounds,
+            exact.bounds
+        );
+        assert_eq!(past.bounds, exact.bounds, "{name}: the window warped");
+        assert_eq!(
+            (past.width, past.height, &past.mask),
+            (exact.width, exact.height, &exact.mask),
+            "{name}"
+        );
+        assert_eq!(
+            again.bounds, past.bounds,
+            "{name}: the echo warps as itself"
+        );
+        assert_eq!(again.mask, past.mask, "{name}");
     }
 }

@@ -443,6 +443,9 @@ pub struct RenderOptions {
     /// the north one, a `lon_max` still not above `lon_min` after that turn,
     /// or an edge that is not finite). Neither is drawn as the grid's own
     /// window. Every other target ignores the four fields, whatever they hold.
+    /// On a lat/lon, Gaussian or Mercator grid, an edge within 0.0005° of
+    /// the grid's outer row or column, and no more than half a grid step
+    /// from it, is drawn on that line (#2805).
     pub bounds_lat_min: Option<f64>,
     /// North edge of the manual window — see
     /// [`bounds_lat_min`](Self::bounds_lat_min).
@@ -1632,17 +1635,20 @@ const TYPED_EDGE_SLACK_DEG: f64 = 5e-4;
 /// or column in, so it is still in the edge line's own cell, is put on the
 /// grid's edge: the edge itself, or where a turn carried it an ulp or so
 /// off, the nearest value inside it that the inverse places. The window the
-/// render reports is the one it drew.
+/// render reports is the one it drew, and drawn again it is not moved.
+/// `Session::warp` reads a window the same way.
 ///
 /// So a box inside the grid, or past it by more than that, keeps the window
 /// it asked for, and so does an edge the grid already places: every edge
 /// inside the grid, and every longitude of a grid that closes on itself,
 /// which has no edge column. An edge moves only onto a line the window
-/// still holds. Only a grid whose rows are circles of latitude and whose
+/// still holds, and only where the moved edge is still past the opposite
+/// one: a box a few ulps wide on a line carried a turn is left as asked,
+/// not made a box of no width. Only a grid whose rows are circles of latitude and whose
 /// columns are meridians ([`rows_are_latitude_circles`]) has outer lines
 /// along a box's edges.
 #[cfg(feature = "render")]
-fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox {
+pub(crate) fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox {
     let place = geometry.forward_at();
     let Some(((ni, nj), (mid_lat, mid_lon))) = geometry
         .dims()
@@ -1690,6 +1696,7 @@ fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox 
             && own.lat_max > out.lat_min
             && !on_lat(out.lat_max)
             && let Some(edge) = onto(own.lat_max, false, &on_lat)
+            && edge > out.lat_min
         {
             out.lat_max = edge;
         }
@@ -1698,6 +1705,7 @@ fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox 
             && own.lat_min < out.lat_max
             && !on_lat(out.lat_min)
             && let Some(edge) = onto(own.lat_min, true, &on_lat)
+            && edge < out.lat_max
         {
             out.lat_min = edge;
         }
@@ -1711,6 +1719,7 @@ fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox 
             && west < out.lon_max
             && !on_lon(out.lon_min)
             && let Some(edge) = onto(west, true, &on_lon)
+            && edge < out.lon_max
         {
             out.lon_min = edge;
         }
@@ -1718,6 +1727,7 @@ fn edges_typed_on_grid(window: LonLatBox, geometry: &GridGeometry) -> LonLatBox 
             && east > out.lon_min
             && !on_lon(out.lon_max)
             && let Some(edge) = onto(east, false, &on_lon)
+            && edge > out.lon_min
         {
             out.lon_max = edge;
         }
@@ -2241,8 +2251,12 @@ fn strip_columns<'a>(
 /// [`keep_grid_lines`] makes no raise that shows no column more, so the
 /// `ni` columns it already has stay.
 ///
-/// `None` for a grid of one column, of no span, or where the window holds
-/// none of the grid's columns.
+/// A count for the worst phase of the columns against the window: where
+/// the edges are off the columns, fewer can do, and [`keep_grid_lines`]
+/// takes the narrowest raster that shows every column this count does.
+///
+/// `None` for a grid of one column or of no span, and for a grid that does
+/// not close on itself where the window does not meet it in longitude.
 #[cfg(feature = "render")]
 fn column_lines(ni: u32, own: LonLatBox, window: LonLatBox, periodic: bool) -> Option<f64> {
     if ni < 2 {
@@ -2576,10 +2590,12 @@ fn hold_to_edge_limit(dims: (u32, u32)) -> (u32, u32) {
 /// finer than the pixels a raise can reach, keeps `dims`. A grid 0.001° tall
 /// under a box 0.6° tall round the world was drawn 15,727 × 32 with no cell
 /// on a pixel. A reduced grid, whose rows are not read, is raised as before.
-/// The columns are raised to the density first, as before, and then to
+/// The columns are raised to the density first, as before, where fewer
+/// than the floor are in view. Then, at any count, they are raised toward
 /// `every_column` only where that puts a column in view on a pixel that
 /// none is on so far, so a raster that already shows every column keeps
-/// its size (#2814).
+/// its size, and only to the narrowest width found by halving that shows
+/// every column the full count does (#2814).
 /// `None` for `aspect` leaves `dims` alone.
 #[cfg(feature = "render")]
 fn keep_grid_lines(
@@ -2632,12 +2648,12 @@ fn keep_grid_lines(
             height = raised;
         }
     }
+    let fit = (budget * aspect)
+        .sqrt()
+        .min(limit)
+        .min(limit * aspect)
+        .floor();
     if columns < floor {
-        let fit = (budget * aspect)
-            .sqrt()
-            .min(limit)
-            .min(limit * aspect)
-            .floor();
         let want = lines(columns).min(fit);
         // Only a raise: a raster already that wide keeps its height, so a
         // window narrower than a column is not made as tall as its shape
@@ -2645,32 +2661,80 @@ fn keep_grid_lines(
         if want > w {
             height = height.max(want / aspect);
         }
-        // The grid's density over a window whose edges are on two columns
-        // is a column short of the columns it holds (#2814). Raised to
-        // every column in view only where that puts a column on a pixel
-        // that the raster so far leaves off, so a raster that already
-        // shows every column is kept.
-        if let Some(LineWish {
-            lines: every,
-            shown,
-        }) = every_column
-        {
-            let every = every.min(fit);
-            let (so_far_w, so_far_h) = if height > h {
-                (wide(height), height.round().max(1.0))
+    }
+    // The grid's density over a window whose edges are on two columns is a
+    // column short of the columns it holds (#2814), at any count of them.
+    // Widened toward every column in view only where that puts a column on
+    // a pixel that the raster so far leaves off, so a raster that already
+    // shows every column is kept, and then only as wide as it takes.
+    if let Some(LineWish {
+        lines: every,
+        shown,
+    }) = every_column
+    {
+        let (so_far_w, so_far_h) = if height > h {
+            (wide(height), height.round().max(1.0))
+        } else {
+            (w, h)
+        };
+        // The budget as the end of this function reads it.
+        let holds_budget =
+            |width: f64, height: f64| width * height <= budget * (1.0 + 1e-9) + width.max(height);
+        // The height of a raster `width` across: the window's shape, never
+        // less than so far, or a pixel row off that shape where only that
+        // fits the budget (a global 0.25° grid's 1440 columns on Web
+        // Mercator), as the rows may be.
+        let tall = |width: f64| {
+            let shaped = (width / aspect).round().max(so_far_h);
+            if shaped <= limit && holds_budget(width, shaped) {
+                Some(shaped)
+            } else if shaped - so_far_h <= 1.0 && holds_budget(width, so_far_h) {
+                Some(so_far_h)
             } else {
-                (w, h)
-            };
-            let shows_more = every > so_far_w
-                && shown.as_ref().is_none_or(|shown| {
-                    let now = shown(so_far_w as u32, so_far_h as u32);
-                    shown(every as u32, (every / aspect).round().max(1.0) as u32)
-                        .iter()
-                        .any(|column| now.binary_search(column).is_err())
-                });
-            if shows_more {
-                height = height.max(every / aspect);
+                None
             }
+        };
+        // Every column where that fits: held to `fit`, the widest raster of
+        // the window's shape inside the budget, or past it by the pixel or
+        // so the budget's own slack allows where that shows them all. A
+        // grid with more columns than fit is held to `fit`, as the density
+        // raise is, not widened a pixel that shows one more of them.
+        let most = every.floor().min(limit);
+        let widest = if most > fit && most <= fit + 8.0 && tall(most).is_some() {
+            most
+        } else {
+            fit.min(most)
+        }
+        .max(so_far_w);
+        let raise = if widest <= so_far_w {
+            None
+        } else if let Some(shown) = shown.as_ref() {
+            let at = |width: f64| shown(width as u32, tall(width).unwrap_or(so_far_h) as u32);
+            let all = at(widest);
+            let holds = |got: &[i64]| all.iter().all(|c| got.binary_search(c).is_ok());
+            if holds(&shown(so_far_w as u32, so_far_h as u32)) {
+                None
+            } else {
+                // The narrowest width found by halving that shows every
+                // column the widest does: a window whose edges are off the
+                // columns needs fewer than the count, which assumes the
+                // worst phase.
+                let (mut narrow, mut wide_enough) = (so_far_w, widest);
+                while wide_enough - narrow > 1.0 {
+                    let mid = ((narrow + wide_enough) / 2.0).floor();
+                    if holds(&at(mid)) {
+                        wide_enough = mid;
+                    } else {
+                        narrow = mid;
+                    }
+                }
+                Some(wide_enough)
+            }
+        } else {
+            Some(widest)
+        };
+        if let Some((width, height)) = raise.and_then(|width| Some((width, tall(width)?))) {
+            return (width as u32, height as u32);
         }
     }
     if height <= h {
