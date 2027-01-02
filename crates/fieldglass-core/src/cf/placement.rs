@@ -888,13 +888,14 @@ fn pair_degrees(
         _ => &[],
     };
     let (fill, missing) = (presented("_FillValue"), presented("missing_value"));
+    let presented_fill = crate::array::any_of([fill, missing]);
     let no_degree = |v: f64| values_out_of_range(kind, &[v]).is_some();
     let (mut stored, mut left) = (false, false);
     let mut range: Option<(f64, f64)> = None;
     let values: Vec<f64> = masked(source, entry)?
         .iter()
         .map(|&cell| {
-            let at_fill = cell.is_some_and(|v| fill.contains(&v) || missing.contains(&v));
+            let at_fill = cell.is_some_and(&presented_fill);
             // At a presented fill, and no degree as stored: missing.
             if at_fill && cell.is_some_and(no_degree) {
                 return f64::NAN;
@@ -1039,7 +1040,9 @@ fn masked(
         .chain(missing)
         .filter_map(|&v| crate::array::narrowed_sentinel(&entry.array.element_type, v))
         .collect();
-    let states = |v: f64| fill.contains(&v) || missing.contains(&v) || narrowed.contains(&v);
+    // A long list is sorted once, so a crafted attribute of a million
+    // entries costs a search per value, not a million compares (#2789).
+    let states = crate::array::any_of([fill, missing, &narrowed]);
     // A sentinel stated as the unsigned value of a stored one, such as 65535
     // on an `_Unsigned` short or 255 on a netCDF byte read as unsigned by
     // its range, is that stored value when the container's own rule reads
