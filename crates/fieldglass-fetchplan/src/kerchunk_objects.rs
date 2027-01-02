@@ -152,6 +152,26 @@ impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
         }
     }
 
+    /// The size the document gives `key`, reading nothing when it states
+    /// one: an inline key's length, or a range's. A range to the end of an
+    /// object, or a whole object, is closed on its source's size, which
+    /// [`get`](Self::get)'s error names when no source was given.
+    ///
+    /// A store asks this of a chunk it would refuse unread (#2804), and of a
+    /// shard whose index is its last bytes.
+    fn object_size(&self, key: &str) -> Result<Option<u64>, FieldglassError> {
+        if let Some(bytes) = self.refs.inline(key) {
+            return Ok(Some(bytes.len() as u64));
+        }
+        let Some(item) = self.refs.range_of(key) else {
+            return Ok(None);
+        };
+        if let Some(length) = item.range.length() {
+            return Ok(Some(length));
+        }
+        Ok(self.located(key)?.map(|(_, range)| range.len))
+    }
+
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
         // The document's keys are already sorted, so the seam's ordering
         // contract costs a range rather than a sort.

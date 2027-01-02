@@ -688,6 +688,24 @@ impl ChunkDecoder {
     ///
     /// The bytes are in the array's stored byte order; [`Self::dtype`] says
     /// which. Use [`Self::decode_raw_values`] to get numbers.
+    ///
+    /// A compressed chunk that decodes to more than 256 MiB
+    /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
+    /// refused before it is decompressed, as
+    /// [`ArrayError::ChunkTooLarge`],
+    /// the refusal the HDF5 reader gives it (#2804).
+    ///
+    /// # Errors
+    ///
+    /// Among others: [`FieldglassError::WrongLayout`] for an array whose
+    /// chunks are shards,
+    /// which [`Self::decode_shard`] reads.
+    /// [`ArrayError::ChunkTooLarge`] for a chain with a decompressor (`blosc`,
+    /// `zlib`, `gzip`, `zstd`, `lz4`) whose chunk decodes to more than
+    /// 256 MiB, or whose codes behind a `fixedscaleoffset` filter do, before
+    /// anything is decompressed. [`FieldglassError::Parse`] for stored bytes
+    /// the chain does not decode, or decodes to another length than the
+    /// chunk's.
     pub fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, FieldglassError> {
         self.chain.decode(
             stored,
@@ -812,6 +830,35 @@ impl ChunkDecoder {
         self.chain.split_at_sharding().is_some()
     }
 
+    /// Refuse, before a chunk is fetched, what [`Self::decode`] or
+    /// [`Self::decode_shard`] would refuse as past the ceiling (#2804): a
+    /// compressed chunk that decodes past it, a shard compressed whole past
+    /// it, or a compressed inner chunk of a shard past it. A store calls this
+    /// before it names a chunk for a host to fetch. A `grib` chunk is held to
+    /// the field cap instead, which [`Self::decode_grib`] checks.
+    pub(crate) fn check_ceiling(&self) -> Result<(), FieldglassError> {
+        if self.chain.grib().is_some() {
+            return Ok(());
+        }
+        let Some((_, sharding, after)) = self.chain.split_at_sharding() else {
+            return self
+                .chain
+                .check_ceiling(self.chunk_bytes()?, self.dtype.size);
+        };
+        // In the order `decode_shard` meets them: the codecs over the shard,
+        // then each inner chunk.
+        if !after.is_empty() {
+            let order = self.chain.shard_order(self.chunk_shape.len())?;
+            let outer = StoredShape::permuted(
+                std::borrow::Cow::Borrowed(&self.chunk_shape),
+                order.as_deref(),
+            );
+            let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
+            crate::codec::check_unwrap(after, self.chunk_bytes()?, bound)?;
+        }
+        sharding.check_ceiling(self.dtype.size)
+    }
+
     /// Decode one stored shard into its inner chunks.
     ///
     /// Only for an array whose chain holds `sharding_indexed`
@@ -823,7 +870,11 @@ impl ChunkDecoder {
     /// The bytes→bytes codecs after the sharding codec, such as a `gzip` over
     /// the whole shard, are undone first (#1303). Each is held to what the
     /// sharding codec can have written: every inner chunk grown by its own
-    /// codecs at their worst, and the index.
+    /// codecs at their worst, and the index. A shard decompressed whole so is
+    /// held to the 256 MiB a chunk may decode to, as is each compressed inner
+    /// chunk, and one past it is refused as [`ArrayError::ChunkTooLarge`]
+    /// before anything is decompressed (#2804). So is a shard whose codecs
+    /// could be asked to write more than twice that, as unsupported.
     ///
     /// The inner grid and each inner chunk are in the array's own axis order,
     /// also when a `transpose` before the sharding codec stored them in
@@ -846,7 +897,7 @@ impl ChunkDecoder {
             stored
         } else {
             let bound = sharding.encoded_bound(&outer, self.dtype.size)?;
-            unwrapped = crate::codec::unwrap_shard(after, stored, bound)?;
+            unwrapped = crate::codec::unwrap_shard(after, stored, self.chunk_bytes()?, bound)?;
             &unwrapped
         };
         let shard = sharding.decode(stored, &outer, self.dtype.size)?;

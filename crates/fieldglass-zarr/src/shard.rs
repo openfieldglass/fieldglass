@@ -735,14 +735,25 @@ impl Sharding {
         stored: &[u8],
         element_size: usize,
     ) -> Result<Vec<u8>, FieldglassError> {
-        let inner_bytes = self
-            .layout
+        let inner_bytes = self.inner_bytes(element_size)?;
+        self.inner
+            .decode(stored, inner_bytes, &self.layout.chunk_shape, element_size)
+    }
+
+    /// How many bytes one inner chunk decodes to.
+    fn inner_bytes(&self, element_size: usize) -> Result<usize, FieldglassError> {
+        self.layout
             .chunk_shape
             .iter()
             .try_fold(element_size, |acc, &n| acc.checked_mul(n))
-            .ok_or_else(|| FieldglassError::Parse("inner chunk size overflows".to_string()))?;
+            .ok_or_else(|| FieldglassError::Parse("inner chunk size overflows".to_string()))
+    }
+
+    /// Refuse, before it is read, an inner chunk [`Self::decode_inner`]
+    /// would refuse as past the ceiling (#2804).
+    pub(crate) fn check_ceiling(&self, element_size: usize) -> Result<(), FieldglassError> {
         self.inner
-            .decode(stored, inner_bytes, &self.layout.chunk_shape, element_size)
+            .check_ceiling(self.inner_bytes(element_size)?, element_size)
     }
 
     /// The most a shard of `outer_shape` can be as this codec writes it

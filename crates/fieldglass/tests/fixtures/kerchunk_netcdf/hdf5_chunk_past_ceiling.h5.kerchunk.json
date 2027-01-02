@@ -1,0 +1,29 @@
+{
+ "refs": {
+  ".zattrs": "{}",
+  ".zgroup": "{\"zarr_format\":2}",
+  "deflate_f8_bomb/.zarray": "{\"shape\":[4,4],\"chunks\":[5120,8192],\"dtype\":\"<f8\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":[{\"id\":\"zlib\",\"level\":4}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "deflate_f8_bomb/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "deflate_f8_bomb/0.0": "base64:eNpzdBwFo2AUjFQAAKR4BBA=",
+  "deflate_f8_unwritten/.zarray": "{\"shape\":[4,4],\"chunks\":[5120,8192],\"dtype\":\"<f8\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":[{\"id\":\"zlib\",\"level\":4}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "deflate_f8_unwritten/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "zstd_f4_past_field_cap/.zarray": "{\"shape\":[4,4],\"chunks\":[16384,16384],\"dtype\":\"<f4\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":[{\"id\":\"zstd\",\"level\":3,\"checksum\":false}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "zstd_f4_past_field_cap/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "zstd_f4_past_field_cap/0.0": [
+   "{{u}}",
+   4056,
+   32782
+  ],
+  "zstd_f8_past_ceiling/.zarray": "{\"shape\":[4,4],\"chunks\":[5120,8192],\"dtype\":\"<f8\",\"fill_value\":0.0,\"order\":\"C\",\"filters\":[{\"id\":\"zstd\",\"level\":3,\"checksum\":false}],\"dimension_separator\":\".\",\"compressor\":null,\"zarr_format\":2}",
+  "zstd_f8_past_ceiling/.zattrs": "{\"_ARRAY_DIMENSIONS\":[\"phony_dim_0\",\"phony_dim_1\"]}",
+  "zstd_f8_past_ceiling/0.0": [
+   "{{u}}",
+   39774,
+   10254
+  ]
+ },
+ "templates": {
+  "u": "hdf5_chunk_past_ceiling.h5"
+ },
+ "version": 1
+}

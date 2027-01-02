@@ -1070,6 +1070,12 @@ impl KerchunkRefs {
     /// `Ok(None)` is a chunk the document does not address, which for a Zarr
     /// array is not an error: an absent chunk is the fill value, and a sparse
     /// array is a normal one.
+    ///
+    /// A chunk is named whatever it decodes to, since this crate links no
+    /// codecs: one past the 256 MiB a compressed chunk may decode to
+    /// ([`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES)) is
+    /// named here too, and `fieldglass-zarr`'s store refuses it when it is
+    /// read (#2804).
     pub fn chunk_at(
         &self,
         array: &str,
