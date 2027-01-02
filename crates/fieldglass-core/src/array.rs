@@ -2612,8 +2612,136 @@ pub struct CfUnpacking {
     offset: f64,
     low: Option<f64>,
     high: Option<f64>,
-    fill: Vec<f64>,
+    fill: Fills,
     unsigned: UnsignedView,
+}
+
+/// The most sentinels a lookup compares one by one. A longer list is
+/// sorted once and searched, so a crafted attribute of a million entries
+/// costs a binary search per cell, not a million compares (#2789). Up to
+/// this many, a scan is as fast as a search or faster, and keeps the rule
+/// free of a second allocation.
+pub(crate) const LINEAR_SENTINELS: usize = 8;
+
+/// A sentinel list of more than [`LINEAR_SENTINELS`] entries, sorted for a
+/// binary search (#2789). It compares as `==` does: `-0.0` is held as `0.0`,
+/// which `==` takes it for and `total_cmp` does not, and a `NaN` entry,
+/// which equals nothing under `==`, is left out. A caller that matches a
+/// `NaN` cell with a `NaN` sentinel (#1980) tests that apart.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SortedSentinels(Vec<f64>);
+
+impl SortedSentinels {
+    /// The lookup of `values`, each once.
+    pub(crate) fn of(values: impl IntoIterator<Item = f64>) -> Self {
+        let mut held: Vec<f64> = values
+            .into_iter()
+            .filter(|value| !value.is_nan())
+            .map(|value| value + 0.0)
+            .collect();
+        held.sort_unstable_by(f64::total_cmp);
+        held.dedup();
+        Self(held)
+    }
+
+    /// Whether `value` equals an entry under `==`: never for a `NaN`.
+    #[inline]
+    pub(crate) fn contains(&self, value: f64) -> bool {
+        let value = value + 0.0;
+        self.0
+            .binary_search_by(|held| held.total_cmp(&value))
+            .is_ok()
+    }
+}
+
+/// Whether a value equals, under `==`, an entry of one of `lists`: never
+/// for a `NaN`. Lists of more than [`LINEAR_SENTINELS`] entries together
+/// are sorted once, here; shorter ones are scanned as they are, so the
+/// common coordinate, with a fill or two, allocates nothing (#743, #2789).
+pub(crate) fn any_of<const N: usize>(lists: [&[f64]; N]) -> impl Fn(f64) -> bool + '_ {
+    let count: usize = lists.iter().map(|list| list.len()).sum();
+    let sorted = (count > LINEAR_SENTINELS)
+        .then(|| SortedSentinels::of(lists.iter().flat_map(|list| list.iter().copied())));
+    move |value| match &sorted {
+        Some(sorted) => sorted.contains(value),
+        None => lists.iter().any(|list| list.contains(&value)),
+    }
+}
+
+/// A rule's `_FillValue` and `missing_value` entries, as stated, with the
+/// lookup [`CfUnpacking::is_fill`] makes of them, built with them, so a
+/// change to one cannot miss the other.
+#[derive(Clone, Default)]
+struct Fills {
+    /// Every entry, in order, as [`CfUnpacking::fill_values`] gives them.
+    stated: Vec<f64>,
+    /// `stated` sorted, when it is longer than [`LINEAR_SENTINELS`].
+    /// `None` for a shorter list, which is scanned as stated.
+    sorted: Option<SortedSentinels>,
+    /// Whether an entry is `NaN`, so every `NaN` cell is one (#1980).
+    nan: bool,
+}
+
+impl Fills {
+    fn new(stated: Vec<f64>) -> Self {
+        let sorted =
+            (stated.len() > LINEAR_SENTINELS).then(|| SortedSentinels::of(stated.iter().copied()));
+        Self {
+            nan: stated.iter().any(|value| value.is_nan()),
+            sorted,
+            stated,
+        }
+    }
+
+    /// Whether `packed` is an entry, a `NaN` matching a `NaN` entry.
+    #[inline(always)]
+    fn contains(&self, packed: f64) -> bool {
+        match &self.sorted {
+            None => self.scanned(packed),
+            Some(sorted) => self.searched(sorted, packed),
+        }
+    }
+
+    /// [`contains`](Self::contains) for a short list, compared one by one,
+    /// as the rule compared before it held a lookup: the common rule has a
+    /// fill or two, and pays for no more than that.
+    #[inline(always)]
+    fn scanned(&self, packed: f64) -> bool {
+        Self::scan(&self.stated, packed)
+    }
+
+    /// [`scanned`](Self::scanned) over `stated`, which a plane's loop holds
+    /// apart, so it is read once, not per value.
+    #[inline(always)]
+    fn scan(stated: &[f64], packed: f64) -> bool {
+        stated
+            .iter()
+            .any(|&fill| fill == packed || (fill.is_nan() && packed.is_nan()))
+    }
+
+    /// [`contains`](Self::contains) for a long list, `sorted`.
+    #[inline(always)]
+    fn searched(&self, sorted: &SortedSentinels, packed: f64) -> bool {
+        if packed.is_nan() {
+            self.nan
+        } else {
+            sorted.contains(packed)
+        }
+    }
+}
+
+/// Two lists of the same entries are one: the lookup is made of them.
+impl PartialEq for Fills {
+    fn eq(&self, other: &Self) -> bool {
+        self.stated == other.stated
+    }
+}
+
+/// The entries as stated, as the rule printed them before it held a lookup.
+impl std::fmt::Debug for Fills {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.stated.fmt(f)
+    }
 }
 
 /// How a packed value is read under `_Unsigned` (#2550), or as the
@@ -3793,7 +3921,7 @@ impl CfUnpacking {
             offset,
             low,
             high,
-            fill,
+            fill: Fills::new(fill),
             unsigned: UnsignedView::default(),
         }
     }
@@ -3869,13 +3997,15 @@ impl CfUnpacking {
         // and one stated as the unsigned value of a stored one is that
         // stored value (#2718). The two never meet: one is a `float`'s, the
         // other a signed integer's.
-        for fill in &mut rule.fill {
+        let mut fill = std::mem::take(&mut rule.fill).stated;
+        for fill in &mut fill {
             if let Some(read) =
                 narrowed_sentinel(element_type, *fill).or_else(|| view.stored_sentinel(*fill))
             {
                 *fill = read;
             }
         }
+        rule.fill = Fills::new(fill);
         // A bound that is no value of the stored type is not used (#2570),
         // as netCDF4-python does not use it: taken as stated, a `valid_min`
         // of 40000 on a `short` would mask every value.
@@ -4100,7 +4230,7 @@ impl CfUnpacking {
     /// scale and offset and the unsigned view are kept.
     #[must_use]
     pub fn without_sentinels(mut self) -> Self {
-        self.fill.clear();
+        self.fill = Fills::default();
         self
     }
 
@@ -4272,7 +4402,7 @@ impl CfUnpacking {
             && self.offset == 0.0
             && self.low.is_none()
             && self.high.is_none()
-            && self.fill.is_empty()
+            && self.fill.stated.is_empty()
             && !self.unsigned.is_unsigned()
     }
 
@@ -4305,7 +4435,7 @@ impl CfUnpacking {
     /// array's type, one stated as text on a numeric array is the numbers
     /// the text holds ([`TextStatedEntry`], #2719).
     pub fn fill_values(&self) -> &[f64] {
-        &self.fill
+        &self.fill.stated
     }
 
     /// Whether one packed value is a declared sentinel. For an `_Unsigned`
@@ -4316,10 +4446,12 @@ impl CfUnpacking {
     /// sentinel, which a GeoTIFF's `GDAL_NODATA` and a float Zarr
     /// `fill_value` may state, matches every `NaN` (#1980): no `NaN` equals
     /// another, so under `==` alone such a fill would mask nothing.
+    ///
+    /// A list of more than a few entries is looked up in a sorted copy made
+    /// once, with the rule, so a crafted attribute of a million entries costs
+    /// a search per value, not a million compares (#2789).
     pub fn is_fill(&self, packed: f64) -> bool {
-        self.fill
-            .iter()
-            .any(|&fill| fill == packed || (fill.is_nan() && packed.is_nan()))
+        self.fill.contains(packed)
     }
 
     /// Apply the rule to one packed value. `None` when the cell means nothing.
@@ -4336,7 +4468,14 @@ impl CfUnpacking {
     /// once, not per value.
     #[inline(always)]
     fn signed_value(&self, packed: f64) -> Option<f64> {
-        if self.is_fill(packed) {
+        self.signed_value_by(packed, |v| self.is_fill(v))
+    }
+
+    /// [`signed_value`](Self::signed_value) with `is_fill` for the
+    /// sentinels, picked once for a plane ([`apply_by`](Self::apply_by)).
+    #[inline(always)]
+    fn signed_value_by(&self, packed: f64, is_fill: impl Fn(f64) -> bool) -> Option<f64> {
+        if is_fill(packed) {
             return None;
         }
         if self.low.is_some_and(|low| packed < low) || self.high.is_some_and(|high| packed > high) {
@@ -4350,7 +4489,14 @@ impl CfUnpacking {
     /// exact, and only then the view.
     #[inline(always)]
     fn unsigned_value(&self, packed: f64) -> Option<f64> {
-        if self.is_fill(packed) {
+        self.unsigned_value_by(packed, |v| self.is_fill(v))
+    }
+
+    /// [`unsigned_value`](Self::unsigned_value) with `is_fill` for the
+    /// sentinels, picked once for a plane ([`apply_by`](Self::apply_by)).
+    #[inline(always)]
+    fn unsigned_value_by(&self, packed: f64, is_fill: impl Fn(f64) -> bool) -> Option<f64> {
+        if is_fill(packed) {
             return None;
         }
         let view = self.unsigned;
@@ -4372,16 +4518,37 @@ impl CfUnpacking {
     /// region read hands its result straight here, so a plane in physical units
     /// costs one allocation rather than two.
     pub fn apply_owned(&self, mut packed: Vec<Option<f64>>) -> Vec<Option<f64>> {
-        if self.unsigned.is_unsigned() {
-            for cell in &mut packed {
-                *cell = cell.and_then(|v| self.unsigned_value(v));
+        match &self.fill.sorted {
+            None => {
+                let stated = &self.fill.stated[..];
+                self.apply_by(&mut packed, |v| Fills::scan(stated, v));
             }
-        } else if !self.is_identity() {
-            for cell in &mut packed {
-                *cell = cell.and_then(|v| self.signed_value(v));
-            }
+            Some(sorted) => self.apply_searched(&mut packed, sorted),
         }
         packed
+    }
+
+    /// [`apply_by`](Self::apply_by) for a rule with a long sentinel list,
+    /// `sorted`. Kept out of line, so the common plane's loop, with a fill
+    /// or two, is compiled as it was before the rule held a lookup.
+    #[inline(never)]
+    fn apply_searched(&self, packed: &mut [Option<f64>], sorted: &SortedSentinels) {
+        self.apply_by(packed, |v| self.fill.searched(sorted, v));
+    }
+
+    /// [`apply_owned`](Self::apply_owned) with `is_fill` for the sentinels,
+    /// so a plane's loop picks how they are looked up once, not per value.
+    #[inline(always)]
+    fn apply_by(&self, packed: &mut [Option<f64>], is_fill: impl Fn(f64) -> bool + Copy) {
+        if self.unsigned.is_unsigned() {
+            for cell in packed {
+                *cell = cell.and_then(|v| self.unsigned_value_by(v, is_fill));
+            }
+        } else if !self.is_identity() {
+            for cell in packed {
+                *cell = cell.and_then(|v| self.signed_value_by(v, is_fill));
+            }
+        }
     }
 }
 
@@ -6960,5 +7127,196 @@ mod exact_sentinel_tests {
         let attributes = [Attribute::text("missing_value", "5e3")];
         let exact = CfUnpacking::exact_sentinels(&I64, &attributes, none);
         assert_eq!(exact.integers().collect::<Vec<_>>(), [5000]);
+    }
+}
+
+#[cfg(test)]
+mod sentinel_lookup_tests {
+    use super::*;
+
+    /// A deterministic stream of 64-bit values (splitmix64).
+    struct Stream(u64);
+
+    impl Stream {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// A value a sentinel list or a cell might hold: the hazards a
+        /// sorted lookup could get wrong (`NaN` of either sign, both
+        /// zeros, the infinities, the 64-bit integer extremes an `f64`
+        /// rounds) and small integers, which repeat, and any bits at all.
+        fn value(&mut self) -> f64 {
+            const HAZARDS: [f64; 16] = [
+                f64::NAN,
+                -f64::NAN,
+                0.0,
+                -0.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                i64::MAX as f64,
+                i64::MIN as f64,
+                u64::MAX as f64,
+                (i64::MAX - 1) as f64,
+                f64::MAX,
+                f64::MIN,
+                f64::MIN_POSITIVE,
+                -f64::MIN_POSITIVE,
+                5e-324,
+                -9999.0,
+            ];
+            match self.next() % 4 {
+                0 => HAZARDS[(self.next() % 16) as usize],
+                1 => f64::from_bits(self.next()),
+                _ => (self.next() % 21) as f64 - 10.0,
+            }
+        }
+    }
+
+    /// The compare `is_fill` made before it held a lookup.
+    fn scanned(fill: &[f64], packed: f64) -> bool {
+        fill.iter()
+            .any(|&fill| fill == packed || (fill.is_nan() && packed.is_nan()))
+    }
+
+    /// `is_fill`, `value` and `apply_owned` mask what a scan of every entry
+    /// masks, for lists on both sides of [`LINEAR_SENTINELS`], through the
+    /// plain, the typed and the `_Unsigned` rule.
+    #[test]
+    fn a_lookup_masks_what_a_scan_of_every_entry_masks() {
+        let mut stream = Stream(2789);
+        let unsigned = [Attribute::text("_Unsigned", "true")];
+        for trial in 0..3000 {
+            let len = (stream.next() % 40) as usize;
+            let list: Vec<f64> = (0..len).map(|_| stream.value()).collect();
+            let mut attributes = vec![Attribute::numbers("missing_value", list.clone())];
+            let rule = match trial % 3 {
+                0 => CfUnpacking::from_attributes(&attributes),
+                1 => CfUnpacking::from_typed_attributes(&ElementType::Float(64), &attributes),
+                _ => {
+                    attributes.extend(unsigned.iter().cloned());
+                    CfUnpacking::from_typed_attributes(&ElementType::Int(64), &attributes)
+                }
+            };
+            let fill = rule.fill_values().to_vec();
+            if trial % 3 != 2 {
+                assert_eq!(fill.len(), list.len());
+            }
+            let mut cells: Vec<f64> = (0..64).map(|_| stream.value()).collect();
+            cells.extend(list.iter().copied());
+            cells.extend(list.iter().map(|v| -v));
+            let expected: Vec<Option<f64>> = cells
+                .iter()
+                .map(|&c| {
+                    assert_eq!(rule.is_fill(c), scanned(&fill, c), "{list:?} at {c:?}");
+                    if scanned(&fill, c) {
+                        None
+                    } else {
+                        rule.value(c)
+                    }
+                })
+                .collect();
+            let applied = rule.apply_owned(cells.iter().copied().map(Some).collect());
+            // Compared by bits, so a `NaN` value that passes compares too;
+            // a zero by value, as the identity rule hands a `-0.0` back
+            // untouched and `value` returns `0.0` for it.
+            let bits = |v: &[Option<f64>]| {
+                v.iter()
+                    .map(|c| c.map(|v| (v + 0.0).to_bits()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bits(&applied), bits(&expected), "{list:?}");
+        }
+    }
+
+    /// [`any_of`] matches what `contains` over each list matches, and never
+    /// a `NaN`, as placement compared before.
+    #[test]
+    fn any_of_matches_what_contains_matches() {
+        let mut stream = Stream(1305);
+        for _ in 0..3000 {
+            let lists: [Vec<f64>; 3] = std::array::from_fn(|_| {
+                let len = (stream.next() % 12) as usize;
+                (0..len).map(|_| stream.value()).collect()
+            });
+            let test = any_of([&lists[0][..], &lists[1][..], &lists[2][..]]);
+            let mut cells: Vec<f64> = (0..64).map(|_| stream.value()).collect();
+            cells.extend(lists.iter().flatten().copied());
+            for c in cells {
+                let expected = lists.iter().any(|list| list.contains(&c));
+                assert_eq!(test(c), expected, "{lists:?} at {c:?}");
+            }
+        }
+    }
+
+    /// A long list is a lookup, a `NaN` entry masks every `NaN` and `-0.0`
+    /// masks `0.0`; the rule without its sentinels masks none of them; and
+    /// the rule still prints and compares as its entries.
+    #[test]
+    fn a_long_list_keeps_its_entries_and_loses_them_whole() {
+        let mut list: Vec<f64> = (1..=100).map(|k| -f64::from(k)).collect();
+        list.extend([f64::NAN, -0.0, i64::MAX as f64]);
+        let attributes = [Attribute::numbers("missing_value", list.clone())];
+        let rule = CfUnpacking::from_attributes(&attributes);
+        assert!(rule.fill.sorted.is_some());
+        assert_eq!(rule.fill_values().len(), list.len());
+        assert!(rule.fill_values()[101].is_sign_negative());
+        for hit in [
+            -1.0,
+            -50.0,
+            -100.0,
+            0.0,
+            -0.0,
+            f64::NAN,
+            -f64::NAN,
+            2f64.powi(63),
+        ] {
+            assert!(rule.is_fill(hit), "{hit}");
+        }
+        for miss in [-101.0, -0.5, 1.0, f64::INFINITY, f64::MAX] {
+            assert!(!rule.is_fill(miss), "{miss}");
+        }
+        let bare = rule.clone().without_sentinels();
+        assert!(bare.fill_values().is_empty() && bare.fill.sorted.is_none());
+        assert!(!bare.is_fill(-1.0) && !bare.is_fill(f64::NAN));
+        assert_eq!(bare.value(-1.0), Some(-1.0));
+        // A short list holds no sorted copy, and a long one equals its twin.
+        let short = CfUnpacking::from_attributes(&[Attribute::number("missing_value", -1.0)]);
+        assert!(short.fill.sorted.is_none());
+        let twin = CfUnpacking::from_attributes(&attributes);
+        assert_eq!(format!("{twin:?}"), format!("{rule:?}"));
+        assert!(format!("{short:?}").contains("fill: [-1.0]"), "{short:?}");
+        // The typed rule looks up the entries it reads, after a `float`'s
+        // are narrowed and an `_Unsigned` one's are taken as stored.
+        let tenths: Vec<f64> = (1..=10).map(|k| f64::from(k) / 10.0).collect();
+        let float = CfUnpacking::from_typed_attributes(
+            &ElementType::Float(32),
+            &[Attribute::numbers("missing_value", tenths)],
+        );
+        assert!(float.is_fill(f64::from(0.1f32)) && !float.is_fill(0.1));
+        let mut wrapped: Vec<f64> = (1..=9).map(f64::from).collect();
+        wrapped.push(65535.0);
+        let short = CfUnpacking::from_typed_attributes(
+            &ElementType::Int(16),
+            &[
+                Attribute::numbers("missing_value", wrapped),
+                Attribute::text("_Unsigned", "true"),
+            ],
+        );
+        assert!(short.is_fill(-1.0) && !short.is_fill(65535.0));
+        let other =
+            CfUnpacking::from_attributes(&[Attribute::numbers("missing_value", vec![-2.0; 9])]);
+        assert_ne!(
+            other,
+            CfUnpacking::from_attributes(&[Attribute::numbers("missing_value", vec![-3.0; 9])])
+        );
+        assert_eq!(
+            other,
+            CfUnpacking::from_attributes(&[Attribute::numbers("missing_value", vec![-2.0; 9])])
+        );
     }
 }
