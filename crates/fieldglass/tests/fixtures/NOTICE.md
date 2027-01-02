@@ -1406,6 +1406,26 @@ compressor for the shuffle chunks, neither for the plain one, and
 | `kerchunk_netcdf/chunk_no_decompressor.h5` | 16808 | `8f6ee3c23658790cd7e7f9ca8e9caa66a780990c89f7deae83253fde58f0f599` |
 | `kerchunk_netcdf/chunk_no_decompressor.h5.kerchunk.json` | 2758 | `2a12ac84d0dc9cca2b52021fe6cc0133f6bc879e3392ffa328112013e31653bd` |
 
+## A contiguous dataset past the chunk ceiling, and kerchunk's reference to it (#2813)
+
+`kerchunk_netcdf/contiguous_past_ceiling.h5.head` is the head of an h5py
+3.16.0 file (libhdf5 2.0.0) holding one contiguous `float64` dataset `v` of
+33,554,433 zeros, 256 MiB and 8 bytes: the 2048 bytes before the dataset's
+data, which ends the file. `contiguous_past_ceiling.h5.kerchunk.json` is
+kerchunk 0.2.10's `SingleHdf5ToZarr` reference to the whole file, `v` as one
+chunk with no codec at bytes 2048 + 268435464. Both are built by
+`tools/build_kerchunk_contiguous_past_ceiling_fixture.py` in the pre-commit
+venv under a 4 GiB memory cap, reproducible byte for byte, with the URL
+moved to a template `u` holding the bare file name; the script checks that
+the data ends the file. `tests/kerchunk_contiguous_past_ceiling.rs` serves
+the head and then zeros, which is the whole file, and pins that it reads
+while its reference is refused.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `kerchunk_netcdf/contiguous_past_ceiling.h5.head` | 2048 | `e95fad52b6add10ef39c97f52e993d75edeb6f4196765ceb71d87f14d006ddcb` |
+| `kerchunk_netcdf/contiguous_past_ceiling.h5.kerchunk.json` | 454 | `03c5ac189ceb4441ce7bfba4cf3516d07c2694a34354b104cce3f809fac0925b` |
+
 ## A kerchunk reference to a NetCDF-4 file with groups (#2751)
 
 `kerchunk_netcdf/nested_group_dimensions.nc` and kerchunk 0.2.10's

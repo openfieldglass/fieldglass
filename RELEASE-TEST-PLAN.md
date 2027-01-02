@@ -5000,6 +5000,12 @@ file page and the map the names place.
   compressor, shards and `fixedscaleoffset` codes; and
   `crates/fieldglass-grib2/tests/allocations_ahead_of_data.rs` the PNG
   buffer.
+- **#2837, a later release reading a region of a chunk with no codec by
+  range.** No manual check: the CHANGELOG cites it as the change that would
+  lift a refusal this release makes, and nothing of it is built here.
+  `crates/fieldglass/tests/kerchunk_contiguous_past_ceiling.rs` pins today's
+  behavior: an HDF5 contiguous dataset and a NetCDF-3 variable past 256 MiB
+  read from the file and are refused through a kerchunk reference.
 - **#2829, a chunk no filter compresses is refused past 256 MiB through a
   kerchunk reference, as out of its file.** No manual check: the refusal
   comes before anything is read, and

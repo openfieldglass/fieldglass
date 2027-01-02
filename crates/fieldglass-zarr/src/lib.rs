@@ -428,7 +428,11 @@
 //!   compressed or not. A larger one is refused before it is fetched or
 //!   decompressed (#2829). So is each inner chunk of a shard, and a shard
 //!   with codecs over it, which is fetched whole. A shard with none is read
-//!   by its index, and is not held to it.
+//!   by its index, and is not held to it. A kerchunk reference to an HDF5
+//!   contiguous dataset or a NetCDF-3 variable is one chunk with no codec,
+//!   so one past 256 MiB is refused here though its file reads a region of
+//!   it, until a later release reads a region of such a chunk by range
+//!   (#2837).
 //!
 //! A chunk is not held to the field cap. Only the part of it inside the
 //! region is read out as values, so a read holds the chunk's decoded bytes

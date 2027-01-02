@@ -138,9 +138,14 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 /// 314 MiB, and those are refused.
 ///
 /// The number is the one the HDF5 reader has held a chunk to since #970,
-/// made one for every reader, so a chunk read out of a file and the same
-/// chunk read through a kerchunk reference to it are refused alike, whatever
-/// codecs each states (#2804, #2829).
+/// made one for every reader, so a chunk of a chunked dataset read out of a
+/// file and the same chunk read through a kerchunk reference to it are
+/// refused alike, whatever codecs each states (#2804, #2829). A variable
+/// stored in one piece is not: an HDF5 contiguous dataset or a NetCDF-3
+/// variable past this reads a region out of its file, which reads it by
+/// range, but is refused through its reference, where it is one Zarr chunk
+/// with no codec and a chunk is held whole, until a later release reads a
+/// region of such a chunk by range (#2837).
 /// The limit may rise in a later release, never fall.
 ///
 /// This is the only bound on a Zarr or HDF5 chunk. It is not held to

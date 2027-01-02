@@ -560,9 +560,13 @@ fn filter_growth(f: &Filter, len: u64) -> u64 {
 ///
 /// An unfiltered chunk is held to it too (#2829): it is read at its stored
 /// size, which must be the chunk's own and is checked to be before the read
-/// (#997), and held whole as a filtered one is. So a chunk read out of a file
-/// and the same chunk read through a kerchunk reference are refused alike,
-/// whatever codecs the reference states for it.
+/// (#997), and held whole as a filtered one is. So a chunk of a chunked
+/// dataset read out of a file and the same chunk read through a kerchunk
+/// reference are refused alike, whatever codecs the reference states for it.
+/// A contiguous dataset is not chunked, is read by range, and is not held to
+/// this; through a reference it is one Zarr chunk, and one past the ceiling
+/// is refused there until a later release reads a region of such a chunk by
+/// range (#2837).
 pub(super) fn check_chunk_size(chunk_bytes: usize) -> Result<(), FieldglassError> {
     if chunk_bytes > MAX_DECOMPRESSED_CHUNK {
         return Err(chunk_too_large(chunk_bytes as u64));
