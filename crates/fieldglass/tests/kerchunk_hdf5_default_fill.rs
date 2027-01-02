@@ -367,13 +367,33 @@ fn an_array_a_reference_beside_a_range_holds_no_chunk_of_is_said() {
         default_fill_findings(&store)
             .contains(&(Some("e".to_string()), Some("e/.zarray".to_string())))
     );
-    let session = Session::open_store(objects).expect("the reference opens");
-    assert!(
-        session
+    // Its message says no chunk of it is held; those of `s` and `c`, which
+    // hold one, do not.
+    let message = |array: &str| {
+        store
             .findings()
-            .iter()
-            .any(|f| f.rule() == "zarr.reference.fill-value" && f.object() == Some("e/.zarray"))
-    );
+            .into_iter()
+            .find(|f| {
+                f.rule().id() == "zarr.reference.fill-value"
+                    && f.location().variable.as_deref() == Some(array)
+            })
+            .expect("listed")
+            .message()
+            .to_string()
+    };
+    let unheld = "which the file masks as well. The reference holds no chunk of this array, \
+                  so each chunk reads as the fill_value, and so as missing, where the file \
+                  reads a chunk nobody wrote as its fill value, 0 for an HDF5 dataset that \
+                  sets none";
+    assert!(message("e").ends_with(unheld), "{}", message("e"));
+    assert!(message("s").ends_with("which the file masks as well"));
+    assert!(message("c").ends_with("which the file masks as well"));
+    let session = Session::open_store(objects).expect("the reference opens");
+    assert!(session.findings().iter().any(|f| {
+        f.rule() == "zarr.reference.fill-value"
+            && f.object() == Some("e/.zarray")
+            && f.message().ends_with(unheld)
+    }));
 }
 
 /// The `.zarray` of an `f8` array with a `fill_value` of 0, one chunk of 8.

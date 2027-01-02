@@ -3782,7 +3782,7 @@ fn build(
     walked: Walked,
     root_name: &str,
     unlimited: bool,
-    in_part: &dyn Fn(&str, Option<&str>) -> bool,
+    in_part: &dyn Fn(&str, Option<&str>) -> InPart,
 ) -> (
     Group,
     BTreeMap<String, StoredArray>,
@@ -3967,18 +3967,24 @@ fn build(
                     .chunk_key(&vec![0; meta.grid().rank()])
                     .ok()
                     .map(|chunk| format!("{prefix}{chunk}"));
-                // An array of no cells reads no value, so none is masked
-                // (#2803). The
-                // chunks are asked of before the cap, which counts a
-                // finding past it only when there is one.
-                if !meta.grid().shape().contains(&0)
-                    && in_part(&prefix, first.as_deref())
-                    && notes.found.wants(&crate::rules::REFERENCE_FILL_VALUE)
-                {
+                // An array whose stated shape has no cells is not listed
+                // (#2803): the file holds no value of it to keep. Over a
+                // reference it may still read longer, all missing, on a
+                // dimension another array makes longer (#2751), which is
+                // decided after this. The chunks are asked of before the
+                // cap, which counts a finding past it only when there is
+                // one.
+                let held = if meta.grid().shape().contains(&0) {
+                    InPart::No
+                } else {
+                    in_part(&prefix, first.as_deref())
+                };
+                if held != InPart::No && notes.found.wants(&crate::rules::REFERENCE_FILL_VALUE) {
                     notes.found.push(crate::rules::reference_fill_finding(
                         &key(),
                         crate::rules::array_named(&path, true),
                         meta.dtype().v3_name(),
+                        held == InPart::NoChunk,
                     ));
                 }
             }
@@ -4457,6 +4463,18 @@ struct StatedFill<'a> {
     exact: Option<&'a ExactStated>,
 }
 
+/// Whether a reference reads an array out of part of another file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InPart {
+    /// It does not.
+    No,
+    /// It does, and holds at least one chunk of the array.
+    Chunks,
+    /// It does, and holds no chunk of the array, so every chunk reads as
+    /// the `fill_value` (#2803).
+    NoChunk,
+}
+
 /// Whether a reference reads the chunks of an array, under `prefix`, out
 /// of part of another file, whose own read may keep a value its
 /// `fill_value` masks (#2777, #2785). `first` is the key of its first chunk.
@@ -4484,35 +4502,44 @@ fn reads_part_of_a_file(
     prefix: &str,
     first: Option<&str>,
     ranged: &std::cell::OnceCell<bool>,
-) -> bool {
+) -> InPart {
     let in_range = |key: &str| {
         objects
             .range_origin(key)
             .is_some_and(|origin| origin.length().is_some())
     };
     if first.is_some_and(in_range) {
-        return true;
+        return InPart::Chunks;
     }
     let Ok(keys) = objects.list(prefix) else {
-        return false;
+        return InPart::No;
     };
     // An inline chunk has no origin. An array with no chunk key at all is
     // read as an all-inline one.
-    let mut whole = false;
+    let (mut held, mut whole) = (false, false);
     for key in keys.iter().filter(|key| is_chunk_of(key, prefix)) {
+        held = true;
         if let Some(origin) = objects.range_origin(key) {
             if origin.length().is_some() {
-                return true;
+                return InPart::Chunks;
             }
             whole = true;
         }
     }
-    !whole
-        && *ranged.get_or_init(|| {
+    let ranged = || {
+        *ranged.get_or_init(|| {
             objects
                 .list("")
                 .is_ok_and(|keys| keys.iter().any(|key| in_range(key)))
         })
+    };
+    if whole || !ranged() {
+        InPart::No
+    } else if held {
+        InPart::Chunks
+    } else {
+        InPart::NoChunk
+    }
 }
 
 /// Whether the store key `key`, listed under an array's `prefix`, is no

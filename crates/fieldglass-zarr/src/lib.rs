@@ -95,8 +95,11 @@
 //! So does an array the reference holds no chunk of, beside a byte range:
 //! kerchunk writes no key for a chunk no one wrote, so a dataset never
 //! written, which the file reads as its fill, all zeros, reads as missing
-//! through the reference (#2803). An array of no cells, such as a dataset
-//! of shape `(0,)`, reads no value and is not listed.
+//! through the reference (#2803). Its finding says the reference holds no
+//! chunk of it. An array whose stated shape has no cells, such as a
+//! dataset of shape `(0,)`, is not listed: the file holds no value of it.
+//! Through a reference it can still read longer, all missing, on a
+//! dimension another array makes longer (#2751).
 //! A reference whose every key is inline is not listed, so neither is an
 //! HDF5 file small enough for kerchunk to inline all of it, nor a
 //! `MultiZarrToZarr` reference over small HDF5 files whose chunks it
