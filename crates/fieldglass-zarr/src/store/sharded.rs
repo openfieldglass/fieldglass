@@ -728,7 +728,7 @@ fn place_inner_chunks<'s>(
                 at.shard[axis] * extent + position[axis] * inner[axis]
             })
             .collect();
-        super::place_elements(decoder.dtype(), &raw, &inner, &origin, region, exact, out)?;
+        super::place_elements(decoder.dtype(), raw, &inner, &origin, region, exact, out)?;
     }
     Ok(())
 }

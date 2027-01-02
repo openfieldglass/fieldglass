@@ -1407,11 +1407,13 @@ pub(super) fn element_values(
 /// is decoded whole, but its values are sixteen bytes each, so a `uint8`
 /// chunk widened whole would take sixteen times its decoded size, and a
 /// chunk may hold far more elements than the region. So the read holds the
-/// decoded bytes and the region, never the block's values.
+/// decoded bytes and the region, never the block's values. A block wholly
+/// inside the region is read out whole, and its bytes are freed before its
+/// values are wrapped, so it is held twice at most, not three times (#743).
 #[cfg(feature = "codecs")]
 pub(super) fn place_elements(
     dtype: DType,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     shape: &[u64],
     origin: &[u64],
     region: &[Range<u64>],
@@ -1431,19 +1433,27 @@ pub(super) fn place_elements(
     let corner: Vec<u64> = part.iter().map(|r| r.start).collect();
     let values = if lens.as_slice() == shape {
         // The whole block is in the region, so no larger than it.
-        element_values(dtype, bytes, exact)?
+        match exact {
+            Some(sentinels) => dtype.read_masked(&bytes, sentinels)?,
+            None => {
+                let raw = dtype.read_values(&bytes)?;
+                drop(bytes);
+                raw.into_iter().map(Some).collect()
+            }
+        }
     } else {
         // At most the region's count, which `read` has held to the field cap.
         let count: u64 = lens.iter().product();
         let mut picked = vec![0u8; count as usize * dtype.size];
         fieldglass_core::array::copy_block_elements(
-            bytes,
+            &bytes,
             shape,
             origin,
             &part,
             &mut picked,
             dtype.size,
         );
+        drop(bytes);
         element_values(dtype, &picked, exact)?
     };
     fieldglass_core::array::copy_block(&values, &lens, &corner, region, out);
@@ -5077,7 +5087,7 @@ fn read<O: ObjectSource>(
             let bytes = decoder.decode(&stored)?;
             place_elements(
                 decoder.dtype(),
-                &bytes,
+                bytes,
                 chunk_shape,
                 &origin,
                 region,
