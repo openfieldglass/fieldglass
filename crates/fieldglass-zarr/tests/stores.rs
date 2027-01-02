@@ -1309,8 +1309,11 @@ fn every_codec_store_reads_through_the_walker() {
 
 /// An array's shape and chunk shape are numbers out of a document somebody
 /// else wrote. Opening a store that declares a trillion elements allocates
-/// nothing, and reading it — a whole array, or one cell of a chunk that large —
-/// is refused by the cap rather than attempted.
+/// nothing, and reading it is refused rather than attempted: the whole array
+/// by the field cap, which bounds a region, and one cell of a chunk that
+/// large by what the chunk holds (#2813). Stored uncompressed, it must be a
+/// trillion elements long; compressed, it is past what one chunk may decode
+/// to.
 #[test]
 fn a_hostile_shape_is_refused_rather_than_allocated() {
     let objects = MemoryObjects::from_iter([
@@ -1323,6 +1326,14 @@ fn a_hostile_shape_is_refused_rather_than_allocated() {
                 .to_vec(),
         ),
         ("huge/0.0", vec![0u8; 16]),
+        (
+            "packed/.zarray",
+            br#"{"zarr_format": 2, "shape": [1000000, 1000000], "chunks": [1000000, 1000000],
+                "dtype": "<f8", "fill_value": 0, "compressor": {"id": "zlib", "level": 1},
+                "filters": null, "order": "C"}"#
+                .to_vec(),
+        ),
+        ("packed/0.0", vec![0u8; 16]),
     ]);
     let store = ZarrStore::open(&objects).expect("describing it costs nothing");
     let source: &dyn ArraySource = &store;
@@ -1345,15 +1356,27 @@ fn a_hostile_shape_is_refused_rather_than_allocated() {
         "{err}"
     );
 
-    // One cell, but of a chunk no read may decode.
+    // One cell, but of a chunk its 16 stored bytes cannot be. On a 32-bit
+    // target its length overflows an address first, also a parse error.
     let err = source
         .read_region("huge", &[0..1, 0..1])
+        .expect_err("the chunk is the problem");
+    assert!(
+        matches!(err, fieldglass_core::FieldglassError::Parse(_)),
+        "{err}"
+    );
+    // One cell of a compressed chunk no read may decode.
+    let err = source
+        .read_region("packed", &[0..1, 0..1])
         .expect_err("the chunk is the problem");
     assert!(
         matches!(
             err,
             fieldglass_core::FieldglassError::Array(
-                fieldglass_core::array::ArrayError::FieldTooLarge { .. }
+                fieldglass_core::array::ArrayError::ChunkTooLarge {
+                    bytes: 8_000_000_000_000,
+                    ..
+                }
             )
         ),
         "{err}"

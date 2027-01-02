@@ -39,8 +39,10 @@ use crate::parse::ifd_location;
 /// one is refused before it is read, and the refusal says the file may be
 /// fine or damaged, as the block's size is one the file states (#2508). A
 /// block is also held to the most samples one field may hold
-/// ([`fieldglass_core::array::MAX_FIELD_POINTS`], 64 Mi), checked first, as
-/// [`ArrayError::FieldTooLarge`]. At 64 Mi samples of four bytes or fewer
+/// ([`fieldglass_core::array::MAX_FIELD_POINTS`], 64 Mi), since it is
+/// decoded whole to samples, checked first, as
+/// [`ArrayError::ChunkFieldTooLarge`], which names the block's count
+/// (#2813). At 64 Mi samples of four bytes or fewer
 /// that comes before this limit, so only a block of 64-bit samples reaches
 /// this one, as [`ArrayError::ChunkTooLarge`]. GDAL's own COGs use tiles of
 /// 512 x 512, 2 MiB of `f64`.
@@ -483,7 +485,7 @@ impl Plan {
         // The block is decoded whole, so its size is checked before
         // anything is read: its samples against the most one field holds,
         // its bytes against `MAX_BLOCK_BYTES`.
-        field_element_count(&[block_rows, block_columns, per_pixel])?;
+        fieldglass_core::array::check_chunk_points(&[block_rows, block_columns, per_pixel])?;
         let row = block_columns
             .checked_mul(per_pixel)
             .and_then(|n| n.checked_mul(width as u64));
@@ -1290,7 +1292,7 @@ impl Ifd {
     /// photometric interpretation or a predictor TIFF does not define, or
     /// the floating-point predictor on integers, is
     /// [`FieldglassError::Parse`], checked before the rest. A block of more
-    /// samples than one field may hold is [`ArrayError::FieldTooLarge`], and
+    /// samples than one field may hold is [`ArrayError::ChunkFieldTooLarge`], and
     /// one larger than this release's limit (256 MiB)
     /// [`ArrayError::ChunkTooLarge`], checked in that order (see the
     /// [crate docs](crate#decoding-samples)); both are

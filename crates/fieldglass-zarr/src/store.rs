@@ -220,13 +220,20 @@ use crate::rules::{
 };
 use fieldglass_core::ReaderAction;
 
-/// The most elements one region read — or one chunk it decodes — will hold.
+/// The most elements one region read will hold.
 ///
 /// An alias of [`fieldglass_core::MAX_FIELD_POINTS`], which is where the number
-/// and the reasoning live: an array's shape and chunk shape are numbers out of a
-/// document somebody else wrote, so they are allocation instructions an attacker
-/// controls, and one field of them is what a reader materializes. The name stays
+/// and the reasoning live: an array's shape is a number out of a document
+/// somebody else wrote, so it is an allocation instruction an attacker
+/// controls, and one field of it is what a reader materializes. The name stays
 /// because it is public API. `u64` because the products compared against it are.
+///
+/// A chunk is not held to it (#2813). A compressed chunk is held to the bytes
+/// it decodes to, [`MAX_CHUNK_BYTES`](fieldglass_core::array::MAX_CHUNK_BYTES),
+/// and an uncompressed one to the bytes the store holds for it; only the
+/// chunk's part of the region is read out as values. A chunk of kerchunk's
+/// `grib` codec is one GRIB message, decoded whole to values, so it is held
+/// to this too.
 pub const MAX_REGION_ELEMENTS: u64 = fieldglass_core::MAX_FIELD_POINTS as u64;
 
 /// The documents a store's root may hold, prefetched as one batch before the
@@ -1389,6 +1396,58 @@ pub(super) fn element_values(
         Some(sentinels) => dtype.read_masked(bytes, sentinels),
         None => Ok(dtype.read_values(bytes)?.into_iter().map(Some).collect()),
     }
+}
+
+/// Copy into `out`, which holds `region` in C order, the part of one decoded
+/// block that lies inside it: `bytes`, the elements of `dtype` of a block of
+/// `shape` whose first element is at `origin`, each with `exact` masked when
+/// it is given ([`element_values`]).
+///
+/// Only the elements inside the region are read as values (#2813). A block
+/// is decoded whole, but its values are sixteen bytes each, so a `uint8`
+/// chunk widened whole would take sixteen times its decoded size, and a
+/// chunk may hold far more elements than the region. So the read holds the
+/// decoded bytes and the region, never the block's values.
+#[cfg(feature = "codecs")]
+pub(super) fn place_elements(
+    dtype: DType,
+    bytes: &[u8],
+    shape: &[u64],
+    origin: &[u64],
+    region: &[Range<u64>],
+    exact: Option<&fieldglass_core::array::ExactSentinels>,
+    out: &mut [Option<f64>],
+) -> Result<(), FieldglassError> {
+    // The block's part of the region, in the array's coordinates.
+    let part: Vec<Range<u64>> = region
+        .iter()
+        .zip(shape.iter().zip(origin))
+        .map(|(r, (&extent, &at))| at.max(r.start)..at.saturating_add(extent).min(r.end))
+        .collect();
+    if part.len() != region.len() || part.iter().any(|r| r.start >= r.end) {
+        return Ok(());
+    }
+    let lens: Vec<u64> = part.iter().map(|r| r.end - r.start).collect();
+    let corner: Vec<u64> = part.iter().map(|r| r.start).collect();
+    let values = if lens.as_slice() == shape {
+        // The whole block is in the region, so no larger than it.
+        element_values(dtype, bytes, exact)?
+    } else {
+        // At most the region's count, which `read` has held to the field cap.
+        let count: u64 = lens.iter().product();
+        let mut picked = vec![0u8; count as usize * dtype.size];
+        fieldglass_core::array::copy_block_elements(
+            bytes,
+            shape,
+            origin,
+            &part,
+            &mut picked,
+            dtype.size,
+        );
+        element_values(dtype, &picked, exact)?
+    };
+    fieldglass_core::array::copy_block(&values, &lens, &corner, region, out);
+    Ok(())
 }
 
 /// One document below the root, or `None` when the store does not hold the
@@ -4890,7 +4949,21 @@ fn read<O: ObjectSource>(
         None => None,
     };
     let chunk_shape = grid.chunk_shape();
-    let chunk_len = element_count(chunk_shape)?;
+    // A chunk is held to the ceiling its decode makes, not to the field cap,
+    // which bounds the region (#2813): only the elements inside the region
+    // are read as values. A `grib` chunk is the exception, a GRIB message is
+    // one field, decoded whole to values.
+    let grib_len = match grib {
+        Some(_) => Some(fieldglass_core::array::check_chunk_points(chunk_shape)?),
+        None => None,
+    };
+    // A shard given whole is read an inner chunk at a time, as one given by
+    // range is, so only the inner chunks the region touches are decoded.
+    let whole_shards = if grib.is_none() && decoder.is_sharded() {
+        sharded::Sharded::of_decoder(&decoder)?
+    } else {
+        None
+    };
     let fill = match exact {
         Some(Exact { fill: true, .. }) => None,
         _ => unwritten_value(meta),
@@ -4976,34 +5049,42 @@ fn read<O: ObjectSource>(
         let Some(stored) = objects.get(key)? else {
             continue;
         };
+        let origin: Vec<u64> = index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect();
         // The `grib` codec decodes to floats only (`GribCodec::check`), so
         // `exact`, which is a 64-bit integer array's, never meets it.
-        let block = if let Some(grib) = grib {
-            decoder.decode_grib_in(&stored, grib, Some(key), || objects.range_origin(key))?
-        } else if decoder.is_sharded() {
-            shard_block(&decoder, &stored, chunk_shape, fill, sentinels)?
-        } else if let Some(sentinels) = sentinels {
-            decoder
-                .dtype()
-                .read_masked(&decoder.decode(&stored)?, sentinels)?
+        if let (Some(grib), Some(chunk_len)) = (grib, grib_len) {
+            let block =
+                decoder.decode_grib_in(&stored, grib, Some(key), || objects.range_origin(key))?;
+            if block.len() != chunk_len {
+                return Err(FieldglassError::Parse(format!(
+                    "chunk {key} decoded to {}, not the {chunk_len} its shape holds",
+                    counted(block.len(), "element"),
+                    key = quoted(key)
+                )));
+            }
+            fieldglass_core::array::copy_block(&block, chunk_shape, &origin, region, &mut out);
+        } else if let Some(plan) = &whole_shards {
+            sharded::read_whole(
+                (&decoder, sentinels),
+                plan,
+                index,
+                &stored,
+                region,
+                &mut out,
+            )?;
         } else {
-            // The decoded bytes are freed before the values are wrapped, so
-            // the chunk is held twice at most, not three times (#743).
-            decoder
-                .decode_raw_values(&stored)?
-                .into_iter()
-                .map(Some)
-                .collect()
-        };
-        if block.len() != chunk_len {
-            return Err(FieldglassError::Parse(format!(
-                "chunk {key} decoded to {}, not the {chunk_len} its shape holds",
-                counted(block.len(), "element"),
-                key = quoted(key)
-            )));
+            // The decode is exactly the chunk's bytes, or refused.
+            let bytes = decoder.decode(&stored)?;
+            place_elements(
+                decoder.dtype(),
+                &bytes,
+                chunk_shape,
+                &origin,
+                region,
+                sentinels,
+                &mut out,
+            )?;
         }
-        let origin: Vec<u64> = index.iter().zip(chunk_shape).map(|(i, c)| i * c).collect();
-        fieldglass_core::array::copy_block(&block, chunk_shape, &origin, region, &mut out);
     }
     Ok(out)
 }
@@ -5053,48 +5134,6 @@ fn read_presented<O: ObjectSource>(
     _exact: Option<Exact<'_>>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     Err(no_codecs())
-}
-
-/// One shard, as the full block of values it covers: each inner chunk it
-/// holds in its place, and the fill value where it holds none.
-///
-/// The shard comes back in the array's own axis order, whatever a `transpose`
-/// before the sharding codec stored it in (#1343), so the inner chunk shape is
-/// read off it rather than off the codec, which states it in the stored order.
-#[cfg(feature = "codecs")]
-fn shard_block(
-    decoder: &crate::ChunkDecoder,
-    stored: &[u8],
-    shard_shape: &[u64],
-    fill: Option<f64>,
-    exact: Option<&fieldglass_core::array::ExactSentinels>,
-) -> Result<Vec<Option<f64>>, FieldglassError> {
-    let shard = decoder.decode_shard(stored)?;
-    let per_shard: Vec<u64> = shard.chunks_per_shard().iter().map(|&n| n as u64).collect();
-    // A whole number of inner chunks per shard, none of them empty: the
-    // decode checked the grid divides the shard.
-    let inner: Vec<u64> = shard_shape
-        .iter()
-        .zip(&per_shard)
-        .map(|(&extent, &per)| extent.checked_div(per).unwrap_or(0))
-        .collect();
-    let whole: Vec<Range<u64>> = shard_shape.iter().map(|&n| 0..n).collect();
-    let mut out = vec![fill; element_count(shard_shape)?];
-    for position in 0..shard.len() {
-        let Some(bytes) = shard.chunk(position) else {
-            continue;
-        };
-        let values = element_values(decoder.dtype(), bytes, exact)?;
-        // The inner chunks are in the C order of the inner grid.
-        let mut rest = position as u64;
-        let mut origin = vec![0u64; per_shard.len()];
-        for axis in (0..per_shard.len()).rev() {
-            origin[axis] = (rest % per_shard[axis]) * inner[axis];
-            rest /= per_shard[axis];
-        }
-        fieldglass_core::array::copy_block(&values, &inner, &origin, &whole, &mut out);
-    }
-    Ok(out)
 }
 
 #[cfg(not(feature = "codecs"))]

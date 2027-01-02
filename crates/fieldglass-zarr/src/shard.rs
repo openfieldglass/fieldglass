@@ -746,7 +746,13 @@ impl Sharding {
             .chunk_shape
             .iter()
             .try_fold(element_size, |acc, &n| acc.checked_mul(n))
-            .ok_or_else(|| FieldglassError::Parse("inner chunk size overflows".to_string()))
+            .ok_or_else(|| {
+                self.inner.overflow(
+                    &self.layout.chunk_shape,
+                    element_size,
+                    FieldglassError::Parse("inner chunk size overflows".to_string()),
+                )
+            })
     }
 
     /// Refuse, before it is read, an inner chunk [`Self::decode_inner`]

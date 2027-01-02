@@ -796,11 +796,11 @@ export type ApiError =
    * It is also a read too large to make at once, at a size the file
    * states. A damaged file can state such a size too, so this code does not
    * say the file is valid (#2508). The sizes include a whole NetCDF
-   * variable past the reader's memory budget; a slice, a region or a Zarr
-   * chunk of more values than one field may hold; a compressed NetCDF-4
-   * chunk that holds more values than one field may, or is stored as or
-   * decodes to more than one chunk may; a zstd chunk whose frame states a
-   * larger window than a chunk of its size may keep; a classic NetCDF
+   * variable past the reader's memory budget; a slice or a region of more
+   * values than one field may hold; a compressed NetCDF-4 or Zarr chunk
+   * that is stored as or decodes to more than one chunk may; a zstd chunk
+   * whose frame states a larger window than a chunk of its size may keep;
+   * a classic NetCDF
    * header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr
    * shard index past a size this reader holds; and a GRIB grid of more
    * points than this reader decodes in one field (#2556).

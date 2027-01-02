@@ -1388,7 +1388,7 @@ fn check_groups<S: ByteSource + ?Sized>(
             .iter()
             .any(|g| g[0].filter_mask & pipeline_bits != pipeline_bits)
     {
-        super::filter::check_chunk_size(&read.chunk_shape, chunk_bytes)?;
+        super::filter::check_chunk_size(chunk_bytes)?;
     }
     // A chunk no filter runs on is its stored bytes, so a stored size other
     // than one chunk's is refused here, before it is planned or read (#997).
@@ -1551,27 +1551,18 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
 /// chunk, which is decoded whole, that is the same refusal
 /// [`check_chunk_size`](super::filter::check_chunk_size) makes, a valid file
 /// asked for too much: so on `wasm32`, where a chunk of 2^32 values already
-/// overflows, it is still `FieldTooLarge` or `ChunkTooLarge` rather than a
-/// parse error (#970). An unfiltered chunk is read at its stored size, so its
-/// overflow stays a parse error, as before.
+/// overflows, it is still `ChunkTooLarge` rather than a parse error (#970,
+/// #2813). An unfiltered chunk is read at its stored size, so its overflow
+/// stays a parse error, as before.
 fn chunk_byte_size(
     chunk_shape: &[u64],
     elem: usize,
     filtered: bool,
 ) -> Result<usize, FieldglassError> {
-    let elements = chunk_shape
+    let bytes = chunk_shape
         .iter()
-        .try_fold(1usize, |acc, &d| acc.checked_mul(usize::try_from(d).ok()?));
-    let Some(elements) = elements else {
-        if filtered {
-            // Past `usize`, so past the field cap on every target.
-            fieldglass_core::array::field_element_count(chunk_shape)?;
-        }
-        return Err(FieldglassError::Parse(
-            "chunk element count overflows usize".into(),
-        ));
-    };
-    elements.checked_mul(elem).ok_or_else(|| {
+        .try_fold(elem, |acc, &d| acc.checked_mul(usize::try_from(d).ok()?));
+    bytes.ok_or_else(|| {
         if filtered {
             let bytes = chunk_shape
                 .iter()
@@ -3174,31 +3165,24 @@ mod tests {
     #[test]
     fn a_filtered_chunk_past_usize_is_too_large_not_corrupt() {
         use fieldglass_core::array::ArrayError;
-        let too_large = |r: Result<usize, FieldglassError>| {
+        let too_large = |r: Result<usize, FieldglassError>, want: u64| {
             matches!(
                 r,
-                Err(FieldglassError::Array(
-                    ArrayError::FieldTooLarge { .. } | ArrayError::ChunkTooLarge { .. }
-                ))
+                Err(FieldglassError::Array(ArrayError::ChunkTooLarge { bytes, .. })) if bytes == want
             )
         };
         let max = u64::from(u32::MAX);
-        // Past `u64` in values: past `usize` everywhere.
+        // Past `u64` in values: past `usize` everywhere, and counted as the
+        // most a `u64` holds.
         let past_u64 = [max, max, max];
-        assert!(matches!(
-            chunk_byte_size(&past_u64, 4, true),
-            Err(FieldglassError::Array(ArrayError::FieldTooLarge {
-                elements: u64::MAX,
-                ..
-            }))
-        ));
+        assert!(too_large(chunk_byte_size(&past_u64, 4, true), u64::MAX));
         assert!(matches!(
             chunk_byte_size(&past_u64, 4, false),
             Err(FieldglassError::Parse(_))
         ));
         // Fits `u64` in values, past it in bytes on 64-bit; past `usize` in
         // values already on 32-bit.
-        assert!(too_large(chunk_byte_size(&[max, max], 8, true)));
+        assert!(too_large(chunk_byte_size(&[max, max], 8, true), u64::MAX));
         assert!(matches!(
             chunk_byte_size(&[max, max], 8, false),
             Err(FieldglassError::Parse(_))
@@ -3207,12 +3191,13 @@ mod tests {
         // on 64-bit, where `check_chunk_size` refuses it before any read.
         let wasm = [1 << 16, 1 << 16];
         #[cfg(target_pointer_width = "32")]
-        assert!(too_large(chunk_byte_size(&wasm, 4, true)));
+        assert!(too_large(chunk_byte_size(&wasm, 4, true), 1 << 34));
         #[cfg(target_pointer_width = "64")]
         {
             assert_eq!(chunk_byte_size(&wasm, 4, true).unwrap(), 1 << 34);
             assert!(too_large(
-                super::super::filter::check_chunk_size(&wasm, 1 << 34).map(|()| 0)
+                super::super::filter::check_chunk_size(1 << 34).map(|()| 0),
+                1 << 34
             ));
         }
         assert_eq!(chunk_byte_size(&[4, 8], 8, true).unwrap(), 256);

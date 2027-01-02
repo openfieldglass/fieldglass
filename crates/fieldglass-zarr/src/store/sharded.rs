@@ -18,7 +18,8 @@
 //!    says were never written are left out: they are the fill value.
 //!
 //! A region read over a shard given by range then reads exactly those ranges
-//! ([`read_ranged`]), and one over a shard given whole reads it as before.
+//! ([`read_ranged`]), and one over a shard given whole decodes the same inner
+//! chunks out of it and no others ([`read_whole`], #2813).
 
 use fieldglass_core::quoted;
 use std::borrow::Cow;
@@ -304,6 +305,81 @@ impl Sharded {
         }))
     }
 
+    /// The sharding of an array read through `decoder`, for a shard given
+    /// whole: also one whose shards are wrapped in codecs that run over the
+    /// whole shard (#1303), which [`Self::of`] leaves out because its index
+    /// cannot be fetched by range. `None` when its chunks are not shards.
+    pub(super) fn of_decoder(decoder: &ChunkDecoder) -> Result<Option<Self>, FieldglassError> {
+        let Some((_, sharding, _)) = decoder.chain().split_at_sharding() else {
+            return Ok(None);
+        };
+        let shape = decoder.chunk_shape();
+        let order = decoder.chain().shard_order(shape.len())?;
+        let shard_shape = StoredShape::permuted(Cow::Owned(shape.to_vec()), order.as_deref());
+        let layout = sharding.layout().clone();
+        layout.index_len(&shard_shape)?;
+        Ok(Some(Self {
+            layout,
+            shard_shape,
+            order,
+        }))
+    }
+
+    /// Inner chunks per shard along each of the array's axes.
+    fn per_shard(&self) -> Vec<u64> {
+        let shard_shape = self.shard_shape.as_slice();
+        (0..shard_shape.len())
+            .map(|axis| {
+                let k = self.stored_axis(axis);
+                (shard_shape[k] / self.layout.chunk_shape()[k]) as u64
+            })
+            .collect()
+    }
+
+    /// An inner chunk's place in the index, which is in C order of the
+    /// stored axes: `position` is on the shard's grid in the array's order,
+    /// and `per` is [`Self::per_shard`].
+    fn linear(&self, position: &[u64], per: &[u64]) -> Result<usize, FieldglassError> {
+        // Below the index's own entry count, which `Sharded::of` showed fits.
+        let linear = (0..position.len()).fold(0u64, |acc, k| {
+            let axis = self.array_axis(k);
+            acc * per[axis] + position[axis]
+        });
+        usize::try_from(linear)
+            .map_err(|_| FieldglassError::Parse("an inner chunk's position overflows".to_string()))
+    }
+
+    /// The inner chunks of the shard at `shard` that `region` touches, in the
+    /// form [`Touched`] holds them: at most the shard's inner chunks, which
+    /// `index_len` held to [`MAX_SHARD_ENTRIES`](crate::MAX_SHARD_ENTRIES).
+    fn touched_in(
+        &self,
+        shard: &[u64],
+        region: &[Range<u64>],
+    ) -> Result<Vec<(Vec<u64>, usize)>, FieldglassError> {
+        let inner = self.inner_shape();
+        let per = self.per_shard();
+        let extent: Vec<u64> = inner.iter().zip(&per).map(|(i, p)| i * p).collect();
+        // The region's part of this shard, from the shard's own corner.
+        let mut local = Vec::with_capacity(region.len());
+        for ((r, &at), &n) in region.iter().zip(shard).zip(&extent) {
+            let start = at.saturating_mul(n);
+            let (lo, hi) = (r.start.max(start), r.end.min(start.saturating_add(n)));
+            if lo >= hi {
+                return Ok(Vec::new());
+            }
+            local.push(lo - start..hi - start);
+        }
+        let grid = ChunkGrid::new(extent, inner)?;
+        grid.chunks_covering(&local)?
+            .into_iter()
+            .map(|position| {
+                let linear = self.linear(&position, &per)?;
+                Ok((position, linear))
+            })
+            .collect()
+    }
+
     /// The stored axis that array axis `axis` became.
     fn stored_axis(&self, axis: usize) -> usize {
         self.order
@@ -348,29 +424,13 @@ impl Sharded {
         let inner = self.inner_shape();
         // The inner chunks as a grid over the whole array: the array model's
         // own covering walk, with its rank, bounds and count checks.
-        let grid = ChunkGrid::new(array.meta.grid().shape().to_vec(), inner.clone())?;
-        // Inner chunks per shard along each of the array's axes.
-        let shard_shape = self.shard_shape.as_slice();
-        let per: Vec<u64> = (0..shard_shape.len())
-            .map(|axis| {
-                let k = self.stored_axis(axis);
-                (shard_shape[k] / self.layout.chunk_shape()[k]) as u64
-            })
-            .collect();
+        let grid = ChunkGrid::new(array.meta.grid().shape().to_vec(), inner)?;
+        let per = self.per_shard();
         let mut out: Touched = BTreeMap::new();
         for global in grid.chunks_covering(region)? {
             let shard: Vec<u64> = global.iter().zip(&per).map(|(g, p)| g / p).collect();
             let position: Vec<u64> = global.iter().zip(&per).map(|(g, p)| g % p).collect();
-            // C order of the stored axes, last fastest, as the index is
-            // written. Below the index's own entry count, which `Sharded::of`
-            // showed fits.
-            let linear = (0..position.len()).fold(0u64, |acc, k| {
-                let axis = self.array_axis(k);
-                acc * per[axis] + position[axis]
-            });
-            let linear = usize::try_from(linear).map_err(|_| {
-                FieldglassError::Parse("an inner chunk's position overflows".to_string())
-            })?;
+            let linear = self.linear(&position, &per)?;
             out.entry(shard).or_default().push((position, linear));
         }
         Ok(out)
@@ -573,27 +633,111 @@ pub(super) fn read_ranged<O: ObjectSource>(
         }
         Held::Read(index) => index,
     };
-    let inner = sharded.inner_shape();
-    for (position, linear) in touched.get(shard).into_iter().flatten() {
-        let Some(range) = index.entry(*linear) else {
-            continue;
-        };
-        let stored = objects.get_range(key, range)?.ok_or_else(|| {
+    let inners = touched.get(shard).map_or(&[][..], Vec::as_slice);
+    let at = Inner {
+        sharded,
+        shard,
+        index: &index,
+    };
+    place_inner_chunks((decoder, exact), &at, inners, region, out, |range| {
+        objects.get_range(key, range)?.ok_or_else(|| {
             FieldglassError::Parse(format!(
                 "{key} vanished from the store's source",
                 key = quoted(key)
             ))
-        })?;
+        })
+    })?;
+    Ok(())
+}
+
+/// Copy into `out` every inner chunk of the shard at `shard` that `region`
+/// touches, out of `stored`, the whole shard as the store holds it (#2813).
+///
+/// Only those inner chunks are decoded, as a shard given by range reads
+/// only those ([`read_ranged`]), so a shard of more elements than one field
+/// holds reads a region of it, and the read holds one inner chunk at a time.
+/// Codecs over the whole shard are undone first
+/// ([`ChunkDecoder::unwrap_shard`]), and the index is read as a ranged read
+/// reads it.
+pub(super) fn read_whole(
+    (decoder, exact): (
+        &ChunkDecoder,
+        Option<&fieldglass_core::array::ExactSentinels>,
+    ),
+    sharded: &Sharded,
+    shard: &[u64],
+    stored: &[u8],
+    region: &[Range<u64>],
+    out: &mut [Option<f64>],
+) -> Result<(), FieldglassError> {
+    let inners = sharded.touched_in(shard, region)?;
+    let unwrapped = decoder.unwrap_shard(stored)?;
+    let size = unwrapped.len() as u64;
+    let at = sharded.layout.index_range(&sharded.shard_shape, size)?;
+    let index = sharded
+        .layout
+        .read_index(slice(&unwrapped, at), &sharded.shard_shape, size)?;
+    let at = Inner {
+        sharded,
+        shard,
+        index: &index,
+    };
+    place_inner_chunks((decoder, exact), &at, &inners, region, out, |range| {
+        Ok(Cow::Borrowed(slice(&unwrapped, range)))
+    })
+}
+
+/// One shard whose index is in hand: where its inner chunks are.
+struct Inner<'a> {
+    sharded: &'a Sharded,
+    /// The shard's position on the array's chunk grid.
+    shard: &'a [u64],
+    index: &'a ShardIndex,
+}
+
+/// Copy into `out` each of `inners`, inner chunks of the shard `at` as
+/// [`Touched`] holds them, reading each one the index holds through `fetch`
+/// and decoding it with `decoder`, with each value `exact` holds masked when
+/// it is given ([`super::place_elements`]). An inner chunk the index holds
+/// none for is the fill value `out` holds already.
+fn place_inner_chunks<'s>(
+    (decoder, exact): (
+        &ChunkDecoder,
+        Option<&fieldglass_core::array::ExactSentinels>,
+    ),
+    at: &Inner<'_>,
+    inners: &[(Vec<u64>, usize)],
+    region: &[Range<u64>],
+    out: &mut [Option<f64>],
+    mut fetch: impl FnMut(ByteRange) -> Result<Cow<'s, [u8]>, FieldglassError>,
+) -> Result<(), FieldglassError> {
+    let sharded = at.sharded;
+    let inner = sharded.inner_shape();
+    for (position, linear) in inners {
+        let Some(range) = at.index.entry(*linear) else {
+            continue;
+        };
+        let stored = fetch(range)?;
         // In the array's axis order, as `inner` and `position` are.
         let raw = decoder.decode_inner(&stored, sharded.order.as_deref())?;
-        let values = super::element_values(decoder.dtype(), &raw, exact)?;
-        let origin: Vec<u64> = (0..shard.len())
+        let origin: Vec<u64> = (0..at.shard.len())
             .map(|axis| {
                 let extent = sharded.shard_shape.as_slice()[sharded.stored_axis(axis)] as u64;
-                shard[axis] * extent + position[axis] * inner[axis]
+                at.shard[axis] * extent + position[axis] * inner[axis]
             })
             .collect();
-        fieldglass_core::array::copy_block(&values, &inner, &origin, region, out);
+        super::place_elements(decoder.dtype(), &raw, &inner, &origin, region, exact, out)?;
     }
     Ok(())
+}
+
+/// `range` of `bytes`, which [`ShardLayout::read_index`] has held every
+/// entry, and [`ShardLayout::index_range`] the index, to.
+fn slice(bytes: &[u8], range: ByteRange) -> &[u8] {
+    let start = usize::try_from(range.start).unwrap_or(usize::MAX);
+    let end = range
+        .end()
+        .and_then(|end| usize::try_from(end).ok())
+        .unwrap_or(usize::MAX);
+    bytes.get(start..end).unwrap_or_default()
 }

@@ -110,9 +110,11 @@ fn a_chunk_past_the_ceiling_is_refused_through_its_reference_as_out_of_its_file(
         bytes: F8_CHUNK_BYTES,
         limit: MAX_CHUNK_BYTES,
     };
-    let past_field_cap = ArrayError::FieldTooLarge {
-        elements: 16384 * 16384,
-        limit: 64 << 20,
+    // Past the field cap too, which bounds a region and not a chunk
+    // (#2813): refused for its gigabyte.
+    let past_field_cap = ArrayError::ChunkTooLarge {
+        bytes: 16384 * 16384 * 4,
+        limit: MAX_CHUNK_BYTES,
     };
     for (name, expected) in [
         ("zstd_f8_past_ceiling", &too_large),

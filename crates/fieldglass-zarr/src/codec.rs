@@ -384,6 +384,31 @@ impl CodecChain {
         &self.steps
     }
 
+    /// The refusal for a chunk of `shape`, of elements `element_size` bytes
+    /// wide, whose length in bytes overflows a `usize`, as a 32-bit target's
+    /// does past 4 GiB: past the ceiling one chunk may decode to when this
+    /// chain decompresses it, as the HDF5 reader refuses the same chunk on
+    /// every target (#970, #2813), and `parse` when it does not, since such
+    /// a chunk is read at its stored size.
+    pub(crate) fn overflow(
+        &self,
+        shape: &[usize],
+        element_size: usize,
+        parse: FieldglassError,
+    ) -> FieldglassError {
+        if !self.steps.iter().any(Codec::decompresses) {
+            return parse;
+        }
+        let bytes = shape
+            .iter()
+            .fold(element_size as u64, |acc, &n| acc.saturating_mul(n as u64));
+        fieldglass_core::array::ArrayError::ChunkTooLarge {
+            bytes,
+            limit: MAX_CHUNK_BYTES,
+        }
+        .into()
+    }
+
     /// Whether [`steps`](Self::steps) holds a [`Codec::FixedScaleOffset`].
     ///
     /// When it does, the decode turns the filter's stored codes back into the

@@ -94,14 +94,21 @@ use std::ops::Range;
 /// The limit may rise in a later release, never fall.
 pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 
-/// The most points one decoded **field** holds: a GRIB message's grid, a Zarr
-/// region or chunk, a GRIB2 flattened matrix.
+/// The most points one decoded **field** holds: a GRIB message's grid, the
+/// region a Zarr or NetCDF read returns, a GRIB2 flattened matrix.
 ///
 /// Every one of those is `ni · nj` — or a product of extents — out of a header
 /// somebody else wrote, so it is an allocation instruction an attacker
 /// controls. The output is one `Option<f64>` per point, sixteen bytes, so this
 /// bounds a single decode at a gigabyte. Real grids top out around 25 M points,
 /// and no viewer asks for a slice past this.
+///
+/// It bounds what a read returns, not how the file stores it. A compressed
+/// Zarr or HDF5 chunk is decoded whole whatever the region, and is bounded
+/// by the bytes it decodes to, [`MAX_CHUNK_BYTES`], alone: only its part of
+/// the region is read out as values, so a chunk of more points than this
+/// reads a region of it (#2813). A GRIB message held in a Zarr chunk is the
+/// exception, since it is one field and decodes whole to values.
 ///
 /// **This is not [`MAX_VARIABLE_ELEMENTS`].** That one bounds a whole variable
 /// across every record; this bounds one field of it, which is what a reader
@@ -134,6 +141,11 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 /// made one for every reader, so a chunk read out of a file and the same
 /// chunk read through a kerchunk reference to it are refused alike (#2804).
 /// The limit may rise in a later release, never fall.
+///
+/// This is the only bound on a Zarr or HDF5 chunk. It is not held to
+/// [`MAX_FIELD_POINTS`], which bounds the region a read returns: a `uint8`
+/// chunk of 80 Mi elements is 80 MiB, and a read of one plane of it holds
+/// that and the plane (#2813). A GeoTIFF block is still held to both.
 pub const MAX_CHUNK_BYTES: u64 = 256 << 20;
 
 /// [`ArrayError::ChunkTooLarge`] when one compressed chunk decodes to more
@@ -227,13 +239,15 @@ pub fn whole_variable_read_bytes(
     Ok(bytes)
 }
 
-/// The element count of a region or a block of these extents, or
+/// The element count of a region of these extents, or
 /// [`ArrayError::FieldTooLarge`] past [`MAX_FIELD_POINTS`].
 ///
 /// The one check every region read makes before it allocates, whatever the
-/// container: a Zarr region or chunk and a NetCDF region (#942). Saturating,
-/// so extents whose product overflows are refused rather than wrapped small.
-/// Under the cap the count is a `usize` on every target.
+/// container: a Zarr region and a NetCDF region (#942). Saturating, so
+/// extents whose product overflows are refused rather than wrapped small.
+/// Under the cap the count is a `usize` on every target. A chunk decoded
+/// whole to values is checked by [`check_chunk_points`] instead, whose
+/// refusal names the chunk's count (#2813).
 pub fn field_element_count(extents: &[u64]) -> Result<usize, ArrayError> {
     let elements = extents.iter().fold(1u64, |acc, &n| acc.saturating_mul(n));
     if elements > MAX_FIELD_POINTS as u64 {
@@ -244,6 +258,17 @@ pub fn field_element_count(extents: &[u64]) -> Result<usize, ArrayError> {
     }
     // At most `MAX_FIELD_POINTS`, a `usize`.
     Ok(elements as usize)
+}
+
+/// The element count of a chunk of these extents that a reader decodes
+/// whole to values, or [`ArrayError::ChunkFieldTooLarge`] past
+/// [`MAX_FIELD_POINTS`]: a GRIB message held in a Zarr chunk, or a GeoTIFF
+/// strip or tile (#2813). Saturating, as [`field_element_count`] is.
+pub fn check_chunk_points(extents: &[u64]) -> Result<usize, ArrayError> {
+    field_element_count(extents).map_err(|_| ArrayError::ChunkFieldTooLarge {
+        elements: extents.iter().fold(1u64, |acc, &n| acc.saturating_mul(n)),
+        limit: MAX_FIELD_POINTS as u64,
+    })
 }
 
 /// The first range of `region` that starts after it ends, as
@@ -432,10 +457,12 @@ pub enum ArrayError {
         limit: u64,
     },
 
-    /// A region, or a block read to fill one, of more than
-    /// [`MAX_FIELD_POINTS`] values. See [`field_element_count`].
+    /// A region of more than [`MAX_FIELD_POINTS`] values. See
+    /// [`field_element_count`].
     ///
-    /// The read asks for more values at once than one field may hold. As
+    /// The read asks for more values at once than one field may hold. A
+    /// chunk is not held to this (#2813): see [`Self::ChunkFieldTooLarge`]
+    /// for the chunks that are decoded whole to values. As
     /// for [`Self::VariableTooLarge`], the count follows from lengths the
     /// file states, which a damaged file can state too, so the message says
     /// the file may be fine or may be damaged (#2508).
@@ -445,6 +472,28 @@ pub enum ArrayError {
     )]
     FieldTooLarge {
         /// How many values the read covers, saturated at `u64::MAX`.
+        elements: u64,
+        /// The most one field may hold.
+        limit: u64,
+    },
+
+    /// A chunk of more than [`MAX_FIELD_POINTS`] values that is decoded whole
+    /// to values, refused before it is read. See [`check_chunk_points`].
+    ///
+    /// Most chunks are held to the bytes they decode to
+    /// ([`Self::ChunkTooLarge`]) and never to this, since only their part of
+    /// a region is read out as values (#2813). These are the chunks a reader
+    /// turns into values whole: a GRIB message held in a Zarr chunk, which
+    /// is one field, and a GeoTIFF strip or tile. The message names the
+    /// chunk's count, not the region's, which may be a few values. As for
+    /// [`Self::FieldTooLarge`], the count follows from lengths the file
+    /// states, so the message says the file may be fine or damaged.
+    #[error(
+        "a chunk of {elements} values is decoded whole, more than the {limit} \
+         one field may hold. The file may be fine, or it may be damaged."
+    )]
+    ChunkFieldTooLarge {
+        /// How many values one chunk holds, saturated at `u64::MAX`.
         elements: u64,
         /// The most one field may hold.
         limit: u64,
@@ -4995,6 +5044,33 @@ mod tests {
             "this read asks for 9 values at once, more than the 4 one field may hold. \
              The file may be fine, or it may be damaged."
         );
+    }
+
+    /// A chunk decoded whole past the one-field cap names the chunk's count,
+    /// not the region's, which may be a few values (#2813).
+    #[test]
+    fn a_chunk_past_the_field_cap_names_the_chunk() {
+        assert_eq!(check_chunk_points(&[8192, 8192]), Ok(MAX_FIELD_POINTS));
+        let refused = check_chunk_points(&[8200, 8192]).unwrap_err();
+        assert_eq!(
+            refused,
+            ArrayError::ChunkFieldTooLarge {
+                elements: 67_174_400,
+                limit: MAX_FIELD_POINTS as u64,
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "a chunk of 67174400 values is decoded whole, more than the 67108864 one \
+             field may hold. The file may be fine, or it may be damaged."
+        );
+        assert!(matches!(
+            check_chunk_points(&[u64::MAX, 2]),
+            Err(ArrayError::ChunkFieldTooLarge {
+                elements: u64::MAX,
+                ..
+            })
+        ));
     }
 
     /// A listing too large to hold says what it counted and that the file is

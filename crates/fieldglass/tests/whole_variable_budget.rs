@@ -232,9 +232,11 @@ fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
             "deflate_f8_bomb",
             "stored in chunks that decode to 320.0 MiB each",
         ),
+        // Past the field cap too, which bounds a region and not a chunk
+        // (#2813): refused for its size.
         (
             "zstd_f4_past_field_cap",
-            "asks for 268435456 values at once",
+            "stored in chunks that decode to 1.0 GiB each",
         ),
     ] {
         let var = session

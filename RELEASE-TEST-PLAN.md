@@ -4963,6 +4963,18 @@ page lists a nested group's unnamed axes.
   compressor, shards and `fixedscaleoffset` codes; and
   `crates/fieldglass-grib2/tests/allocations_ahead_of_data.rs` the PNG
   buffer.
+- **#2813, a Zarr or HDF5 chunk of more than 64 Mi values reads a region
+  of it.** No manual check: no sample store or file has such a chunk, and
+  the chunks that are tested are built in the tests, a few kilobytes that
+  decode to 80 or 160 MiB. `crates/fieldglass-zarr/tests/chunk_past_field_cap.rs`
+  reads planes of a `uint8` and an `int16` chunk and of a shard given whole
+  and by range, with each read's peak held under a bound, and pins the
+  refusal of a region past the field cap and of a small read of a chunk past
+  both limits; `crates/fieldglass-netcdf/tests/hdf5_chunk_past_field_cap.rs`
+  reads `hdf5_chunk_past_field_cap.h5` against libhdf5's values;
+  `crates/fieldglass/tests/zarr_chunk_past_field_cap.rs` draws time steps
+  through a `Session`; `grib_codec.rs` and the GeoTIFF `decode.rs` pin the
+  refusal of a chunk decoded whole past the field cap.
 - **#2785, which kerchunk references get the `zarr.reference.fill-value`
   finding.** No manual check: the values read are unchanged, and the editor
   does not show findings. `crates/fieldglass/tests/kerchunk_hdf5_default_fill.rs`
