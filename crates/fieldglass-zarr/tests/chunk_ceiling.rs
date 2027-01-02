@@ -394,18 +394,16 @@ fn an_absent_chunk_past_the_ceiling_reads_as_the_fill_value() {
 /// ceiling, not a parse error: on a 32-bit target that is any chunk past
 /// 4 GiB, which the field cap used to refuse first (#2813). A chunk, an
 /// inner chunk of a shard, and a shard compressed whole; an uncompressed one
-/// is still a parse error, as it is read at its stored size.
+/// is still a parse error, as it is read at its stored size. Each extent
+/// fits a 32-bit `usize`, and their product in bytes, 2^68, fits none.
 #[test]
 fn a_compressed_chunk_whose_length_overflows_is_past_the_ceiling() {
-    // 2^62 elements of 8 bytes, 2^65 bytes.
-    let huge = 1u64 << 62;
+    let most = u64::from(u32::MAX);
+    let shape = format!("[{most}, {most}, 2]");
     let past = too_large(u64::MAX);
-    let zstd = r#"{"id": "zstd", "level": 1}"#;
-    assert_eq!(
-        array_error(v2(huge, "<f8", zstd, "null").decode(&GARBAGE)),
-        Some(past.clone())
-    );
-    let shape = format!("[{huge}]");
+    let zstd = r#"{"name": "zstd", "configuration": {"level": 1, "checksum": false}}"#;
+    let packed = v3(&shape, &format!("[{BYTES}, {zstd}]"));
+    assert_eq!(array_error(packed.decode(&GARBAGE)), Some(past.clone()));
     let decoder = v3(&shape, &format!("[{}]", sharding(&shape)));
     assert_eq!(
         array_error(decoder.decode_shard(&one_chunk_shard(&GARBAGE))),
@@ -413,11 +411,11 @@ fn a_compressed_chunk_whose_length_overflows_is_past_the_ceiling() {
     );
     let gzip = r#"{"name": "gzip", "configuration": {"level": 1}}"#;
     let wrapped = v3(
-        &format!("[2, {huge}]"),
-        &format!("[{}, {gzip}]", sharding(&format!("[1, {huge}]"))),
+        &format!("[{most}, {most}, 2]"),
+        &format!("[{}, {gzip}]", sharding(&format!("[{most}, {most}, 1]"))),
     );
     assert_eq!(array_error(wrapped.decode_shard(&GARBAGE)), Some(past));
-    let bare = v2(huge, "<f8", "null", "null").decode(&GARBAGE);
+    let bare = v3(&shape, &format!("[{BYTES}]")).decode(&GARBAGE);
     assert!(
         matches!(bare, Err(FieldglassError::Parse(ref m)) if m.contains("overflows an address")),
         "{bare:?}"
