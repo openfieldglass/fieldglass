@@ -454,3 +454,18 @@ fn an_array_of_no_cells_is_not_listed() {
         .collect();
     assert_eq!(arrays, [Some("e/.zarray".to_string())]);
 }
+
+/// An array's own documents are no chunk of it, however the reference
+/// holds them: `e`'s `.zattrs` is a whole object, and `e` still holds no
+/// chunk, beside a range, so it is listed (#2803).
+#[test]
+fn an_array_whose_documents_are_objects_still_holds_no_chunk() {
+    let others = r#","e/.zattrs":["attrs.json"],"r/.zarray":"{\"shape\":[1],\"chunks\":[1],\"dtype\":\"|u1\",\"fill_value\":null,\"order\":\"C\",\"filters\":null,\"compressor\":null,\"zarr_format\":2}","r/0":["f.h5",0,1]"#;
+    let mut objects = reference_with_empty(others);
+    objects.insert("attrs.json", b"{}".to_vec());
+    let store = ZarrStore::open(&objects).expect("the reference opens");
+    assert_eq!(
+        default_fill_findings(&store),
+        [(Some("e".to_string()), Some("e/.zarray".to_string()))]
+    );
+}
